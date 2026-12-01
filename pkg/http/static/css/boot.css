@@ -8,6 +8,7 @@ body {
 :root {
     --border-dark: #334155;
     --border-dark-soft: #475569;
+    --nav-rail-width: 168px;
 
     /* Card surfaces: keep every panel visibly wrapped in one surface. */
     --card-radius: 12px;
@@ -412,7 +413,7 @@ ol, ul, dl {
         top: 0;
         left: 0;
         bottom: 0;
-        width: 168px;
+        width: var(--nav-rail-width);
         z-index: 1040;
     }
 
@@ -421,7 +422,7 @@ ol, ul, dl {
         top: 0;
         left: 0;
         bottom: 0;
-        width: 168px;
+        width: var(--nav-rail-width);
         display: block;
         padding: .75rem .5rem;
         border-right: 1px solid #334155;
@@ -462,17 +463,24 @@ ol, ul, dl {
         position: relative;
     }
 
+    /* Bootstrap 4.0 always runs Popper and writes inline offsets, so the
+       menu is pinned to the rail with !important: it drops straight down
+       under its toggle instead of floating out over the page content. */
     #navigation #navs.sidebar-nav .dropdown-menu {
-        top: calc(100% + .2rem);
-        left: calc(100% - 2rem);
-        right: auto;
+        top: calc(100% + .2rem) !important;
+        right: 0 !important;
+        bottom: auto !important;
+        left: auto !important;
+        transform: none !important;
+        width: calc(var(--nav-rail-width) - 1rem);
+        min-width: 0;
         margin-top: 0;
         margin-left: 0;
         z-index: 1030;
     }
 
     .context {
-        margin-left: 168px;
+        margin-left: var(--nav-rail-width);
     }
 
     .context #notice,
