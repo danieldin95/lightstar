@@ -21,6 +21,24 @@ $(function() {
     Api.host(host);
     Container.alias(alias);
 
+    // Safety net: close a form dialog from its cancel button even when the
+    // owning widget never bound its handler (e.g. its container was replaced).
+    $(document).on("click", "[name=cancel-btn]", function (e) {
+        let modal = $(this).closest(".modal");
+        if (modal.length === 0) {
+            return;
+        }
+        e.preventDefault();
+        modal.modal("hide");
+        window.setTimeout(function () {
+            if (modal.hasClass("show") || modal.css("display") === "block") {
+                modal.removeClass("show").css("display", "none").attr("aria-hidden", "true");
+                $(".modal-backdrop").remove();
+                $("body").removeClass("modal-open").css("padding-right", "");
+            }
+        }, 400);
+    });
+
     I18N.promise().then(function () {
         let tmpl = new Template();
         let renderGlobalHistory = () => {
