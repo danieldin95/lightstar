@@ -76,6 +76,24 @@ export class FormModalWid {
         }
     }
 
+    // Bootstrap 4.0 ignores modal('hide') while the show transition is still
+    // running, which leaves a dialog that is cancelled right after opening
+    // stuck on screen. Queue the close behind the shown event as well.
+    hide() {
+        let container = this.container();
+        if (!container || container.length === 0) {
+            return;
+        }
+        if (container.hasClass("show")) {
+            container.modal("hide");
+            return;
+        }
+        container.one("shown.bs.modal.formmodal", function() {
+            container.modal("hide");
+        });
+        container.modal("hide");
+    }
+
     loading() {
         let releaseFocus = (container) => {
             let root = container && container.length ? container[0] : null;
@@ -106,7 +124,7 @@ export class FormModalWid {
             $(e.currentTarget).attr('type', 'button');
             releaseFocus(e.data.container());
             e.data.submit();
-            e.data.container().modal("hide");
+            e.data.hide();
         });
         this.container().off('click.formmodal', '[name=cancel-btn]');
         this.container().on('click.formmodal', '[name=cancel-btn]', this, function(e) {
@@ -114,7 +132,7 @@ export class FormModalWid {
             e.stopPropagation();
             $(e.currentTarget).attr('type', 'button');
             releaseFocus(e.data.container());
-            e.data.container().modal("hide");
+            e.data.hide();
         });
         $(this.forms).each(function (i, e) {
             $(e).on('submit', function (e) {
