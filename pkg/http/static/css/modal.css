@@ -91,3 +91,9 @@
         height: var(--create-dialog-height-sm, 340px);
     }
 }
+
+/* Bootstrap's border utilities are light grey; the wizard runs on the dark
+   theme, so recolour the nav/form divider used by the create wizard. */
+.create-modal .border-right {
+    border-right: 1px solid #334155 !important;
+}
