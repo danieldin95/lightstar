@@ -86,7 +86,15 @@
     min-height: 100%;
 }
 
-@media (max-height: 640px) {
+/* Trim the trailing gap so the fixed-height body does not sprout a
+   scrollbar on forms that end with a .form-group. */
+.create-modal .modal-body .form-group:last-child {
+    margin-bottom: 0;
+}
+
+/* Only shrink on very short viewports: at 420px the dialog still fits above
+   this, and the shorter body would otherwise force a scrollbar. */
+@media (max-height: 520px) {
     .create-modal .modal-content {
         height: var(--create-dialog-height-sm, 340px);
     }
