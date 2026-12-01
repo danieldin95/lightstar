@@ -1,1 +1,5 @@
-<driver name='vhost' queues='4'/>
+
+  <interface type='vhostuser'>
+    <source type='unix' path='/var/run/openvswitch/vhost1.sock' mode='server'/>
+    <model type='virtio'/>
+  </interface>
