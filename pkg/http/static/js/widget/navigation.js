@@ -180,18 +180,30 @@ export class NavigationWid extends Widget {
         </button>
         <!-- More bar -->
         <div class="collapse navbar-collapse" id="navbarMore">
-            <ul class="navbar-nav mr-auto">
+            <ul class="navbar-nav mr-auto nav-main">
                 <li class="nav-item">
-                    <a id="system" class="nav-link" href="${this.url('#/system')}">{{'home' | i}}</a>
+                    <a id="system" class="nav-link" href="${this.url('#/system')}">
+                        <i class="bi bi-house" aria-hidden="true"></i>
+                        <span>{{'home' | i}}</span>
+                    </a>
                 </li>
                 <li class="nav-item">
-                    <a id="instances" class="nav-link" href="${this.url('#/instances')}">{{'guest instances' | i}}</a>
+                    <a id="instances" class="nav-link" href="${this.url('#/instances')}">
+                        <i class="bi bi-server" aria-hidden="true"></i>
+                        <span>{{'guest instances' | i}}</span>
+                    </a>
                 </li>
                 <li class="nav-item">
-                    <a id="datastore" class="nav-link" href="${this.url('#/datastores')}">{{'local datastores' | i}}</a>
+                    <a id="datastore" class="nav-link" href="${this.url('#/datastores')}">
+                        <i class="bi bi-hdd-stack" aria-hidden="true"></i>
+                        <span>{{'local datastores' | i}}</span>
+                    </a>
                 </li>
                 <li class="nav-item">
-                    <a id="network" class="nav-link" href="${this.url('#/networks')}">{{'virtual networks' | i}}</a>
+                    <a id="network" class="nav-link" href="${this.url('#/networks')}">
+                        <i class="bi bi-diagram-3" aria-hidden="true"></i>
+                        <span>{{'virtual networks' | i}}</span>
+                    </a>
                 </li>
             </ul>
             <!-- User -->      

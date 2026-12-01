@@ -134,6 +134,26 @@ a:hover, a:focus {
     white-space: nowrap;
 }
 
+#navigation #navs .nav-main .nav-link {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+#navigation #navs .nav-main .nav-link .bi {
+    flex: 0 0 auto;
+    width: 1.15em;
+    text-align: center;
+    font-size: .95em;
+    color: #7c8fa8;
+    transition: color .14s ease-in-out;
+}
+
+#navigation #navs .nav-main .nav-item:hover .nav-link .bi,
+#navigation #navs .nav-main .nav-item.active .nav-link .bi {
+    color: #38bdf8;
+}
+
 #navigation #navs .nav-zone-top {
     margin-left: auto;
 }
@@ -392,7 +412,7 @@ ol, ul, dl {
         top: 0;
         left: 0;
         bottom: 0;
-        width: 148px;
+        width: 168px;
         z-index: 1040;
     }
 
@@ -401,7 +421,7 @@ ol, ul, dl {
         top: 0;
         left: 0;
         bottom: 0;
-        width: 148px;
+        width: 168px;
         display: block;
         padding: .75rem .5rem;
         border-right: 1px solid #334155;
@@ -452,7 +472,7 @@ ol, ul, dl {
     }
 
     .context {
-        margin-left: 148px;
+        margin-left: 168px;
     }
 
     .context #notice,
