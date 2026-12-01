@@ -119,7 +119,7 @@ export class InstanceCreateWid extends FormModalWid {
 
     template(props) {
         return this.compile(`
-        <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
+        <div class="modal-dialog modal-dialog-centered create-modal modal-lg" role="document">
         <div class="modal-content ">
             <div class="modal-header">
                 <h7>{{'create a instance' | i}}</h7>

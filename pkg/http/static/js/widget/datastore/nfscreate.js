@@ -30,7 +30,7 @@ export class NFSCreateWid extends FormModalWid {
 
     template() {
         return this.compile(`
-        <div class="modal-dialog modal-dialog-centered model-md" role="document">
+        <div class="modal-dialog modal-dialog-centered create-modal model-md" role="document">
         <div class="modal-content">
             <div class="modal-header">
                 <h7 class="modal-title" id="">{{'new datastore by nfs' | i}}</h7>

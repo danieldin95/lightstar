@@ -12,7 +12,7 @@ export class OVSCreateWid extends FormModalWid {
 
     template() {
         return this.compile(`
-        <div class="modal-dialog modal-dialog-centered model-md" role="document">
+        <div class="modal-dialog modal-dialog-centered create-modal model-md" role="document">
         <div class="modal-content">
             <div class="modal-header">
                 <h7 class="modal-title" id="">{{'create open vswitch network' | i}}</h7>

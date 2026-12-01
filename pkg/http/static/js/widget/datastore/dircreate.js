@@ -51,7 +51,7 @@ export class DirCreateWid extends FormModalWid {
 
     template() {
         return this.compile(`
-        <div class="modal-dialog modal-dialog-centered model-md" role="document">
+        <div class="modal-dialog modal-dialog-centered create-modal model-md" role="document">
         <div class="modal-content">
             <form name="datastore-new">
             <div class="modal-header">

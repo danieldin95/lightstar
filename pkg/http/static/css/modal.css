@@ -62,3 +62,32 @@
     background-color: #111827;
     border-top: 1px solid #334155;
 }
+
+.create-modal .modal-content {
+    height: var(--create-dialog-height, 420px);
+}
+
+/* Some create dialogs wrap header/body/footer in their own <form>, so the
+   form has to carry the column layout as well. */
+.create-modal .modal-content > form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.create-modal .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.create-modal .modal-body > .row {
+    min-height: 100%;
+}
+
+@media (max-height: 640px) {
+    .create-modal .modal-content {
+        height: var(--create-dialog-height-sm, 340px);
+    }
+}
