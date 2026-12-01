@@ -25,11 +25,17 @@ $(function() {
         let tmpl = new Template();
         let renderGlobalHistory = () => {
             $("#global-history").html(`
-                <div id="history" class="card shadow history">
+                <div id="history" class="card shadow history is-collapsed">
                     <div class="card-header">
-                        <button class="btn btn-link btn-block text-left btn-sm">${$.i18n("operation history")}</button>
+                        <button id="history-toggle" type="button" aria-expanded="false"
+                                aria-controls="history-body"
+                                class="btn btn-link btn-block text-left btn-sm history-toggle">
+                            <i class="bi bi-chevron-right history-caret" aria-hidden="true"></i>
+                            <span class="history-toggle-title">${$.i18n("operation history")}</span>
+                            <span id="history-count" class="history-count" title="${$.i18n("records")}">0</span>
+                        </button>
                     </div>
-                    <div class="card-body">
+                    <div id="history-body" class="card-body">
                         <div class="row card-body-hdl">
                             <div class="col-auto mr-auto">
                                 <input id="search-input" type="text" class="form-control form-control-sm" autocomplete="off" placeholder="${$.i18n("search")}">
@@ -71,8 +77,13 @@ $(function() {
                     next: "#global-history #history #page-next",
                     info: "#global-history #history #page-info",
                 },
+                count: "#global-history #history #history-count",
             });
             his.refresh();
+            $("#global-history #history #history-toggle").off("click").on("click", function () {
+                let expanded = $("#global-history #history").toggleClass("is-collapsed").hasClass("is-collapsed") === false;
+                $(this).attr("aria-expanded", expanded ? "true" : "false");
+            });
             $("#global-history #history #refresh").off("click").on("click", () => his.refresh());
             $("#global-history #history #download").off("click").on("click", () => his.downloadCSV());
             $("#global-history #history #search-input").off("input").on("input", function () {

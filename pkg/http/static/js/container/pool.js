@@ -65,6 +65,8 @@ export class Pool extends Container {
 
     template(v) {
         let dumpUrl = Api.path(`/api/datastore/${v.uuid}?format=xml`);
+        v.capPct = v.capacity > 0 ? Math.min(100, Math.round((v.allocation || 0) / v.capacity * 100)) : 0;
+        v.freeBytes = Math.max(0, (v.capacity || 0) - (v.allocation || 0));
 
         return this.compile(`
         <div id="datastores" data="{{uuid}}" name="{{name}}" state="{{state}}" autostart="{{autostart}}">
@@ -102,34 +104,40 @@ export class Pool extends Container {
                         <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">{{'refresh' | i}}</button>
                     </div>
                 </div>
-                <div class="card-body-tbl pl-1 pr-1 pt-2 pb-2">
-                    <div class="resource-overview">
-                        <div class="dashboard-grid datastore-overview-grid">
-                            <div class="dashboard-stat total">
-                                <div class="label">{{'name' | i}}</div>
-                                <div class="value">{{name}}</div>
+                <div class="card-body-tbl">
+                    <div class="res-overview">
+                        <div class="res-head">
+                            <span class="res-name" title="{{name}}">{{name}}</span>
+                            <span class="res-state st-{{state}}">{{state}}</span>
+                        </div>
+                        <div class="res-metrics">
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'capacity' | i}}</span>
+                                <span class="res-metric-value">{{capacity | prettyByte}}</span>
+                                <span class="res-metric-sub">{{capPct}}% {{'used' | i}}</span>
+                                <span class="res-meter">
+                                    <span class="res-meter-fill" style="width: {{capPct}}%"></span>
+                                </span>
                             </div>
-                            <div class="dashboard-stat total">
-                                <div class="label">{{'state' | i}}</div>
-                                <div class="value"><span class="st-{{state}}">{{state}}</span></div>
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'allocation' | i}}</span>
+                                <span class="res-metric-value">{{allocation | prettyByte}}</span>
                             </div>
-                            <div class="dashboard-stat total">
-                                <div class="label">{{'allocation' | i}}</div>
-                                <div class="value">{{allocation | prettyByte}}</div>
-                            </div>
-                            <div class="dashboard-stat total">
-                                <div class="label">{{'capacity' | i}}</div>
-                                <div class="value">{{capacity | prettyByte}}</div>
-                            </div>
-                            <div class="dashboard-stat resource-wide">
-                                <div class="label">{{'uuid' | i}}</div>
-                                <div class="value resource-code">{{uuid}}</div>
-                            </div>
-                            <div class="dashboard-stat resource-wide">
-                                <div class="label">{{'source' | i}}</div>
-                                <div class="value resource-code">{{source}}</div>
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'free' | i}}</span>
+                                <span class="res-metric-value">{{freeBytes | prettyByte}}</span>
                             </div>
                         </div>
+                        <dl class="res-facts">
+                            <div class="res-fact">
+                                <dt>{{'uuid' | i}}</dt>
+                                <dd class="res-code">{{uuid}}</dd>
+                            </div>
+                            <div class="res-fact">
+                                <dt>{{'source' | i}}</dt>
+                                <dd class="res-code">{{if source}}{{source}}{{else}}-{{/if}}</dd>
+                            </div>
+                        </dl>
                     </div>
                 </div>
             </div>

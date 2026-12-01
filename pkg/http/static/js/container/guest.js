@@ -178,6 +178,10 @@ export class Guest extends Container {
         let dumpUrl = Api.path(`/api/instance/${v.uuid}?format=xml`);
         let os = Utils.os();
         let localUrl = Api.path(`/api/instance/${v.uuid}/graphics?format=vv&os=${os}`);
+        let memPct = 0;
+        if (v.maxMem > 0 && v.memory > 0) {
+            memPct = Math.min(100, Math.round(v.memory / v.maxMem * 100));
+        }
 
         return this.compile(`
         <div id="instance" data="{{uuid}}" name="{{name}}">
@@ -255,48 +259,50 @@ export class Guest extends Container {
                         <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">{{'refresh' | i}}</button>
                     </div>
                 </div>
-                <div class="card-body-tbl row mr-auto ml-auto pt-2 pb-2 pr-1 pl-1 ">
-                    <div class="col-sm-12 col-md-5 col-lg-4 split-vertical">
-                        <div style="width: 328px; height: 188px; background-color: rgb(40 40 40); border-radius: 4px; padding: 4px;">
+                <div class="card-body-tbl row mr-auto ml-auto pt-2 pb-2 pr-1 pl-1">
+                    <div class="col-sm-12 col-md-5 col-lg-4">
+                        <div class="guest-console">
                             <iframe width="320px" height="180px" src="${liteUrl}" frameborder="0"></iframe>
                         </div>
                     </div>
-                    <div class="col-sm-12 col-md-7 col-lg-8 split-vertical">
-                        <div class="resource-overview instance-overview">
-                            <div class="dashboard-grid instance-overview-grid">
-                                <div class="dashboard-stat total">
-                                    <div class="label">{{'name' | i}}</div>
-                                    <div class="value">{{name}}</div>
+                    <div class="col-sm-12 col-md-7 col-lg-8">
+                        <div class="res-overview">
+                            <div class="res-head">
+                                <span class="res-name" title="{{name}}">{{name}}</span>
+                                <span class="res-state st-{{state}}">{{state}}</span>
+                            </div>
+                            <div class="res-metrics">
+                                <div class="res-metric">
+                                    <span class="res-metric-label">{{'processor' | i}}</span>
+                                    <span class="res-metric-value">{{maxCpu}} <small>{{'cores' | i}}</small></span>
+                                    <span class="res-metric-sub" title="{{'model | number | time' | i}}">
+                                        {{cpuMode | prettyCpuMode}} · {{cpuTime}}ms
+                                    </span>
                                 </div>
-                                <div class="dashboard-stat total">
-                                    <div class="label">{{'state' | i}}</div>
-                                    <div class="value"><span class="st-{{state}}">{{state}}</span></div>
+                                <div class="res-metric">
+                                    <span class="res-metric-label">{{'memory' | i}}</span>
+                                    <span class="res-metric-value">{{maxMem | prettyKiB}}</span>
+                                    <span class="res-metric-sub">{{memory | prettyKiB}} {{'used' | i}}</span>
+                                    <span class="res-meter">
+                                        <span class="res-meter-fill" style="width: ${memPct}%"></span>
+                                    </span>
                                 </div>
-                                <div class="dashboard-stat total">
-                                    <div class="label">{{'arch' | i}}</div>
-                                    <div class="value">{{arch}} | {{type}}</div>
-                                </div>
-                                <div class="dashboard-stat total">
-                                    <div class="label">{{'memory' | i}}</div>
-                                    <div class="value" title="{{'max | current' | i}}">
-                                        {{maxMem | prettyKiB}} | {{memory | prettyKiB}}
-                                    </div>
-                                </div>
-                                <div class="dashboard-stat resource-wide">
-                                    <div class="label">{{'uuid' | i}}</div>
-                                    <div class="value resource-code">{{uuid}}</div>
-                                </div>
-                                <div class="dashboard-stat resource-wide">
-                                    <div class="label">{{'processor' | i}}</div>
-                                    <div class="value resource-code" title="{{'model | number | time' | i}}">
-                                        {{cpuMode | prettyCpuMode}} | {{maxCpu}} | {{cpuTime}}ms
-                                    </div>
-                                </div>
-                                <div class="dashboard-stat resource-full">
-                                    <div class="label">{{'title' | i}}</div>
-                                    <div class="value">{{title}}</div>
+                                <div class="res-metric">
+                                    <span class="res-metric-label">{{'arch' | i}}</span>
+                                    <span class="res-metric-value">{{arch}}</span>
+                                    <span class="res-metric-sub">{{type}}</span>
                                 </div>
                             </div>
+                            <dl class="res-facts">
+                                <div class="res-fact">
+                                    <dt>{{'uuid' | i}}</dt>
+                                    <dd class="res-code">{{uuid}}</dd>
+                                </div>
+                                <div class="res-fact">
+                                    <dt>{{'title' | i}}</dt>
+                                    <dd>{{if title}}{{title}}{{else}}-{{/if}}</dd>
+                                </div>
+                            </dl>
                         </div>
                     </div>
                 </div>

@@ -1,6 +1,46 @@
 import {Widget} from "../widget.js";
 import {HyperApi} from "../../api/hyperapi.js";
+import {I18N} from "../../lib/i18n.js";
 
+// Resource counters shown on the dashboard, one card each.
+const CARDS = [
+    {
+        key: "instance",
+        label: "guest instances",
+        icon: "bi-server",
+        tone: "sky",
+        href: "#/instances",
+        upLabel: "running",
+        downLabel: "shutdown",
+    },
+    {
+        key: "datastore",
+        label: "local datastores",
+        icon: "bi-hdd-stack",
+        tone: "violet",
+        href: "#/datastores",
+        upLabel: "active",
+        downLabel: "inactive",
+    },
+    {
+        key: "network",
+        label: "virtual networks",
+        icon: "bi-diagram-3",
+        tone: "emerald",
+        href: "#/networks",
+        upLabel: "active",
+        downLabel: "inactive",
+    },
+    {
+        key: "ports",
+        label: "virtual ports",
+        icon: "bi-plug",
+        tone: "amber",
+        href: "#/networks",
+        upLabel: "up",
+        downLabel: "down",
+    },
+];
 
 export class StaticsWid extends Widget {
     // {
@@ -8,7 +48,6 @@ export class StaticsWid extends Widget {
     // }
     constructor(props) {
         super(props);
-        console.log(props);
     }
 
     refresh(data, func) {
@@ -16,77 +55,88 @@ export class StaticsWid extends Widget {
             func = data;
             data = {};
         }
-        new HyperApi({tasks: this.tasks}).statics(this,function (e) {
-            $(e.data.id).html(e.data.render(e.resp));
+        new HyperApi({tasks: this.tasks}).statics(this, (e) => {
+            let view = this.viewModel(e.resp || {});
+            $(this.id).html(this.render(view));
             if (func) {
                 func({data, resp: e.resp});
             }
+        }, (err) => {
+            $(this.id).html(this.renderError(err));
         });
+    }
+
+    viewModel(resp) {
+        let cards = CARDS.map((card) => {
+            let info = resp[card.key] || {};
+            let total = Number(info.total) || 0;
+            let active = Number(info.active) || 0;
+            let inactive = Number(info.inactive) || 0;
+            let unknown = Number(info.unknown) || 0;
+            let pct = total > 0 ? Math.round(active / total * 100) : 0;
+            return {
+                key: card.key,
+                label: card.label,
+                icon: card.icon,
+                tone: card.tone,
+                upLabel: card.upLabel,
+                downLabel: card.downLabel,
+                href: this.url(card.href),
+                total: total,
+                active: active,
+                inactive: inactive,
+                unknown: unknown,
+                pct: pct,
+                pctText: total > 0 ? `${pct}%` : "—",
+                title: total > 0 ? `${active}/${total} ${I18N.i(card.upLabel)}` : "",
+            };
+        });
+        return {cards};
     }
 
     render(data) {
         return this.compile(`
-            <div class="dashboard-stats home-stats-row">
-                <div class="dashboard-group home-stats-item">
-                    <div class="dashboard-group-title">{{'datastore' | i}}</div>
-                    <div class="dashboard-grid">
-                        <div class="dashboard-stat total">
-                            <div class="label">total</div>
-                            <div class="value">{{datastore.total}}</div>
-                        </div>
-                        <div class="dashboard-stat up">
-                            <div class="label">active</div>
-                            <div class="value">{{datastore.active}}</div>
-                        </div>
-                    </div>
+            {{each cards card}}
+            <a class="dash-kpi tone-{{card.tone}}" href="{{card.href}}">
+                <div class="dash-kpi-top">
+                    <span class="dash-kpi-icon"><i class="bi {{card.icon}}"></i></span>
+                    <span class="dash-kpi-label">{{card.label | i}}</span>
+                    <span class="dash-kpi-pct" title="{{card.title}}">{{card.pctText}}</span>
                 </div>
-                <div class="dashboard-group home-stats-item">
-                    <div class="dashboard-group-title">{{'guest instances' | i}}</div>
-                    <div class="dashboard-grid home-stat-grid-two-row">
-                        <div class="dashboard-stat total">
-                            <div class="label">total</div>
-                            <div class="value">{{instance.total}}</div>
-                        </div>
-                        <div class="dashboard-stat up">
-                            <div class="label">running</div>
-                            <div class="value">{{instance.active}}</div>
-                        </div>
-                        <div class="dashboard-stat down">
-                            <div class="label">shutdown</div>
-                            <div class="value">{{instance.inactive}}</div>
-                        </div>
-                    </div>
+                <div class="dash-kpi-value">{{card.total}}</div>
+                <div class="dash-kpi-track">
+                    <span class="dash-kpi-fill" style="width: {{card.pct}}%"></span>
                 </div>
-                <div class="dashboard-group home-stats-item">
-                    <div class="dashboard-group-title">{{'virtual networks' | i}}</div>
-                    <div class="dashboard-grid">
-                        <div class="dashboard-stat total">
-                            <div class="label">total</div>
-                            <div class="value">{{network.total}}</div>
-                        </div>
-                        <div class="dashboard-stat up">
-                            <div class="label">active</div>
-                            <div class="value">{{network.active}}</div>
-                        </div>
-                    </div>
+                <div class="dash-kpi-meta">
+                    {{if card.total > 0}}
+                    <span class="dash-kpi-meta-item">
+                        <i class="dash-dot up"></i>{{card.active}} {{card.upLabel | i}}
+                    </span>
+                    {{if card.inactive > 0}}
+                    <span class="dash-kpi-meta-item">
+                        <i class="dash-dot down"></i>{{card.inactive}} {{card.downLabel | i}}
+                    </span>
+                    {{/if}}
+                    {{if card.unknown > 0}}
+                    <span class="dash-kpi-meta-item">
+                        <i class="dash-dot unknown"></i>{{card.unknown}} {{'unknown' | i}}
+                    </span>
+                    {{/if}}
+                    {{else}}
+                    <span class="dash-kpi-meta-item is-empty">{{'no data' | i}}</span>
+                    {{/if}}
                 </div>
-                <div class="dashboard-group home-stats-item">
-                    <div class="dashboard-group-title">{{'virtual ports' | i}}</div>
-                    <div class="dashboard-grid home-stat-grid-two-row">
-                        <div class="dashboard-stat total">
-                            <div class="label">total</div>
-                            <div class="value">{{ports.total}}</div>
-                        </div>
-                        <div class="dashboard-stat up">
-                            <div class="label">up</div>
-                            <div class="value">{{ports.active}}</div>
-                        </div>
-                        <div class="dashboard-stat down">
-                            <div class="label">down</div>
-                            <div class="value">{{ports.inactive}}</div>
-                        </div>
-                    </div>
-                </div>
-            </div>`, data);
+            </a>
+            {{/each}}`, data);
+    }
+
+    renderError(err) {
+        let message = (err && err.statusText) ? err.statusText : "request failed";
+        return this.compile(`
+            <div class="dash-error">
+                <i class="bi bi-exclamation-triangle"></i>
+                <span>{{'failed to load resources' | i}}</span>
+                <code>${message}</code>
+            </div>`);
     }
 }

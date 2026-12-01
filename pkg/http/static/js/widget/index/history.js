@@ -14,6 +14,7 @@ export class HistoryWid extends Widget {
         this.page = 1;
         this.items = [];
         this.pager = props.pager || null;
+        this.count = props.count || null;
         window.addEventListener("lightstar:History:append", () => this.refresh());
         $(this.id).off("history:refresh").on("history:refresh", () => this.refresh());
         if (this.pager) {
@@ -98,6 +99,7 @@ export class HistoryWid extends Widget {
         let data = {items: this.pageItems()};
         $(this.id).html(this.render(data));
         this.updatePager();
+        this.updateCount();
     }
 
     updatePager() {
@@ -108,6 +110,27 @@ export class HistoryWid extends Widget {
         $(this.pager.info).text(`${this.page}/${pageTotal}`);
         $(this.pager.prev).prop("disabled", this.page <= 1);
         $(this.pager.next).prop("disabled", this.page >= pageTotal);
+    }
+
+    updateCount() {
+        if (!this.count) {
+            return;
+        }
+        let total = this.items.length;
+        if (this._count === total) {
+            return;
+        }
+        let view = $(this.count);
+        view.text(total);
+        if (this._count !== undefined) {
+            // Pulse the badge so a collapsed panel still shows activity.
+            view.removeClass("is-updated");
+            view.each(function () {
+                void this.offsetWidth;
+            });
+            view.addClass("is-updated");
+        }
+        this._count = total;
     }
 
     prevPage() {

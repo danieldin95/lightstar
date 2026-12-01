@@ -8,6 +8,15 @@ body {
 :root {
     --border-dark: #334155;
     --border-dark-soft: #475569;
+
+    /* Card surfaces: keep every panel visibly wrapped in one surface. */
+    --card-radius: 12px;
+    --card-bg-top: #1b2639;
+    --card-bg-bottom: #141d2e;
+    --card-border: #33456a;
+    --card-head-bg: rgba(9, 14, 26, .55);
+    --card-shadow: 0 18px 36px -18px rgba(2, 6, 23, .95), 0 8px 20px rgba(2, 6, 23, .3);
+    --card-inset: inset 0 1px 0 rgba(148, 163, 184, .1);
 }
 
 th, td {
@@ -113,10 +122,11 @@ a:hover, a:focus {
     min-height: 100vh;
     height: auto;
     margin-top: 0;
-    padding: 0;
+    /* Page gutter: panels read as cards instead of full-bleed strips. */
+    padding: 1rem 1.25rem 1.5rem;
     display: flex;
     flex-direction: column;
-    gap: .5rem;
+    gap: .6rem;
 }
 
 .container {
@@ -125,18 +135,21 @@ a:hover, a:focus {
 
 .card {
     margin: 0;
-    border: none !important;
+    border: 1px solid var(--card-border) !important;
+    border-radius: var(--card-radius);
+    background: linear-gradient(180deg, var(--card-bg-top) 0%, var(--card-bg-bottom) 100%);
+    box-shadow: var(--card-inset);
 }
 
 .card-header {
-    padding: .35rem 1.25rem;
-    background: #111827;
-    border-bottom: 1px solid #334155;
-    border-radius: calc(0.25rem - 1px);
+    padding: .5rem 1.25rem;
+    background: var(--card-head-bg);
+    border-bottom: 1px solid var(--card-border);
+    border-radius: calc(var(--card-radius) - 1px) calc(var(--card-radius) - 1px) 0 0;
 }
 
 .card-header:first-child {
-    border-radius: calc(0.25rem - 1px) calc(0.25rem - 1px) 0 0;
+    border-radius: calc(var(--card-radius) - 1px) calc(var(--card-radius) - 1px) 0 0;
 }
 
 .card-header div {
@@ -173,7 +186,7 @@ a:hover, a:focus {
 }
 
 .card-footer {
-    background: #111827;
+    background: var(--card-head-bg);
     border-top: none;
 }
 
@@ -441,7 +454,8 @@ ol, ul, dl {
 
     .context {
         margin-left: 0;
-        margin-top: 3.25rem;
+        margin-top: 0;
+        padding: .9rem .9rem 1.25rem;
     }
 }
 
@@ -464,7 +478,7 @@ ol, ul, dl {
 }
 
 .shadow {
-    box-shadow: 0 8px 24px 0 rgba(2, 6, 23, 0.45);
+    box-shadow: var(--card-inset), var(--card-shadow);
 }
 
 .badge-lite {

@@ -58,6 +58,17 @@ export class Network extends Container {
     template(v) {
         let dumpUrl = Api.path(`/api/network/${v.uuid}?format=xml`);
 
+        let modeText = (v.mode === '' || v.mode === undefined || v.mode === null) ? 'isolated' : v.mode;
+        let prefix = v.prefix || netmaskToPrefix(v.netmask);
+        let addrText = v.address ? (v.address + (prefix ? "/" + prefix : "")) : "-";
+        let dhcpText = "-";
+        if (Array.isArray(v.range) && v.range.length > 0 && v.range[0].start) {
+            dhcpText = `${v.range[0].start} - ${v.range[0].end || ""}`;
+        }
+        v.modeText = modeText;
+        v.addrText = addrText;
+        v.dhcpText = dhcpText;
+
         return this.compile(`
         <div id="network" data="{{uuid}}" name="{{name}}" state="{{state}}" autostart="{{autostart}}">
         <div id="header" class="card shadow">
@@ -92,40 +103,38 @@ export class Network extends Container {
                         <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">{{'refresh' | i}}</button>                        
                     </div>
                 </div>
-                <div class="card-body-tbl pr-1 pl-1 pt-2 pb-2">
-                    <div class="resource-overview">
-                        <div class="dashboard-grid network-overview-grid">
-                            <div class="dashboard-stat total">
-                                <div class="label">{{'name' | i}}</div>
-                                <div class="value">{{name}}</div>
+                <div class="card-body-tbl">
+                    <div class="res-overview">
+                        <div class="res-head">
+                            <span class="res-name" title="{{name}}">{{name}}</span>
+                            <span class="res-state st-{{state}}">{{state}}</span>
+                        </div>
+                        <div class="res-metrics">
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'mode' | i}}</span>
+                                <span class="res-metric-value">{{modeText}}</span>
+                                <span class="res-metric-sub">{{if type}}{{type}}{{else}}-{{/if}}</span>
                             </div>
-                            <div class="dashboard-stat total">
-                                <div class="label">{{'state' | i}}</div>
-                                <div class="value"><span class="st-{{state}}">{{state}}</span></div>
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'bridge' | i}}</span>
+                                <span class="res-metric-value">{{if bridge}}{{bridge}}{{else}}-{{/if}}</span>
                             </div>
-                            <div class="dashboard-stat total">
-                                <div class="label">{{'mode' | i}}</div>
-                                <div class="value">{{mode == '' ? 'isolated' : mode}}</div>
-                            </div>
-                            <div class="dashboard-stat total">
-                                <div class="label">{{'bridge' | i}}</div>
-                                <div class="value">{{bridge}}</div>
-                            </div>
-                            <div class="dashboard-stat resource-wide">
-                                <div class="label">UUID</div>
-                                <div class="value resource-code">{{uuid}}</div>
-                            </div>
-                            <div class="dashboard-stat resource-wide">
-                                <div class="label">{{'address' | i}}</div>
-                                <div class="value resource-code">
-                                    {{if address == ''}}
-                                        -
-                                    {{else}}
-                                        {{address}}/{{if prefix}}{{prefix}}{{else}}{{netmask | netmask2prefix}}{{/if}}
-                                    {{/if}}
-                                </div>
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'address' | i}}</span>
+                                <span class="res-metric-value">{{addrText}}</span>
+                                <span class="res-metric-sub">{{if netmask}}{{netmask}}{{else}}-{{/if}}</span>
                             </div>
                         </div>
+                        <dl class="res-facts">
+                            <div class="res-fact">
+                                <dt>{{'uuid' | i}}</dt>
+                                <dd class="res-code">{{uuid}}</dd>
+                            </div>
+                            <div class="res-fact">
+                                <dt>{{'dhcp range' | i}}</dt>
+                                <dd class="res-code">{{dhcpText}}</dd>
+                            </div>
+                        </dl>
                     </div>
                 </div>
             </div>
@@ -212,4 +221,13 @@ export class Network extends Container {
         </div>
         </div>`, v);
     }
+}
+
+function netmaskToPrefix(netmask) {
+    if (!netmask) {
+        return "";
+    }
+    return String(netmask.split(".").map(Number)
+        .map((part) => (part >>> 0).toString(2))
+        .join("").split("1").length - 1);
 }
