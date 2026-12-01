@@ -106,7 +106,32 @@ a:hover, a:focus {
 }
 
 #navigation #navs .nav-top .navbar-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
     margin-bottom: 0;
+    color: #e8eef8;
+    text-decoration: none;
+}
+
+#navigation #navs .nav-top .navbar-brand:hover,
+#navigation #navs .nav-top .navbar-brand:focus {
+    color: #ffffff;
+    text-decoration: none;
+}
+
+#navigation #navs .navbar-brand img {
+    flex: 0 0 auto;
+    border-radius: 9px;
+}
+
+/* The sidebar is too narrow for the wordmark; the top bar is not. */
+#navigation #navs .brand-name {
+    display: none;
+    font-size: .95rem;
+    font-weight: 600;
+    letter-spacing: .01em;
+    white-space: nowrap;
 }
 
 #navigation #navs .nav-zone-top {
@@ -456,6 +481,10 @@ ol, ul, dl {
         margin-left: 0;
         margin-top: 0;
         padding: .9rem .9rem 1.25rem;
+    }
+
+    #navigation #navs .brand-name {
+        display: inline;
     }
 }
 

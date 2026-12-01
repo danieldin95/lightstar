@@ -156,8 +156,9 @@ export class NavigationWid extends Widget {
         <nav id="navs" class="navbar navbar-expand-md navbar-dark bg-dark sidebar-nav">
         <div class="nav-top d-flex align-items-center justify-content-between w-100">
             <!-- Brand -->
-            <a class="navbar-brand" href="${this.home}">
-                <img src="/static/images/lightstar.png" width="30" height="30" alt="">
+            <a class="navbar-brand" href="${this.home}" aria-label="LightStar">
+                <img src="/static/images/lightstar.svg" width="30" height="30" alt="">
+                <span class="brand-name">{{'lightstar' | i}}</span>
             </a>
             <!-- Zone -->
             <ul class="navbar-nav nav-zone-top">

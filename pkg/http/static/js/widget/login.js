@@ -59,8 +59,9 @@ export class LoginWid extends Widget {
             <div class="card-header">
                 <div class="row">
                     <div class="col-12">
+                        <img src="/static/images/lightstar.svg" alt="LightStar">
                         <span style="color: #ffffff;">
-                            <strong><a href="https://github.com/danieldin95/lightstars">{{'lightstars' | i}}</a></strong>
+                            <strong><a href="https://github.com/danieldin95/lightstars">{{'lightstar' | i}}</a></strong>
                         </span>
                         <br/>
                         <span style="color: #ced4da">

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="LightStar">
+  <defs>
+    <linearGradient id="lsBadge" x1="16" y1="0" x2="16" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#182643"/>
+      <stop offset="1" stop-color="#0a1020"/>
+    </linearGradient>
+    <linearGradient id="lsSpark" x1="9" y1="5" x2="24" y2="27" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a5f3fc"/>
+      <stop offset=".45" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#6366f1"/>
+    </linearGradient>
+    <radialGradient id="lsGlow" cx="16" cy="15" r="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38bdf8" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x=".6" y=".6" width="30.8" height="30.8" rx="9" fill="url(#lsBadge)"/>
+  <rect x=".6" y=".6" width="30.8" height="30.8" rx="9" fill="none" stroke="#2f4468" stroke-width="1.2"/>
+  <circle cx="16" cy="15.4" r="12" fill="url(#lsGlow)"/>
+  <path d="M16 4.6 18.7 13.3 27.4 16 18.7 18.7 16 27.4 13.3 18.7 4.6 16 13.3 13.3Z" fill="url(#lsSpark)"/>
+  <circle cx="24.9" cy="23.4" r="1.5" fill="#a5b4fc"/>
+</svg>
