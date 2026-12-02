@@ -32,7 +32,10 @@ export class IsolatedCreateWid extends FormModalWid {
         <div class="modal-dialog modal-dialog-centered create-modal model-md" role="document">
         <div class="modal-content">
             <div class="modal-header">
-                <h7 class="modal-title" id="">{{'create isolated network' | i}}</h7>
+                <h7 class="modal-title page-head">
+                    <span class="page-mark tone-emerald"><i class="bi bi-diagram-3" aria-hidden="true"></i></span>
+                    <span>{{'create isolated network' | i}}</span>
+                </h7>
             </div>
             <div id="" class="modal-body form-body">
                 <form>

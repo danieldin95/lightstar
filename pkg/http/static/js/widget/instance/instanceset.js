@@ -31,7 +31,10 @@ export class InstanceSetWid extends FormModalWid {
         <div class="modal-dialog modal-dialog-centered model-md" role="document">
         <div class="modal-content">
             <div class="modal-header">
-                <h7 class="modal-title" id="">{{'setting' | i}}</h7>
+                <h7 class="modal-title page-head">
+                    <span class="page-mark tone-sky"><i class="bi bi-sliders" aria-hidden="true"></i></span>
+                    <span>{{'setting' | i}}</span>
+                </h7>
             </div>
             <div id="" class="modal-body">
                 <form>

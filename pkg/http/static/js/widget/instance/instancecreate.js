@@ -122,7 +122,10 @@ export class InstanceCreateWid extends FormModalWid {
         <div class="modal-dialog modal-dialog-centered create-modal modal-lg" role="document">
         <div class="modal-content ">
             <div class="modal-header">
-                <h7>{{'create a instance' | i}}</h7>
+                <h7 class="page-head">
+                    <span class="page-mark tone-sky"><i class="bi bi-server" aria-hidden="true"></i></span>
+                    <span>{{'create a instance' | i}}</span>
+                </h7>
             </div>
             <div class="modal-body">
             <div class="row">

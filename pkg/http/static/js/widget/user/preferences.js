@@ -21,7 +21,10 @@ export class PreferencesWid extends FormModalWid {
         <div class="modal-dialog modal-dialog-centered model-md" role="document">
             <div class="modal-content ">
                 <div class="modal-header">
-                    <h7>{{'Preferences' | i}}</h7>
+                    <h7 class="page-head">
+                        <span class="page-mark tone-sky"><i class="bi bi-sliders" aria-hidden="true"></i></span>
+                        <span>{{'Preferences' | i}}</span>
+                    </h7>
                 </div>
                 <div class="modal-body">
                     <form id="form-preferences">

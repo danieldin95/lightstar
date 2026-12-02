@@ -32,7 +32,10 @@ export class NATCreateWid extends FormModalWid {
         <div class="modal-dialog modal-dialog-centered create-modal model-md" role="document">
         <div class="modal-content">
             <div class="modal-header">
-                <h7 class="modal-title">{{'create nat network' | i}}</h7>
+                <h7 class="modal-title page-head">
+                    <span class="page-mark tone-emerald"><i class="bi bi-diagram-3" aria-hidden="true"></i></span>
+                    <span>{{'create nat network' | i}}</span>
+                </h7>
             </div>
             <div class="modal-body form-body">
                 <form>

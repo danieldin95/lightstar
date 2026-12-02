@@ -55,7 +55,10 @@ export class DirCreateWid extends FormModalWid {
         <div class="modal-content">
             <form name="datastore-new">
             <div class="modal-header">
-                <h7 class="modal-title" id="">{{'new a datastore' | i}}</h7>
+                <h7 class="modal-title page-head">
+                    <span class="page-mark tone-violet"><i class="bi bi-hdd-stack" aria-hidden="true"></i></span>
+                    <span>{{'new a datastore' | i}}</span>
+                </h7>
             </div>
             <div id="" class="modal-body">
                 <input type="text" class="d-none" name="type" value="dir"/>

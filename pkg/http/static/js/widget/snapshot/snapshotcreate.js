@@ -15,7 +15,10 @@ export class SnapshotCreateWid extends FormModalWid {
         <div class="modal-dialog modal-dialog-centered model-md" role="document">
         <div class="modal-content">
             <div class="modal-header">
-                <h7 class="modal-title" id="">{{'create snapshot' | i}}</h7>
+                <h7 class="modal-title page-head">
+                    <span class="page-mark tone-violet"><i class="bi bi-camera" aria-hidden="true"></i></span>
+                    <span>{{'create snapshot' | i}}</span>
+                </h7>
             </div>
             <div id="" class="modal-body">
                 <form name="snapshot-new">

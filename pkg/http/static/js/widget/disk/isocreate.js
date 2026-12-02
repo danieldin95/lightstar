@@ -74,7 +74,10 @@ export class IsoCreateWid extends FormModalWid {
         <div class="modal-dialog modal-dialog-centered model-md" role="document">
         <div class="modal-content">
             <div class="modal-header">
-                <h7 class="modal-title" id="">{{'add cdrom' | i}}</h7>
+                <h7 class="modal-title page-head">
+                    <span class="page-mark tone-amber"><i class="bi bi-disc" aria-hidden="true"></i></span>
+                    <span>{{'add cdrom' | i}}</span>
+                </h7>
             </div>
             <div id="" class="modal-body">
                 <form name="disk-new">

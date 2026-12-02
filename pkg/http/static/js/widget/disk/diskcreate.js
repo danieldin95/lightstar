@@ -47,7 +47,10 @@ export class DiskCreateWid extends FormModalWid {
         <div class="modal-dialog modal-dialog-centered model-md" role="document">
         <div class="modal-content">
             <div class="modal-header">
-                <h7 class="modal-title" id="">{{'add disk' | i}}</h7>
+                <h7 class="modal-title page-head">
+                    <span class="page-mark tone-violet"><i class="bi bi-hdd" aria-hidden="true"></i></span>
+                    <span>{{'add disk' | i}}</span>
+                </h7>
             </div>
             <div id="" class="modal-body">
                 <form name="disk-new">

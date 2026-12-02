@@ -21,7 +21,10 @@ export class ChangePasswordWid extends FormModalWid {
         <div class="modal-dialog modal-dialog-centered model-md" role="document">
             <div class="modal-content ">
                 <div class="modal-header">
-                    <h7>{{'change user password' | i}}</h7>
+                    <h7 class="page-head">
+                        <span class="page-mark tone-amber"><i class="bi bi-key" aria-hidden="true"></i></span>
+                        <span>{{'change user password' | i}}</span>
+                    </h7>
                 </div>
                 <div class="modal-body">
                     <form id="form-change">

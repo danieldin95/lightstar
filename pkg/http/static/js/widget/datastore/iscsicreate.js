@@ -32,7 +32,10 @@ export class ISCSICreateWid extends FormModalWid {
         <div class="modal-dialog modal-dialog-centered create-modal model-md" role="document">
         <div class="modal-content">
             <div class="modal-header">
-                <h7 class="modal-title" id="">{{'new datastore by iscsi' | i}}</h7>
+                <h7 class="modal-title page-head">
+                    <span class="page-mark tone-violet"><i class="bi bi-hdd-stack" aria-hidden="true"></i></span>
+                    <span>{{'new datastore by iscsi' | i}}</span>
+                </h7>
             </div>
             <div id="" class="modal-body">
             <form name="datastore-new">
