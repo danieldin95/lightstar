@@ -100,9 +100,8 @@ export class Instances extends Container {
                         </tbody>
                     </table>
                 </div>
-                <div class="card-footer" id="footer">
-                </div>
             </div>
+            <div class="card-footer" id="footer"></div>
         </div>
         
         <!-- Modal -->

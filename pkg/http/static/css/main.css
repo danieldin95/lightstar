@@ -338,16 +338,72 @@ select {
     background-color: rgba(127, 29, 29, 0.38);
 }
 
-.instance-footer-summary {
+/* List card footer: a row of compact stats ------------------------------- */
+.list-stats {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 0.35rem;
+    gap: .3rem .85rem;
+    padding: .1rem 0;
+    font-size: .78rem;
+    color: #9fb0c5;
 }
 
-.instance-footer-summary .badge {
-    padding: 0.18rem 0.55rem;
+.list-stat {
+    display: inline-flex;
+    align-items: baseline;
+    gap: .4rem;
+    white-space: nowrap;
+}
+
+.list-stat b {
+    font-size: .88rem;
+    font-weight: 600;
+    color: #e2e8f0;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+
+.list-stat .k {
+    font-size: .68rem;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: #7c8fa8;
+}
+
+.list-stat .dim {
+    color: #8ea1ba;
+    font-variant-numeric: tabular-nums;
+}
+
+.list-stat-sep {
+    width: 1px;
+    height: 14px;
+    background: #2a3854;
+}
+
+.list-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    align-self: center;
+}
+
+.list-dot.up {
+    background: #34d399;
+    box-shadow: 0 0 0 2px rgba(52, 211, 153, .16);
+}
+
+.list-dot.down {
+    background: #f87171;
+    box-shadow: 0 0 0 2px rgba(248, 113, 113, .16);
+}
+
+.list-dot.unknown {
+    background: #fbbf24;
+    box-shadow: 0 0 0 2px rgba(251, 191, 36, .16);
 }
 
 .dashboard-grid {

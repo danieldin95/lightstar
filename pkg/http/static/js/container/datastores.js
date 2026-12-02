@@ -116,6 +116,7 @@ export class DataStores extends Container {
                     </table>
                 </div>
             </div>
+            <div class="card-footer" id="footer"></div>
         </div>
         <!-- Modal -->
         <div id="modals">

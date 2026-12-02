@@ -1,6 +1,7 @@
 import {Controller} from "./controller.js";
 import {NetworkApi} from "../api/networkapi.js";
 import {NetworkTableWid} from "../widget/network/networktable.js";
+import {NetworkFooterWid} from "../widget/network/networkfooter.js";
 import {CheckboxWid} from "../widget/common/checkbox.js";
 import {ConfirmActionWid} from "../widget/common/confirmaction.js";
 
@@ -19,6 +20,7 @@ export class NetworksCtl extends Controller {
         this.CheckboxWid = new CheckBoxCtl(props);
         this.uuids = this.CheckboxWid.uuids;
         this.table = new NetworkTableWid({id: `${this.id} #display-table`});
+        this.footer = new NetworkFooterWid({id: `${this.id} #footer`});
         this.confirm = props.confirm;
 
         // register buttons's click.
@@ -46,9 +48,15 @@ export class NetworksCtl extends Controller {
         new NetworkApi().create(data);
     }
 
+    updateFooter(e) {
+        let items = (e && e.resp && e.resp.items) ? e.resp.items : [];
+        this.footer.update(items);
+    }
+
     refresh() {
         this.table.refresh((e) => {
             this.CheckboxWid.refresh();
+            this.updateFooter(e);
             // register click on this table row.
             let func = this.props.onthis;
             if (func) {

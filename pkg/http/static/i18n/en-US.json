@@ -198,5 +198,9 @@
 	"records": "Records",
 	"close": "Close",
 	"dhcp range": "DHCP range",
-	"session expired": "Session expired, please sign in again"
+	"session expired": "Session expired, please sign in again",
+	"total": "total",
+	"others": "others",
+	"storage": "storage",
+	"isolated": "isolated"
 }

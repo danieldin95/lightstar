@@ -1,6 +1,7 @@
 import {Controller} from './controller.js'
 import {DataStoreApi} from "../api/datastoresapi.js";
 import {DataStoreTableWid} from "../widget/datastore/datastoretable.js";
+import {DataStoreFooterWid} from "../widget/datastore/datastorefooter.js";
 import {FileUploadWid} from "../widget/common/fileupload.js";
 import {UploadApi} from "../api/uploadapi.js";
 import {CheckboxWid} from "../widget/common/checkbox.js";
@@ -28,6 +29,7 @@ export class DataStoresCtl extends Controller {
         this.CheckboxWid = new CheckBoxCtl(props);
         this.uuids = this.CheckboxWid.uuids;
         this.table = new DataStoreTableWid({id: this.child('#display-table')});
+        this.footer = new DataStoreFooterWid({id: this.child('#footer')});
         this.upload = new FileUploadWid({id: props.upload});
         this.confirm = props.confirm;
 
@@ -52,10 +54,12 @@ export class DataStoresCtl extends Controller {
         $(this.child('#refresh')).on("click", (e) => {
             this.table.refresh((e) => {
                 this.CheckboxWid.refresh();
+                this.updateFooter(e);
             });
         });
         this.table.refresh((e) => {
             this.CheckboxWid.refresh();
+            this.updateFooter(e);
         });
 
         this.refresh();
@@ -65,9 +69,15 @@ export class DataStoresCtl extends Controller {
         new DataStoreApi().create(data);
     }
 
+    updateFooter(e) {
+        let items = (e && e.resp && e.resp.items) ? e.resp.items : [];
+        this.footer.update(items);
+    }
+
     refresh() {
         this.table.refresh((e) => {
             this.CheckboxWid.refresh();
+            this.updateFooter(e);
             // register click on this table row.
             let func = this.props.onthis;
             if (func) {

@@ -198,5 +198,9 @@
 	"records": "记录数",
 	"close": "关闭",
 	"dhcp range": "DHCP 范围",
-	"session expired": "登录已过期，请重新登录"
+	"session expired": "登录已过期，请重新登录",
+	"total": "总计",
+	"others": "其他",
+	"storage": "存储",
+	"isolated": "隔离"
 }
