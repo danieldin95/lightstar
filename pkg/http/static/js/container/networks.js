@@ -59,7 +59,10 @@ export class Networks extends Container {
             <div class="card-header">
                 <button class="btn btn-link btn-block btn-sm page-head" type="button">
                     <span class="page-mark tone-emerald"><i class="bi bi-diagram-3" aria-hidden="true"></i></span>
-                    <span class="page-head-title">{{'virtual networks' | i}}</span>
+                    <span class="page-head-text">
+                        <span class="page-head-title">{{'virtual networks' | i}}</span>
+                        <span class="page-head-desc">{{'bridges and nat networks on this host' | i}}</span>
+                    </span>
                 </button>
             </div>
             <div class="card-body">

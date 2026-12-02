@@ -58,7 +58,10 @@ export class DataStores extends Container {
             <div class="card-header">
                 <button class="btn btn-link btn-block btn-sm page-head" type="button">
                     <span class="page-mark tone-violet"><i class="bi bi-hdd-stack" aria-hidden="true"></i></span>
-                    <span class="page-head-title">{{'local datastores' | i}}</span>
+                    <span class="page-head-text">
+                        <span class="page-head-title">{{'local datastores' | i}}</span>
+                        <span class="page-head-desc">{{'storage pools available to the instances' | i}}</span>
+                    </span>
                 </button>
             </div>
             <div class="card-body">

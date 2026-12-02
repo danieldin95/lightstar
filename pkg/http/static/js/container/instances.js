@@ -46,7 +46,10 @@ export class Instances extends Container {
             <div class="card-header">
                 <button class="btn btn-link btn-block btn-sm page-head" type="button">
                     <span class="page-mark tone-sky"><i class="bi bi-window" aria-hidden="true"></i></span>
-                    <span class="page-head-title">{{'guest instances' | i}}</span>
+                    <span class="page-head-text">
+                        <span class="page-head-title">{{'guest instances' | i}}</span>
+                        <span class="page-head-desc">{{'virtual machines running on this host' | i}}</span>
+                    </span>
                 </button>
             </div>
             <div class="card-body">

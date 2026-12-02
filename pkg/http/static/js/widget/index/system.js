@@ -70,7 +70,10 @@ export class SystemWid extends Widget {
         return this.compile(`
             <article class="dash-card dash-card-res">
                 <div class="dash-card-head">
-                    <h2 class="dash-card-title">{{'host resources' | i}}</h2>
+                    <div class="dash-card-heading">
+                        <h2 class="dash-card-title">{{'host resources' | i}}</h2>
+                        <p class="dash-card-desc">{{'processor and memory usage' | i}}</p>
+                    </div>
                     <span class="dash-card-hint">{{'realtime utilization' | i}}</span>
                 </div>
                 <div class="dash-card-body">
@@ -134,7 +137,10 @@ export class SystemWid extends Widget {
             </article>
             <article class="dash-card dash-card-info">
                 <div class="dash-card-head">
-                    <h2 class="dash-card-title">{{'host information' | i}}</h2>
+                    <div class="dash-card-heading">
+                        <h2 class="dash-card-title">{{'host information' | i}}</h2>
+                        <p class="dash-card-desc">{{'hypervisor build and connection' | i}}</p>
+                    </div>
                 </div>
                 <div class="dash-card-body">
                     <dl class="dash-info">

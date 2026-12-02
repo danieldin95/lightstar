@@ -202,5 +202,10 @@
 	"total": "总计",
 	"others": "其他",
 	"storage": "存储",
-	"isolated": "隔离"
+	"isolated": "隔离",
+	"virtual machines running on this host": "当前宿主机上运行的虚拟机",
+	"storage pools available to the instances": "虚拟机可使用的存储池",
+	"bridges and nat networks on this host": "当前宿主机上的桥接与 NAT 网络",
+	"processor and memory usage": "处理器与内存的占用情况",
+	"hypervisor build and connection": "Hypervisor 版本与连接信息"
 }
