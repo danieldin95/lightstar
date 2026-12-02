@@ -7,7 +7,7 @@ const CARDS = [
     {
         key: "instance",
         label: "guest instances",
-        icon: "bi-server",
+        icon: "bi-window",
         tone: "sky",
         href: "#/instances",
         upLabel: "running",

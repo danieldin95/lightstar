@@ -189,7 +189,7 @@ export class NavigationWid extends Widget {
                 </li>
                 <li class="nav-item">
                     <a id="instances" class="nav-link" href="${this.url('#/instances')}">
-                        <i class="bi bi-server" aria-hidden="true"></i>
+                        <i class="bi bi-window" aria-hidden="true"></i>
                         <span>{{'guest instances' | i}}</span>
                     </a>
                 </li>

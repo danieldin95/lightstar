@@ -123,7 +123,7 @@ export class InstanceCreateWid extends FormModalWid {
         <div class="modal-content ">
             <div class="modal-header">
                 <h7 class="page-head">
-                    <span class="page-mark tone-sky"><i class="bi bi-server" aria-hidden="true"></i></span>
+                    <span class="page-mark tone-sky"><i class="bi bi-window" aria-hidden="true"></i></span>
                     <span>{{'create a instance' | i}}</span>
                 </h7>
             </div>

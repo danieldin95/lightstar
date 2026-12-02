@@ -188,7 +188,7 @@ export class Guest extends Container {
         <div id="header" class="card header shadow">
             <div class="card-header">
                 <div class="text-left page-head">
-                    <span class="page-mark tone-sky"><i class="bi bi-server" aria-hidden="true"></i></span>
+                    <span class="page-mark tone-sky"><i class="bi bi-window" aria-hidden="true"></i></span>
                     <a id="refresh" class="none" href="javascript:void(0)">{{name}}</a>
                 </div>
             </div>
