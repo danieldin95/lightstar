@@ -1783,3 +1783,9 @@ select {
     gap: .6rem;
     min-width: 0;
 }
+
+/* Unimplemented actions stay visible but inert. */
+.dropdown-menu .dropdown-item.disabled {
+    pointer-events: none;
+    opacity: .5;
+}

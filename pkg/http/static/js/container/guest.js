@@ -349,7 +349,8 @@ export class Guest extends Container {
                                         </a>
                                     </div>
                                 </div>  
-                                <button id="edit" type="button" class="btn btn-outline-dark btn-sm">{{'edit' | i}}</button>
+                                <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
+                                    title="{{'not available yet' | i}}">{{'edit' | i}}</button>
                                 <button id="remove" type="button" class="btn btn-outline-dark btn-sm"
                                     data-toggle="modal" data-target="#removeDiskModal">{{'remove' | i}}</button>
                             </div>
@@ -389,7 +390,8 @@ export class Guest extends Container {
                                         data-toggle="modal" data-target="#createInterfaceModal">
                                     {{'attach interface' | i}}
                                 </button>
-                                <button id="edit" type="button" class="btn btn-outline-dark btn-sm">{{'edit' | i}}</button>
+                                <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
+                                    title="{{'not available yet' | i}}">{{'edit' | i}}</button>
                                 <button id="remove" type="button" class="btn btn-outline-dark btn-sm">{{'remove' | i}}</button>
                             </div>
                             <div class="col-auto">

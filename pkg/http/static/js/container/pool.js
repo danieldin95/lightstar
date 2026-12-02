@@ -93,7 +93,9 @@ export class Pool extends Container {
                                 {{'actions' | i}}
                             </button>
                             <div name="btn-more" class="dropdown-menu" aria-labelledby="btns-more">
-                                <a id="edit" class="dropdown-item" href="javascript:void(0)">{{'edit' | i}}</a>
+                                <a id="edit" class="dropdown-item disabled" href="javascript:void(0)"
+                                   aria-disabled="true" tabindex="-1"
+                                   title="{{'not available yet' | i}}">{{'edit' | i}}</a>
                                 <a id="dumpxml" class="dropdown-item" href="${dumpUrl}">{{'dump xml' | i}}</a>
                                 <div class="dropdown-divider"></div>
                                 <a id="destroy" class="dropdown-item" href="javascript:void(0)">{{'destroy' | i}}</a>

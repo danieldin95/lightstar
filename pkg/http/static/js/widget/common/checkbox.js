@@ -38,10 +38,6 @@ export class CheckboxWid {
             $(this.child('#remove')).removeAttr('disabled');
             $(this.child('#delete')).removeAttr('disabled');
         }
-        if (from.store.length !== 1) {
-            $(this.child('#edit')).attr("disabled","disabled");
-        } else {
-            $(this.child('#edit')).removeAttr('disabled');
-        }
+        // #edit has no backing API yet, keep it disabled for every page.
     }
 }

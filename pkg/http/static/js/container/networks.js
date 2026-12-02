@@ -88,7 +88,8 @@ export class Networks extends Container {
                                 </a>
                             </div>
                         </div>
-                        <button id="edit" type="button" class="btn btn-outline-dark btn-sm">{{'edit' | i}}</button>
+                        <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
+                                    title="{{'not available yet' | i}}">{{'edit' | i}}</button>
                         <button id="delete" type="button" class="btn btn-outline-dark btn-sm">{{'remove' | i}}</button>
                     </div>
                     <div class="col-auto">

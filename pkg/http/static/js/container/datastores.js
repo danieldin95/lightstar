@@ -91,7 +91,8 @@ export class DataStores extends Container {
                                 data-toggle="modal" data-target="#uploadFileModal">
                             {{'upload' | i}}
                         </button>
-                        <button id="edit" type="button" class="btn btn-outline-dark btn-sm">{{'edit' | i}}</button>
+                        <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
+                                    title="{{'not available yet' | i}}">{{'edit' | i}}</button>
                         <button id="delete" type="button" class="btn btn-outline-dark btn-sm">{{'delete' | i}}</button>
                     </div>
                     <div class="col-auto">
