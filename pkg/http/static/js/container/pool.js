@@ -72,7 +72,8 @@ export class Pool extends Container {
         <div id="datastores" data="{{uuid}}" name="{{name}}" state="{{state}}" autostart="{{autostart}}">
         <div id="header" class="card shadow">
             <div class="card-header">
-                <div class="text-left">
+                <div class="text-left page-head">
+                    <span class="page-mark tone-violet"><i class="bi bi-hdd-stack" aria-hidden="true"></i></span>
                     <a id="refresh" class="none" href="javascript:void(0)">{{name}}</a>
                 </div>
             </div>

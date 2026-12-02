@@ -56,8 +56,9 @@ export class DataStores extends Container {
         <!-- DataStore -->
         <div id="datastores" class="card shadow">
             <div class="card-header">
-                <button class="btn btn-link btn-block text-left btn-sm" type="button">
-                    {{'local datastores' | i}}
+                <button class="btn btn-link btn-block btn-sm page-head" type="button">
+                    <span class="page-mark tone-violet"><i class="bi bi-hdd-stack" aria-hidden="true"></i></span>
+                    <span class="page-head-title">{{'local datastores' | i}}</span>
                 </button>
             </div>
             <div class="card-body">

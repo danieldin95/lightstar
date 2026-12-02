@@ -57,8 +57,9 @@ export class Networks extends Container {
         <!-- NetworkCtl -->
         <div id="networks" class="card shadow">
             <div class="card-header">
-                <button class="btn btn-link btn-block text-left btn-sm" type="button">
-                    {{'virtual networks' | i}}
+                <button class="btn btn-link btn-block btn-sm page-head" type="button">
+                    <span class="page-mark tone-emerald"><i class="bi bi-diagram-3" aria-hidden="true"></i></span>
+                    <span class="page-head-title">{{'virtual networks' | i}}</span>
                 </button>
             </div>
             <div class="card-body">

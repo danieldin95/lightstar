@@ -44,8 +44,9 @@ export class Instances extends Container {
         <!-- InstancesCtl -->
         <div id="instances" class="card shadow instances">
             <div class="card-header">
-                <button class="btn btn-link btn-block text-left btn-sm" type="button">
-                    {{'guest instances' | i}}
+                <button class="btn btn-link btn-block btn-sm page-head" type="button">
+                    <span class="page-mark tone-sky"><i class="bi bi-server" aria-hidden="true"></i></span>
+                    <span class="page-head-title">{{'guest instances' | i}}</span>
                 </button>
             </div>
             <div class="card-body">

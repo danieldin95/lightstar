@@ -61,7 +61,10 @@ export class Home extends Container {
             <!-- Page header -->
             <header class="dash-head">
                 <div class="dash-head-text">
-                    <h1 class="dash-title">{{'dashboard' | i}}</h1>
+                    <h1 class="dash-title page-head">
+                        <span class="page-mark tone-brand"><i class="bi bi-grid-1x2" aria-hidden="true"></i></span>
+                        <span>{{'dashboard' | i}}</span>
+                    </h1>
                     <p class="dash-subtitle">
                         <span class="dash-subtitle-item">
                             {{'hypervisor' | i}}

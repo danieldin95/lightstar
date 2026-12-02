@@ -1619,3 +1619,78 @@ select {
         max-width: none;
     }
 }
+
+/* Page marks: one small badge per page/section header --------------------- */
+.page-mark {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border: 1px solid #3a4b6b;
+    border-radius: 9px;
+    background: linear-gradient(180deg, rgba(148, 163, 184, .22) 0%, rgba(148, 163, 184, .08) 100%);
+    box-shadow: inset 0 1px 0 rgba(226, 232, 240, .12);
+    color: #cbd8ea;
+    font-size: .9rem;
+    line-height: 1;
+}
+
+.page-mark.tone-brand {
+    border-color: rgba(56, 189, 248, .45);
+    background: linear-gradient(180deg, rgba(56, 189, 248, .32) 0%, rgba(99, 102, 241, .22) 100%);
+    color: #e0f2fe;
+}
+
+.page-mark.tone-sky {
+    border-color: rgba(56, 189, 248, .45);
+    background: linear-gradient(180deg, rgba(56, 189, 248, .28) 0%, rgba(56, 189, 248, .1) 100%);
+    color: #bae6fd;
+}
+
+.page-mark.tone-violet {
+    border-color: rgba(167, 139, 250, .45);
+    background: linear-gradient(180deg, rgba(167, 139, 250, .28) 0%, rgba(167, 139, 250, .1) 100%);
+    color: #ddd6fe;
+}
+
+.page-mark.tone-emerald {
+    border-color: rgba(52, 211, 153, .45);
+    background: linear-gradient(180deg, rgba(52, 211, 153, .26) 0%, rgba(52, 211, 153, .1) 100%);
+    color: #a7f3d0;
+}
+
+.page-mark.tone-amber {
+    border-color: rgba(251, 191, 36, .45);
+    background: linear-gradient(180deg, rgba(251, 191, 36, .26) 0%, rgba(251, 191, 36, .1) 100%);
+    color: #fde68a;
+}
+
+/* Header rows that carry a mark lay themselves out horizontally. */
+.card-header .page-head {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    width: 100%;
+    min-width: 0;
+    padding-left: 0;
+    padding-right: 0;
+    text-align: left;
+    text-decoration: none;
+}
+
+.card-header .page-head-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: .95rem;
+    color: #dbe6f5;
+}
+
+.dash-head .page-head {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    min-width: 0;
+}
