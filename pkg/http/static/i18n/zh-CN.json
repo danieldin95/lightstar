@@ -197,5 +197,6 @@
 	"commit": "提交",
 	"records": "记录数",
 	"close": "关闭",
-	"dhcp range": "DHCP 范围"
+	"dhcp range": "DHCP 范围",
+	"session expired": "登录已过期，请重新登录"
 }

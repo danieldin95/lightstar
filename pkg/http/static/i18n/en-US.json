@@ -197,5 +197,6 @@
 	"commit": "Commit",
 	"records": "Records",
 	"close": "Close",
-	"dhcp range": "DHCP range"
+	"dhcp range": "DHCP range",
+	"session expired": "Session expired, please sign in again"
 }

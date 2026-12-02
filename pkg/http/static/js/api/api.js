@@ -22,6 +22,8 @@ export class Api {
             this.uuids = [];
         }
         this._host = Api._host || ""
+        // Silent APIs report failures to their caller only, no toast.
+        this.silent = props.silent === true;
     }
 
     url(suffix) {
@@ -32,14 +34,21 @@ export class Api {
         return `/api${suffix}`
     }
 
-    list(data, func) {
+    list(data, func, fail) {
         if (typeof data == "function") {
+            fail = func;
             func = data;
             data = {};
         }
         $.GET(this.url(), {format: 'schema'}, (resp, status) => {
             func({data, resp});
         }).fail((e) => {
+            if (typeof fail === "function") {
+                fail(e);
+            }
+            if (this.silent) {
+                return;
+            }
             Alert.danger(this.tasks, `GET ${this.url()}: ${e.responseText}`);
         });
     }

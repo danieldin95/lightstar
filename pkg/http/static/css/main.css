@@ -1509,8 +1509,9 @@ select {
 /* Operation result toasts (corner tips) ---------------------------------- */
 .lstar-toast-stack {
     position: fixed;
+    top: 1.25rem;
     right: 1.25rem;
-    bottom: 1.25rem;
+    bottom: auto;
     z-index: 1080;
     display: flex;
     flex-direction: column;
@@ -1602,7 +1603,7 @@ select {
 @keyframes lstar-toast-in {
     from {
         opacity: 0;
-        transform: translateY(8px);
+        transform: translateY(-8px);
     }
     to {
         opacity: 1;
@@ -1612,9 +1613,10 @@ select {
 
 @media (max-width: 640px) {
     .lstar-toast-stack {
+        top: .85rem;
         right: .85rem;
-        bottom: .85rem;
         left: .85rem;
+        bottom: auto;
         width: auto;
         max-width: none;
     }

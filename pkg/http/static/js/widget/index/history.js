@@ -33,7 +33,9 @@ export class HistoryWid extends Widget {
             data = {};
         }
         $(this.id).html(this.loading());
-        new HistoryApi({tasks: this.tasks}).list(this,function (e) {
+        // Silent: a failing history request must not raise an alert, or the
+        // alert would refresh the history again and loop forever.
+        new HistoryApi({tasks: this.tasks, silent: true}).list(this, function (e) {
             let items = (e.resp && e.resp.items) ? e.resp.items : [];
             if (typeof e.data.filter === "function") {
                 items = items.filter((v) => e.data.filter(v));
@@ -73,6 +75,9 @@ export class HistoryWid extends Widget {
             if (func) {
                 func({data, resp: {...e.resp, items}});
             }
+        }, (err) => {
+            let message = (err && err.statusText) ? err.statusText : "request failed";
+            $(this.id).html(`<tr><td colspan="5" class="text-center">${message}</td></tr>`);
         });
     }
 
@@ -153,7 +158,7 @@ export class HistoryWid extends Widget {
     }
 
     downloadCSV() {
-        new HistoryApi({tasks: this.tasks}).list(this, (e) => {
+        new HistoryApi({tasks: this.tasks, silent: true}).list(this, (e) => {
             let items = (e.resp && e.resp.items) ? e.resp.items.slice() : [];
             if (typeof this.filter === "function") {
                 items = items.filter((v) => this.filter(v));

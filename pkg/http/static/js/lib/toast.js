@@ -32,12 +32,21 @@ export class Toast {
         let opts = options || {};
         let timeout = opts.timeout === undefined ? 4500 : opts.timeout;
         let stack = this.stack();
+        let text = message == null ? "" : String(message);
 
+        // Skip a duplicate that is still on screen instead of stacking it.
+        for (let el of Array.from(stack.children)) {
+            if (el.dataset.text === text && el.dataset.level === level) {
+                return;
+            }
+        }
         while (stack.children.length >= MAX_ITEMS) {
-            stack.removeChild(stack.firstChild);
+            stack.removeChild(stack.lastChild);
         }
 
         let item = document.createElement("div");
+        item.dataset.text = text;
+        item.dataset.level = level;
         item.className = `lstar-toast lstar-toast-${level || "info"}`;
 
         let icon = document.createElement("i");
@@ -46,7 +55,7 @@ export class Toast {
 
         let body = document.createElement("div");
         body.className = "lstar-toast-body";
-        body.textContent = message == null ? "" : String(message);
+        body.textContent = text;
 
         let close = document.createElement("button");
         close.type = "button";
@@ -57,7 +66,8 @@ export class Toast {
         item.appendChild(icon);
         item.appendChild(body);
         item.appendChild(close);
-        stack.appendChild(item);
+        // Newest on top, so the corner stack grows downwards.
+        stack.insertBefore(item, stack.firstChild);
 
         let dismiss = () => {
             if (!item.parentNode) {
