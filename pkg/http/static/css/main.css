@@ -2765,6 +2765,22 @@ select {
     font-size: .68rem;
 }
 
+.bridge-vxlan-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .65rem .7rem;
+}
+
+.bridge-vxlan-grid .bridge-field {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.bridge-vxlan-grid .form-control {
+    width: 100%;
+}
+
 .bridge-modal-error {
     display: none;
     margin: .7rem 0 0;
@@ -2812,6 +2828,7 @@ select {
 
 @media (max-width: 575.98px) {
     .bridge-detail-actions {
+        flex-direction: column;
         width: 100%;
         margin-left: 0;
     }
@@ -2819,6 +2836,10 @@ select {
     .bridge-detail-actions .btn {
         justify-content: center;
         width: 100%;
+    }
+
+    .bridge-vxlan-grid {
+        grid-template-columns: 1fr;
     }
 
     .bridge-add-row {

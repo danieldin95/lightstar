@@ -20,6 +20,7 @@ func (br Bridger) Router(router *mux.Router) {
 	router.HandleFunc("/api/bridge/{name}/member/{member}", br.Put).Methods("PUT")
 	router.HandleFunc("/api/bridge/{name}/member/{member}", br.Delete).Methods("DELETE")
 	router.HandleFunc("/api/bridge/{name}/vlan", br.PostVlan).Methods("POST")
+	router.HandleFunc("/api/bridge/{name}/vxlan", br.PostVxlan).Methods("POST")
 }
 
 func bridgeResult(w http.ResponseWriter, err error) {
@@ -29,6 +30,8 @@ func bridgeResult(w http.ResponseWriter, err error) {
 	case errors.Is(err, network.ErrLinkName):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, network.ErrVlanID):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, network.ErrVxlan):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, network.ErrBridgeNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -92,6 +95,20 @@ func (br Bridger) PostVlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bridgeResult(w, network.CreateNodeBridgeVlan(name, request.Parent, request.Vlan))
+}
+
+func (br Bridger) PostVxlan(w http.ResponseWriter, r *http.Request) {
+	if !bridgeAdmin(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	var request network.VxlanConfig
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := GetData(r, &request); err != nil {
+		http.Error(w, "invalid vxlan request", http.StatusBadRequest)
+		return
+	}
+	bridgeResult(w, network.CreateNodeBridgeVxlan(name, request))
 }
 
 func (br Bridger) Put(w http.ResponseWriter, r *http.Request) {

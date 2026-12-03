@@ -3,7 +3,6 @@ import {Network} from "./network.js";
 import {Utils} from "../lib/utils.js";
 import {NetworksCtl as NetworksController} from "../controller/networksctl.js";
 import {NATCreateWid} from "../widget/network/natcreate.js";
-import {OVSCreateWid} from "../widget/network/ovscreate.js";
 import {BridgeCreateWid} from "../widget/network/bridgecreate.js";
 import {IsolatedCreateWid} from "../widget/network/isolatedcreate.js";
 import {I18N} from "../lib/i18n.js";
@@ -45,10 +44,6 @@ export class Networks extends Container {
             .onsubmit((e) => {
                 nCtl.create(Utils.toJSON(e.form));
             });
-        new OVSCreateWid({id: '#createOvsModal'})
-            .onsubmit((e) => {
-                nCtl.create(Utils.toJSON(e.form));
-            });
     }
 
     template(v) {
@@ -83,9 +78,6 @@ export class Networks extends Container {
                                 <a id="create-bridge" class="dropdown-item" data-toggle="modal" data-target="#createBridgeModal">
                                     {{'linux bridge based' | i}}
                                 </a>                            
-                                <a id="create-ovs" class="dropdown-item" data-toggle="modal" data-target="#createOvsModal">
-                                    {{'open vswitch based' | i}}
-                                </a>
                             </div>
                         </div>
                         <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
@@ -123,7 +115,6 @@ export class Networks extends Container {
             <div id="createNatModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="createBridgeModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="createIsolatedModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
-            <div id="createOvsModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="confirmActionModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
         </div>
         </div>`)

@@ -41,6 +41,35 @@ func (c *commands) get(path string) int {
 }
 
 func (c *commands) bridge(args []string) int {
+	if len(args) >= 5 && args[0] == "add-vxlan" {
+		vni, err := strconv.Atoi(args[3])
+		if err != nil {
+			return c.fail(fmt.Errorf("invalid vni %q", args[3]))
+		}
+		name := args[2]
+		if name == "-" {
+			name = ""
+		}
+		local := ""
+		if len(args) > 5 {
+			local = args[5]
+		}
+		port := 4789
+		if len(args) > 6 {
+			port, err = strconv.Atoi(args[6])
+			if err != nil {
+				return c.fail(fmt.Errorf("invalid port %q", args[6]))
+			}
+		}
+		path := "/api/bridge/" + url.PathEscape(args[1]) + "/vxlan"
+		return c.send("POST", path, map[string]interface{}{
+			"name":   name,
+			"vni":    vni,
+			"remote": args[4],
+			"local":  local,
+			"port":   port,
+		})
+	}
 	switch len(args) {
 	case 1:
 		if args[0] == "list" {
@@ -77,7 +106,7 @@ func (c *commands) bridge(args []string) int {
 			})
 		}
 	}
-	return c.missing("bridge list|show|create|remove|add-member|remove-member|add-vlan")
+	return c.missing("bridge list|show|create|remove|add-member|remove-member|add-vlan|add-vxlan")
 }
 
 func (c *commands) actionResult(raw []byte, action, path string) int {

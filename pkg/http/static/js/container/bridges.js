@@ -172,6 +172,69 @@ export class Bridges {
                     </div>
                 </div>
             </div>
+            <div id="bridgeVxlanModal" class="modal fade" tabindex="-1" role="dialog"
+                 aria-labelledby="bridgeVxlanTitle" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered" role="document">
+                    <div class="modal-content bridge-modal">
+                        <form data-vxlan-form>
+                            <div class="modal-header">
+                                <div class="page-head">
+                                    <span class="page-mark tone-sky"><i class="bi bi-diagram-2"
+                                                                       aria-hidden="true"></i></span>
+                                    <h2 class="modal-title h5" id="bridgeVxlanTitle">${I18N.i("add vxlan interface")}</h2>
+                                </div>
+                                <button type="button" class="close" data-dismiss="modal"
+                                        aria-label="${I18N.i("close")}">
+                                    <span aria-hidden="true">&times;</span>
+                                </button>
+                            </div>
+                            <div class="modal-body">
+                                <p class="bridge-modal-desc">${I18N.i("vxlan hint")}</p>
+                                <div class="bridge-vxlan-grid">
+                                    <div class="bridge-field">
+                                        <label class="bridge-field-label" for="bridge-vxlan-name">${I18N.i("vxlan name")}</label>
+                                        <input id="bridge-vxlan-name" name="name" class="form-control form-control-sm"
+                                               maxlength="15" pattern="[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}"
+                                               autocomplete="off" placeholder="vxlan100">
+                                    </div>
+                                    <div class="bridge-field">
+                                        <label class="bridge-field-label" for="bridge-vxlan-vni">${I18N.i("vni")}</label>
+                                        <input id="bridge-vxlan-vni" name="vni" type="number" required
+                                               min="1" max="16777215" step="1" class="form-control form-control-sm">
+                                    </div>
+                                    <div class="bridge-field">
+                                        <label class="bridge-field-label" for="bridge-vxlan-remote">${I18N.i("remote ip")}</label>
+                                        <input id="bridge-vxlan-remote" name="remote" class="form-control form-control-sm"
+                                               required autocomplete="off" placeholder="192.0.2.1">
+                                    </div>
+                                    <div class="bridge-field">
+                                        <label class="bridge-field-label" for="bridge-vxlan-local">${I18N.i("local ip")}</label>
+                                        <input id="bridge-vxlan-local" name="local" class="form-control form-control-sm"
+                                               autocomplete="off" placeholder="192.0.2.2">
+                                    </div>
+                                    <div class="bridge-field">
+                                        <label class="bridge-field-label" for="bridge-vxlan-port">${I18N.i("destination port")}</label>
+                                        <input id="bridge-vxlan-port" name="port" type="number" required
+                                               min="1" max="65535" step="1" value="4789"
+                                               class="form-control form-control-sm">
+                                    </div>
+                                </div>
+                                <p class="bridge-field-hint">${I18N.i("vxlan name hint")}</p>
+                                <div class="alert alert-danger bridge-modal-error" role="alert"
+                                     data-vxlan-error></div>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">
+                                    ${I18N.i("cancel")}
+                                </button>
+                                <button type="submit" class="btn btn-outline-info btn-sm" data-vxlan-submit>
+                                    ${I18N.i("add vxlan")}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
             <div id="bridgeConfirmModal" class="modal fade" tabindex="-1" role="dialog"
                  aria-hidden="true"></div>
         </section>`;
@@ -195,6 +258,10 @@ export class Bridges {
         this.view.find("#createBridgeModal")
             .on("shown.bs.modal", () => this.view.find("#node-bridge-name").trigger("focus"))
             .on("hidden.bs.modal", () => this.resetCreate());
+        this.view.find("[data-vxlan-form]").on("submit", (event) => this.createVxlan(event));
+        this.view.find("#bridgeVxlanModal")
+            .on("shown.bs.modal", () => this.view.find("#bridge-vxlan-vni").trigger("focus"))
+            .on("hidden.bs.modal", () => this.resetVxlan());
     }
 
     // ---- list ---------------------------------------------------------
@@ -485,6 +552,10 @@ export class Bridges {
             blocked = I18N.i("remove members first");
         }
         const actions = $("<div>").addClass("bridge-detail-actions");
+        const vxlan = $("<button>").attr("type", "button").addClass("btn btn-outline-info btn-sm")
+            .append($("<i>").addClass("bi bi-diagram-2").attr("aria-hidden", "true"))
+            .append($("<span>").text(I18N.i("add vxlan")))
+            .on("click", () => this.openVxlan(bridge));
         const remove = $("<button>").attr("type", "button")
             .addClass("btn btn-outline-danger btn-sm")
             .prop("disabled", Boolean(blocked))
@@ -492,7 +563,7 @@ export class Bridges {
             .append($("<i>").addClass("bi bi-trash").attr("aria-hidden", "true"))
             .append($("<span>").text(I18N.i("delete bridge")))
             .on("click", () => this.confirmDelete(bridge));
-        actions.append(remove);
+        actions.append(vxlan, remove);
         head.append(actions);
         return head;
     }
@@ -713,6 +784,57 @@ export class Bridges {
         }).fail((error) => {
             Toast.show("danger", this.errorText(error));
         }).always(() => button.prop("disabled", false));
+    }
+
+    openVxlan(bridge) {
+        this.vxlanBridge = bridge.name;
+        this.resetVxlan();
+        $("#bridgeVxlanModal").modal("show");
+    }
+
+    resetVxlan() {
+        const form = this.view.find("[data-vxlan-form]")[0];
+        if (form) {
+            form.reset();
+        }
+        this.view.find("#bridge-vxlan-port").val("4789");
+        this.view.find("[data-vxlan-error]").removeClass("is-visible").text("");
+        this.view.find("[data-vxlan-submit]").prop("disabled", false);
+    }
+
+    vxlanError(message) {
+        this.view.find("[data-vxlan-error]").text(message).addClass("is-visible");
+    }
+
+    createVxlan(event) {
+        event.preventDefault();
+        const bridge = this.vxlanBridge || this.detailName;
+        const form = this.view.find("[data-vxlan-form]");
+        const name = String(form.find("[name='name']").val() || "").trim();
+        const vni = Number(String(form.find("[name='vni']").val() || "").trim());
+        const remote = String(form.find("[name='remote']").val() || "").trim();
+        const local = String(form.find("[name='local']").val() || "").trim();
+        const port = Number(String(form.find("[name='port']").val() || "4789").trim());
+        if (!bridge || !Number.isInteger(vni) || vni < 1 || vni > 16777215 ||
+            !remote || !Number.isInteger(port) || port < 1 || port > 65535) {
+            this.vxlanError(I18N.i("invalid vxlan"));
+            return;
+        }
+        this.view.find("[data-vxlan-error]").removeClass("is-visible").text("");
+        const submit = form.find("[data-vxlan-submit]").prop("disabled", true);
+        $.ajax({
+            url: this.api.url(encodeURIComponent(bridge) + "/vxlan"),
+            method: "POST",
+            data: JSON.stringify({name, vni, remote, local, port}),
+            contentType: "application/json",
+        }).done(() => {
+            $("#bridgeVxlanModal").modal("hide");
+            this.vxlanBridge = "";
+            Toast.show("success", I18N.i("bridge operation complete"));
+            this.refresh(bridge);
+        }).fail((error) => {
+            this.vxlanError(this.errorText(error));
+        }).always(() => submit.prop("disabled", false));
     }
 
     confirmRemoveMember(bridge, member) {

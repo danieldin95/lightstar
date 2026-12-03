@@ -32,6 +32,10 @@ Linux Bridge Network
 
 ![Linux bridge network](misc/images/network-host-only.png)
 
+VXLAN Interface
+
+![VXLAN interface](misc/images/vxlan.png)
+
 ## Run with Docker Compose
 
 On a host with libvirt and Docker Compose, build and run the LightStar client:
@@ -78,17 +82,19 @@ networks, storage, operation history, and Linux Bridge management. Operation
 history lives in the left navigation rail, with search, paging, CSV export, and
 click-through details.
 
-Virtual networks support NAT, isolated, Linux bridge, and Open vSwitch modes.
-A Linux bridge network is backed by a host-only Linux bridge selected from the
-bridges that are not already bound to a network.
+Virtual networks support NAT, isolated, and Linux bridge modes. Open vSwitch
+virtual networks are not supported. A Linux bridge network is backed by a
+host-only Linux bridge selected from the bridges that are not already bound to
+a network.
 
 Linux bridges use a list and detail view: create or delete a bridge, attach and
 detach host interfaces, inspect the forwarding database (MAC, port, VLAN,
 state, and flags), and see which virtual network owns a bridge. Adding a
 member takes an optional VLAN: 0 attaches the whole interface, while 1-4094
 creates <interface>.<vlan> and attaches that. A down parent is brought up
-automatically for a VLAN subinterface. Both the interface and the subinterface
-must be free of addresses. A bridge cannot be deleted
+automatically for a VLAN subinterface. VXLAN interfaces can be created from the
+bridge detail and attached directly. Both interfaces and subinterfaces must be
+free of addresses. A bridge cannot be deleted
 while it still has member interfaces or is used by a virtual network. Bridge
 changes take effect immediately; configure settings that must survive a reboot
 through the host's network configuration.
@@ -105,6 +111,7 @@ docker exec lightstar startctl bridge create br-test
 docker exec lightstar startctl bridge add-member br-test eth-test
 # VLAN 0 would attach eth-test itself; 100 creates eth-test.100.
 docker exec lightstar startctl bridge add-vlan br-test eth-test 100
+docker exec lightstar startctl bridge add-vxlan br-test vxlan100 100 192.0.2.1
 ```
 
 Run `startctl --help` for guest, network, datastore, bridge, console, and

@@ -270,5 +270,15 @@
 	"fdb empty": "暂无转发表项。",
 	"fdb load failed": "无法加载转发表。",
 	"port": "端口",
-	"flags": "标志"
+	"flags": "标志",
+	"add vxlan": "添加 VXLAN",
+	"add vxlan interface": "添加 VXLAN 接口",
+	"vxlan name": "名称",
+	"vxlan name hint": "留空则按 vxlan 加 VNI 自动命名。",
+	"vni": "VNI",
+	"remote ip": "远端 IP",
+	"local ip": "本地 IP（可选）",
+	"destination port": "目的端口",
+	"vxlan hint": "创建 VXLAN 接口并加入当前网桥。",
+	"invalid vxlan": "请输入 1-16777215 的 VNI、远端 IP，以及 1-65535 的端口。"
 }

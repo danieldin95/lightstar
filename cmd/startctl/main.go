@@ -39,6 +39,7 @@ Commands:
   bridge create|remove <name>    create or remove a Linux bridge
   bridge add-member|remove-member <name> <interface>
   bridge add-vlan <name> <parent> <vlan>
+  bridge add-vxlan <name> <vxlan|-> <vni> <remote> [local] [port]
   passwd                         change local account password using LIGHTSTAR_NEW_PASSWORD
 
   guest list                     list guests
@@ -91,7 +92,6 @@ Commands:
   network create <name> [flags]  define a network
         --bridge <name>          bridge name (default ltbr<name suffix>)
         --mode <mode>            nat, bridge or empty for an isolated bridge
-        --type <type>            openvswitch when using an OVS bridge
         --dhcp-range <start,end> DHCP range (repeatable)
         --address <addr>         IPv4 address, e.g. 10.0.0.1
         --prefix <n>             prefix length, default 24
@@ -559,7 +559,6 @@ func (c *commands) network(args []string) int {
 		mode := fs.String("mode", "", "")
 		address := fs.String("address", "", "")
 		prefix := fs.String("prefix", "24", "")
-		typ := fs.String("type", "", "")
 		var ranges []schema.Range
 		fs.Var(&dhcpRanges{ranges: &ranges}, "dhcp-range", "DHCP start,end")
 		if err := fs.Parse(args[2:]); err != nil || fs.NArg() != 0 {
@@ -578,7 +577,7 @@ func (c *commands) network(args []string) int {
 		if len(ranges) > 0 && *address == "" {
 			return c.missing("--address with --dhcp-range")
 		}
-		body := schema.Network{Name: name, Bridge: *bridge, Mode: *mode, Type: *typ, Address: *address, Range: ranges}
+		body := schema.Network{Name: name, Bridge: *bridge, Mode: *mode, Address: *address, Range: ranges}
 		if *address != "" {
 			body.Prefix = *prefix
 		}

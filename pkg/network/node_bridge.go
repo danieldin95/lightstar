@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -19,6 +20,7 @@ var (
 	ErrBridgeConflict = errors.New("bridge operation conflicts with current configuration")
 	ErrLinkName       = errors.New("invalid link name")
 	ErrVlanID         = errors.New("invalid vlan id")
+	ErrVxlan          = errors.New("invalid vxlan configuration")
 	linkNamePattern   = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}$`)
 	bridgeChanges     sync.Mutex
 )
@@ -31,7 +33,10 @@ type nodeLink struct {
 	LinkInfo struct {
 		Kind     string `json:"info_kind"`
 		InfoData struct {
-			ID int `json:"id"`
+			ID     int    `json:"id"`
+			Remote string `json:"remote"`
+			Local  string `json:"local"`
+			Port   int    `json:"port"`
 		} `json:"info_data"`
 	} `json:"linkinfo"`
 	Addresses []struct {
@@ -49,6 +54,15 @@ type BridgeMemberOptions struct {
 
 // FDBEntry is one bridge forwarding database entry. Port is the interface
 // (ifname) that owns the MAC address; VLAN 0 is the untagged domain.
+// VxlanConfig describes a VXLAN interface to create and attach to a bridge.
+type VxlanConfig struct {
+	Name   string `json:"name"`
+	VNI    int    `json:"vni"`
+	Remote string `json:"remote"`
+	Local  string `json:"local"`
+	Port   int    `json:"port"`
+}
+
 type FDBEntry struct {
 	MAC   string   `json:"mac"`
 	Port  string   `json:"port"`
@@ -388,6 +402,136 @@ func CreateNodeBridgeVlan(name, parent string, vlan int) error {
 		return err
 	}
 	keepParentUp = true
+	return nil
+}
+
+func validVxlanVNI(vni int) bool {
+	return vni >= 1 && vni <= 16777215
+}
+
+func validVxlanPort(port int) bool {
+	return port >= 1 && port <= 65535
+}
+
+func vxlanDeviceName(name string, vni int) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = fmt.Sprintf("vxlan%d", vni)
+	}
+	if len(name) > 15 || !linkNamePattern.MatchString(name) {
+		return "", ErrLinkName
+	}
+	return name, nil
+}
+
+func validVxlanIP(value string) bool {
+	ip := net.ParseIP(value)
+	return ip != nil && !ip.IsUnspecified()
+}
+
+// CreateNodeBridgeVxlan creates a VXLAN interface and attaches it to a Linux
+// bridge. An existing matching VXLAN is reused instead of recreated.
+func CreateNodeBridgeVxlan(name string, conf VxlanConfig) error {
+	if !linkNamePattern.MatchString(name) {
+		return ErrLinkName
+	}
+	if !validVxlanVNI(conf.VNI) {
+		return fmt.Errorf("%w: vni must be between 1 and 16777215", ErrVxlan)
+	}
+	remote := strings.TrimSpace(conf.Remote)
+	local := strings.TrimSpace(conf.Local)
+	if !validVxlanIP(remote) {
+		return fmt.Errorf("%w: remote address %q is not a valid IP", ErrVxlan, remote)
+	}
+	if local != "" && !validVxlanIP(local) {
+		return fmt.Errorf("%w: local address %q is not a valid IP", ErrVxlan, local)
+	}
+	port := conf.Port
+	if port == 0 {
+		port = 4789
+	}
+	if !validVxlanPort(port) {
+		return fmt.Errorf("%w: destination port must be between 1 and 65535", ErrVxlan)
+	}
+	devName, err := vxlanDeviceName(conf.Name, conf.VNI)
+	if err != nil {
+		return err
+	}
+
+	bridgeChanges.Lock()
+	defer bridgeChanges.Unlock()
+	links, err := nodeLinks()
+	if err != nil {
+		return err
+	}
+	if links[name].LinkInfo.Kind != "bridge" {
+		return ErrBridgeNotFound
+	}
+	if dev, exists := links[devName]; exists {
+		if dev.LinkInfo.Kind != "vxlan" {
+			return fmt.Errorf("%w: link %q exists and is not a vxlan interface", ErrBridgeConflict, devName)
+		}
+		info := dev.LinkInfo.InfoData
+		if info.ID != 0 && info.ID != conf.VNI {
+			return fmt.Errorf("%w: vxlan interface %q already uses vni %d", ErrBridgeConflict, devName, info.ID)
+		}
+		if info.Remote != "" && info.Remote != remote {
+			return fmt.Errorf("%w: vxlan interface %q uses remote %q", ErrBridgeConflict, devName, info.Remote)
+		}
+		if info.Local != local {
+			return fmt.Errorf("%w: vxlan interface %q uses local %q", ErrBridgeConflict, devName, info.Local)
+		}
+		if info.Port != 0 && info.Port != port {
+			return fmt.Errorf("%w: vxlan interface %q uses port %d", ErrBridgeConflict, devName, info.Port)
+		}
+		if dev.hasAddress() {
+			return fmt.Errorf("%w: vxlan interface %q has an address", ErrBridgeConflict, devName)
+		}
+		if dev.Master == name {
+			if !dev.adminUp() {
+				if _, err := runIP("link", "set", "dev", devName, "up"); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if dev.Master != "" {
+			return fmt.Errorf("%w: vxlan interface %q already belongs to %q", ErrBridgeConflict, devName, dev.Master)
+		}
+		wasDown := !dev.adminUp()
+		if wasDown {
+			if _, err := runIP("link", "set", "dev", devName, "up"); err != nil {
+				return err
+			}
+		}
+		if _, err := runIP("link", "set", "dev", devName, "master", name); err != nil {
+			if wasDown {
+				_, _ = runIP("link", "set", "dev", devName, "down")
+			}
+			return err
+		}
+		return nil
+	}
+
+	args := []string{"link", "add", "name", devName, "type", "vxlan",
+		"id", strconv.Itoa(conf.VNI), "remote", remote, "dstport", strconv.Itoa(port)}
+	if local != "" {
+		args = append(args, "local", local)
+	}
+	if _, err := runIP(args...); err != nil {
+		return err
+	}
+	cleanup := func() {
+		_, _ = runIP("link", "delete", "dev", devName, "type", "vxlan")
+	}
+	if _, err := runIP("link", "set", "dev", devName, "up"); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := runIP("link", "set", "dev", devName, "master", name); err != nil {
+		cleanup()
+		return err
+	}
 	return nil
 }
 

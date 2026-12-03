@@ -113,3 +113,56 @@ func TestParseBridgeFDB(t *testing.T) {
 		t.Fatal("expected an error for a non-array fdb payload")
 	}
 }
+
+func TestValidVxlanVNI(t *testing.T) {
+	for _, vni := range []int{1, 100, 16777215} {
+		if !validVxlanVNI(vni) {
+			t.Errorf("validVxlanVNI(%d) = false, want true", vni)
+		}
+	}
+	for _, vni := range []int{0, -1, 16777216} {
+		if validVxlanVNI(vni) {
+			t.Errorf("validVxlanVNI(%d) = true, want false", vni)
+		}
+	}
+}
+
+func TestVxlanDeviceName(t *testing.T) {
+	name, err := vxlanDeviceName("", 100)
+	if err != nil || name != "vxlan100" {
+		t.Fatalf("vxlanDeviceName(\"\", 100) = %q, %v; want vxlan100, nil", name, err)
+	}
+	name, err = vxlanDeviceName("vx-100", 100)
+	if err != nil || name != "vx-100" {
+		t.Fatalf("vxlanDeviceName(\"vx-100\", 100) = %q, %v", name, err)
+	}
+	if _, err := vxlanDeviceName("vxlan-interface-too-long", 100); err == nil {
+		t.Fatal("expected an error for a vxlan name longer than 15 characters")
+	}
+}
+
+func TestValidVxlanIP(t *testing.T) {
+	for _, value := range []string{"192.0.2.1", "2001:db8::1"} {
+		if !validVxlanIP(value) {
+			t.Errorf("validVxlanIP(%q) = false, want true", value)
+		}
+	}
+	for _, value := range []string{"", "not-an-ip", "0.0.0.0", "::"} {
+		if validVxlanIP(value) {
+			t.Errorf("validVxlanIP(%q) = true, want false", value)
+		}
+	}
+}
+
+func TestValidVxlanPort(t *testing.T) {
+	for _, port := range []int{1, 4789, 65535} {
+		if !validVxlanPort(port) {
+			t.Errorf("validVxlanPort(%d) = false, want true", port)
+		}
+	}
+	for _, port := range []int{0, -1, 65536} {
+		if validVxlanPort(port) {
+			t.Errorf("validVxlanPort(%d) = true, want false", port)
+		}
+	}
+}

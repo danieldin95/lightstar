@@ -125,6 +125,10 @@ func (net Network) Post(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if conf.Type == "openvswitch" {
+		http.Error(w, "Open vSwitch virtual networks are not supported", http.StatusBadRequest)
+		return
+	}
 	xmlObj := Network2XML(conf)
 	libstar.Debug("Network.Post %s", libstar.XML.Encode(xmlObj))
 	hyper, err := network.GetHyper()

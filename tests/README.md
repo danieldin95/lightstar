@@ -66,5 +66,5 @@ The scenario uses names prefixed with `lt-`, a temporary NAT bridge on
 aliases are occupied, it skips storage-specific checks and uses `LIGHTSTAR_STORE`
 for the guest. `--keep` retains the resources for inspection.
 
-A graphical console session, DHCP traffic from inside a guest, external NFS and
-OVS setup, and password changes require separate fixtures.
+A graphical console session, DHCP traffic from inside a guest, external NFS
+setup, and password changes require separate fixtures.

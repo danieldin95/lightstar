@@ -270,5 +270,15 @@
 	"fdb empty": "No forwarding entries.",
 	"fdb load failed": "Could not load the forwarding database.",
 	"port": "Port",
-	"flags": "Flags"
+	"flags": "Flags",
+	"add vxlan": "Add VXLAN",
+	"add vxlan interface": "Add VXLAN interface",
+	"vxlan name": "Name",
+	"vxlan name hint": "Leave blank to name it vxlan plus the VNI.",
+	"vni": "VNI",
+	"remote ip": "Remote IP",
+	"local ip": "Local IP (optional)",
+	"destination port": "Destination port",
+	"vxlan hint": "Creates a VXLAN interface and attaches it to this bridge.",
+	"invalid vxlan": "Enter a VNI between 1 and 16777215, a remote IP, and a port between 1 and 65535."
 }
