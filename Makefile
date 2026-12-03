@@ -38,7 +38,7 @@ env:
 	gofmt -w -s ./pkg ./cmd
 
 ## light star
-.PHONY: lightstar image scenario
+.PHONY: lightstar lightstarctl image scenario
 
 lightstar: env
 	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/lightstar ./cmd/lightstar
@@ -74,6 +74,10 @@ tar: env lightstar ## build tar packages
 	@rm -rf $(LIN_DIR)
 	@popd
 
+
+## command line client
+lightstarctl: env
+	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/lightstarctl ./cmd/lightstarctl
 
 ## container images: the lightstar client and the libvirt host
 image: ## build the container images

@@ -11,6 +11,30 @@ This software makes it easier for you to control virtual compute, network and st
 ![listvms](misc/images/listvms.png "List Virtual Machines")
 ![showvm](misc/images/showvm.png "Show Virtual Machine")
 
+## Command line client
+
+`lightstarctl` talks to a running instance the same way the web UI does.
+
+```bash
+make lightstarctl
+export LIGHTSTAR_URL=https://127.0.0.1:10010 LIGHTSTAR_PASSWORD=secret
+
+lightstarctl version                     # server version, user, hypervisor
+lightstarctl hyper                       # cpu and memory of the host
+lightstarctl guest list
+lightstarctl guest create vm-01 --cpu 2 --mem 2048 --disk 10 --start
+lightstarctl guest show vm-01
+lightstarctl guest stop vm-01
+lightstarctl guest remove vm-01 --force
+lightstarctl datastore list
+lightstarctl datastore create datastore@05
+lightstarctl network create vlan-100 --mode nat --address 10.10.0.1
+```
+
+`--json` prints the raw API answer, `--password` (or `LIGHTSTAR_PASSWORD`) is
+required, `--verify` turns TLS verification on. `lightstarctl --help` lists all
+commands.
+
 ## Ubuntu Server
 
 ## Check Intel VT-x or AMD-V
