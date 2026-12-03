@@ -3,9 +3,11 @@
 # End-to-end scenario test for LightStar.
 #
 # It drives the REST API the same way the web UI does: log in, look at the
-# hypervisor, create a datastore and a network, create a guest, start it, stop
-# it and remove everything again. Every step is asserted, every resource it
-# creates is removed on the way out (also when a check fails).
+# hypervisor, create a datastore, upload an ISO into it, define a network,
+# create a guest, attach a disk, an interface on that network and the ISO,
+# start the guest, stop it and remove everything again. Every step is
+# asserted, every resource it creates is removed on the way out (also when a
+# check fails).
 #
 #   tests/scenario.sh --url https://10.0.0.5:10010 --password secret
 #
@@ -32,6 +34,10 @@ SUFFIX="$(date +%m%d%H%M%S)"
 VM_NAME="lt-vm-${SUFFIX}"
 NET_NAME="lt-net-${SUFFIX}"
 BRIDGE_NAME="ltbr${SUFFIX: -6}"
+ISO_NAME="lt-${SUFFIX}.iso"
+STORE_ALIAS=""
+STORE_UUID=""
+NET_UUID=""
 
 usage() {
     sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'
@@ -76,6 +82,8 @@ cleanup() {
         api DELETE "/api/instance/${CREATED_VM}" >/dev/null 2>&1
     }
     [[ -n "$CREATED_NET" ]] && api DELETE "/api/network/${CREATED_NET}" >/dev/null 2>&1
+    # The uploaded ISO lives in the datastore directory, which removing the
+    # datastore deletes as well.
     [[ -n "$CREATED_STORE" ]] && api DELETE "/api/datastore/${CREATED_STORE}" >/dev/null 2>&1
     rm -rf "$WORK"
     return $rc
@@ -278,14 +286,48 @@ for i in json.load(open(sys.argv[1])).get("items", []):
         break
 PY
 )
+        STORE_ALIAS="$alias"
+        STORE_UUID="$CREATED_STORE"
     else
         bad "$alias is missing from the list"
     fi
 }
 
+
+scenario_iso() {
+    say "iso: upload into the datastore, list"
+    if [[ -z "$STORE_UUID" ]]; then
+        skip "no scratch datastore, the upload needs one"
+        return 0
+    fi
+    local file="$WORK/$ISO_NAME"
+    head -c 65536 /dev/zero > "$file"
+    local args=(-s -o "$BODY" -w '%{http_code}' -b "$COOKIE" -c "$COOKIE")
+    [[ "$INSECURE" == 1 ]] && args+=(-k)
+    args+=(-F "file=@${file};filename=${ISO_NAME}")
+    HTTP_CODE=$(curl "${args[@]}" "${URL}/api/upload/${STORE_UUID}")
+    if [[ "$HTTP_CODE" == 200 ]]; then
+        ok "POST /api/upload $ISO_NAME -> 200"
+    else
+        bad "POST /api/upload $ISO_NAME" "$HTTP_CODE $(head -c 200 "$BODY")"
+        return 0
+    fi
+    api GET "/api/iso?datastore=${STORE_ALIAS}"
+    if python3 - "$BODY" "$ISO_NAME" <<'PY'
+import json, sys
+items = json.load(open(sys.argv[1]))
+sys.exit(0 if any(i.get("name") == sys.argv[2] for i in items) else 1)
+PY
+    then
+        ok "$ISO_NAME is listed for $STORE_ALIAS"
+    else
+        bad "$ISO_NAME is missing from /api/iso?datastore=$STORE_ALIAS"
+    fi
+}
+
 scenario_network() {
-    say "network: create, list, remove"
-    api POST /api/network "{\"name\":\"$NET_NAME\",\"bridge\":\"$BRIDGE_NAME\"}"
+    say "network: create (nat), list, remove"
+    api POST /api/network "{\"name\":\"$NET_NAME\",\"bridge\":\"$BRIDGE_NAME\",\"mode\":\"nat\",\"address\":\"10.77.0.1\",\"prefix\":\"24\"}"
     if [[ "$HTTP_CODE" != 200 ]]; then
         bad "POST /api/network $NET_NAME" "$HTTP_CODE $(head -c 200 "$BODY")"
         return 0
@@ -307,6 +349,7 @@ for i in json.load(open(sys.argv[1])).get("items", []):
         break
 PY
 )
+        NET_UUID="$CREATED_NET"
     else
         bad "$NET_NAME is missing from the list"
     fi
@@ -314,9 +357,10 @@ PY
 
 scenario_instance() {
     say "guest: create, start, stop, remove"
-    local payload
+    local payload store="$STORE"
+    [[ -n "$STORE_ALIAS" ]] && store="$STORE_ALIAS"
     payload=$(printf '{"name":"%s","family":"linux","datastore":"%s","cpuMode":"host-passthrough","maxCpu":1,"maxMem":524288,"disks":[{"size":"1","sizeUnit":"GiB"}]}' \
-        "$VM_NAME" "$STORE")
+        "$VM_NAME" "$store")
     api POST /api/instance "$payload"
     if [[ "$HTTP_CODE" != 200 ]]; then
         bad "POST /api/instance $VM_NAME" "$HTTP_CODE $(head -c 300 "$BODY")"
@@ -330,6 +374,48 @@ scenario_instance() {
     else
         bad "the guest never showed up in the list"
         return 0
+    fi
+
+    # attach a second disk
+    api POST "/api/instance/${CREATED_VM}/disk" \
+        '{"bus":"virtio","size":"1","sizeUnit":"GiB","seq":"2"}'
+    [[ "$HTTP_CODE" == 200 ]] && ok "attach a disk -> 200" \
+        || bad "attach a disk" "$HTTP_CODE $(head -c 200 "$BODY")"
+    api GET "/api/instance/${CREATED_VM}/disk"
+    local disks
+    disks=$(count items)
+    if [[ "$disks" -ge 2 ]]; then
+        ok "the guest reports $disks disks"
+    else
+        bad "the guest reports $disks disks, want at least 2"
+    fi
+
+    # attach an interface on the network created above
+    api POST "/api/instance/${CREATED_VM}/interface" \
+        "{\"source\":\"$BRIDGE_NAME\",\"model\":\"virtio\",\"seq\":\"1\"}"
+    [[ "$HTTP_CODE" == 200 ]] && ok "attach an interface on $BRIDGE_NAME -> 200" \
+        || bad "attach an interface on $BRIDGE_NAME" "$HTTP_CODE $(head -c 200 "$BODY")"
+    api GET "/api/instance/${CREATED_VM}/interface"
+    local nics
+    nics=$(count items)
+    if [[ "$nics" -ge 1 ]]; then
+        ok "the guest reports $nics interface(s)"
+    else
+        bad "the guest reports $nics interfaces, want at least 1"
+    fi
+
+    # attach the uploaded iso as a cdrom
+    if [[ -n "$STORE_UUID" ]]; then
+        api POST "/api/instance/${CREATED_VM}/disk" \
+            "{\"source\":\"${STORE_ALIAS}:/${ISO_NAME}\",\"seq\":\"1\"}"
+        [[ "$HTTP_CODE" == 200 ]] && ok "attach $ISO_NAME as a cdrom -> 200" \
+            || bad "attach $ISO_NAME" "$HTTP_CODE $(head -c 200 "$BODY")"
+        api GET "/api/instance/${CREATED_VM}/disk"
+        disks=$(count items)
+        [[ "$disks" -ge 3 ]] && ok "the cdrom shows up among the disks" \
+            || bad "the guest reports $disks disks after the cdrom"
+    else
+        skip "no uploaded iso to attach"
     fi
 
     api PUT "/api/instance/${CREATED_VM}/start"
@@ -390,6 +476,7 @@ scenario_ui
 scenario_auth
 if scenario_login; then
     scenario_datastore
+    scenario_iso
     scenario_network
     scenario_instance
 else

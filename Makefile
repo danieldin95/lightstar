@@ -29,7 +29,7 @@ bin: tar ## build all binary
 	echo "Save to $(LIN_DIR).bin"
 
 help: ## show make targets
-	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {sub("\\\\n",sprintf("\n%22c"," "), $$2);\
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {sub("\\\\n",sprintf("\n%22c"," "), $$2);\
 		printf " \033[36m%-20s\033[0m  %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # prepare environment
@@ -38,7 +38,7 @@ env:
 	gofmt -w -s ./pkg ./cmd
 
 ## light star
-.PHONY: lightstar lightstarctl image scenario
+.PHONY: lightstar lightstarctl image test test-e2e scenario test-all
 
 lightstar: env
 	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/lightstar ./cmd/lightstar
@@ -84,22 +84,23 @@ image: ## build the container images
 	docker build -f docker/Dockerfile -t lightstar:$(VER) .
 	docker build -f docker/libvirtd.Dockerfile -t lightstar-libvirtd:$(VER) .
 
-## scenario test against a running instance (see tests/README.md)
-scenario: ## run the API scenario against LIGHTSTAR_URL
+## automated tests
+test: ## execute the unit test
+	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/libstar
+	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/storage
+	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/compute
+	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/http/client
+
+test-e2e: ## run the API scenario against LIGHTSTAR_URL (see tests/README.md)
 	tests/scenario.sh
+
+scenario: test-e2e ## alias of test-e2e
+
+test-all: test test-e2e ## run the unit test and the API scenario
 
 ## upgrade
 upgrade:
 	ansible-playbook ./misc/playbook/upgrade.yaml -e "version=$(VER)"
-
-## unit test
-.PHONY: test
-test: ## execute unit test
-	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/libstar
-	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/storage
-	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/compute
-	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/storage
-	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/http/client
 
 clean: ## clean cache
 	rm -rvf ./build

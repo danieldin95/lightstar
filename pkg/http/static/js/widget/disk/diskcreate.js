@@ -78,10 +78,12 @@ export class DiskCreateWid extends FormModalWid {
                     <div class="form-group">
                         <label for="seq" class="col-form-label-sm ">{{'sequence number' | i}}</label>
                         <div class="input-group">
+                            <!-- The sequence number is 1-based: 1 is vda/hda,
+                                 the API rejects 0. -->
                             <select class="select-lg" id="seq" name="seq">
-                                <option value="0" selected>0</option>
-                                <option value="1">1</option>
+                                <option value="1" selected>1</option>
                                 <option value="2">2</option>
+                                <option value="3">3</option>
                             </select>
                         </div>              
                     </div>
