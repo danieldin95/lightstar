@@ -38,6 +38,7 @@ Commands:
   bridge show <name>             show members and available interfaces
   bridge create|remove <name>    create or remove a Linux bridge
   bridge add-member|remove-member <name> <interface>
+  bridge add-vlan <name> <parent> <vlan>
   passwd                         change local account password using LIGHTSTAR_NEW_PASSWORD
 
   guest list                     list guests

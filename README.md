@@ -24,9 +24,13 @@ Guest Details
 
 ![Guest Details](misc/images/guest-details.png)
 
-Linux Bridge
+Linux Bridges
 
-![Linux Bridge](misc/images/linux-bridge.png)
+![Linux Bridges](misc/images/linux-bridge.png)
+
+Linux Bridge Network
+
+![Linux bridge network](misc/images/network-host-only.png)
 
 ## Run with Docker Compose
 
@@ -54,13 +58,39 @@ permissions.
 For a native Linux installation, build the self-extracting package with
 `make bin` and follow the [binary installation guide](dist/README.md).
 
+### Upgrade
+
+Rebuild or pull the client image, then recreate only the client container; the
+configuration, certificate, and datastore volumes are reused:
+
+```bash
+docker build -f docker/Dockerfile -t lightstar:1.0.0 .
+docker compose -f docker/docker-compose.yml up -d --no-build lightstar
+```
+
+When using the published image, run `docker compose pull lightstar` before the
+`up` command instead of building.
+
 ## Dashboard and CLI
 
 The Dashboard supports guest lifecycle and devices, snapshots, virtual
-networks, storage, history, and Linux Bridge management. Linux bridges can be
-created, deleted, and assigned member interfaces. Bridge changes take effect
-immediately. Configure persistent bridge settings through the host's network
-configuration.
+networks, storage, operation history, and Linux Bridge management. Operation
+history lives in the left navigation rail, with search, paging, CSV export, and
+click-through details.
+
+Virtual networks support NAT, isolated, Linux bridge, and Open vSwitch modes.
+A Linux bridge network is backed by a host-only Linux bridge selected from the
+bridges that are not already bound to a network.
+
+Linux bridges use a list and detail view: create or delete a bridge, attach and
+detach host interfaces, inspect the forwarding database (MAC, port, VLAN,
+state, and flags), and see which virtual network owns a bridge. Adding a
+member takes an optional VLAN: 0 attaches the whole interface, while 1-4094
+creates <interface>.<vlan> and attaches that. Both the interface and the
+subinterface must be free of addresses. A bridge cannot be deleted
+while it still has member interfaces or is used by a virtual network. Bridge
+changes take effect immediately; configure settings that must survive a reboot
+through the host's network configuration.
 
 `startctl` uses the same API as the Dashboard. Build it locally with
 `make startctl`, or run it inside the LightStar container:
@@ -72,6 +102,8 @@ docker exec lightstar startctl datastore list
 docker exec lightstar startctl bridge list
 docker exec lightstar startctl bridge create br-test
 docker exec lightstar startctl bridge add-member br-test eth-test
+# VLAN 0 would attach eth-test itself; 100 creates eth-test.100.
+docker exec lightstar startctl bridge add-vlan br-test eth-test 100
 ```
 
 Run `startctl --help` for guest, network, datastore, bridge, console, and

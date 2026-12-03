@@ -33,7 +33,7 @@ export class InstanceSetWid extends FormModalWid {
             <div class="modal-header">
                 <h7 class="modal-title page-head">
                     <span class="page-mark tone-sky"><i class="bi bi-sliders" aria-hidden="true"></i></span>
-                    <span>{{'setting' | i}}</span>
+                    <span>{{'setting spec' | i}}</span>
                 </h7>
             </div>
             <div id="" class="modal-body">
@@ -69,7 +69,7 @@ export class InstanceSetWid extends FormModalWid {
             </div>
             <div id="" class="modal-footer">
                 <button name="cancel-btn" class="btn btn-outline-dark btn-sm">{{'cancel' | i}}</button>
-                <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'finish' | i}}</button>
+                <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'save' | i}}</button>
             </div>
         </div>
         </div>`);

@@ -67,7 +67,7 @@ export class InterfaceCreateWid extends FormModalWid {
                     <label for="model" class="col-form-label-sm">{{'target model' | i}}</label>
                     <div class="input-group">
                         <select class="select-lg" id="model" name="model">
-                            <option value="virtio" selected>Linux Virtual IO</option>
+                            <option value="virtio" selected>VirtIO</option>
                             <option value="rtl8139">Realtek rtl8139</option>
                             <option value="e1000">Intel e1000</option>
                         </select>
@@ -98,7 +98,7 @@ export class InterfaceCreateWid extends FormModalWid {
             </div>
             <div id="" class="modal-footer">
                 <button type="button" name="cancel-btn" class="btn btn-outline-dark btn-sm">{{'cancel' | i}}</button>
-                <button type="button" name="finish-btn" class="btn btn-outline-success btn-sm">{{'finish' | i}}</button>
+                <button type="button" name="finish-btn" class="btn btn-outline-success btn-sm">{{'add' | i}}</button>
             </div>
         </div>
         </div>`);

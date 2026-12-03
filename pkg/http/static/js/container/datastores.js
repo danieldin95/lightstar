@@ -76,7 +76,7 @@ export class DataStores extends Container {
                             <button id="creates" type="button"
                                     class="btn btn-outline-info dropdown-toggle dropdown-toggle-split"
                                     data-toggle="dropdown" aria-expanded="false">
-                                <span class="sr-only">Toggle Dropdown</span>
+                                <span class="sr-only">Toggle dropdown</span>
                             </button>
                             <div id="create-more" class="dropdown-menu" aria-labelledby="creates">
                                 <a id="create-nfs" class="dropdown-item" data-toggle="modal" data-target="#createNfsModal">

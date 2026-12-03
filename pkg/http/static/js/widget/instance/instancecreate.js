@@ -164,12 +164,12 @@ export class InstanceCreateWid extends FormModalWid {
                         </div>
                     </div>
                     <div class="form-group">
-                        <label for="family" class="col-form-label-sm">{{'operating System' | i}}</label>
+                        <label for="family" class="col-form-label-sm">{{'operating system' | i}}</label>
                         <div class="input-group">
                             <select class="select-lg" id="family" name="family">
-                                <option value="linux" selected>linux</option>
-                                <option value="windows">windows</option>
-                                <option value="other">other</option>
+                                <option value="linux" selected>Linux</option>
+                                <option value="windows">Windows</option>
+                                <option value="other">Other</option>
                             </select>
                         </div>
                     </div>
@@ -216,10 +216,10 @@ export class InstanceCreateWid extends FormModalWid {
                         <label for="interface0Source" class="col-form-label-sm">{{'network interface' | i}}</label>
                         <div class="input-group">
                             <select class="form-control form-control-sm" id="interface0Source" name="interface0Source">
-                                <option value="virbr0" selected>Linux Bridge #virbr0</option>
-                                <option value="virbr1">Linux Bridge #virbr1</option>
-                                <option value="virbr2">Linux Bridge #virbr2</option>
-                                <option value="virbr3">Linux Bridge #virbr3</option>
+                                <option value="virbr0" selected>Linux bridge #virbr0</option>
+                                <option value="virbr1">Linux bridge #virbr1</option>
+                                <option value="virbr2">Linux bridge #virbr2</option>
+                                <option value="virbr3">Linux bridge #virbr3</option>
                             </select>
                         </div>
                     </div>
@@ -252,7 +252,7 @@ export class InstanceCreateWid extends FormModalWid {
                 <button type="button" id="btn-prev" class="btn btn-outline-dark btn-sm">{{'previous' | i}}</button>
                 <button type="button" id="btn-next" class="btn btn-outline-info btn-sm">{{'next' | i}}</button>
                 <button type="button" id="btn-cancel" class="btn btn-outline-dark btn-sm">{{'cancel' | i}}</button>
-                <button type="button" id="btn-submit" class="btn btn-outline-success btn-sm">{{'submit' | i}}</button>
+                <button type="button" id="btn-submit" class="btn btn-outline-success btn-sm">{{'create' | i}}</button>
             </div>
         </div>
         </div>`);

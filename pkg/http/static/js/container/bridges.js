@@ -1,227 +1,780 @@
 import {BridgeApi} from "../api/bridgeapi.js";
 import {I18N} from "../lib/i18n.js";
+import {Toast} from "../lib/toast.js";
+import {Container} from "./container.js";
+import {FormModalWid} from "../widget/form/formmodal.js";
+
+
+// Confirmation dialog for the two destructive bridge actions. It reuses the
+// shared form modal so the Bootstrap open/close quirks are handled once.
+class BridgeConfirmWid extends FormModalWid {
+    // {
+    //   id: "#bridgeConfirmModal",
+    //   title: "",
+    //   message: "",
+    //   action: "",
+    //   onConfirm: function () {},
+    // }
+    constructor(props) {
+        super({id: props.id});
+        this.title = props.title || "";
+        this.message = props.message || "";
+        this.action = props.action || I18N.i("confirm");
+        this.onConfirm = props.onConfirm;
+        this.render();
+        this.view.find("[data-confirm-title]").text(this.title);
+        this.view.find("[data-confirm-message]").text(this.message);
+        this.view.find("[data-confirm-action]").text(this.action);
+        this.container().attr("aria-label", this.title);
+        this.loading();
+        this.onsubmit(this.onConfirm || function () {});
+    }
+
+    template() {
+        return `
+        <div class="modal-dialog modal-dialog-centered model-md" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title h5 text-danger" data-confirm-title></h2>
+            </div>
+            <div class="modal-body">
+                <p class="text-center font-weight-normal mb-0" data-confirm-message></p>
+            </div>
+            <div class="modal-footer">
+                <button name="cancel-btn" type="button" class="btn btn-outline-dark btn-sm"></button>
+                <button name="finish-btn" type="button" class="btn btn-outline-danger btn-sm" data-confirm-action></button>
+            </div>
+        </div>
+        </div>`;
+    }
+
+    render() {
+        super.render();
+        this.view.find("[name=cancel-btn]").text(I18N.i("cancel"));
+    }
+}
+
 
 export class Bridges {
+    // {
+    //   parent: "#container",
+    // }
     constructor({parent}) {
         this.api = new BridgeApi({silent: true});
+        this.bridges = [];
         this.selected = "";
-        this.view = $([
-            "<section class='card shadow' aria-labelledby='linux-bridge-title'>",
-            "  <div class='card-header'>",
-            "    <div class='page-head'>",
-            "      <span class='page-mark tone-emerald'><i class='bi bi-diagram-3' aria-hidden='true'></i></span>",
-            "      <span class='page-head-text'>",
-            "        <span class='page-head-title' id='linux-bridge-title' data-title></span>",
-            "        <span class='page-head-desc' data-description></span>",
-            "      </span>",
-            "    </div>",
-            "  </div>",
-            "  <div class='card-body'>",
-            "    <div class='row card-body-hdl'>",
-            "      <div class='col-auto mr-auto'>",
-            "        <button type='button' class='btn btn-outline-info btn-sm' data-create-open",
-            "                data-toggle='modal' data-target='#createBridgeModal'></button>",
-            "      </div>",
-            "      <div class='col-auto'>",
-            "        <button type='button' class='btn btn-outline-dark btn-sm' data-refresh></button>",
-            "      </div>",
-            "    </div>",
-            "    <div data-status class='alert d-none' role='status' aria-live='polite'></div>",
-            "    <div class='card-body-tbl'>",
-            "      <table class='table table-striped'>",
-            "        <thead><tr>",
-            "          <th data-name-heading></th>",
-            "          <th data-network-heading></th>",
-            "          <th data-members-heading></th>",
-            "          <th data-actions-heading></th>",
-            "        </tr></thead>",
-            "        <tbody data-bridges></tbody>",
-            "      </table>",
-            "    </div>",
-            "    <div data-details class='bridge-detail d-none'></div>",
-            "  </div>",
-            "  <div class='card-footer' data-count></div>",
-            "  <div id='createBridgeModal' class='modal fade' tabindex='-1' role='dialog' aria-hidden='true'>",
-            "    <div class='modal-dialog modal-dialog-centered' role='document'>",
-            "      <div class='modal-content'>",
-            "        <form data-create>",
-            "          <div class='modal-header'>",
-            "            <h2 class='modal-title h5' data-create-title></h2>",
-            "            <button type='button' class='close' data-dismiss='modal' aria-label='Close'><span aria-hidden='true'>&times;</span></button>",
-            "          </div>",
-            "          <div class='modal-body'>",
-            "            <label for='node-bridge-name' data-create-label></label>",
-            "            <input id='node-bridge-name' class='form-control' required maxlength='15'",
-            "                   pattern='[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,14}'>",
-            "          </div>",
-            "          <div class='modal-footer'>",
-            "            <button type='button' class='btn btn-outline-dark btn-sm' data-dismiss='modal' data-cancel></button>",
-            "            <button type='submit' class='btn btn-outline-info btn-sm' data-submit></button>",
-            "          </div>",
-            "        </form>",
-            "      </div>",
-            "    </div>",
-            "  </div>",
-            "</section>",
-        ].join(""));
+        this.detailName = "";
+        this.filter = "";
+        this.detailSeq = 0;
+        this.view = $(this.template());
         this.view.find("[data-title]").text(I18N.i("node bridges"));
         this.view.find("[data-description]").text(I18N.i("linux bridges on this host"));
-        this.view.find("[data-create-open], [data-create-title], [data-submit]").text(I18N.i("create bridge"));
-        this.view.find("[data-create-label]").text(I18N.i("bridge name"));
+        this.view.find("[data-create-label], [data-create-title], [data-submit]").text(I18N.i("create bridge"));
         this.view.find("[data-cancel]").text(I18N.i("cancel"));
-        this.view.find("[data-refresh]").text(I18N.i("refresh"));
-        this.view.find("[data-name-heading]").text(I18N.i("name"));
-        this.view.find("[data-network-heading]").text(I18N.i("network"));
-        this.view.find("[data-members-heading]").text(I18N.i("members"));
-        this.view.find("[data-actions-heading]").text(I18N.i("actions"));
-        this.status = this.view.find("[data-status]");
+        this.view.find("[data-refresh-label]").text(I18N.i("refresh"));
+        this.view.find("[data-list-title]").text(I18N.i("bridges"));
+        this.view.find("[data-create-desc]").text(I18N.i("create bridge description"));
+        this.view.find("[data-create-name-label]").text(I18N.i("bridge name"));
+        this.view.find("[data-create-name-hint]").text(I18N.i("bridge name hint"));
+        this.view.find("[data-filter]").attr("placeholder", I18N.i("filter bridges"))
+            .attr("aria-label", I18N.i("filter bridges"));
+        this.view.find("[data-bridges]").attr("aria-label", I18N.i("bridges"));
         this.list = this.view.find("[data-bridges]");
         this.details = this.view.find("[data-details]");
+        this.footer = this.view.find("[data-count]");
+        this.footerCard = this.view.find(".card-footer");
+        this.grid = this.view.find("[data-grid]");
+        this.pageState = this.view.find("[data-page-state]");
+
         $(parent).empty().append(this.view);
-        this.view.find("[data-create]").on("submit", (event) => {
-            event.preventDefault();
-            const input = this.view.find("#node-bridge-name");
-            const name = input.val().trim();
-            this.change(event.currentTarget, "POST", this.api.url(), {name}, () => {
-                input.val("");
-                this.view.find("#createBridgeModal").modal("hide");
-                this.refresh(name);
-            });
-        });
-        this.view.find("[data-refresh]").on("click", () => this.refresh());
+        $(document).attr("title", I18N.i("node bridges") + " - " + (Container.alias() || "LightStar"));
+
+        this.bind();
         this.refresh();
     }
 
+    template() {
+        return `
+        <section class="card shadow bridge-page" aria-labelledby="linux-bridge-title">
+            <div class="card-header">
+                <div class="page-head">
+                    <span class="page-mark tone-emerald"><i class="bi bi-diagram-3" aria-hidden="true"></i></span>
+                    <span class="page-head-text">
+                        <span class="page-head-title" id="linux-bridge-title" data-title></span>
+                        <span class="page-head-desc" data-description></span>
+                    </span>
+                </div>
+            </div>
+            <div class="card-body bridge-body">
+                <div class="bridge-toolbar">
+                    <button type="button" class="btn btn-outline-info btn-sm" data-create-open data-toggle="modal"
+                            data-target="#createBridgeModal">
+                        <i class="bi bi-plus-lg" aria-hidden="true"></i><span data-create-label></span>
+                    </button>
+                    <button type="button" class="btn btn-outline-dark btn-sm" data-refresh>
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true" data-refresh-icon></i>
+                        <span data-refresh-label></span>
+                    </button>
+                </div>
+                <div class="bridge-grid" data-grid>
+                    <div class="bridge-pane bridge-pane-list">
+                        <div class="bridge-pane-head">
+                            <span class="bridge-pane-title" data-list-title></span>
+                            <span class="bridge-pane-count" data-list-count aria-live="polite"></span>
+                        </div>
+                        <div class="bridge-search">
+                            <i class="bi bi-search" aria-hidden="true"></i>
+                            <input type="search" class="form-control form-control-sm" data-filter autocomplete="off">
+                        </div>
+                        <div class="bridge-list" data-bridges role="listbox"></div>
+                    </div>
+                    <div class="bridge-pane bridge-pane-detail">
+                        <div class="bridge-detail" data-details></div>
+                    </div>
+                </div>
+                <div class="bridge-page-state d-none" data-page-state></div>
+            </div>
+            <div class="card-footer">
+                <div class="list-stats" data-count></div>
+            </div>
+            <div id="createBridgeModal" class="modal fade" tabindex="-1" role="dialog"
+                 aria-labelledby="createBridgeTitle" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered" role="document">
+                    <div class="modal-content bridge-modal">
+                        <form data-create>
+                            <div class="modal-header">
+                                <div class="page-head">
+                                    <span class="page-mark tone-emerald"><i class="bi bi-diagram-3"
+                                                                           aria-hidden="true"></i></span>
+                                    <h2 class="modal-title h5" id="createBridgeTitle" data-create-title></h2>
+                                </div>
+                                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                                    <span aria-hidden="true">&times;</span>
+                                </button>
+                            </div>
+                            <div class="modal-body">
+                                <p class="bridge-modal-desc" data-create-desc></p>
+                                <label class="bridge-field-label" for="node-bridge-name"
+                                       data-create-name-label></label>
+                                <input id="node-bridge-name" class="form-control form-control-sm" required
+                                       maxlength="15" pattern="[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}"
+                                       autocomplete="off" placeholder="br0" aria-describedby="bridge-name-hint">
+                                <p class="bridge-field-hint" id="bridge-name-hint" data-create-name-hint></p>
+                                <div class="alert alert-danger bridge-modal-error" role="alert"
+                                     data-create-error></div>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal"
+                                        data-cancel></button>
+                                <button type="submit" class="btn btn-outline-info btn-sm" data-submit></button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+            <div id="bridgeConfirmModal" class="modal fade" tabindex="-1" role="dialog"
+                 aria-hidden="true"></div>
+        </section>`;
+    }
+
+    bind() {
+        this.view.find("[data-refresh]").on("click", () => this.refresh());
+        this.view.find("[data-filter]").on("input", (event) => {
+            this.filter = String(event.target.value || "").trim().toLowerCase();
+            this.renderList();
+            this.followFilter();
+        });
+        this.list.on("click", ".bridge-item", (event) => {
+            this.select($(event.currentTarget).attr("data-bridge"));
+        });
+        this.list.on("keydown", ".bridge-item", (event) => this.navigate(event));
+        this.view.on("click", "[data-empty-create]", () => this.openCreate());
+        this.list.on("click", "[data-filter-clear]", () => this.clearFilter());
+        this.view.on("click", "[data-retry]", () => this.refresh());
+        this.view.find("[data-create]").on("submit", (event) => this.create(event));
+        this.view.find("#createBridgeModal")
+            .on("shown.bs.modal", () => this.view.find("#node-bridge-name").trigger("focus"))
+            .on("hidden.bs.modal", () => this.resetCreate());
+    }
+
+    // ---- list ---------------------------------------------------------
+
     refresh(select = this.selected) {
+        const initial = this.bridges.length === 0;
+        this.setBusy(true);
+        if (initial) {
+            this.setPageState(null);
+            this.renderListLoading();
+            this.renderDetailLoading();
+        }
         this.api.list(({resp}) => {
-            const bridges = resp.filter((bridge) => bridge.node);
-            this.list.empty();
-            this.selected = bridges.some((bridge) => bridge.name === select) ? select : "";
-            for (const bridge of bridges) {
-                const row = $("<tr>").toggleClass("bridge-row-active", bridge.name === this.selected);
-                const choose = () => {
-                    this.selected = bridge.name;
-                    this.list.find("tr").removeClass("bridge-row-active");
-                    row.addClass("bridge-row-active");
-                    this.showDetails(bridge.name, true);
-                };
-                row.append($("<td>").append($("<button type='button'>")
-                    .addClass("btn btn-link btn-sm p-0").text(bridge.name).on("click", choose)));
-                row.append($("<td>").text(bridge.network || "—"));
-                row.append($("<td>").text((bridge.members || []).join(", ") || "—"));
-                row.append($("<td>").append($("<button type='button'>")
-                    .addClass("btn btn-outline-info btn-sm")
-                    .text(I18N.i("manage"))
-                    .on("click", choose)));
-                this.list.append(row);
+            const bridges = (Array.isArray(resp) ? resp : []).filter((bridge) => bridge && bridge.node);
+            this.bridges = bridges;
+            if (select && bridges.some((bridge) => bridge.name === select)) {
+                this.selected = select;
+            } else if (!bridges.some((bridge) => bridge.name === this.selected)) {
+                this.selected = bridges.length > 0 ? bridges[0].name : "";
             }
-            if (bridges.length === 0) {
-                this.list.append($("<tr>").append($("<td colspan='4' class='text-center py-4'>")
-                    .text(I18N.i("no node bridges"))));
-            }
-            this.view.find("[data-count]").text(
-                I18N.i("linux bridge count").replace("{count}", String(bridges.length)));
+            this.renderList();
+            this.renderFooter();
+            this.footerCard.removeClass("d-none");
+            this.setBusy(false);
             if (this.selected) {
-                this.showDetails(this.selected);
+                this.showDetails(this.selected, {silent: !initial && this.detailName === this.selected});
             } else {
-                this.details.addClass("d-none").empty();
+                this.renderDetailPlaceholder();
             }
-        }, (error) => this.error(error));
+        }, (error) => {
+            this.setBusy(false);
+            this.selected = "";
+            this.detailName = "";
+            this.setPageState(this.emptyView("bi-exclamation-triangle", I18N.i("load bridges failed"),
+                this.errorText(error), {retry: true}));
+            this.footer.empty();
+            this.footerCard.addClass("d-none");
+        });
     }
 
-    showDetails(name, scroll = false) {
-        const url = this.api.url(encodeURIComponent(name));
-        $.GET(url, {}, ({bridge, available}) => {
-            if (name !== this.selected) return;
-            const members = bridge.members || [];
-            this.details.empty().removeClass("d-none");
-            const heading = $("<div>").addClass("d-flex align-items-center justify-content-between mb-3");
-            heading.append($("<div>").append(
-                $("<span>").addClass("page-mark tone-emerald mr-2")
-                    .append($("<i>").addClass("bi bi-diagram-3").attr("aria-hidden", "true")),
-                $("<strong>").text(name)));
-            const removeBridge = $("<button type='button'>")
-                .addClass("btn btn-outline-danger btn-sm")
-                .text(I18N.i("delete bridge"))
-                .prop("disabled", members.length > 0)
-                .on("click", (event) => {
-                    if (window.confirm(I18N.i("delete bridge") + " " + name + "?")) {
-                        this.change(event.currentTarget, "DELETE", url, null, () => {
-                            this.selected = "";
-                            this.refresh("");
-                        });
-                    }
-                });
-            heading.append(removeBridge);
-            this.details.append(heading);
-            this.details.append($("<h3>").addClass("h6 mb-2").text(I18N.i("members")));
-            const memberList = $("<div>").addClass("bridge-members mb-3");
-            for (const member of members) {
-                const chip = $("<span>").addClass("bridge-member");
-                chip.append($("<i>").addClass("bi bi-ethernet").attr("aria-hidden", "true"));
-                chip.append($("<span>").text(member));
-                chip.append($("<button type='button'>")
-                    .addClass("btn btn-link btn-sm p-0")
-                    .attr("aria-label", I18N.i("remove member") + " " + member)
-                    .attr("title", I18N.i("remove member"))
-                    .text("×")
-                    .on("click", (event) => {
-                        if (window.confirm(I18N.i("remove member") + " " + member + "?")) {
-                            this.change(event.currentTarget, "DELETE",
-                                url + "/member/" + encodeURIComponent(member), null,
-                                () => this.refresh(name));
-                        }
-                    }));
-                memberList.append(chip);
-            }
-            if (members.length === 0) {
-                memberList.append($("<span>").addClass("text-muted").text(I18N.i("no bridge members")));
-            }
-            this.details.append(memberList);
-            const addRow = $("<div>").addClass("form-inline");
-            const select = $("<select>").addClass("form-control form-control-sm mr-2")
-                .attr("aria-label", I18N.i("available interfaces"));
-            for (const port of available) {
-                select.append(new Option(port, port));
-            }
-            if (available.length === 0) {
-                select.append(new Option(I18N.i("no available interfaces"), ""));
-            }
-            const add = $("<button type='button'>")
-                .addClass("btn btn-outline-info btn-sm")
-                .text(I18N.i("add member"))
-                .prop("disabled", available.length === 0)
-                .on("click", (event) => {
-                    this.change(event.currentTarget, "PUT",
-                        url + "/member/" + encodeURIComponent(select.val()), null,
-                        () => this.refresh(name));
-                });
-            addRow.append(select, add);
-            this.details.append(addRow);
-            if (scroll) {
-                this.details[0].scrollIntoView({behavior: "smooth", block: "nearest"});
-            }
-        }).fail((error) => this.error(error));
+    filtered() {
+        if (!this.filter) {
+            return this.bridges;
+        }
+        return this.bridges.filter((bridge) => {
+            const haystack = [bridge.name, bridge.network || ""]
+                .concat(bridge.members || [])
+                .join(" ")
+                .toLowerCase();
+            return haystack.includes(this.filter);
+        });
     }
 
-    change(control, method, url, data, done) {
-        const button = $(control).is("form") ? $(control).find("[data-submit]") : $(control);
-        button.prop("disabled", true);
-        this.status.addClass("d-none").removeClass("alert-success alert-danger").empty();
+    renderList() {
+        const matches = this.filtered();
+        this.list.removeAttr("aria-busy");
+        if (this.bridges.length === 0) {
+            this.list.empty();
+            this.view.find("[data-list-count]").text("0");
+            this.setPageState(this.emptyView("bi-diagram-3", I18N.i("no node bridges"),
+                I18N.i("create bridge description"), {create: true}));
+            return;
+        }
+        this.setPageState(null);
+        this.list.empty();
+        this.view.find("[data-list-count]").text(this.filter
+            ? `${matches.length} / ${this.bridges.length}`
+            : String(this.bridges.length));
+
+        if (matches.length === 0) {
+            this.list.append(this.emptyView("bi-search", I18N.i("no bridges match the filter"), "",
+                {clear: true}));
+            return;
+        }
+        for (const bridge of matches) {
+            this.list.append(this.itemView(bridge));
+        }
+    }
+
+    // When the filter hides the current bridge, follow the list so the detail
+    // pane always describes one of the visible rows.
+    followFilter() {
+        const matches = this.filtered();
+        if (matches.length === 0 || matches.some((bridge) => bridge.name === this.selected)) {
+            return;
+        }
+        this.select(matches[0].name);
+    }
+
+    setPageState(view) {
+        this.grid.toggleClass("d-none", Boolean(view));
+        this.pageState.toggleClass("d-none", !view).empty();
+        if (view) {
+            this.pageState.append(view);
+        }
+    }
+
+    itemView(bridge) {
+        const members = bridge.members || [];
+        const active = bridge.name === this.selected;
+        const item = $("<button>")
+            .attr({
+                type: "button",
+                role: "option",
+                "aria-selected": String(active),
+                "data-bridge": bridge.name,
+                title: bridge.name + (bridge.network ? " · " + bridge.network : ""),
+            })
+            .addClass("bridge-item")
+            .toggleClass("is-active", active);
+        item.append($("<span>").addClass("bridge-item-mark")
+            .append($("<i>").addClass("bi bi-diagram-3").attr("aria-hidden", "true")));
+        const main = $("<span>").addClass("bridge-item-main");
+        main.append($("<span>").addClass("bridge-item-name").text(bridge.name));
+        const meta = $("<span>").addClass("bridge-item-meta");
+        meta.append(this.networkTag(bridge));
+        main.append(meta);
+        item.append(main);
+        item.append($("<span>").addClass("bridge-item-count")
+            .toggleClass("is-empty", members.length === 0)
+            .attr("aria-label", I18N.i("members") + " " + members.length)
+            .text(String(members.length)));
+        item.append($("<i>").addClass("bi bi-chevron-right bridge-item-arrow").attr("aria-hidden", "true"));
+        return item;
+    }
+
+    networkTag(bridge) {
+        if (bridge.network) {
+            return $("<span>").addClass("bridge-tag")
+                .attr("title", I18N.i("network") + ": " + bridge.network)
+                .append($("<i>").addClass("bi bi-diagram-3").attr("aria-hidden", "true"))
+                .append($("<span>").text(bridge.network));
+        }
+        return $("<span>").addClass("bridge-tag is-host").text(I18N.i("host only"));
+    }
+
+    select(name) {
+        if (!name) {
+            return;
+        }
+        if (this.selected === name) {
+            return;
+        }
+        this.selected = name;
+        this.list.find(".bridge-item").each(function () {
+            const active = $(this).attr("data-bridge") === name;
+            $(this).toggleClass("is-active", active).attr("aria-selected", String(active));
+        });
+        this.showDetails(name);
+    }
+
+    navigate(event) {
+        const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
+        if (!keys.includes(event.key)) {
+            return;
+        }
+        const items = this.list.find(".bridge-item");
+        if (items.length === 0) {
+            return;
+        }
+        event.preventDefault();
+        let index = items.index(event.currentTarget);
+        if (event.key === "ArrowDown") {
+            index = Math.min(index + 1, items.length - 1);
+        } else if (event.key === "ArrowUp") {
+            index = Math.max(index - 1, 0);
+        } else if (event.key === "Home") {
+            index = 0;
+        } else {
+            index = items.length - 1;
+        }
+        items.eq(index).trigger("focus");
+    }
+
+    clearFilter() {
+        this.filter = "";
+        this.view.find("[data-filter]").val("").trigger("focus");
+        this.renderList();
+    }
+
+    renderListLoading() {
+        this.list.empty().attr("aria-busy", "true");
+        const holder = $("<div>").addClass("bridge-skeleton-list");
+        for (let i = 0; i < 4; i++) {
+            holder.append($("<div>").addClass("bridge-skeleton"));
+        }
+        this.list.append(holder);
+    }
+
+    emptyView(icon, title, text, actions = {}) {
+        const view = $("<div>").addClass("bridge-empty");
+        view.append($("<span>").addClass("bridge-empty-icon")
+            .append($("<i>").addClass("bi " + icon).attr("aria-hidden", "true")));
+        view.append($("<p>").addClass("bridge-empty-title").text(title));
+        if (text) {
+            view.append($("<p>").addClass("bridge-empty-text").text(text));
+        }
+        if (actions.create) {
+            view.append($("<button>").attr("type", "button").addClass("btn btn-outline-info btn-sm")
+                .attr("data-empty-create", "")
+                .text(I18N.i("create bridge")));
+        }
+        if (actions.clear) {
+            view.append($("<button>").attr("type", "button").addClass("btn btn-outline-dark btn-sm")
+                .text(I18N.i("clear filter"))
+                .on("click", () => this.clearFilter()));
+        }
+        if (actions.retry) {
+            view.append($("<button>").attr("type", "button").addClass("btn btn-outline-dark btn-sm")
+                .attr("data-retry", "")
+                .text(I18N.i("refresh")));
+        }
+        return view;
+    }
+
+    renderFooter() {
+        const members = this.bridges.reduce((sum, bridge) => sum + (bridge.members || []).length, 0);
+        const bound = this.bridges.filter((bridge) => bridge.network).length;
+        this.footer.empty();
+        const stat = (value, label) => {
+            const item = $("<span>").addClass("list-stat");
+            item.append($("<b>").text(String(value)));
+            item.append($("<span>").addClass("k").text(label));
+            return item;
+        };
+        this.footer.append(stat(this.bridges.length, I18N.i("bridges")));
+        this.footer.append($("<span>").addClass("list-stat-sep"));
+        this.footer.append(stat(members, I18N.i("members")));
+        this.footer.append($("<span>").addClass("list-stat-sep"));
+        this.footer.append(stat(bound, I18N.i("bound to networks")));
+    }
+
+    setBusy(busy) {
+        this.view.attr("aria-busy", String(busy));
+        this.view.find("[data-refresh]").prop("disabled", busy);
+        this.view.find("[data-refresh-icon]").toggleClass("is-spinning", busy);
+    }
+
+    // ---- detail -------------------------------------------------------
+
+    showDetails(name, options = {}) {
+        const seq = ++this.detailSeq;
+        if (!options.silent || this.detailName !== name) {
+            this.renderDetailLoading();
+        }
+        $.GET(this.api.url(encodeURIComponent(name)), {}, ({bridge, available, fdb, fdbError}) => {
+            if (seq !== this.detailSeq) {
+                return;
+            }
+            const ports = Array.isArray(available) ? available : [];
+            const entries = Array.isArray(fdb) ? fdb : [];
+            this.renderDetail(bridge || {name, members: []}, ports, entries, fdbError || "");
+        }).fail((error) => {
+            if (seq !== this.detailSeq) {
+                return;
+            }
+            this.detailName = "";
+            this.renderDetailError(error);
+        });
+    }
+
+    renderDetail(bridge, available, fdb, fdbError) {
+        const members = bridge.members || [];
+        this.detailName = bridge.name;
+        this.details.removeAttr("aria-busy").empty();
+        this.details.append(this.detailHead(bridge, members), this.detailMetrics(bridge, available),
+            this.detailMembers(bridge, members), this.detailFDB(fdb, fdbError),
+            this.detailAdd(bridge, available));
+    }
+
+    detailHead(bridge, members) {
+        const head = $("<div>").addClass("bridge-detail-head");
+        head.append($("<span>").addClass("bridge-detail-mark")
+            .append($("<i>").addClass("bi bi-diagram-3").attr("aria-hidden", "true")));
+        const id = $("<div>").addClass("bridge-detail-id");
+        id.append($("<h2>").addClass("bridge-detail-name").text(bridge.name));
+        const tags = $("<div>").addClass("bridge-detail-tags");
+        tags.append($("<span>").addClass("bridge-tag is-type").text(I18N.i("linux bridge")));
+        tags.append(this.networkTag(bridge));
+        id.append(tags);
+        head.append(id);
+
+        // The API refuses both cases, so do not offer the action at all.
+        let blocked = "";
+        if (bridge.network) {
+            blocked = I18N.i("bridge belongs to network");
+        } else if (members.length > 0) {
+            blocked = I18N.i("remove members first");
+        }
+        const actions = $("<div>").addClass("bridge-detail-actions");
+        const remove = $("<button>").attr("type", "button")
+            .addClass("btn btn-outline-danger btn-sm")
+            .prop("disabled", Boolean(blocked))
+            .attr("title", blocked || I18N.i("delete bridge"))
+            .append($("<i>").addClass("bi bi-trash").attr("aria-hidden", "true"))
+            .append($("<span>").text(I18N.i("delete bridge")))
+            .on("click", () => this.confirmDelete(bridge));
+        actions.append(remove);
+        head.append(actions);
+        return head;
+    }
+
+    detailMetrics(bridge, available) {
+        const metrics = $("<div>").addClass("res-metrics bridge-metrics");
+        const metric = (label, value) => {
+            const tile = $("<div>").addClass("res-metric bridge-metric");
+            tile.append($("<span>").addClass("res-metric-label").text(label));
+            tile.append($("<span>").addClass("res-metric-value").attr("title", value).text(value));
+            return tile;
+        };
+        metrics.append(metric(I18N.i("members"), String((bridge.members || []).length)));
+        metrics.append(metric(I18N.i("network"), bridge.network || I18N.i("host only")));
+        metrics.append(metric(I18N.i("available interfaces"), String(available.length)));
+        return metrics;
+    }
+
+    detailMembers(bridge, members) {
+        const section = $("<div>").addClass("bridge-section");
+        const head = $("<div>").addClass("bridge-section-head");
+        head.append($("<h3>").addClass("bridge-section-title")
+            .append($("<span>").text(I18N.i("members")))
+            .append($("<span>").addClass("bridge-count").text(String(members.length))));
+        section.append(head);
+
+        if (members.length === 0) {
+            section.append($("<div>").addClass("bridge-members-empty")
+                .append($("<i>").addClass("bi bi-plug").attr("aria-hidden", "true"))
+                .append($("<span>").text(I18N.i("no bridge members"))));
+            return section;
+        }
+        const chips = $("<div>").addClass("bridge-members");
+        for (const member of members) {
+            chips.append(this.memberChip(bridge, member));
+        }
+        section.append(chips);
+        return section;
+    }
+
+    memberChip(bridge, member) {
+        const chip = $("<span>").addClass("bridge-member");
+        chip.append($("<i>").addClass("bi bi-hdd-network").attr("aria-hidden", "true"));
+        chip.append($("<span>").addClass("bridge-member-name").text(member));
+        chip.append($("<button>").attr({
+            type: "button",
+            title: I18N.i("remove member"),
+            "aria-label": I18N.i("remove member") + " " + member,
+        }).addClass("bridge-member-remove")
+            .append($("<i>").addClass("bi bi-x").attr("aria-hidden", "true"))
+            .on("click", () => this.confirmRemoveMember(bridge, member)));
+        return chip;
+    }
+
+    detailFDB(fdb, fdbError) {
+        const section = $("<div>").addClass("bridge-section");
+        const head = $("<div>").addClass("bridge-section-head");
+        head.append($("<h3>").addClass("bridge-section-title")
+            .append($("<span>").text(I18N.i("forwarding database")))
+            .append($("<span>").addClass("bridge-count").text(String(fdb.length))));
+        section.append(head);
+
+        if (fdbError) {
+            section.append($("<div>").addClass("bridge-fdb-empty")
+                .attr("title", fdbError)
+                .append($("<i>").addClass("bi bi-exclamation-triangle").attr("aria-hidden", "true"))
+                .append($("<span>").text(I18N.i("fdb load failed"))));
+            return section;
+        }
+        if (fdb.length === 0) {
+            section.append($("<div>").addClass("bridge-fdb-empty")
+                .append($("<i>").addClass("bi bi-diagram-2").attr("aria-hidden", "true"))
+                .append($("<span>").text(I18N.i("fdb empty"))));
+            return section;
+        }
+
+        const wrap = $("<div>").addClass("bridge-fdb-wrap");
+        const table = $("<table>").addClass("bridge-fdb")
+            .attr("aria-label", I18N.i("forwarding database"));
+        const headRow = $("<tr>");
+        for (const label of ["mac", "port", "vlan", "state", "flags"]) {
+            headRow.append($("<th>").attr("scope", "col").text(I18N.i(label)));
+        }
+        table.append($("<thead>").append(headRow));
+        const body = $("<tbody>");
+        for (const entry of fdb) {
+            const row = $("<tr>");
+            row.append($("<td>").addClass("bridge-fdb-mac").text(entry.mac || "—"));
+            row.append($("<td>").addClass("bridge-fdb-port").text(entry.port || "—"));
+            row.append($("<td>").addClass("bridge-fdb-vlan").text(entry.vlan > 0 ? String(entry.vlan) : "—"));
+            row.append($("<td>").addClass("bridge-fdb-state").text(entry.state || "—"));
+            const flags = Array.isArray(entry.flags) ? entry.flags.join(", ") : "";
+            row.append($("<td>").addClass("bridge-fdb-flags").text(flags || "—"));
+            body.append(row);
+        }
+        table.append(body);
+        wrap.append(table);
+        section.append(wrap);
+        return section;
+    }
+
+    detailAdd(bridge, available) {
+        const add = $("<div>").addClass("bridge-add");
+        add.append($("<label>").addClass("bridge-add-label").attr("for", "bridge-add-select")
+            .text(I18N.i("available interfaces")));
+        const row = $("<div>").addClass("bridge-add-row");
+        const select = $("<select>").attr("id", "bridge-add-select")
+            .addClass("form-control form-control-sm")
+            .prop("disabled", available.length === 0);
+        if (available.length === 0) {
+            select.append(new Option(I18N.i("no available interfaces"), ""));
+        }
+        for (const port of available) {
+            select.append(new Option(port, port));
+        }
+        const vlanId = $("<input>").attr({
+            id: "bridge-vlan-id",
+            type: "number",
+            min: "0",
+            max: "4094",
+            step: "1",
+            value: "0",
+            placeholder: "0",
+            title: I18N.i("vlan id"),
+            "aria-label": I18N.i("vlan id"),
+        }).addClass("form-control form-control-sm bridge-vlan-id")
+            .prop("disabled", available.length === 0);
+        const button = $("<button>").attr("type", "button").addClass("btn btn-outline-info btn-sm")
+            .prop("disabled", available.length === 0)
+            .append($("<i>").addClass("bi bi-plus-lg").attr("aria-hidden", "true"))
+            .append($("<span>").text(I18N.i("add member")))
+            .on("click", () => this.attachMember(bridge, String(select.val() || ""),
+                String(vlanId.val() || "0"), button));
+        const vlanField = $("<div>").addClass("bridge-vlan-field")
+            .append($("<span>").addClass("bridge-vlan-prefix").text(I18N.i("vlan")))
+            .append(vlanId);
+        row.append(select, vlanField, button);
+        add.append(row);
+        add.append($("<p>").addClass("bridge-hint")
+            .append($("<i>").addClass("bi bi-info-circle").attr("aria-hidden", "true"))
+            .append($("<span>").text(I18N.i("vlan hint"))));
+        return add;
+    }
+
+    renderDetailPlaceholder() {
+        this.detailSeq++;
+        this.detailName = "";
+        this.details.removeAttr("aria-busy").empty().append(
+            this.emptyView("bi-diagram-3", I18N.i("select a bridge"),
+                I18N.i("select a bridge to inspect its members")));
+    }
+
+    renderDetailLoading() {
+        this.detailName = "";
+        this.details.empty().attr("aria-busy", "true");
+        const holder = $("<div>").addClass("bridge-detail-skeleton");
+        holder.append($("<div>").addClass("bridge-skeleton is-name"));
+        holder.append($("<div>").addClass("bridge-skeleton is-tags"));
+        holder.append($("<div>").addClass("bridge-skeleton is-metrics"));
+        holder.append($("<div>").addClass("bridge-skeleton is-members"));
+        this.details.append(holder);
+    }
+
+    renderDetailError(error) {
+        this.details.removeAttr("aria-busy").empty();
+        this.details.append(this.emptyView("bi-exclamation-triangle", I18N.i("load bridges failed"),
+            this.errorText(error), {retry: true}));
+    }
+
+    // ---- actions ------------------------------------------------------
+
+    create(event) {
+        event.preventDefault();
+        const input = this.view.find("#node-bridge-name");
+        const name = String(input.val() || "").trim();
+        const error = this.view.find("[data-create-error]").removeClass("is-visible").text("");
+        const submit = this.view.find("[data-submit]").prop("disabled", true);
+        input.removeClass("is-invalid");
         $.ajax({
-            url,
-            method,
-            data: data ? JSON.stringify(data) : undefined,
+            url: this.api.url(),
+            method: "POST",
+            data: JSON.stringify({name}),
             contentType: "application/json",
         }).done(() => {
-            this.status.addClass("alert-success").removeClass("d-none")
-                .text(I18N.i("bridge operation complete"));
-            done();
-        }).fail((error) => this.error(error)).always(() => button.prop("disabled", false));
+            this.view.find("#createBridgeModal").modal("hide");
+            input.val("");
+            Toast.show("success", I18N.i("bridge operation complete"));
+            this.refresh(name);
+        }).fail((err) => {
+            input.addClass("is-invalid");
+            error.text(this.errorText(err)).addClass("is-visible");
+        }).always(() => submit.prop("disabled", false));
     }
 
-    error(error) {
-        this.status.addClass("alert-danger").removeClass("d-none")
-            .text(error.responseText || error.statusText);
+    resetCreate() {
+        this.view.find("#node-bridge-name").val("").removeClass("is-invalid");
+        this.view.find("[data-create-error]").removeClass("is-visible").text("");
+    }
+
+    attachMember(bridge, member, rawVlan, button) {
+        if (!member) {
+            return;
+        }
+        const vlan = Number(String(rawVlan).trim() || "0");
+        if (!Number.isInteger(vlan) || vlan < 0 || vlan > 4094) {
+            Toast.show("danger", I18N.i("invalid vlan id"));
+            return;
+        }
+        button.prop("disabled", true);
+        $.ajax({
+            url: this.api.url(encodeURIComponent(bridge.name) + "/vlan"),
+            method: "POST",
+            data: JSON.stringify({parent: member, vlan}),
+            contentType: "application/json",
+        }).done(() => {
+            Toast.show("success", I18N.i("bridge operation complete"));
+            this.refresh(bridge.name);
+        }).fail((error) => {
+            Toast.show("danger", this.errorText(error));
+        }).always(() => button.prop("disabled", false));
+    }
+
+    confirmRemoveMember(bridge, member) {
+        new BridgeConfirmWid({
+            id: "#bridgeConfirmModal",
+            title: I18N.i("remove member"),
+            message: I18N.i("remove member warning")
+                .replace("{member}", member)
+                .replace("{name}", bridge.name),
+            action: I18N.i("remove"),
+            onConfirm: () => this.detachMember(bridge, member),
+        });
+        $("#bridgeConfirmModal").modal("show");
+    }
+
+    detachMember(bridge, member) {
+        $.ajax({
+            url: this.memberUrl(bridge.name, member),
+            method: "DELETE",
+        }).done(() => {
+            Toast.show("success", I18N.i("bridge operation complete"));
+            this.refresh(bridge.name);
+        }).fail((error) => {
+            Toast.show("danger", this.errorText(error));
+        });
+    }
+
+    confirmDelete(bridge) {
+        new BridgeConfirmWid({
+            id: "#bridgeConfirmModal",
+            title: I18N.i("delete bridge"),
+            message: I18N.i("delete bridge warning").replace("{name}", bridge.name),
+            action: I18N.i("delete"),
+            onConfirm: () => this.deleteBridge(bridge.name),
+        });
+        $("#bridgeConfirmModal").modal("show");
+    }
+
+    deleteBridge(name) {
+        $.ajax({
+            url: this.api.url(encodeURIComponent(name)),
+            method: "DELETE",
+        }).done(() => {
+            Toast.show("success", I18N.i("bridge operation complete"));
+            this.selected = "";
+            this.detailName = "";
+            this.refresh("");
+        }).fail((error) => {
+            Toast.show("danger", this.errorText(error));
+        });
+    }
+
+    memberUrl(name, member) {
+        return this.api.url(encodeURIComponent(name)) + "/member/" + encodeURIComponent(member);
+    }
+
+    openCreate() {
+        $("#createBridgeModal").modal("show");
+    }
+
+    errorText(error) {
+        const text = String((error && error.responseText) || "").trim();
+        return text || I18N.i("bridge operation failed");
     }
 }

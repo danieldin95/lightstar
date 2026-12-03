@@ -204,7 +204,7 @@ export class Guest extends Container {
                             <button id="consoles" type="button"
                                     class="btn btn-outline-dark dropdown-toggle dropdown-toggle-split"
                                     data-toggle="dropdown" aria-expanded="false" ${disabled}>
-                                <span class="sr-only">Toggle Dropdown</span></button>
+                                <span class="sr-only">Toggle dropdown</span></button>
                             <div id="console-more" class="dropdown-menu" aria-labelledby="consoles">
                                 <a id="console-self" class="dropdown-item" href="javascript:void(0)" data="${vncUrl}">
                                     {{'console in self' | i}}
@@ -227,7 +227,7 @@ export class Guest extends Container {
                             <button id="power" type="button"
                                     class="btn btn-outline-dark dropdown-toggle dropdown-toggle-split"
                                     data-toggle="dropdown" aria-expanded="false">
-                                <span class="sr-only">Toggle Dropdown</span>
+                                <span class="sr-only">Toggle dropdown</span>
                             </button>
                             <div id="power-more" class="dropdown-menu" aria-labelledby="power">
                                 <a id="start" class="dropdown-item" href="javascript:void(0)">{{'power on' | i}}</a>
@@ -341,7 +341,7 @@ export class Guest extends Container {
                                     <button id="creates" type="button"
                                         class="btn btn-outline-info dropdown-toggle dropdown-toggle-split"
                                         data-toggle="dropdown" aria-expanded="false">
-                                        <span class="sr-only">Toggle Dropdown</span>
+                                        <span class="sr-only">Toggle dropdown</span>
                                     </button>
                                     <div id="create-more" class="dropdown-menu" aria-labelledby="creates">
                                         <a id="create-iso" class="dropdown-item" data-toggle="modal" data-target="#createIsoModal">

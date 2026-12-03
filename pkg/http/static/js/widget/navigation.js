@@ -7,6 +7,7 @@ import {PasswordApi} from "../api/passwordapi.js";
 import {Utils} from "../lib/utils.js";
 import {Widget} from "./widget.js";
 import {PreferencesWid} from "./user/preferences.js";
+import {HistoryWid} from "./index/history.js";
 
 
 
@@ -21,6 +22,7 @@ export class NavigationWid extends Widget {
         this.user = props.hyper.attr('user');
         this.home = props.hyper.attr('name');
         this.active = "";
+        this.history = null;
         this.refresh();
     }
 
@@ -54,6 +56,7 @@ export class NavigationWid extends Widget {
             forceActive(this.active);
             this.node();
             $(this.parent).html(this.view);
+            this.historyPanel();
             // Move account modals to body to avoid sidebar stacking-context overlay issues.
             let prefsModal = this.view.find('#preferencesModal');
             let passwdModal = this.view.find('#changePasswdModal');
@@ -92,7 +95,38 @@ export class NavigationWid extends Widget {
             }));
             this.node();
             $(this.parent).html(this.view);
+            this.historyPanel();
         });
+    }
+
+    // Operation history lives in the rail. The navigation is rebuilt on each
+    // route change, so keep one HistoryWid and rebind it to the new nodes
+    // instead of creating (and leaking) a widget per navigation refresh.
+    historyPanel() {
+        if (this.view.find("#nav-history-list").length === 0) {
+            return;
+        }
+        if (!this.history) {
+            this.history = new HistoryWid({
+                id: "#nav-history-list",
+                pageSize: 12,
+                pager: {
+                    prev: "#nav-history-prev",
+                    next: "#nav-history-next",
+                    info: "#nav-history-page",
+                },
+                count: "#nav-history-count",
+            });
+        } else {
+            this.history.bind();
+        }
+        const search = this.view.find("#nav-history-search");
+        search.val(this.history.search).off("input").on("input", (e) => {
+            this.history.setSearch($(e.currentTarget).val() || "");
+        });
+        this.view.find("#nav-history-refresh").off("click").on("click", () => this.history.refresh());
+        this.view.find("#nav-history-download").off("click").on("click", () => this.history.downloadCSV());
+        this.history.refresh();
     }
 
     nodeName(host, view) {
@@ -153,7 +187,7 @@ export class NavigationWid extends Widget {
 
     render(v) {
         return this.compile(`
-        <nav id="navs" class="navbar navbar-expand-md navbar-dark bg-dark sidebar-nav">
+        <nav id="navs" class="navbar navbar-expand-lg navbar-dark bg-dark sidebar-nav">
         <div class="nav-top d-flex align-items-center justify-content-between w-100">
             <!-- Brand -->
             <a class="navbar-brand" href="${this.home}" aria-label="LightStar">
@@ -175,7 +209,7 @@ export class NavigationWid extends Widget {
         </div>
         <!-- Collapse bar -->
         <button class="navbar-toggler" type="button" data-toggle="collapse"
-                data-target="#navbarMore" aria-controls="navbarMore" aria-expanded="false" aria-label="Toggle Navigation">
+                data-target="#navbarMore" aria-controls="navbarMore" aria-expanded="false" aria-label="Toggle navigation">
             <span class="navbar-toggler-icon"/>
         </button>
         <!-- More bar -->
@@ -212,8 +246,44 @@ export class NavigationWid extends Widget {
                     </a>
                 </li>
             </ul>
+            <!-- Operation history -->
+            <div id="nav-history" class="nav-history">
+                <div class="nav-history-head">
+                    <i class="bi bi-clock-history" aria-hidden="true"></i>
+                    <span class="nav-history-title">{{'history' | i}}</span>
+                    <span id="nav-history-count" class="history-count"
+                          title="{{'records' | i}}">0</span>
+                </div>
+                <div class="nav-history-search">
+                    <i class="bi bi-search" aria-hidden="true"></i>
+                    <input id="nav-history-search" type="search" class="form-control form-control-sm"
+                           autocomplete="off" placeholder="{{'search' | i}}"
+                           aria-label="{{'search' | i}}">
+                </div>
+                <div id="nav-history-list" class="nav-history-list" aria-live="polite"></div>
+                <div class="nav-history-foot">
+                    <button id="nav-history-prev" type="button" class="btn btn-sm"
+                            title="{{'previous' | i}}" aria-label="{{'previous' | i}}">
+                        <i class="bi bi-chevron-left" aria-hidden="true"></i>
+                    </button>
+                    <span id="nav-history-page" class="nav-history-page">1/1</span>
+                    <button id="nav-history-next" type="button" class="btn btn-sm"
+                            title="{{'next' | i}}" aria-label="{{'next' | i}}">
+                        <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                    </button>
+                    <span class="nav-history-spacer"></span>
+                    <button id="nav-history-refresh" type="button" class="btn btn-sm"
+                            title="{{'refresh' | i}}" aria-label="{{'refresh' | i}}">
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                    </button>
+                    <button id="nav-history-download" type="button" class="btn btn-sm"
+                            title="{{'download' | i}}" aria-label="{{'download' | i}}">
+                        <i class="bi bi-download" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
             <!-- User -->      
-            <ul class="navbar-nav">
+            <ul class="navbar-nav nav-user">
                 <li class="nav-item dropdown">
                     <a id="userMore" class="nav-link dropdown-toggle" href="javascript:void(0)" data-toggle="dropdown" 
                         aria-haspopup="true" aria-expanded="false">

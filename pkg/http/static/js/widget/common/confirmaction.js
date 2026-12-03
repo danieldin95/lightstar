@@ -11,11 +11,12 @@ export class ConfirmActionWid extends FormModalWid {
 
     template() {
         let prompt = this.action === "destroy" ? "are you sure you want to destroy" : "are you sure you want to remove";
+        let title = this.action === "destroy" ? "confirm destruction" : "confirm removal";
         return this.compile(`
         <div class="modal-dialog modal-dialog-centered model-md" role="document">
         <div class="modal-content">
             <div class="modal-header">
-                <h7 class="modal-title text-danger">{{'danger' | i}}</h7>
+                <h7 class="modal-title text-danger">{{'${title}' | i}}</h7>
             </div>
             <div class="modal-body">
                 <p class="text-center font-weight-normal">

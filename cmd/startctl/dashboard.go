@@ -64,8 +64,20 @@ func (c *commands) bridge(args []string) int {
 		case "remove-member":
 			return c.send("DELETE", path, nil)
 		}
+	case 4:
+		if args[0] == "add-vlan" {
+			vlan, err := strconv.Atoi(args[3])
+			if err != nil || vlan < 0 || vlan > 4094 {
+				return c.fail(fmt.Errorf("invalid vlan id %q", args[3]))
+			}
+			path := "/api/bridge/" + url.PathEscape(args[1]) + "/vlan"
+			return c.send("POST", path, map[string]interface{}{
+				"parent": args[2],
+				"vlan":   vlan,
+			})
+		}
 	}
-	return c.missing("bridge list|show|create|remove|add-member|remove-member")
+	return c.missing("bridge list|show|create|remove|add-member|remove-member|add-vlan")
 }
 
 func (c *commands) actionResult(raw []byte, action, path string) int {

@@ -48,8 +48,7 @@ a:hover, a:focus {
         padding: 0 4rem;
     }
     .context #notice,
-    .context #container,
-    .context #global-history {
+    .context #container {
         margin: 0;
     }
 }
@@ -60,8 +59,7 @@ a:hover, a:focus {
         padding: 0 0.5rem;
     }
     .context #notice,
-    .context #container,
-    .context #global-history {
+    .context #container {
         margin: 0;
     }
 }
@@ -484,8 +482,7 @@ ol, ul, dl {
     }
 
     .context #notice,
-    .context #container,
-    .context #global-history {
+    .context #container {
         margin-left: 0 !important;
         margin-right: 0 !important;
     }

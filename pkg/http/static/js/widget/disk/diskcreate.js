@@ -58,9 +58,9 @@ export class DiskCreateWid extends FormModalWid {
                         <label for="bus" class="col-form-label-sm ">{{'target bus' | i}}</label>
                         <div class="input-group">
                             <select class="select-lg" id="bus" name="bus">
-                                <option value="virtio" selected>Linux Virtual IO</option>
-                                <option value="scsi">Logical SCSI</option>
-                                <option value="ide">Logical IDE</option>
+                                <option value="virtio" selected>VirtIO</option>
+                                <option value="scsi">SCSI</option>
+                                <option value="ide">IDE</option>
                             </select>  
                         </div>            
                     </div>
@@ -91,7 +91,7 @@ export class DiskCreateWid extends FormModalWid {
             </div>
             <div id="" class="modal-footer">
                 <button name="cancel-btn" class="btn btn-outline-dark btn-sm">{{'cancel' | i}}</button>
-                <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'finish' | i}}</button>
+                <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'add' | i}}</button>
             </div>
         </div>
         </div>`);

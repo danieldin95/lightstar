@@ -29,6 +29,43 @@ scenario_node_bridge() {
     [[ "$HTTP_CODE" == 409 ]] && ok "bridge deletion rejects attached members" ||
         bad "expected 409 while bridge still has members" "$HTTP_CODE"
     cli_check "remove node bridge member" bridge remove-member "$NODE_BRIDGE" "$NODE_MEMBER" || return
+    if ! docker exec "$BRIDGE_TEST_CONTAINER" ip link add name "$NODE_VLAN_PARENT" type dummy; then
+        bad "create vlan parent interface"
+        return
+    fi
+    NODE_VLAN_CREATED=1
+    docker exec "$BRIDGE_TEST_CONTAINER" ip link set dev "$NODE_VLAN_PARENT" up
+    cli_check "add whole interface with vlan 0" bridge add-vlan "$NODE_BRIDGE" "$NODE_VLAN_PARENT" 0 || return
+    if cli_check "read whole interface membership" bridge show "$NODE_BRIDGE"; then
+        if python3 -c 'import json,sys; assert sys.argv[2] in json.load(open(sys.argv[1]))["bridge"]["members"]' "$BODY" "$NODE_VLAN_PARENT"; then
+            ok "vlan 0 attaches the whole interface"
+        else
+            bad "vlan 0 did not attach the whole interface"
+        fi
+    fi
+    cli_check "remove whole interface member" bridge remove-member "$NODE_BRIDGE" "$NODE_VLAN_PARENT" || return
+    docker exec "$BRIDGE_TEST_CONTAINER" ip addr add 192.0.2.1/32 dev "$NODE_VLAN_PARENT"
+    api POST "/api/bridge/$NODE_BRIDGE/vlan" "{\"parent\":\"$NODE_VLAN_PARENT\",\"vlan\":$NODE_VLAN_ID}"
+    [[ "$HTTP_CODE" == 409 ]] && ok "vlan rejects a parent with an address" ||
+        bad "expected 409 for a parent with an address" "$HTTP_CODE"
+    api POST "/api/bridge/$NODE_BRIDGE/vlan" "{"parent":"$NODE_VLAN_PARENT","vlan":0}"
+    [[ "$HTTP_CODE" == 409 ]] && ok "vlan 0 rejects an interface with an address" ||
+        bad "expected 409 for a whole interface with an address" "$HTTP_CODE"
+    docker exec "$BRIDGE_TEST_CONTAINER" ip addr del 192.0.2.1/32 dev "$NODE_VLAN_PARENT"
+    cli_check "add vlan bridge member" bridge add-vlan "$NODE_BRIDGE" "$NODE_VLAN_PARENT" "$NODE_VLAN_ID" || return
+    if cli_check "read vlan bridge membership" bridge show "$NODE_BRIDGE"; then
+        if python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); assert sys.argv[2] in data["bridge"]["members"]; assert sys.argv[3] in data["vlanParents"]' "$BODY" "$NODE_VLAN_MEMBER" "$NODE_VLAN_PARENT"; then
+            ok "vlan member is attached"
+        else
+            bad "vlan member is missing from the bridge"
+        fi
+    fi
+    docker exec "$BRIDGE_TEST_CONTAINER" ip addr add 192.0.2.2/32 dev "$NODE_VLAN_MEMBER"
+    api POST "/api/bridge/$NODE_BRIDGE/vlan" "{\"parent\":\"$NODE_VLAN_PARENT\",\"vlan\":$NODE_VLAN_ID}"
+    [[ "$HTTP_CODE" == 409 ]] && ok "vlan rejects a subinterface with an address" ||
+        bad "expected 409 for a subinterface with an address" "$HTTP_CODE"
+    docker exec "$BRIDGE_TEST_CONTAINER" ip addr del 192.0.2.2/32 dev "$NODE_VLAN_MEMBER"
+    cli_check "remove vlan bridge member" bridge remove-member "$NODE_BRIDGE" "$NODE_VLAN_MEMBER" || return
     cli_check "define a guest attached to the node bridge" guest create "$NODE_BRIDGE" --disk 0 --datastore "$STORE" --bridge "$NODE_BRIDGE" || return
     NODE_GUEST_CREATED=1
     api DELETE "/api/bridge/$NODE_BRIDGE"

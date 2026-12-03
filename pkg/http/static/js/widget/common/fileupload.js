@@ -40,7 +40,7 @@ export class FileUploadWid extends FormModalWid {
             </div>
             <div id="" class="modal-footer">
                 <button name="cancel-btn" class="btn btn-outline-dark btn-sm">{{'cancel' | i}}</button>
-                <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'finish' | i}}</button>
+                <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'upload' | i}}</button>
             </div>
         </div>
         </div>`);

@@ -23,7 +23,7 @@ export class PreferencesWid extends FormModalWid {
                 <div class="modal-header">
                     <h7 class="page-head">
                         <span class="page-mark tone-sky"><i class="bi bi-sliders" aria-hidden="true"></i></span>
-                        <span>{{'Preferences' | i}}</span>
+                        <span>{{'preferences' | i}}</span>
                     </h7>
                 </div>
                 <div class="modal-body">
@@ -32,8 +32,8 @@ export class PreferencesWid extends FormModalWid {
                             <label for="lang" class="col-form-label-sm">{{'language and region' | i}}</label>
                             <div class="input-group">
                                 <select class="select-lg" id="lang" name="lang">
-                                    <option value="en-US" selected>English/US</option>
-                                    <option value="zh-CN">简体中文/中国</option>
+                                    <option value="en-US" selected>English (US)</option>
+                                    <option value="zh-CN">简体中文 (中国)</option>
                                 </select>
                             </div>
                         </div>
@@ -41,7 +41,7 @@ export class PreferencesWid extends FormModalWid {
                 </div>
                 <div id="" class="modal-footer">
                     <button name="cancel-btn" class="btn btn-outline-dark btn-sm">{{'cancel' | i}}</button>
-                    <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'finish' | i}}</button>
+                    <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'save' | i}}</button>
                 </div>
             </div>
         </div>`);

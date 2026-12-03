@@ -1,4 +1,5 @@
 import {HistoryApi} from "../../api/historyapi.js";
+import {I18N} from "../../lib/i18n.js";
 import {Widget} from "../widget.js";
 
 
@@ -15,16 +16,30 @@ export class HistoryWid extends Widget {
         this.items = [];
         this.pager = props.pager || null;
         this.count = props.count || null;
-        window.addEventListener("lightstar:History:append", () => this.refresh());
+        this.onAppend = () => this.refresh();
+        window.addEventListener("lightstar:History:append", this.onAppend);
+        this.bind();
+    }
+
+    // The navigation is rebuilt on every route change, so the controls (and
+    // the container itself) are new nodes; rebind them without creating a
+    // second widget, which would duplicate the global append listener.
+    bind() {
         $(this.id).off("history:refresh").on("history:refresh", () => this.refresh());
         if (this.pager) {
-            $(this.pager.prev).off("click").on("click", () => this.prevPage());
-            $(this.pager.next).off("click").on("click", () => this.nextPage());
+            $(this.pager.prev).off("click.history").on("click.history", () => this.prevPage());
+            $(this.pager.next).off("click.history").on("click.history", () => this.nextPage());
         }
+        // The navigation rebuilds the badge node on each route change; seed it
+        // with the count we already have so it never flashes an empty "0".
+        if (this.count) {
+            $(this.count).text(this.items.length);
+        }
+        this._count = this.items.length;
     }
 
     loading() {
-        return `<tr><td colspan="5" class="text-center">Loading...</td></tr>`;
+        return `<div class="nav-history-empty">Loading...</div>`;
     }
 
     refresh(data, func) {
@@ -77,7 +92,14 @@ export class HistoryWid extends Widget {
             }
         }, (err) => {
             let message = (err && err.statusText) ? err.statusText : "request failed";
-            $(this.id).html(`<tr><td colspan="5" class="text-center">${message}</td></tr>`);
+            this.items = [];
+            this.page = 1;
+            this.updatePager();
+            if (this.count) {
+                $(this.count).text("0");
+                this._count = 0;
+            }
+            $(this.id).empty().append($("<div>").addClass("nav-history-empty").text(message));
         });
     }
 
@@ -102,7 +124,7 @@ export class HistoryWid extends Widget {
             this.page = pageTotal;
         }
         let data = {items: this.pageItems()};
-        $(this.id).html(this.render(data));
+        $(this.id).empty().append(this.render(data));
         this.updatePager();
         this.updateCount();
     }
@@ -195,22 +217,189 @@ export class HistoryWid extends Widget {
         });
     }
 
+    // History list for the navigation rail. Items are built with jQuery so
+    // history text (which can echo a request URL) is never parsed as HTML.
     render(data) {
-        return this.compile(`
-        {{if (items.length === 0)}}
-            <tr>
-                <td colspan="5" class="text-center">{{'no data to display' | i}}</td>
-            </tr>
-        {{/if}}
-        {{each items v i}}
-            <tr>
-                <td>{{v.user}}</td>
-                <td class="history-date">{{v.date}}</td>
-                <td>{{v.client}}</a></td>
-                <td class="history-result" title="{{v.result || '-'}}">{{v.result || '-'}}</td>
-                <td class="history-url" title="{{((v.method || '') + ' ' + (v.url || '')).trim() || '-'}}">{{((v.method || '') + ' ' + (v.url || '')).trim() || '-'}}</td>
-            </tr>
-        {{/each}}
-        `, data);
+        const view = $("<div>").addClass("nav-history-items");
+        if (data.items.length === 0) {
+            view.append($("<div>").addClass("nav-history-empty")
+                .text(I18N.i("no data to display")));
+            return view;
+        }
+        for (const item of data.items) {
+            view.append(this.compactItem(item));
+        }
+        return view;
+    }
+
+    compactItem(record) {
+        const method = String(record.method || "").toUpperCase();
+        const result = String(record.result || "").trim();
+        const title = this.compactTitle(record, method, result);
+        const item = $("<button>").attr("type", "button")
+            .addClass("nav-history-item")
+            .attr("title", title).attr("aria-label", title);
+        item.append($("<span>").addClass("nav-history-dot")
+            .addClass(this.failed(result) ? "is-fail" : "is-ok"));
+        const body = $("<span>").addClass("nav-history-body");
+        const meta = $("<span>").addClass("nav-history-meta");
+        meta.append($("<span>").addClass("nav-history-time").text(this.shortTime(record.date)));
+        if (method) {
+            meta.append($("<span>").addClass("nav-history-method " + this.methodClass(method)).text(method));
+        }
+        body.append(meta);
+        body.append($("<span>").addClass("nav-history-text")
+            .text(this.compactText(record, result)));
+        item.append(body);
+        item.on("click", () => this.showDetail(record, item[0]));
+        return item;
+    }
+
+    ensureDetailModal() {
+        let modal = $("#historyDetailModal");
+        if (modal.length > 0) {
+            return modal;
+        }
+        modal = $(`
+        <div id="historyDetailModal" class="modal fade" tabindex="-1" role="dialog"
+             aria-labelledby="historyDetailTitle" aria-hidden="true">
+          <div class="modal-dialog modal-dialog-centered" role="document">
+            <div class="modal-content history-detail-modal">
+              <div class="modal-header">
+                <div class="page-head">
+                  <span class="page-mark tone-sky"><i class="bi bi-clock-history" aria-hidden="true"></i></span>
+                  <h2 class="modal-title h5" id="historyDetailTitle" data-detail-title></h2>
+                </div>
+                <button type="button" class="close" data-dismiss="modal">
+                  <span aria-hidden="true">&times;</span>
+                </button>
+              </div>
+              <div class="modal-body">
+                <div class="history-detail-head">
+                  <span class="nav-history-method" data-detail-method></span>
+                  <span class="history-detail-status" data-detail-status></span>
+                </div>
+                <dl class="history-detail-facts">
+                  <div class="history-detail-fact">
+                    <dt data-detail-label="user"></dt><dd data-detail-user></dd>
+                  </div>
+                  <div class="history-detail-fact">
+                    <dt data-detail-label="client"></dt><dd data-detail-client></dd>
+                  </div>
+                  <div class="history-detail-fact">
+                    <dt data-detail-label="date"></dt><dd data-detail-date></dd>
+                  </div>
+                  <div class="history-detail-fact">
+                    <dt data-detail-label="method"></dt><dd data-detail-method-text></dd>
+                  </div>
+                  <div class="history-detail-fact">
+                    <dt data-detail-label="url"></dt>
+                    <dd class="history-detail-url" data-detail-url></dd>
+                  </div>
+                  <div class="history-detail-fact">
+                    <dt data-detail-label="result"></dt>
+                    <dd class="history-detail-result" data-detail-result></dd>
+                  </div>
+                </dl>
+              </div>
+              <div class="modal-footer">
+                <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal"
+                        data-detail-close></button>
+              </div>
+            </div>
+          </div>
+        </div>`);
+        modal.find("[data-detail-title]").text(I18N.i("operation detail"));
+        modal.find("[data-detail-close]").text(I18N.i("close"));
+        modal.find(".close").attr("aria-label", I18N.i("close"));
+        for (const field of ["user", "client", "date", "method", "url", "result"]) {
+            modal.find(`[data-detail-label="${field}"]`).text(I18N.i(field));
+        }
+        modal.on("hidden.bs.modal", () => {
+            // Return focus to the row that opened the dialog when it still
+            // exists; the navigation may have been rebuilt in the meantime.
+            if (this.detailTrigger && document.body.contains(this.detailTrigger)) {
+                this.detailTrigger.focus();
+            }
+            this.detailTrigger = null;
+        });
+        $("body").append(modal);
+        return modal;
+    }
+
+    showDetail(record, trigger) {
+        const method = String(record.method || "").toUpperCase();
+        const result = String(record.result || "").trim();
+        const failed = this.failed(result);
+        const modal = this.ensureDetailModal();
+        this.detailTrigger = trigger || null;
+        modal.find("[data-detail-method]")
+            .attr("class", "nav-history-method " + this.methodClass(method))
+            .text(method || "-");
+        modal.find("[data-detail-method-text]").text(method || "-");
+        modal.find("[data-detail-status]")
+            .removeClass("is-ok is-fail")
+            .addClass(failed ? "is-fail" : "is-ok")
+            .text(failed ? I18N.i("failed") : I18N.i("success"));
+        modal.find("[data-detail-user]").text(record.user || "-");
+        modal.find("[data-detail-client]").text(record.client || "-");
+        modal.find("[data-detail-date]").text(record.date || "-");
+        modal.find("[data-detail-url]").text(record.url || "-");
+        modal.find("[data-detail-result]").text(result || "-");
+        modal.modal("show");
+    }
+
+    compactText(record, result) {
+        // A plain "success" says nothing; show the endpoint instead.
+        if (result && !/^(success|ok|-)$/i.test(result)) {
+            return result;
+        }
+        return this.shortURL(record.url);
+    }
+
+    shortURL(url) {
+        const path = String(url || "")
+            .replace(/^https?:\/\/[^/]+/i, "")
+            .replace(/^\/api\//, "");
+        return path || "-";
+    }
+
+    shortTime(date) {
+        const parsed = new Date(date);
+        if (!isNaN(parsed.getTime())) {
+            const pad = (n) => String(n).padStart(2, "0");
+            if (parsed.toDateString() === new Date().toDateString()) {
+                return `${pad(parsed.getHours())}:${pad(parsed.getMinutes())}:${pad(parsed.getSeconds())}`;
+            }
+            return `${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
+        }
+        const text = String(date || "");
+        return text.slice(11, 19) || text.slice(0, 10);
+    }
+
+    compactTitle(record, method, result) {
+        return [
+            record.date || "",
+            [record.user, record.client].filter(Boolean).join(" · "),
+            `${method} ${record.url || ""}`.trim(),
+            result || "-",
+        ].filter(Boolean).join("\n");
+    }
+
+    methodClass(method) {
+        switch (method) {
+            case "POST":
+                return "is-post";
+            case "PUT":
+                return "is-put";
+            case "DELETE":
+                return "is-delete";
+            default:
+                return "is-get";
+        }
+    }
+
+    failed(result) {
+        return /(error|fail|conflict|denied|forbidden|invalid|not found|refused|required|already exists)/i.test(result);
     }
 }

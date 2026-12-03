@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,15 +18,21 @@ var (
 	ErrBridgeNotFound = errors.New("bridge or interface not found")
 	ErrBridgeConflict = errors.New("bridge operation conflicts with current configuration")
 	ErrLinkName       = errors.New("invalid link name")
+	ErrVlanID         = errors.New("invalid vlan id")
 	linkNamePattern   = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}$`)
 	bridgeChanges     sync.Mutex
 )
 
 type nodeLink struct {
-	Name     string `json:"ifname"`
-	Master   string `json:"master"`
+	Name     string   `json:"ifname"`
+	Master   string   `json:"master"`
+	Link     string   `json:"link"`
+	Flags    []string `json:"flags"`
 	LinkInfo struct {
-		Kind string `json:"info_kind"`
+		Kind     string `json:"info_kind"`
+		InfoData struct {
+			ID int `json:"id"`
+		} `json:"info_data"`
 	} `json:"linkinfo"`
 	Addresses []struct {
 		Scope string `json:"scope"`
@@ -33,18 +40,39 @@ type nodeLink struct {
 }
 
 type BridgeMemberOptions struct {
-	Bridge    Bridge   `json:"bridge"`
-	Available []string `json:"available"`
+	Bridge      Bridge     `json:"bridge"`
+	Available   []string   `json:"available"`
+	VlanParents []string   `json:"vlanParents"`
+	Fdb         []FDBEntry `json:"fdb"`
+	FdbError    string     `json:"fdbError,omitempty"`
+}
+
+// FDBEntry is one bridge forwarding database entry. Port is the interface
+// (ifname) that owns the MAC address; VLAN 0 is the untagged domain.
+type FDBEntry struct {
+	MAC   string   `json:"mac"`
+	Port  string   `json:"port"`
+	VLAN  int      `json:"vlan,omitempty"`
+	State string   `json:"state,omitempty"`
+	Flags []string `json:"flags,omitempty"`
+}
+
+func runNet(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	data, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(data)))
+	}
+	return data, nil
 }
 
 func runIP(args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	data, err := exec.CommandContext(ctx, "ip", args...).CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("ip %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(data)))
-	}
-	return data, nil
+	return runNet("ip", args...)
+}
+
+func runBridge(args ...string) ([]byte, error) {
+	return runNet("bridge", args...)
 }
 
 func nodeLinks() (map[string]nodeLink, error) {
@@ -63,16 +91,124 @@ func nodeLinks() (map[string]nodeLink, error) {
 	return links, nil
 }
 
+func (l nodeLink) adminUp() bool {
+	for _, flag := range l.Flags {
+		if flag == "UP" {
+			return true
+		}
+	}
+	return false
+}
+
+func (l nodeLink) hasAddress() bool {
+	for _, addr := range l.Addresses {
+		if addr.Scope != "link" {
+			return true
+		}
+	}
+	return false
+}
+
 func (l nodeLink) candidate(bridge string) bool {
 	if l.Name == "lo" || l.Name == bridge || l.Master != "" || l.LinkInfo.Kind == "bridge" || l.LinkInfo.Kind == "openvswitch" {
 		return false
 	}
-	for _, addr := range l.Addresses {
-		if addr.Scope != "link" {
-			return false
-		}
+	if l.hasAddress() {
+		return false
 	}
 	return linkNamePattern.MatchString(l.Name)
+}
+
+// vlanParent reports whether the link can carry a new VLAN subinterface.
+// The parent itself must be free of addresses and masters, and it has to be
+// a kind of device that supports VLANs (nested VLANs are intentionally out).
+func (l nodeLink) vlanParent(bridge string) bool {
+	if !l.candidate(bridge) {
+		return false
+	}
+	switch l.LinkInfo.Kind {
+	case "", "bond", "team", "veth", "dummy", "macvlan", "ipvlan":
+		return true
+	default:
+		return false
+	}
+}
+
+func validVlanID(id int) bool {
+	return id >= 0 && id <= 4094
+}
+
+func vlanDeviceName(parent string, id int) (string, error) {
+	name := fmt.Sprintf("%s.%d", parent, id)
+	if len(name) > 15 {
+		return "", fmt.Errorf("%w: vlan interface name %q is longer than 15 characters", ErrLinkName, name)
+	}
+	if !linkNamePattern.MatchString(name) {
+		return "", ErrLinkName
+	}
+	return name, nil
+}
+
+type bridgeFDBEntry struct {
+	MAC    string   `json:"mac"`
+	Ifname string   `json:"ifname"`
+	VLAN   int      `json:"vlan"`
+	State  string   `json:"state"`
+	Flags  []string `json:"flags"`
+}
+
+func parseBridgeFDB(data []byte) ([]FDBEntry, error) {
+	var raw []bridgeFDBEntry
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("decode bridge fdb: %w", err)
+	}
+	entries := make([]FDBEntry, 0, len(raw))
+	for _, entry := range raw {
+		if entry.MAC == "" || entry.Ifname == "" {
+			continue
+		}
+		entries = append(entries, FDBEntry{
+			MAC:   entry.MAC,
+			Port:  entry.Ifname,
+			VLAN:  entry.VLAN,
+			State: entry.State,
+			Flags: entry.Flags,
+		})
+	}
+	isSelf := func(entry FDBEntry) bool {
+		for _, flag := range entry.Flags {
+			if flag == "self" {
+				return true
+			}
+		}
+		return false
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		// Learned and static port entries are more useful than the local
+		// multicast addresses that every bridge owns, so keep those last.
+		if isSelf(entries[i]) != isSelf(entries[j]) {
+			return !isSelf(entries[i])
+		}
+		if entries[i].Port != entries[j].Port {
+			return entries[i].Port < entries[j].Port
+		}
+		if entries[i].VLAN != entries[j].VLAN {
+			return entries[i].VLAN < entries[j].VLAN
+		}
+		if entries[i].MAC != entries[j].MAC {
+			return entries[i].MAC < entries[j].MAC
+		}
+		return entries[i].State < entries[j].State
+	})
+	return entries, nil
+}
+
+func nodeFDB(name string) ([]FDBEntry, error) {
+	data, err := runBridge("-j", "fdb", "show", "br", name)
+	if err != nil {
+		return nil, err
+	}
+	return parseBridgeFDB(data)
 }
 
 func localBridge(name string, links map[string]nodeLink) Bridge {
@@ -97,13 +233,27 @@ func NodeBridge(name string) (BridgeMemberOptions, error) {
 	if links[name].LinkInfo.Kind != "bridge" {
 		return BridgeMemberOptions{}, ErrBridgeNotFound
 	}
-	result := BridgeMemberOptions{Bridge: localBridge(name, links), Available: []string{}}
+	result := BridgeMemberOptions{
+		Bridge:      localBridge(name, links),
+		Available:   []string{},
+		VlanParents: []string{},
+		Fdb:         []FDBEntry{},
+	}
 	for _, link := range links {
 		if link.candidate(name) {
 			result.Available = append(result.Available, link.Name)
 		}
+		if link.vlanParent(name) {
+			result.VlanParents = append(result.VlanParents, link.Name)
+		}
 	}
 	sort.Strings(result.Available)
+	sort.Strings(result.VlanParents)
+	if fdb, err := nodeFDB(name); err != nil {
+		result.FdbError = err.Error()
+	} else {
+		result.Fdb = fdb
+	}
 	return result, nil
 }
 
@@ -128,6 +278,97 @@ func CreateNodeBridge(name string) error {
 		if cleanup != nil {
 			return fmt.Errorf("%w; cleanup: %v", err, cleanup)
 		}
+		return err
+	}
+	return nil
+}
+
+// CreateNodeBridgeVlan attaches a parent interface to the bridge. VLAN 0
+// attaches the interface itself; 1-4094 creates <parent>.<vlan> and attaches
+// that. Addresses are never allowed on either side: this API carries bridged
+// L2 traffic, not host IP traffic.
+func CreateNodeBridgeVlan(name, parent string, vlan int) error {
+	if !linkNamePattern.MatchString(name) || !linkNamePattern.MatchString(parent) {
+		return ErrLinkName
+	}
+	if !validVlanID(vlan) {
+		return fmt.Errorf("%w: vlan must be between 0 and 4094", ErrVlanID)
+	}
+	bridgeChanges.Lock()
+	defer bridgeChanges.Unlock()
+	links, err := nodeLinks()
+	if err != nil {
+		return err
+	}
+	if links[name].LinkInfo.Kind != "bridge" {
+		return ErrBridgeNotFound
+	}
+	port, exists := links[parent]
+	if !exists {
+		return fmt.Errorf("%w: parent interface %q not found", ErrBridgeNotFound, parent)
+	}
+	if vlan == 0 {
+		if port.hasAddress() {
+			return fmt.Errorf("%w: interface %q has an address", ErrBridgeConflict, parent)
+		}
+		if port.Master == name {
+			return nil
+		}
+		if port.Master != "" {
+			return fmt.Errorf("%w: interface %q already belongs to %q", ErrBridgeConflict, parent, port.Master)
+		}
+		if !port.candidate(name) {
+			return fmt.Errorf("%w: interface %q cannot be a bridge member", ErrBridgeConflict, parent)
+		}
+		_, err = runIP("link", "set", "dev", parent, "master", name)
+		return err
+	}
+	if !port.vlanParent(name) {
+		return fmt.Errorf("%w: parent interface %q has an address, a master, or cannot carry a vlan", ErrBridgeConflict, parent)
+	}
+	if !port.adminUp() {
+		return fmt.Errorf("%w: parent interface %q is down", ErrBridgeConflict, parent)
+	}
+	childName, err := vlanDeviceName(parent, vlan)
+	if err != nil {
+		return err
+	}
+	if child, exists := links[childName]; exists {
+		if child.LinkInfo.Kind != "vlan" {
+			return fmt.Errorf("%w: link %q exists and is not a vlan interface", ErrBridgeConflict, childName)
+		}
+		if child.Link != "" && child.Link != parent {
+			return fmt.Errorf("%w: vlan interface %q belongs to %q", ErrBridgeConflict, childName, child.Link)
+		}
+		if child.LinkInfo.InfoData.ID != 0 && child.LinkInfo.InfoData.ID != vlan {
+			return fmt.Errorf("%w: vlan interface %q already uses vlan id %d", ErrBridgeConflict, childName, child.LinkInfo.InfoData.ID)
+		}
+		if child.hasAddress() {
+			return fmt.Errorf("%w: vlan interface %q has an address", ErrBridgeConflict, childName)
+		}
+		if child.Master == name {
+			return nil
+		}
+		if child.Master != "" {
+			return fmt.Errorf("%w: vlan interface %q already belongs to %q", ErrBridgeConflict, childName, child.Master)
+		}
+		_, err = runIP("link", "set", "dev", childName, "master", name)
+		return err
+	}
+
+	if _, err := runIP("link", "add", "link", parent, "name", childName,
+		"type", "vlan", "id", strconv.Itoa(vlan)); err != nil {
+		return err
+	}
+	cleanup := func() {
+		_, _ = runIP("link", "delete", "dev", childName, "type", "vlan")
+	}
+	if _, err := runIP("link", "set", "dev", childName, "up"); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := runIP("link", "set", "dev", childName, "master", name); err != nil {
+		cleanup()
 		return err
 	}
 	return nil

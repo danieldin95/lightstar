@@ -39,6 +39,9 @@ NET_NAME="lt-net-${SUFFIX}"
 BRIDGE_NAME="ltbr${SUFFIX: -6}"
 NODE_BRIDGE="ltnb${SUFFIX: -6}"
 NODE_MEMBER="ltnm${SUFFIX: -6}"
+NODE_VLAN_PARENT="ltvp${SUFFIX: -6}"
+NODE_VLAN_ID=100
+NODE_VLAN_MEMBER="${NODE_VLAN_PARENT}.${NODE_VLAN_ID}"
 ISO_NAME="lt-${SUFFIX}.iso"
 TEMPLATE_NAME="lt-${SUFFIX}.raw"
 STORE_ALIAS=""
@@ -87,11 +90,16 @@ UPLOADED=0
 TEMPLATE_UPLOADED=0
 NODE_BRIDGE_CREATED=0
 NODE_MEMBER_CREATED=0
+NODE_VLAN_CREATED=0
 NODE_GUEST_CREATED=0
 
 cleanup_node_bridge() {
     if [[ "$NODE_GUEST_CREATED" == 1 ]]; then
         cli guest remove "$NODE_BRIDGE" >/dev/null 2>&1
+    fi
+    if [[ "$NODE_VLAN_CREATED" == 1 ]]; then
+        docker exec "$BRIDGE_TEST_CONTAINER" ip link delete dev "$NODE_VLAN_MEMBER" type vlan >/dev/null 2>&1
+        docker exec "$BRIDGE_TEST_CONTAINER" ip link delete dev "$NODE_VLAN_PARENT" >/dev/null 2>&1
     fi
     if [[ "$NODE_MEMBER_CREATED" == 1 ]]; then
         docker exec "$BRIDGE_TEST_CONTAINER" ip link delete dev "$NODE_MEMBER" >/dev/null 2>&1

@@ -28,7 +28,7 @@ export class GraphicsCreateWid extends FormModalWid {
                         <div class="input-group">
                             <select class="select-lg" id="type" name="type">
                                 <option value="vnc" selected>VNC</option>
-                                <option value="spice">Spice</option>
+                                <option value="spice">SPICE</option>
                             </select>
                         </div>
                     </div>
@@ -36,7 +36,7 @@ export class GraphicsCreateWid extends FormModalWid {
             </div>
             <div id="" class="modal-footer">
                 <button name="cancel-btn" class="btn btn-outline-dark btn-sm">{{'cancel' | i}}</button>
-                <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'finish' | i}}</button>
+                <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'add' | i}}</button>
             </div>
         </div>
         </div>`);

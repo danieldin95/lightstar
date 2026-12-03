@@ -32,7 +32,7 @@ export class SnapshotCreateWid extends FormModalWid {
             </div>
             <div id="" class="modal-footer">
                 <button name="cancel-btn" class="btn btn-outline-dark btn-sm">{{'cancel' | i}}</button>
-                <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'finish' | i}}</button>
+                <button name="finish-btn" class="btn btn-outline-success btn-sm">{{'create' | i}}</button>
             </div>
         </div>
         </div>`);
