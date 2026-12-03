@@ -26,7 +26,8 @@ RUN set -eu; \
         -ldflags "-s -w \
             -X github.com/danieldin95/lightstar/pkg/libstar.Version=${version} \
             -X github.com/danieldin95/lightstar/pkg/libstar.Commit=${commit}" \
-        -o /out/lightstar ./cmd/lightstar
+        -o /out/lightstar ./cmd/lightstar; \
+    go build -trimpath -ldflags "-s -w" -o /out/startctl ./cmd/startctl
 
 FROM debian:bookworm-slim
 
@@ -42,6 +43,7 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /out/lightstar /usr/bin/lightstar
+COPY --from=build /out/startctl /usr/bin/startctl
 COPY pkg/http/static /var/lightstar/static
 COPY docker/entrypoint.sh /usr/local/bin/lightstar-entrypoint
 

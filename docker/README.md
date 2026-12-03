@@ -53,8 +53,9 @@ docker build -f docker/Dockerfile -t lightstar:0.9.4 .
 ```
 
 The build stage uses the vendored dependencies (`-mod=vendor`) with
-`CGO_ENABLED=0`, so the runtime image only carries the binary, `virsh`, and the
-static assets.
+`CGO_ENABLED=0`. The runtime image includes the server, the `startctl` CLI,
+`virsh`, and the static assets. Run `docker exec lightstar startctl --help`
+to see the available commands.
 
 ### Run
 
