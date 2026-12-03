@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -63,6 +65,7 @@ type BridgeMemberOptions struct {
 // BridgeMemberDetail describes one interface currently enslaved to a bridge.
 type BridgeMemberDetail struct {
 	Name      string   `json:"name"`
+	PortNo    int      `json:"portNo,omitempty"`
 	Kind      string   `json:"kind"`
 	State     string   `json:"state"`
 	OperState string   `json:"operState,omitempty"`
@@ -93,6 +96,7 @@ type VxlanConfig struct {
 // whether the MAC is local, and the remaining ageing time in seconds.
 type FDBEntry struct {
 	PortNo int     `json:"portNo"`
+	Port   string  `json:"port,omitempty"`
 	MAC    string  `json:"mac"`
 	Local  bool    `json:"local"`
 	Ageing float64 `json:"ageing"`
@@ -250,9 +254,36 @@ func localBridge(name string, links map[string]nodeLink) Bridge {
 	return bridge
 }
 
-func bridgeMemberDetail(link nodeLink) BridgeMemberDetail {
+func bridgePortNo(bridge, member string) int {
+	data, err := os.ReadFile(filepath.Join("/sys/class/net", bridge, "brif", member, "port_no"))
+	if err != nil {
+		return 0
+	}
+	value, err := strconv.ParseInt(strings.TrimSpace(string(data)), 0, 64)
+	if err != nil || value <= 0 {
+		return 0
+	}
+	return int(value)
+}
+
+func assignFDBPorts(entries []FDBEntry, details []BridgeMemberDetail) {
+	names := make(map[int]string, len(details))
+	for _, detail := range details {
+		if detail.PortNo > 0 {
+			names[detail.PortNo] = detail.Name
+		}
+	}
+	for i := range entries {
+		if name, ok := names[entries[i].PortNo]; ok {
+			entries[i].Port = name
+		}
+	}
+}
+
+func bridgeMemberDetail(bridge string, link nodeLink) BridgeMemberDetail {
 	detail := BridgeMemberDetail{
 		Name:      link.Name,
+		PortNo:    bridgePortNo(bridge, link.Name),
 		Kind:      link.LinkInfo.Kind,
 		OperState: link.OperState,
 		MAC:       link.Address,
@@ -318,12 +349,13 @@ func NodeBridge(name string) (BridgeMemberOptions, error) {
 	sort.Strings(result.VlanParents)
 	for _, member := range result.Bridge.Members {
 		if link, ok := links[member]; ok {
-			result.MemberDetails = append(result.MemberDetails, bridgeMemberDetail(link))
+			result.MemberDetails = append(result.MemberDetails, bridgeMemberDetail(name, link))
 		}
 	}
 	if fdb, err := nodeFDB(name); err != nil {
 		result.FdbError = err.Error()
 	} else {
+		assignFDBPorts(fdb, result.MemberDetails)
 		result.Fdb = fdb
 	}
 	return result, nil

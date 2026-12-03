@@ -712,6 +712,7 @@ export class Bridges {
             type = "VXLAN";
         }
         add(I18N.i("name"), detail.name || name, true);
+        add(I18N.i("port no"), detail.portNo);
         add(I18N.i("type"), type);
         add(I18N.i("state"), I18N.i(detail.state || "unknown"));
         add(I18N.i("oper state"), detail.operState ? String(detail.operState).toLowerCase() : "");
@@ -788,7 +789,7 @@ export class Bridges {
         const table = $("<table>").addClass("bridge-fdb")
             .attr("aria-label", I18N.i("forwarding database"));
         const headRow = $("<tr>");
-        for (const label of ["port no", "mac", "is local", "ageing timer"]) {
+        for (const label of ["port no", "interface", "mac", "is local", "ageing timer"]) {
             headRow.append($("<th>").attr("scope", "col").text(I18N.i(label)));
         }
         table.append($("<thead>").append(headRow));
@@ -799,18 +800,19 @@ export class Bridges {
             const local = entry.local ? I18N.i("yes") : I18N.i("no");
             const row = $("<tr>");
             row.append($("<td>").addClass("bridge-fdb-portno").text(String(entry.portNo)));
+            row.append($("<td>").addClass("bridge-fdb-port").text(entry.port || "—"));
             row.append($("<td>").addClass("bridge-fdb-mac").text(entry.mac || "—"));
             row.append($("<td>").addClass("bridge-fdb-local").text(local));
             row.append($("<td>").addClass("bridge-fdb-ageing").text(ageing));
             row.attr("data-fdb-search", [
-                entry.portNo, entry.mac || "", entry.local ? "yes local" : "no",
-                ageing,
+                entry.portNo, entry.port || "", entry.mac || "",
+                entry.local ? "yes local" : "no", ageing,
             ].join(" ").toLowerCase());
             body.append(row);
             rows.push(row);
         }
         const noMatch = $("<tr>").addClass("bridge-fdb-no-match d-none")
-            .append($("<td>").attr("colspan", "4").text(I18N.i("no fdb match")));
+            .append($("<td>").attr("colspan", "5").text(I18N.i("no fdb match")));
         body.append(noMatch);
         table.append(body);
         wrap.append(table);

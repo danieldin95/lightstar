@@ -169,7 +169,7 @@ func TestBridgeMemberDetail(t *testing.T) {
 	link.OperState = "UP"
 	link.Flags = []string{"UP"}
 	link.Addresses = []nodeAddress{{Address: "192.0.2.10", PrefixLen: 24, Scope: "global"}}
-	detail := bridgeMemberDetail(link)
+	detail := bridgeMemberDetail("br0", link)
 	if detail.Name != "eno1" || detail.State != "up" || detail.MAC != "00:11:22:33:44:55" ||
 		detail.MTU != 1500 || detail.Master != "br0" || detail.Kind != "" {
 		t.Fatalf("unexpected physical member detail: %+v", detail)
@@ -181,7 +181,7 @@ func TestBridgeMemberDetail(t *testing.T) {
 	vlan := testNodeLink("eno1.100", "vlan")
 	vlan.Link = "eno1"
 	vlan.LinkInfo.InfoData.ID = 100
-	detail = bridgeMemberDetail(vlan)
+	detail = bridgeMemberDetail("br0", vlan)
 	if detail.VLAN != 100 || detail.Parent != "eno1" {
 		t.Fatalf("unexpected vlan member detail: %+v", detail)
 	}
@@ -191,9 +191,25 @@ func TestBridgeMemberDetail(t *testing.T) {
 	vxlan.LinkInfo.InfoData.Remote = "192.0.2.1"
 	vxlan.LinkInfo.InfoData.Local = "192.0.2.2"
 	vxlan.LinkInfo.InfoData.Port = 4789
-	detail = bridgeMemberDetail(vxlan)
+	detail = bridgeMemberDetail("br0", vxlan)
 	if detail.VNI != 100 || detail.Remote != "192.0.2.1" ||
 		detail.Local != "192.0.2.2" || detail.Port != 4789 {
 		t.Fatalf("unexpected vxlan member detail: %+v", detail)
+	}
+}
+
+func TestAssignFDBPorts(t *testing.T) {
+	entries := []FDBEntry{
+		{PortNo: 1, MAC: "00:00:00:00:00:01"},
+		{PortNo: 2, MAC: "00:00:00:00:00:02"},
+		{PortNo: 3, MAC: "00:00:00:00:00:03"},
+	}
+	details := []BridgeMemberDetail{
+		{Name: "veth0", PortNo: 1},
+		{Name: "veth1", PortNo: 2},
+	}
+	assignFDBPorts(entries, details)
+	if entries[0].Port != "veth0" || entries[1].Port != "veth1" || entries[2].Port != "" {
+		t.Fatalf("unexpected port mapping: %+v", entries)
 	}
 }

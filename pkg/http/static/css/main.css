@@ -2691,6 +2691,11 @@ select {
     background: rgba(56, 189, 248, .05);
 }
 
+.bridge-fdb-port {
+    color: #9fd0f5;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 .bridge-fdb-mac {
     color: #e2e8f0;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

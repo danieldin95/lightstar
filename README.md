@@ -86,9 +86,9 @@ a network.
 
 Linux bridges use a list and detail view: create or delete a bridge, attach and
 detach host interfaces, click a member to inspect its type, state, MAC, MTU,
-parent/VLAN/VXLAN fields and addresses, filter the forwarding database (port,
-MAC, local flag, and ageing timer), and see which virtual network owns a
-bridge. Adding a
+parent/VLAN/VXLAN fields and addresses, filter the forwarding database (port
+number, interface, MAC, local flag, and ageing timer), and see which virtual
+network owns a bridge. Adding a
 member takes an optional VLAN: 0 attaches the whole interface, while 1-4094
 creates <interface>.<vlan> and attaches that. A down parent is brought up
 automatically for a VLAN subinterface. VXLAN interfaces can be created from the
