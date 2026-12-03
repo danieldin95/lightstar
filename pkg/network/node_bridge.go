@@ -326,12 +326,24 @@ func CreateNodeBridgeVlan(name, parent string, vlan int) error {
 	if !port.vlanParent(name) {
 		return fmt.Errorf("%w: parent interface %q has an address, a master, or cannot carry a vlan", ErrBridgeConflict, parent)
 	}
-	if !port.adminUp() {
-		return fmt.Errorf("%w: parent interface %q is down", ErrBridgeConflict, parent)
-	}
 	childName, err := vlanDeviceName(parent, vlan)
 	if err != nil {
 		return err
+	}
+	// Creating and enslaving a VLAN subinterface requires the parent to be
+	// administratively up. Bring it up for the user, and restore the previous
+	// state if anything after this point fails.
+	parentWasDown := !port.adminUp()
+	keepParentUp := false
+	if parentWasDown {
+		if _, err := runIP("link", "set", "dev", parent, "up"); err != nil {
+			return fmt.Errorf("%w: failed to bring parent interface %q up: %v", ErrBridgeConflict, parent, err)
+		}
+		defer func() {
+			if !keepParentUp {
+				_, _ = runIP("link", "set", "dev", parent, "down")
+			}
+		}()
 	}
 	if child, exists := links[childName]; exists {
 		if child.LinkInfo.Kind != "vlan" {
@@ -347,13 +359,17 @@ func CreateNodeBridgeVlan(name, parent string, vlan int) error {
 			return fmt.Errorf("%w: vlan interface %q has an address", ErrBridgeConflict, childName)
 		}
 		if child.Master == name {
+			keepParentUp = true
 			return nil
 		}
 		if child.Master != "" {
 			return fmt.Errorf("%w: vlan interface %q already belongs to %q", ErrBridgeConflict, childName, child.Master)
 		}
-		_, err = runIP("link", "set", "dev", childName, "master", name)
-		return err
+		if _, err = runIP("link", "set", "dev", childName, "master", name); err != nil {
+			return err
+		}
+		keepParentUp = true
+		return nil
 	}
 
 	if _, err := runIP("link", "add", "link", parent, "name", childName,
@@ -371,6 +387,7 @@ func CreateNodeBridgeVlan(name, parent string, vlan int) error {
 		cleanup()
 		return err
 	}
+	keepParentUp = true
 	return nil
 }
 

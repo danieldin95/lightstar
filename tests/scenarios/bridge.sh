@@ -34,7 +34,6 @@ scenario_node_bridge() {
         return
     fi
     NODE_VLAN_CREATED=1
-    docker exec "$BRIDGE_TEST_CONTAINER" ip link set dev "$NODE_VLAN_PARENT" up
     cli_check "add whole interface with vlan 0" bridge add-vlan "$NODE_BRIDGE" "$NODE_VLAN_PARENT" 0 || return
     if cli_check "read whole interface membership" bridge show "$NODE_BRIDGE"; then
         if python3 -c 'import json,sys; assert sys.argv[2] in json.load(open(sys.argv[1]))["bridge"]["members"]' "$BODY" "$NODE_VLAN_PARENT"; then
@@ -48,11 +47,16 @@ scenario_node_bridge() {
     api POST "/api/bridge/$NODE_BRIDGE/vlan" "{\"parent\":\"$NODE_VLAN_PARENT\",\"vlan\":$NODE_VLAN_ID}"
     [[ "$HTTP_CODE" == 409 ]] && ok "vlan rejects a parent with an address" ||
         bad "expected 409 for a parent with an address" "$HTTP_CODE"
-    api POST "/api/bridge/$NODE_BRIDGE/vlan" "{"parent":"$NODE_VLAN_PARENT","vlan":0}"
+    api POST "/api/bridge/$NODE_BRIDGE/vlan" "{\"parent\":\"$NODE_VLAN_PARENT\",\"vlan\":0}"
     [[ "$HTTP_CODE" == 409 ]] && ok "vlan 0 rejects an interface with an address" ||
         bad "expected 409 for a whole interface with an address" "$HTTP_CODE"
     docker exec "$BRIDGE_TEST_CONTAINER" ip addr del 192.0.2.1/32 dev "$NODE_VLAN_PARENT"
     cli_check "add vlan bridge member" bridge add-vlan "$NODE_BRIDGE" "$NODE_VLAN_PARENT" "$NODE_VLAN_ID" || return
+    if docker exec "$BRIDGE_TEST_CONTAINER" ip -br link show dev "$NODE_VLAN_PARENT" | grep -q "UP"; then
+        ok "vlan creation brings a down parent up"
+    else
+        bad "vlan creation left the parent interface down"
+    fi
     if cli_check "read vlan bridge membership" bridge show "$NODE_BRIDGE"; then
         if python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); assert sys.argv[2] in data["bridge"]["members"]; assert sys.argv[3] in data["vlanParents"]' "$BODY" "$NODE_VLAN_MEMBER" "$NODE_VLAN_PARENT"; then
             ok "vlan member is attached"

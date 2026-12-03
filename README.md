@@ -86,8 +86,9 @@ Linux bridges use a list and detail view: create or delete a bridge, attach and
 detach host interfaces, inspect the forwarding database (MAC, port, VLAN,
 state, and flags), and see which virtual network owns a bridge. Adding a
 member takes an optional VLAN: 0 attaches the whole interface, while 1-4094
-creates <interface>.<vlan> and attaches that. Both the interface and the
-subinterface must be free of addresses. A bridge cannot be deleted
+creates <interface>.<vlan> and attaches that. A down parent is brought up
+automatically for a VLAN subinterface. Both the interface and the subinterface
+must be free of addresses. A bridge cannot be deleted
 while it still has member interfaces or is used by a virtual network. Bridge
 changes take effect immediately; configure settings that must survive a reboot
 through the host's network configuration.
