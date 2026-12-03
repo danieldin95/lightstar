@@ -25,6 +25,7 @@ class BridgeConfirmWid extends FormModalWid {
         this.view.find("[data-confirm-title]").text(this.title);
         this.view.find("[data-confirm-message]").text(this.message);
         this.view.find("[data-confirm-action]").text(this.action);
+        this.decorateActions();
         this.container().attr("aria-label", this.title);
         this.loading();
         this.onsubmit(this.onConfirm || function () {});
@@ -70,8 +71,9 @@ export class Bridges {
         this.view.find("[data-member-vlan-hint]").text(I18N.i("vlan hint"));
         this.view.find("[data-title]").text(I18N.i("node bridges"));
         this.view.find("[data-description]").text(I18N.i("linux bridges on this host"));
-        this.view.find("[data-create-label], [data-create-title], [data-submit]").text(I18N.i("create bridge"));
-        this.view.find("[data-cancel]").text(I18N.i("cancel"));
+        this.view.find("[data-create-label], [data-create-title]").text(I18N.i("create bridge"));
+        this.view.find("[data-submit-label]").text(I18N.i("create bridge"));
+        this.view.find("[data-cancel-label]").text(I18N.i("cancel"));
         this.view.find("[data-refresh-label]").text(I18N.i("refresh"));
         this.view.find("[data-list-title]").text(I18N.i("bridges"));
         this.view.find("[data-create-desc]").text(I18N.i("create bridge description"));
@@ -165,9 +167,12 @@ export class Bridges {
                                      data-create-error></div>
                             </div>
                             <div class="modal-footer">
-                                <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal"
-                                        data-cancel></button>
-                                <button type="submit" class="btn btn-outline-info btn-sm" data-submit></button>
+                                <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">
+                                    <i class="bi bi-x-lg" aria-hidden="true"></i><span data-cancel-label></span>
+                                </button>
+                                <button type="submit" class="btn btn-outline-info btn-sm" data-submit>
+                                    <i class="bi bi-plus-lg" aria-hidden="true"></i><span data-submit-label></span>
+                                </button>
                             </div>
                         </form>
                     </div>
@@ -207,10 +212,10 @@ export class Bridges {
                             </div>
                             <div class="modal-footer">
                                 <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">
-                                    ${I18N.i("cancel")}
+                                    <i class="bi bi-x-lg" aria-hidden="true"></i>${I18N.i("cancel")}
                                 </button>
                                 <button type="submit" class="btn btn-outline-info btn-sm" data-member-submit>
-                                    ${I18N.i("add member")}
+                                    <i class="bi bi-plus-lg" aria-hidden="true"></i>${I18N.i("add member")}
                                 </button>
                             </div>
                         </form>
@@ -270,10 +275,10 @@ export class Bridges {
                             </div>
                             <div class="modal-footer">
                                 <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">
-                                    ${I18N.i("cancel")}
+                                    <i class="bi bi-x-lg" aria-hidden="true"></i>${I18N.i("cancel")}
                                 </button>
                                 <button type="submit" class="btn btn-outline-info btn-sm" data-vxlan-submit>
-                                    ${I18N.i("add vxlan")}
+                                    <i class="bi bi-plus-lg" aria-hidden="true"></i>${I18N.i("add vxlan")}
                                 </button>
                             </div>
                         </form>

@@ -1337,7 +1337,7 @@ select {
 .dash-head-actions .btn {
     display: inline-flex;
     align-items: center;
-    gap: .35rem;
+    gap: 0;
 }
 
 /* resource counters ------------------------------------------------------ */
@@ -2007,6 +2007,26 @@ select {
     color: #fde68a;
 }
 
+/* Action buttons carry a leading Bootstrap icon; icon-only buttons keep no gap. */
+.btn > .bi {
+    margin-right: .3rem;
+}
+
+#navigation #navs .nav-history-foot .btn > .bi {
+    margin-right: 0;
+}
+
+#btn-next > .bi {
+    margin-right: 0;
+    margin-left: .3rem;
+}
+
+.dropdown-item > .bi {
+    width: 1rem;
+    margin-right: .4rem;
+    text-align: center;
+}
+
 /* Linux bridge page: a bridge list on the left, member detail on the right.
    Both panes are inset trays so they read as one panel split in two. */
 .bridge-body {
@@ -2076,7 +2096,7 @@ select {
 .bridge-toolbar .btn {
     display: inline-flex;
     align-items: center;
-    gap: .35rem;
+    gap: 0;
 }
 
 .bridge-toolbar [data-refresh] {
@@ -2395,7 +2415,7 @@ select {
 .bridge-detail-actions .btn {
     display: inline-flex;
     align-items: center;
-    gap: .35rem;
+    gap: 0;
     white-space: nowrap;
 }
 

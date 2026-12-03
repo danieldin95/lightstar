@@ -249,10 +249,18 @@ export class InstanceCreateWid extends FormModalWid {
                 </div>
             </div>
             <div class="modal-footer text-right">
-                <button type="button" id="btn-prev" class="btn btn-outline-dark btn-sm">{{'previous' | i}}</button>
-                <button type="button" id="btn-next" class="btn btn-outline-info btn-sm">{{'next' | i}}</button>
-                <button type="button" id="btn-cancel" class="btn btn-outline-dark btn-sm">{{'cancel' | i}}</button>
-                <button type="button" id="btn-submit" class="btn btn-outline-success btn-sm">{{'create' | i}}</button>
+                <button type="button" id="btn-prev" class="btn btn-outline-dark btn-sm">
+                    <i class="bi bi-chevron-left" aria-hidden="true"></i>{{'previous' | i}}
+                </button>
+                <button type="button" id="btn-next" class="btn btn-outline-info btn-sm">
+                    {{'next' | i}}<i class="bi bi-chevron-right" aria-hidden="true"></i>
+                </button>
+                <button type="button" id="btn-cancel" class="btn btn-outline-dark btn-sm">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>{{'cancel' | i}}
+                </button>
+                <button type="button" id="btn-submit" class="btn btn-outline-success btn-sm">
+                    <i class="bi bi-check-lg" aria-hidden="true"></i>{{'create' | i}}
+                </button>
             </div>
         </div>
         </div>`);

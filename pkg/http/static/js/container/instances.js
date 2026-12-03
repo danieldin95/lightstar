@@ -58,27 +58,33 @@ export class Instances extends Container {
                     <div class="col-auto mr-auto">
                         <button id="create" type="button" class="btn btn-outline-info btn-sm"
                                 data-toggle="modal" data-target="#createGuestModal">
-                            {{'create new instance' | i}}
+                            <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'create new instance' | i}}
                         </button>
-                        <button id="console" type="button" class="btn btn-outline-dark btn-sm">{{'console' | i}}</button>
-                        <button id="start" type="button" class="btn btn-outline-dark btn-sm">{{'power on' | i}}</button>
+                        <button id="console" type="button" class="btn btn-outline-dark btn-sm">
+                            <i class="bi bi-terminal" aria-hidden="true"></i>{{'console' | i}}
+                        </button>
+                        <button id="start" type="button" class="btn btn-outline-dark btn-sm">
+                            <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
+                        </button>
                         <button id="more" type="button" class="btn btn-outline-dark btn-sm dropdown-toggle"
                                 data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                            {{'actions' | i}}
+                            <i class="bi bi-three-dots" aria-hidden="true"></i>{{'actions' | i}}
                         </button>
                         <div name="btn-more" class="dropdown-menu">
-                            <a id="more-start" class="dropdown-item" href="javascript:void(0)">{{'power on' | i}}</a>
-                            <a id="more-shutdown" class="dropdown-item" href="javascript:void(0)">{{'power off' | i}}</a>
+                            <a id="more-start" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}</a>
+                            <a id="more-shutdown" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-stop-fill" aria-hidden="true"></i>{{'power off' | i}}</a>
                             <div class="dropdown-divider"></div>
-                            <a id="more-suspend" class="dropdown-item" href="javascript:void(0)">{{'suspend' | i}}</a>
-                            <a id="more-resume" class="dropdown-item" href="javascript:void(0)">{{'resume' | i}}</a>
+                            <a id="more-suspend" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-pause-fill" aria-hidden="true"></i>{{'suspend' | i}}</a>
+                            <a id="more-resume" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-play-fill" aria-hidden="true"></i>{{'resume' | i}}</a>
                             <div class="dropdown-divider"></div>
-                            <a id="more-reset" class="dropdown-item" href="javascript:void(0)">{{'reset' | i}}</a>                        
-                            <a id="more-destroy" class="dropdown-item" href="javascript:void(0)">{{'destroy' | i}}</a>
+                            <a id="more-reset" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'reset' | i}}</a>
+                            <a id="more-destroy" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-x-octagon" aria-hidden="true"></i>{{'destroy' | i}}</a>
                         </div>
                     </div>
                     <div class="col-auto">
-                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm" >{{'refresh' | i}}</button>
+                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
+                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
+                        </button>
                     </div>
                 </div>
     

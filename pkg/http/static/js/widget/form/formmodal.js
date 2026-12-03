@@ -47,6 +47,23 @@ export class FormModalWid {
         });
         this.view.find('textarea:not([autocomplete])').attr('autocomplete', 'off');
         this.container().html(this.view);
+        this.decorateActions();
+    }
+
+    decorateActions() {
+        const icon = (name) => $("<i>").addClass("bi " + name).attr("aria-hidden", "true");
+        this.view.find("[name=cancel-btn]").each(function () {
+            const button = $(this);
+            if (button.find("i.bi").length === 0) {
+                button.prepend(icon("bi-x-lg"));
+            }
+        });
+        this.view.find("[name=finish-btn]").each(function () {
+            const button = $(this);
+            if (button.find("i.bi").length === 0) {
+                button.prepend(icon("bi-check-lg"));
+            }
+        });
     }
 
     fetch() {

@@ -89,7 +89,9 @@ export class LoginWid extends Widget {
                 </div>
             </div>
             <div class="card-footer d-flex justify-content-end">
-                <button id="submit" class="btn btn-outline-success btn-sm mr-0">{{ 'login' | i}}</button>
+                <button id="submit" class="btn btn-outline-success btn-sm mr-0">
+                    <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i>{{ 'login' | i}}
+                </button>
             </div>
         </div>
         </form>`, v)

@@ -67,7 +67,7 @@ export class Networks extends Container {
                         <div id="create-btns" class="btn-group btn-group-sm" role="group">
                             <button id="create" type="button" class="btn btn-outline-info btn-sm"
                                     data-toggle="modal" data-target="#createNatModal">
-                                {{'create network' | i}}
+                                <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'create network' | i}}
                             </button>
                             <button id="creates" type="button"
                                     class="btn btn-outline-info dropdown-toggle dropdown-toggle-split"
@@ -76,16 +76,22 @@ export class Networks extends Container {
                             </button>
                             <div id="create-more" class="dropdown-menu" aria-labelledby="creates">
                                 <a id="create-bridge" class="dropdown-item" data-toggle="modal" data-target="#createBridgeModal">
-                                    {{'linux bridge based' | i}}
+                                    <i class="bi bi-diagram-3" aria-hidden="true"></i>{{'linux bridge based' | i}}
                                 </a>                            
                             </div>
                         </div>
                         <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
-                                    title="{{'not available yet' | i}}">{{'edit' | i}}</button>
-                        <button id="delete" type="button" class="btn btn-outline-dark btn-sm">{{'remove' | i}}</button>
+                                    title="{{'not available yet' | i}}">
+                            <i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}
+                        </button>
+                        <button id="delete" type="button" class="btn btn-outline-dark btn-sm">
+                            <i class="bi bi-trash" aria-hidden="true"></i>{{'remove' | i}}
+                        </button>
                     </div>
                     <div class="col-auto">
-                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm" >{{'refresh' | i}}</button>
+                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
+                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
+                        </button>
                     </div>
                 </div>
 

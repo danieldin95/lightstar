@@ -290,14 +290,14 @@ export class NavigationWid extends Widget {
                         ${this.user}@{{hyper.host}}
                     </a>
                     <div class="dropdown-menu dropdown-left" aria-labelledby="userMore">
-                        <a id="fullscreen" class="dropdown-item">{{'full screen' | i}}</a>
+                        <a id="fullscreen" class="dropdown-item"><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>{{'full screen' | i}}</a>
                         <div class="dropdown-divider"></div>
                         <a class="dropdown-item" href="javascript:void(0)" data-toggle="modal" 
-                            data-target="#preferencesModal">{{'preferences' | i}}</a>
+                            data-target="#preferencesModal"><i class="bi bi-sliders" aria-hidden="true"></i>{{'preferences' | i}}</a>
                         <a class="dropdown-item" href="javascript:void(0)" 
-                            data-toggle="modal" data-target="#changePasswdModal">{{'change password' | i}}</a>
+                            data-toggle="modal" data-target="#changePasswdModal"><i class="bi bi-key" aria-hidden="true"></i>{{'change password' | i}}</a>
                         <div class="dropdown-divider"></div>
-                        <a class="dropdown-item" href="/ui/login">{{'logout' | i}}</a>
+                        <a class="dropdown-item" href="/ui/login"><i class="bi bi-box-arrow-right" aria-hidden="true"></i>{{'logout' | i}}</a>
                     </div>
                 </li>
             </ul>

@@ -200,29 +200,30 @@ export class Guest extends Container {
                     <div class="col-auto mr-auto">
                         <div id="console-btns" class="btn-group btn-group-sm" role="group">
                             <button id="console" type="button" class="btn btn-outline-dark btn-sm"
-                                    data-toggle="modal" data-target="#consoleModal" data="${vncUrl}" ${disabled}>{{'console' | i}}</button>
+                                    data-toggle="modal" data-target="#consoleModal" data="${vncUrl}" ${disabled}>
+                                <i class="bi bi-terminal" aria-hidden="true"></i>{{'console' | i}}</button>
                             <button id="consoles" type="button"
                                     class="btn btn-outline-dark dropdown-toggle dropdown-toggle-split"
                                     data-toggle="dropdown" aria-expanded="false" ${disabled}>
                                 <span class="sr-only">Toggle dropdown</span></button>
                             <div id="console-more" class="dropdown-menu" aria-labelledby="consoles">
                                 <a id="console-self" class="dropdown-item" href="javascript:void(0)" data="${vncUrl}">
-                                    {{'console in self' | i}}
+                                    <i class="bi bi-window" aria-hidden="true"></i>{{'console in self' | i}}
                                 </a>
                                 <a id="console-blank" class="dropdown-item" href="javascript:void(0)" data="${vncUrl}">
-                                    {{'console in new blank' | i}}
+                                    <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>{{'console in new blank' | i}}
                                 </a>
                                 <a id="console-window" class="dropdown-item" href="javascript:void(0)" data="${vncUrl}">
-                                    {{'console in new window' | i}}
+                                    <i class="bi bi-window" aria-hidden="true"></i>{{'console in new window' | i}}
                                 </a>
                                 <a id="console-local" class="dropdown-item" href="${localUrl}">
-                                    {{'console by remote viewer' | i}}
+                                    <i class="bi bi-display" aria-hidden="true"></i>{{'console by remote viewer' | i}}
                                 </a>
                             </div>
                         </div>
                         <div id="power-btns" class="btn-group btn-group-sm" role="group">
                             <button id="start" type="button" class="btn btn-outline-dark btn-sm">
-                                {{'power on' | i}}
+                                <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
                             </button>
                             <button id="power" type="button"
                                     class="btn btn-outline-dark dropdown-toggle dropdown-toggle-split"
@@ -230,34 +231,36 @@ export class Guest extends Container {
                                 <span class="sr-only">Toggle dropdown</span>
                             </button>
                             <div id="power-more" class="dropdown-menu" aria-labelledby="power">
-                                <a id="start" class="dropdown-item" href="javascript:void(0)">{{'power on' | i}}</a>
-                                <a id="shutdown" class="dropdown-item" href="javascript:void(0)">{{'power off' | i}}</a>
+                                <a id="start" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}</a>
+                                <a id="shutdown" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-stop-fill" aria-hidden="true"></i>{{'power off' | i}}</a>
                                 <div class="dropdown-divider"></div>
-                                <a id="reset" class="dropdown-item" href="javascript:void(0)">{{'reset' | i}}</a>
-                                <a id="destroy" class="dropdown-item" href="javascript:void(0)">{{'destroy' | i}}</a>
+                                <a id="reset" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'reset' | i}}</a>
+                                <a id="destroy" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-x-octagon" aria-hidden="true"></i>{{'destroy' | i}}</a>
                             </div>
                         </div>
                         <div id="btns-more" class="btn-group btn-group-sm" role="group">
                             <button id="btns-more" type="button" class="btn btn-outline-dark dropdown-toggle btn-sm"
                                     data-toggle="dropdown" aria-expanded="true" aria-expanded="false">
-                                {{'actions' | i}}
+                                <i class="bi bi-three-dots" aria-hidden="true"></i>{{'actions' | i}}
                             </button>
                             <div name="btn-more" class="dropdown-menu" aria-labelledby="btns-more">
-                                <a id="suspend" class="dropdown-item ${disabled}" href="javascript:void(0)">{{'suspend' | i}}</a>
-                                <a id="resume" class="dropdown-item" href="javascript:void(0)">{{'resume' | i}}</a>
+                                <a id="suspend" class="dropdown-item ${disabled}" href="javascript:void(0)"><i class="bi bi-pause-fill" aria-hidden="true"></i>{{'suspend' | i}}</a>
+                                <a id="resume" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-play-fill" aria-hidden="true"></i>{{'resume' | i}}</a>
                                 <a id="setting" class="dropdown-item" href="javascript:void(0)" 
-                                    data-toggle="modal" data-target="#settingModal">{{'setting spec' | i}}</a>
+                                    data-toggle="modal" data-target="#settingModal"><i class="bi bi-sliders" aria-hidden="true"></i>{{'setting spec' | i}}</a>
                                 <a id="title" class="dropdown-item" href="javascript:void(0)" 
-                                    data-toggle="modal" data-target="#settingTitleModal">{{'setting title' | i}}</a>                                    
-                                <a id="dumpxml" class="dropdown-item" href="${dumpUrl}">{{'dump xml' | i}}</a>
+                                    data-toggle="modal" data-target="#settingTitleModal"><i class="bi bi-card-text" aria-hidden="true"></i>{{'setting title' | i}}</a>
+                                <a id="dumpxml" class="dropdown-item" href="${dumpUrl}"><i class="bi bi-file-earmark-code" aria-hidden="true"></i>{{'dump xml' | i}}</a>
                                 <div class="dropdown-divider"></div>
                                 <a id="remove" class="dropdown-item" href="javascript:void(0)" 
-                                    data-toggle="modal" data-target="#removeModal">{{'remove' | i}}</a>
+                                    data-toggle="modal" data-target="#removeModal"><i class="bi bi-trash" aria-hidden="true"></i>{{'remove' | i}}</a>
                             </div>
                         </div>
                     </div>
                     <div class="col-auto">
-                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">{{'refresh' | i}}</button>
+                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
+                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
+                        </button>
                     </div>
                 </div>
                 <div class="card-body-tbl row mr-auto ml-auto pt-2 pb-2 pr-1 pl-1">
@@ -336,7 +339,7 @@ export class Guest extends Container {
                                 <div id="create-btns" class="btn-group btn-group-sm" role="group">
                                     <button id="create" type="button" class="btn btn-outline-info btn-sm"
                                             data-toggle="modal" data-target="#createDiskModal">
-                                        {{'attach disk' | i}}
+                                        <i class="bi bi-hdd" aria-hidden="true"></i>{{'attach disk' | i}}
                                     </button>
                                     <button id="creates" type="button"
                                         class="btn btn-outline-info dropdown-toggle dropdown-toggle-split"
@@ -345,17 +348,23 @@ export class Guest extends Container {
                                     </button>
                                     <div id="create-more" class="dropdown-menu" aria-labelledby="creates">
                                         <a id="create-iso" class="dropdown-item" data-toggle="modal" data-target="#createIsoModal">
-                                            {{'attach cdrom' | i}}
+                                            <i class="bi bi-disc" aria-hidden="true"></i>{{'attach cdrom' | i}}
                                         </a>
                                     </div>
                                 </div>  
                                 <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
-                                    title="{{'not available yet' | i}}">{{'edit' | i}}</button>
+                                    title="{{'not available yet' | i}}">
+                                    <i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}
+                                </button>
                                 <button id="remove" type="button" class="btn btn-outline-dark btn-sm"
-                                    data-toggle="modal" data-target="#removeDiskModal">{{'remove' | i}}</button>
+                                    data-toggle="modal" data-target="#removeDiskModal">
+                                    <i class="bi bi-trash" aria-hidden="true"></i>{{'remove' | i}}
+                                </button>
                             </div>
                             <div class="col-auto">
-                                <button id="refresh" type="button" class="btn btn-outline-dark btn-sm" >{{'refresh' | i}}</button>
+                                <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
+                                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
+                                </button>
                             </div>
                         </div>
                         <div class="card-body-tbl">
@@ -388,14 +397,20 @@ export class Guest extends Container {
                             <div class="col-auto mr-auto">
                                 <button id="create" type="button" class="btn btn-outline-info btn-sm"
                                         data-toggle="modal" data-target="#createInterfaceModal">
-                                    {{'attach interface' | i}}
+                                    <i class="bi bi-plug" aria-hidden="true"></i>{{'attach interface' | i}}
                                 </button>
                                 <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
-                                    title="{{'not available yet' | i}}">{{'edit' | i}}</button>
-                                <button id="remove" type="button" class="btn btn-outline-dark btn-sm">{{'remove' | i}}</button>
+                                    title="{{'not available yet' | i}}">
+                                    <i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}
+                                </button>
+                                <button id="remove" type="button" class="btn btn-outline-dark btn-sm">
+                                    <i class="bi bi-trash" aria-hidden="true"></i>{{'remove' | i}}
+                                </button>
                             </div>
                             <div class="col-auto">
-                                <button id="refresh" type="button" class="btn btn-outline-dark btn-sm" >{{'refresh' | i}}</button>
+                                <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
+                                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
+                                </button>
                             </div>
                         </div>
                         <div class="card-body-tbl">
@@ -427,13 +442,19 @@ export class Guest extends Container {
                             <div class="col-auto mr-auto">
                                 <button id="create" type="button" class="btn btn-outline-info btn-sm"
                                         data-toggle="modal" data-target="#createSnapshotModal">
-                                    {{'create snapshot' | i}}
+                                    <i class="bi bi-camera" aria-hidden="true"></i>{{'create snapshot' | i}}
                                 </button>
-                                <button id="revert" type="button" class="btn btn-outline-dark btn-sm">{{'revert' | i}}</button>
-                                <button id="remove" type="button" class="btn btn-outline-dark btn-sm">{{'remove' | i}}</button>
+                                <button id="revert" type="button" class="btn btn-outline-dark btn-sm">
+                                    <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'revert' | i}}
+                                </button>
+                                <button id="remove" type="button" class="btn btn-outline-dark btn-sm">
+                                    <i class="bi bi-trash" aria-hidden="true"></i>{{'remove' | i}}
+                                </button>
                             </div>
                             <div class="col-auto">
-                                <button id="refresh" type="button" class="btn btn-outline-dark btn-sm" >{{'refresh' | i}}</button>
+                                <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
+                                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
+                                </button>
                             </div>
                         </div>
                         <div class="card-body-tbl">

@@ -83,28 +83,30 @@ export class Pool extends Container {
                 <div class="row card-body-hdl">
                     <div class="col-auto mr-auto">
                         <button id="upload" type="button" class="btn btn-outline-info btn-sm"
-                                 data-toggle="modal" data-target="#uploadStoreModal">{{'upload file' | i}}</button>
+                                 data-toggle="modal" data-target="#uploadStoreModal">
+                            <i class="bi bi-upload" aria-hidden="true"></i>{{'upload file' | i}}
+                        </button>
                         <button id="autostart" type="button" class="btn btn-outline-dark btn-sm">
-                            {{if autostart}}{{'disable autostart' | i}}{{else}}{{'enable autostart' | i}}{{/if}}
+                            <i class="bi bi-power" aria-hidden="true"></i>{{if autostart}}{{'disable autostart' | i}}{{else}}{{'enable autostart' | i}}{{/if}}
                         </button>
                         <div id="btns-more" class="btn-group btn-group-sm" role="group">
                             <button id="btns-more" type="button" class="btn btn-outline-dark dropdown-toggle"
                                     data-toggle="dropdown" aria-expanded="true" aria-expanded="false">
-                                {{'actions' | i}}
+                                <i class="bi bi-three-dots" aria-hidden="true"></i>{{'actions' | i}}
                             </button>
                             <div name="btn-more" class="dropdown-menu" aria-labelledby="btns-more">
                                 <a id="edit" class="dropdown-item disabled" href="javascript:void(0)"
                                    aria-disabled="true" tabindex="-1"
-                                   title="{{'not available yet' | i}}">{{'edit' | i}}</a>
-                                <a id="dumpxml" class="dropdown-item" href="${dumpUrl}">{{'dump xml' | i}}</a>
+                                   title="{{'not available yet' | i}}"><i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}</a>
+                                <a id="dumpxml" class="dropdown-item" href="${dumpUrl}"><i class="bi bi-file-earmark-code" aria-hidden="true"></i>{{'dump xml' | i}}</a>
                                 <div class="dropdown-divider"></div>
-                                <a id="destroy" class="dropdown-item" href="javascript:void(0)">{{'destroy' | i}}</a>
-                                <a id="remove" class="dropdown-item" href="javascript:void(0)">{{'remove' | i}}</a>
+                                <a id="destroy" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-x-octagon" aria-hidden="true"></i>{{'destroy' | i}}</a>
+                                <a id="remove" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-trash" aria-hidden="true"></i>{{'remove' | i}}</a>
                             </div>
                         </div>
                     </div>
                     <div class="col-auto">
-                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">{{'refresh' | i}}</button>
+                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}</button>
                     </div>
                 </div>
                 <div class="card-body-tbl">
@@ -159,16 +161,20 @@ export class Pool extends Container {
                 <div class="row card-body-hdl">
                     <div class="col-auto mr-auto">
                         <button id="upload" type="button" class="btn btn-outline-dark btn-sm"
-                                data-toggle="modal" data-target="#uploadPoolModal">{{'upload' | i}}</button>
+                                data-toggle="modal" data-target="#uploadPoolModal">
+                            <i class="bi bi-upload" aria-hidden="true"></i>{{'upload' | i}}
+                        </button>
                         <button id="remove" type="button" class="btn btn-outline-dark btn-sm"
-                            data-toggle="modal" data-target="#removeVolModal">{{'remove' | i}}</button>
+                            data-toggle="modal" data-target="#removeVolModal">
+                            <i class="bi bi-trash" aria-hidden="true"></i>{{'remove' | i}}
+                        </button>
                     </div>
                     <div class="col-auto mt-auto mb-auto">
                         <button id="datastore" class="btn btn-link btn-sm p-0" data="{{uuid}}">{{name}}:</button>
                         <button id="current"  class="btn btn-link btn-sm p-0 pr-2" data=""></button>
                     </div>
                     <div class="col-auto">
-                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm" >{{'refresh' | i}}</button>
+                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm" ><i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}</button>
                     </div>
                 </div>
                 <div class="card-body-tbl">
