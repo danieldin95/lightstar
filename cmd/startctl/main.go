@@ -22,6 +22,7 @@ Options:
   --url <url>          server address (LIGHTSTAR_URL, default https://127.0.0.1:10010)
   --user <name>        login name (LIGHTSTAR_USER, default admin)
   --password <pass>    login password (LIGHTSTAR_PASSWORD)
+  --auth-file <path>   read login from auth.json (LIGHTSTAR_AUTH_FILE)
   --insecure           skip TLS verification (default true, use --verify to check)
   --timeout <seconds>  request timeout (default 30)
   --json               print the raw JSON answer
@@ -123,6 +124,7 @@ func run(args []string) int {
 	fs.StringVar(&opts.url, "url", env("LIGHTSTAR_URL", "https://127.0.0.1:10010"), "")
 	fs.StringVar(&opts.user, "user", env("LIGHTSTAR_USER", "admin"), "")
 	fs.StringVar(&opts.password, "password", env("LIGHTSTAR_PASSWORD", ""), "")
+	authFile := fs.String("auth-file", os.Getenv("LIGHTSTAR_AUTH_FILE"), "")
 	fs.BoolVar(&opts.insecure, "insecure", true, "")
 	fs.BoolVar(&opts.json, "json", false, "")
 	fs.IntVar(&opts.timeout, "timeout", 30, "")
@@ -143,8 +145,12 @@ func run(args []string) int {
 		opts.insecure = false
 	}
 	if opts.password == "" {
-		fmt.Fprintln(os.Stderr, "startctl: a password is required (--password or LIGHTSTAR_PASSWORD)")
-		return 2
+		password, err := filePassword(opts.url, opts.user, *authFile, os.Getenv("LIGHTSTAR_CONF"))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "startctl: %v\n", err)
+			return 2
+		}
+		opts.password = password
 	}
 
 	c := NewClient(opts.url, opts.user, opts.password, opts.insecure, time.Duration(opts.timeout)*time.Second)

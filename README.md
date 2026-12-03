@@ -17,8 +17,6 @@ This software makes it easier for you to control virtual compute, network and st
 
 ```bash
 make startctl
-export LIGHTSTAR_URL=https://127.0.0.1:10010 LIGHTSTAR_PASSWORD=secret
-
 startctl version                     # server version, user, hypervisor
 startctl hyper                       # cpu and memory of the host
 startctl guest list
@@ -36,6 +34,13 @@ operations, console and XML exports, and history. Use `--host <name>` for a
 configured zone and `--verify` to validate the TLS certificate. For API
 responses, `--json` preserves the original JSON. Volume downloads and viewer
 configuration go to stdout and can be redirected to a file.
+
+For loopback URLs, `startctl` reads the selected user's password from
+`$LIGHTSTAR_CONF/auth.json` when that directory is set. Otherwise it looks in
+`/etc/lightstar/auth.json` and then `/opt/lightstar/conf/auth.json`. The
+default user is `admin`. Use `--auth-file` or `LIGHTSTAR_AUTH_FILE` to select
+a file explicitly. `--password` and `LIGHTSTAR_PASSWORD` take precedence.
+Remote URLs require an explicit password or auth file.
 
 Run `make test-e2e` against a running test server to exercise the CLI and verify
 state changes. See [the scenario guide](tests/README.md) for setup and coverage.
