@@ -37,6 +37,7 @@ The rest of this file describes shape A. Shape B is only a sketch at the end.
 | `/var/run/libvirt/libvirt-sock` mounted | `qemu:///system` connects through this socket |
 | host network namespace | the UI proxies the console over `/ext/ws/graphics` to the qemu VNC/SPICE port, which listens on loopback |
 | datastore paths mounted at the **same** path | domain XML stores host paths; ISO upload writes into the pool directory |
+| `/lightstar` mounted | the daemon defines its own pool `01` at `/lightstar/datastore/01` and writes the domain XML under `/lightstar/datastore/libvirt`; on the host this can be `${LIGHTSTAR_ROOT}/data` |
 | `/etc/lightstar` writable | `history.json` and `session.json` are rewritten periodically |
 | `/var/lightstar/cert` with `crt` + `key` | optional, switches the listener to HTTPS |
 | root inside the container | the socket is `root:libvirt 0660`; otherwise map the libvirt GID |
@@ -58,16 +59,26 @@ static assets.
 ### Run
 
 ```bash
+# Everything the deployment owns is kept under one root, /opt/lightstar:
+#   conf/ cert/ data/   (data is the libvirt datastore, mounted at /lightstar)
+mkdir -p /opt/lightstar/{conf,cert,data}
+
 docker run -d --name lightstar \
   --network host \
   -v /var/run/libvirt/libvirt-sock:/var/run/libvirt/libvirt-sock \
+  -v /opt/lightstar/conf:/etc/lightstar \
+  -v /opt/lightstar/cert:/var/lightstar/cert \
+  -v /opt/lightstar/data:/lightstar \
   -v /var/lib/libvirt/images:/var/lib/libvirt/images \
-  -v lightstar-conf:/etc/lightstar \
-  -e LIGHTSTAR_LISTEN=0.0.0.0:10010 \
   lightstar:0.9.4
 ```
 
-or `docker compose -f docker/docker-compose.yml up -d --build`.
+or the compose file, which reads the same layout from `LIGHTSTAR_ROOT`
+(`/opt/lightstar` by default):
+
+```bash
+docker compose -f docker/docker-compose.yml up -d --build
+```
 
 The entrypoint seeds `/etc/lightstar/{auth,zone,permission}.json` from the
 packaged examples on first start and then `exec`s the daemon, so `docker stop`
@@ -88,6 +99,27 @@ way out).
 `auth.json` stores **plain text** passwords (the login handler compares with
 `==`), so treat the config volume as a secret: keep it `0600`, do not bake it
 into an image, and change the shipped `admin` password on first login.
+
+### What the entrypoints do at runtime
+
+`docker/entrypoint.sh` (client):
+
+- seeds `auth.json`, `zone.json` and `permission.json` from the packaged
+  examples when the configuration volume is empty,
+- enables TLS only when both `<crt-dir>/crt` and `<crt-dir>/key` exist,
+- `exec`s the daemon, so `docker stop` delivers SIGTERM and sessions/history
+  are flushed.
+
+`docker/libvirtd-entrypoint.sh` (host) does what systemd would otherwise do:
+
+- maps the group that owns `/dev/kvm` onto `libvirt-qemu` — the device keeps
+  the *host* group id, which never matches the image, and qemu otherwise dies
+  with `Could not access KVM kernel module: Permission denied`,
+- starts `virtlogd` and `virtlockd`, without which every domain start fails
+  with `Failed to connect socket to /run/libvirt/virtlogd-sock`,
+- starts the system bus when available (libvirt otherwise logs an error and
+  drops firewalld integration),
+- defines and starts the `default` NAT network.
 
 ### Verify
 
@@ -122,7 +154,11 @@ mount or its permissions are wrong.
   libvirtd; keep `libvirt-clients` at the same major version as the host.
 - **storage**: an upload into a pool that is not bind mounted at its host path
   fails or writes to the wrong place. Mount every pool listed by
-  `virsh pool-dumpxml`.
+  `virsh pool-dumpxml`. The daemon adds one pool of its own, `01`, under
+  `/lightstar/datastore/01`, and keeps the domain XML in
+  `/lightstar/datastore/libvirt`; without a `/lightstar` mount the first start
+  logs `mkdir /lightstar/datastore/libvirt: no such file or directory` and the
+  pool never appears.
 - **multi zone**: `zone.json` points at other LightStar instances; nothing
   changes inside the container, but the URLs must be reachable from it (host
   networking makes this the same as running on the host).
@@ -141,12 +177,16 @@ qemu move into containers too, and the topology becomes:
         └────────────── shared datastore volumes ────────────────────┘
 ```
 
-Two variants, both in this directory:
+One compose file covers both shapes: the `libvirtd` service sits behind the
+`libvirt` profile, so the default run is the client-only shape A.
 
-| variant | file | shape |
-| --- | --- | --- |
-| **B1, split** (recommended) | `docker-compose.full.yml` + `libvirtd.Dockerfile` | two containers, one privileged |
-| **B2, all-in-one** | not shipped (see the last bullet) | smallest footprint, worst isolation |
+| run | containers |
+| --- | --- |
+| `docker compose -f docker/docker-compose.yml up -d` | lightstar only, against the host libvirtd |
+| `LIGHTSTAR_SOCKET=${LIGHTSTAR_ROOT}/run docker compose -f docker/docker-compose.yml --profile libvirt up -d` | libvirtd + lightstar |
+
+An all-in-one image (both daemons in one container) is not shipped: it saves a
+container and loses the only isolation left.
 
 The split is preferred because LightStar keeps running unprivileged: only the
 libvirtd container is root-equivalent.

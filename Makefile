@@ -75,13 +75,10 @@ tar: env lightstar ## build tar packages
 	@popd
 
 
-## container image (client of the host libvirtd)
-image: ## build the container image
-	docker build \
-		-f docker/Dockerfile \
-		--build-arg VERSION=$(VER) \
-		--build-arg COMMIT=$(shell git rev-list -1 --short HEAD) \
-		-t lightstar:$(VER) .
+## container images: the lightstar client and the libvirt host
+image: ## build the container images
+	docker build -f docker/Dockerfile -t lightstar:$(VER) .
+	docker build -f docker/libvirtd.Dockerfile -t lightstar-libvirtd:$(VER) .
 
 ## upgrade
 upgrade:

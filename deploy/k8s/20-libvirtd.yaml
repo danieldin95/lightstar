@@ -57,6 +57,8 @@ spec:
               mountPath: /var/lib/libvirt/images
             - name: boot
               mountPath: /var/lib/libvirt/boot
+            - name: lightstar
+              mountPath: /lightstar
             - name: kvm
               mountPath: /dev/kvm
             - name: tun
@@ -65,21 +67,27 @@ spec:
         # Shared with the lightstar pod: the control socket.
         - name: libvirt-run
           hostPath:
-            path: /var/lib/lightstar/run
+            path: /opt/lightstar/run
             type: DirectoryOrCreate
         # Guest definitions. Seed it once from the image (see README), an empty
         # directory hides the packaged qemu.conf/libvirtd.conf.
         - name: libvirt-etc
           hostPath:
-            path: /var/lib/lightstar/libvirt-etc
+            path: /opt/lightstar/libvirt-etc
             type: DirectoryOrCreate
         - name: images
           hostPath:
-            path: /var/lib/libvirt/images
+            path: /opt/lightstar/images
             type: DirectoryOrCreate
         - name: boot
           hostPath:
-            path: /var/lib/libvirt/boot
+            path: /opt/lightstar/boot
+            type: DirectoryOrCreate
+        # The daemon's own pool "01" lives at /lightstar/datastore/01, so the
+        # whole /lightstar tree is mounted, not just its datastore child.
+        - name: lightstar
+          hostPath:
+            path: /opt/lightstar/data
             type: DirectoryOrCreate
         - name: kvm
           hostPath:

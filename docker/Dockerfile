@@ -15,6 +15,8 @@ COPY vendor ./vendor
 COPY cmd ./cmd
 COPY pkg ./pkg
 
+# Version and commit are baked in here, not passed by compose or make: the
+# VERSION file is authoritative, and an explicit --build-arg still wins.
 ARG VERSION=""
 ARG COMMIT=""
 RUN set -eu; \
@@ -48,8 +50,11 @@ COPY dist/resource/auth.json.example /usr/share/lightstar/auth.json
 COPY dist/resource/zone.json.example /usr/share/lightstar/zone.json
 COPY dist/resource/permission.json.example /usr/share/lightstar/permission.json
 
+# /lightstar is the daemon's own datastore root: it defines a pool "01" whose
+# target is /lightstar/datastore/01, and the XML of every domain is written to
+# /lightstar/datastore/libvirt. Create it here so the first start is clean.
 RUN chmod 0755 /usr/local/bin/lightstar-entrypoint \
-    && mkdir -p /etc/lightstar /var/lightstar/cert
+    && mkdir -p /etc/lightstar /var/lightstar/cert /lightstar/datastore
 
 ENV LIGHTSTAR_LISTEN=0.0.0.0:10010 \
     LIGHTSTAR_HYPER=qemu:///system \
@@ -58,7 +63,7 @@ ENV LIGHTSTAR_LISTEN=0.0.0.0:10010 \
     LIGHTSTAR_CRT=/var/lightstar/cert \
     LIGHTSTAR_LOG_LEVEL=2
 
-VOLUME ["/etc/lightstar", "/var/lightstar/cert"]
+VOLUME ["/etc/lightstar", "/var/lightstar/cert", "/lightstar"]
 EXPOSE 10010
 
 # bash's /dev/tcp keeps the image free of curl/wget.

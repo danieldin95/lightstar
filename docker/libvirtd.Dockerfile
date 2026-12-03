@@ -6,12 +6,15 @@
 #
 FROM debian:bookworm-slim
 
+# qemu-system-x86 runs the guests, qemu-utils provides qemu-img, which libvirt
+# shells out to when it creates or converts a volume.
 RUN set -eu; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
         libvirt-daemon-system \
         libvirt-clients \
         qemu-system-x86 \
+        qemu-utils \
         dnsmasq-base \
         iptables \
         dbus \

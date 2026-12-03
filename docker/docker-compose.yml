@@ -1,38 +1,74 @@
-# Run LightStar against the host libvirtd.
+# The LightStar stack.
 #
-# Libvirt itself (libvirtd, qemu, the networks and the storage pools) stays on
-# the host; this container is only the client that drives it through virsh.
+# Default, the client only: it talks to the libvirtd that already runs on the
+# host, and keeps everything it owns under ${LIGHTSTAR_ROOT} (/opt/lightstar):
 #
-# docker compose -f docker/docker-compose.yml up -d --build
+#   docker compose -f docker/docker-compose.yml up -d
+#
+# With libvirt in containers as well, for hosts that cannot run libvirtd:
+#
+#   LIGHTSTAR_SOCKET=/opt/lightstar/run \
+#   docker compose -f docker/docker-compose.yml --profile libvirt up -d
 #
 services:
+  # Virtualisation host in a box. Only started with --profile libvirt.
+  libvirtd:
+    profiles: ["libvirt"]
+    build:
+      context: ..
+      dockerfile: docker/libvirtd.Dockerfile
+    image: lightstar-libvirtd:0.9.4
+    container_name: lightstar-libvirtd
+    restart: unless-stopped
+
+    # qemu needs the kernel: this container is privileged by design.
+    privileged: true
+    cgroup: host
+    security_opt:
+      - apparmor=unconfined
+      - seccomp=unconfined
+
+    network_mode: host
+
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - /dev/kvm:/dev/kvm
+      - /dev/net/tun:/dev/net/tun
+      # The socket written here is the one lightstar connects to.
+      - ${LIGHTSTAR_ROOT:-/opt/lightstar}/run:/var/run/libvirt
+      # Datastores, at identical paths in both containers.
+      - ${LIGHTSTAR_ROOT:-/opt/lightstar}/images:/var/lib/libvirt/images
+      - ${LIGHTSTAR_ROOT:-/opt/lightstar}/boot:/var/lib/libvirt/boot
+      - ${LIGHTSTAR_ROOT:-/opt/lightstar}/data:/lightstar
+      # Guest definitions: mount them to survive a container restart, but seed
+      # the directory from the image first, an empty one hides the packaged
+      # qemu.conf and libvirtd.conf (see README).
+      # - ${LIGHTSTAR_ROOT:-/opt/lightstar}/libvirt-etc:/etc/libvirt
+
   lightstar:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-      args:
-        VERSION: "0.9.4"
     image: lightstar:0.9.4
     container_name: lightstar
     restart: unless-stopped
+    # No depends_on: a dependency would force the profiled libvirtd service on,
+    # so the default run would start a second libvirt next to the host one. The
+    # client connects per request, it simply waits for the socket.
 
     # Needed twice over: the unix socket for libvirt and the qemu VNC/SPICE
     # ports that /ext/ws/graphics proxies to (they usually listen on loopback).
     network_mode: host
 
     volumes:
-      # Control socket of the host libvirtd.
-      - /var/run/libvirt/libvirt-sock:/var/run/libvirt/libvirt-sock
-
-      # Every datastore must be mounted at the path libvirt reports, because
-      # the paths in the domain XML are host paths. Add one line per pool.
+      # Host libvirtd by default; the libvirt profile shares the container one.
+      - ${LIGHTSTAR_SOCKET:-/var/run/libvirt}:/var/run/libvirt
+      - ${LIGHTSTAR_ROOT:-/opt/lightstar}/conf:/etc/lightstar
+      - ${LIGHTSTAR_ROOT:-/opt/lightstar}/cert:/var/lightstar/cert
+      # The libvirt pool path: the daemon defines pool "01" here.
+      - ${LIGHTSTAR_ROOT:-/opt/lightstar}/data:/lightstar
+      # Any other host pool: add one line per pool listed by virsh pool-dumpxml.
       - /var/lib/libvirt/images:/var/lib/libvirt/images
-
-      # Users, zones, permissions, sessions and history.
-      - ./conf:/etc/lightstar
-
-      # Optional: put crt/key here to switch the UI to https.
-      - ./cert:/var/lightstar/cert
 
     environment:
       LIGHTSTAR_LISTEN: 0.0.0.0:10010

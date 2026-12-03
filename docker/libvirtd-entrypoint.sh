@@ -16,9 +16,48 @@ chmod 0755 /var/run/libvirt
 # loudly instead of booting slow, emulated guests.
 if [[ ! -e /dev/kvm ]]; then
     log "warning: /dev/kvm is missing, guests will fall back to emulation"
+else
+    # The device node is bind mounted from the host and keeps the host group
+    # id, which almost never matches the one baked into the image. Without this
+    # qemu fails with "Could not access KVM kernel module: Permission denied".
+    gid=$(stat -c '%g' /dev/kvm)
+    # getent exits 2 when the gid has no name, which pipefail would turn into
+    # a fatal error under set -e.
+    group=$(getent group "$gid" | cut -d: -f1 || true)
+    if [[ -z "$group" ]]; then
+        group="kvm-host"
+        groupadd -g "$gid" "$group" 2>/dev/null || true
+        group=$(getent group "$gid" | cut -d: -f1 || true)
+    fi
+    if [[ -n "$group" ]]; then
+        usermod -aG "$group" libvirt-qemu 2>/dev/null || true
+        log "granted libvirt-qemu access to /dev/kvm via group $group ($gid)"
+    fi
 fi
 
-libvirtd --verbose &
+# Without a system bus libvirt logs an error and drops firewalld integration,
+# so start one when the image ships it.
+if command -v dbus-daemon >/dev/null 2>&1 && [[ ! -S /run/dbus/system_bus_socket ]]; then
+    mkdir -p /run/dbus
+    dbus-daemon --system --fork 2>/dev/null || true
+fi
+
+# libvirt-daemon-system normally socket-activates these two from systemd; in a
+# container nothing starts them, and without virtlogd every domain start fails
+# with "Failed to connect socket to /run/libvirt/virtlogd-sock".
+for daemon in virtlogd virtlockd; do
+    if command -v "$daemon" >/dev/null 2>&1; then
+        "$daemon" -d || log "warning: $daemon did not start"
+    fi
+done
+
+# --verbose logs every object ref/unref, which floods the container log; keep
+# it for debugging only.
+libvirtd_args=()
+if [[ "${LIBVIRTD_VERBOSE:-0}" != "0" ]]; then
+    libvirtd_args+=(--verbose)
+fi
+libvirtd "${libvirtd_args[@]}" &
 pid=$!
 
 for _ in $(seq 1 100); do
