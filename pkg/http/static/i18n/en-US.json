@@ -292,5 +292,13 @@
 	"filter instances": "Filter instances",
 	"filter datastores": "Filter datastores",
 	"filter networks": "Filter networks",
-	"no matching entries": "No matching entries."
+	"no matching entries": "No matching entries.",
+	"member details": "Member details",
+	"oper state": "Oper state",
+	"mtu": "MTU",
+	"master": "Master",
+	"parent": "Parent",
+	"addresses": "Addresses",
+	"none": "None",
+	"physical": "Physical"
 }

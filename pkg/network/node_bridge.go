@@ -25,12 +25,21 @@ var (
 	bridgeChanges     sync.Mutex
 )
 
+type nodeAddress struct {
+	Address   string `json:"local"`
+	PrefixLen int    `json:"prefixlen"`
+	Scope     string `json:"scope"`
+}
+
 type nodeLink struct {
-	Name     string   `json:"ifname"`
-	Master   string   `json:"master"`
-	Link     string   `json:"link"`
-	Flags    []string `json:"flags"`
-	LinkInfo struct {
+	Name      string   `json:"ifname"`
+	Master    string   `json:"master"`
+	Link      string   `json:"link"`
+	Address   string   `json:"address"`
+	MTU       int      `json:"mtu"`
+	OperState string   `json:"operstate"`
+	Flags     []string `json:"flags"`
+	LinkInfo  struct {
 		Kind     string `json:"info_kind"`
 		InfoData struct {
 			ID     int    `json:"id"`
@@ -39,17 +48,34 @@ type nodeLink struct {
 			Port   int    `json:"port"`
 		} `json:"info_data"`
 	} `json:"linkinfo"`
-	Addresses []struct {
-		Scope string `json:"scope"`
-	} `json:"addr_info"`
+	Addresses []nodeAddress `json:"addr_info"`
 }
 
 type BridgeMemberOptions struct {
-	Bridge      Bridge     `json:"bridge"`
-	Available   []string   `json:"available"`
-	VlanParents []string   `json:"vlanParents"`
-	Fdb         []FDBEntry `json:"fdb"`
-	FdbError    string     `json:"fdbError,omitempty"`
+	Bridge        Bridge               `json:"bridge"`
+	Available     []string             `json:"available"`
+	VlanParents   []string             `json:"vlanParents"`
+	MemberDetails []BridgeMemberDetail `json:"memberDetails"`
+	Fdb           []FDBEntry           `json:"fdb"`
+	FdbError      string               `json:"fdbError,omitempty"`
+}
+
+// BridgeMemberDetail describes one interface currently enslaved to a bridge.
+type BridgeMemberDetail struct {
+	Name      string   `json:"name"`
+	Kind      string   `json:"kind"`
+	State     string   `json:"state"`
+	OperState string   `json:"operState,omitempty"`
+	MAC       string   `json:"mac,omitempty"`
+	MTU       int      `json:"mtu,omitempty"`
+	Master    string   `json:"master,omitempty"`
+	Parent    string   `json:"parent,omitempty"`
+	VLAN      int      `json:"vlan,omitempty"`
+	VNI       int      `json:"vni,omitempty"`
+	Remote    string   `json:"remote,omitempty"`
+	Local     string   `json:"local,omitempty"`
+	Port      int      `json:"port,omitempty"`
+	Addresses []string `json:"addresses"`
 }
 
 // FDBEntry is one bridge forwarding database entry. Port is the interface
@@ -224,6 +250,44 @@ func localBridge(name string, links map[string]nodeLink) Bridge {
 	return bridge
 }
 
+func bridgeMemberDetail(link nodeLink) BridgeMemberDetail {
+	detail := BridgeMemberDetail{
+		Name:      link.Name,
+		Kind:      link.LinkInfo.Kind,
+		OperState: link.OperState,
+		MAC:       link.Address,
+		MTU:       link.MTU,
+		Master:    link.Master,
+		Parent:    link.Link,
+		Addresses: []string{},
+	}
+	if link.adminUp() {
+		detail.State = "up"
+	} else {
+		detail.State = "down"
+	}
+	switch detail.Kind {
+	case "vlan":
+		detail.VLAN = link.LinkInfo.InfoData.ID
+	case "vxlan":
+		detail.VNI = link.LinkInfo.InfoData.ID
+		detail.Remote = link.LinkInfo.InfoData.Remote
+		detail.Local = link.LinkInfo.InfoData.Local
+		detail.Port = link.LinkInfo.InfoData.Port
+	}
+	for _, addr := range link.Addresses {
+		if addr.Address == "" {
+			continue
+		}
+		value := addr.Address
+		if addr.PrefixLen > 0 {
+			value = fmt.Sprintf("%s/%d", value, addr.PrefixLen)
+		}
+		detail.Addresses = append(detail.Addresses, value)
+	}
+	return detail
+}
+
 func NodeBridge(name string) (BridgeMemberOptions, error) {
 	if !linkNamePattern.MatchString(name) {
 		return BridgeMemberOptions{}, ErrLinkName
@@ -236,10 +300,11 @@ func NodeBridge(name string) (BridgeMemberOptions, error) {
 		return BridgeMemberOptions{}, ErrBridgeNotFound
 	}
 	result := BridgeMemberOptions{
-		Bridge:      localBridge(name, links),
-		Available:   []string{},
-		VlanParents: []string{},
-		Fdb:         []FDBEntry{},
+		Bridge:        localBridge(name, links),
+		Available:     []string{},
+		VlanParents:   []string{},
+		MemberDetails: []BridgeMemberDetail{},
+		Fdb:           []FDBEntry{},
 	}
 	for _, link := range links {
 		if link.candidate(name) {
@@ -251,6 +316,11 @@ func NodeBridge(name string) (BridgeMemberOptions, error) {
 	}
 	sort.Strings(result.Available)
 	sort.Strings(result.VlanParents)
+	for _, member := range result.Bridge.Members {
+		if link, ok := links[member]; ok {
+			result.MemberDetails = append(result.MemberDetails, bridgeMemberDetail(link))
+		}
+	}
 	if fdb, err := nodeFDB(name); err != nil {
 		result.FdbError = err.Error()
 	} else {

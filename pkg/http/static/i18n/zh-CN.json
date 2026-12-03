@@ -292,5 +292,13 @@
 	"filter instances": "过滤实例",
 	"filter datastores": "过滤数据存储",
 	"filter networks": "过滤网络",
-	"no matching entries": "没有匹配的条目。"
+	"no matching entries": "没有匹配的条目。",
+	"member details": "成员详情",
+	"oper state": "运行状态",
+	"mtu": "MTU",
+	"master": "主网桥",
+	"parent": "父接口",
+	"addresses": "地址",
+	"none": "无",
+	"physical": "物理接口"
 }

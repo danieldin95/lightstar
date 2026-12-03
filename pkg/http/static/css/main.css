@@ -2526,9 +2526,38 @@ select {
     font-size: .75rem;
 }
 
-.bridge-member > .bi {
+.bridge-member-info {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.bridge-member-info > .bi {
     color: #7fb2e5;
     font-size: .75rem;
+}
+
+.bridge-member-info:hover,
+.bridge-member-info:focus {
+    color: #ffffff;
+    outline: none;
+}
+
+.bridge-member-info:hover .bridge-member-name,
+.bridge-member-info:focus .bridge-member-name {
+    text-decoration: underline;
+}
+
+.bridge-member-info:focus-visible {
+    outline: 1px solid #56b4f8;
+    outline-offset: 2px;
 }
 
 .bridge-member-remove {
@@ -2563,6 +2592,30 @@ select {
     border-radius: 8px;
     color: #7c8fa8;
     font-size: .74rem;
+}
+
+.bridge-member-detail {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    gap: .45rem .8rem;
+    margin: 0;
+}
+
+.bridge-member-detail dt {
+    color: #7c8fa8;
+    font-size: .72rem;
+    font-weight: 500;
+}
+
+.bridge-member-detail dd {
+    margin: 0;
+    color: #dbe6f5;
+    font-size: .76rem;
+    overflow-wrap: anywhere;
+}
+
+.bridge-member-detail dd.is-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .bridge-fdb-wrap {
@@ -2858,6 +2911,10 @@ select {
 
     .bridge-vxlan-grid {
         grid-template-columns: 1fr;
+    }
+
+    .bridge-member-detail {
+        grid-template-columns: 6rem minmax(0, 1fr);
     }
 
     .bridge-fdb-search {

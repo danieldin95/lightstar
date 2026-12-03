@@ -9,9 +9,7 @@ func testNodeLink(name, kind string) nodeLink {
 }
 
 func testNodeLinkAddress(link nodeLink, scope string) nodeLink {
-	link.Addresses = append(link.Addresses, struct {
-		Scope string `json:"scope"`
-	}{Scope: scope})
+	link.Addresses = append(link.Addresses, nodeAddress{Scope: scope})
 	return link
 }
 
@@ -160,5 +158,42 @@ func TestValidVxlanPort(t *testing.T) {
 		if validVxlanPort(port) {
 			t.Errorf("validVxlanPort(%d) = true, want false", port)
 		}
+	}
+}
+
+func TestBridgeMemberDetail(t *testing.T) {
+	link := testNodeLink("eno1", "")
+	link.Master = "br0"
+	link.Address = "00:11:22:33:44:55"
+	link.MTU = 1500
+	link.OperState = "UP"
+	link.Flags = []string{"UP"}
+	link.Addresses = []nodeAddress{{Address: "192.0.2.10", PrefixLen: 24, Scope: "global"}}
+	detail := bridgeMemberDetail(link)
+	if detail.Name != "eno1" || detail.State != "up" || detail.MAC != "00:11:22:33:44:55" ||
+		detail.MTU != 1500 || detail.Master != "br0" || detail.Kind != "" {
+		t.Fatalf("unexpected physical member detail: %+v", detail)
+	}
+	if len(detail.Addresses) != 1 || detail.Addresses[0] != "192.0.2.10/24" {
+		t.Fatalf("unexpected addresses: %+v", detail.Addresses)
+	}
+
+	vlan := testNodeLink("eno1.100", "vlan")
+	vlan.Link = "eno1"
+	vlan.LinkInfo.InfoData.ID = 100
+	detail = bridgeMemberDetail(vlan)
+	if detail.VLAN != 100 || detail.Parent != "eno1" {
+		t.Fatalf("unexpected vlan member detail: %+v", detail)
+	}
+
+	vxlan := testNodeLink("vxlan100", "vxlan")
+	vxlan.LinkInfo.InfoData.ID = 100
+	vxlan.LinkInfo.InfoData.Remote = "192.0.2.1"
+	vxlan.LinkInfo.InfoData.Local = "192.0.2.2"
+	vxlan.LinkInfo.InfoData.Port = 4789
+	detail = bridgeMemberDetail(vxlan)
+	if detail.VNI != 100 || detail.Remote != "192.0.2.1" ||
+		detail.Local != "192.0.2.2" || detail.Port != 4789 {
+		t.Fatalf("unexpected vxlan member detail: %+v", detail)
 	}
 }

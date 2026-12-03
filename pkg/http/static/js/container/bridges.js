@@ -67,6 +67,7 @@ export class Bridges {
         this.detailName = "";
         this.filter = "";
         this.detailSeq = 0;
+        this.memberDetails = [];
         this.view = $(this.template());
         this.view.find("[data-member-vlan-hint]").text(I18N.i("vlan hint"));
         this.view.find("[data-title]").text(I18N.i("node bridges"));
@@ -175,6 +176,32 @@ export class Bridges {
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            </div>
+            <div id="bridgeMemberDetailModal" class="modal fade" tabindex="-1" role="dialog"
+                 aria-labelledby="bridgeMemberDetailTitle" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered" role="document">
+                    <div class="modal-content bridge-modal">
+                        <div class="modal-header">
+                            <div class="page-head">
+                                <span class="page-mark tone-sky"><i class="bi bi-hdd-network"
+                                                                   aria-hidden="true"></i></span>
+                                <h2 class="modal-title h5" id="bridgeMemberDetailTitle">${I18N.i("member details")}</h2>
+                            </div>
+                            <button type="button" class="close" data-dismiss="modal"
+                                    aria-label="${I18N.i("close")}">
+                                <span aria-hidden="true">&times;</span>
+                            </button>
+                        </div>
+                        <div class="modal-body">
+                            <dl class="bridge-member-detail" data-member-detail-body></dl>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">
+                                <i class="bi bi-x-lg" aria-hidden="true"></i>${I18N.i("close")}
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -561,10 +588,11 @@ export class Bridges {
         if (!options.silent || this.detailName !== name) {
             this.renderDetailLoading();
         }
-        $.GET(this.api.url(encodeURIComponent(name)), {}, ({bridge, available, fdb, fdbError}) => {
+        $.GET(this.api.url(encodeURIComponent(name)), {}, ({bridge, available, memberDetails, fdb, fdbError}) => {
             if (seq !== this.detailSeq) {
                 return;
             }
+            this.memberDetails = Array.isArray(memberDetails) ? memberDetails : [];
             const ports = Array.isArray(available) ? available : [];
             const entries = Array.isArray(fdb) ? fdb : [];
             this.renderDetail(bridge || {name, members: []}, ports, entries, fdbError || "");
@@ -663,10 +691,55 @@ export class Bridges {
         return section;
     }
 
+    showMemberDetail(name) {
+        const detail = (this.memberDetails || []).find((item) => item.name === name) || {name};
+        const body = this.view.find("[data-member-detail-body]").empty();
+        const add = (label, value, mono) => {
+            if (value === undefined || value === null || value === "") {
+                return;
+            }
+            body.append($("<dt>").text(label));
+            const item = $("<dd>").text(String(value));
+            if (mono) {
+                item.addClass("is-mono");
+            }
+            body.append(item);
+        };
+        let type = detail.kind || I18N.i("physical");
+        if (detail.kind === "vlan") {
+            type = "VLAN";
+        } else if (detail.kind === "vxlan") {
+            type = "VXLAN";
+        }
+        add(I18N.i("name"), detail.name || name, true);
+        add(I18N.i("type"), type);
+        add(I18N.i("state"), I18N.i(detail.state || "unknown"));
+        add(I18N.i("oper state"), detail.operState ? String(detail.operState).toLowerCase() : "");
+        add(I18N.i("mac"), detail.mac, true);
+        add(I18N.i("mtu"), detail.mtu);
+        add(I18N.i("master"), detail.master, true);
+        add(I18N.i("parent"), detail.parent, true);
+        add(I18N.i("vlan id"), detail.vlan);
+        add(I18N.i("vni"), detail.vni);
+        add(I18N.i("remote ip"), detail.remote, true);
+        add(I18N.i("local ip"), detail.local, true);
+        add(I18N.i("destination port"), detail.port);
+        const addresses = Array.isArray(detail.addresses) && detail.addresses.length
+            ? detail.addresses.join(", ") : I18N.i("none");
+        add(I18N.i("addresses"), addresses, true);
+        $("#bridgeMemberDetailModal").modal("show");
+    }
+
     memberChip(bridge, member) {
         const chip = $("<span>").addClass("bridge-member");
-        chip.append($("<i>").addClass("bi bi-hdd-network").attr("aria-hidden", "true"));
-        chip.append($("<span>").addClass("bridge-member-name").text(member));
+        const info = $("<button>").attr({
+            type: "button",
+            title: I18N.i("member details"),
+        }).addClass("bridge-member-info")
+            .append($("<i>").addClass("bi bi-hdd-network").attr("aria-hidden", "true"))
+            .append($("<span>").addClass("bridge-member-name").text(member))
+            .on("click", () => this.showMemberDetail(member));
+        chip.append(info);
         chip.append($("<button>").attr({
             type: "button",
             title: I18N.i("remove member"),
