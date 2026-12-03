@@ -1,19 +1,18 @@
-# The LightStar stack.
+# The LightStar stack: libvirtd with qemu, and the LightStar client.
 #
-# Default, the client only: it talks to the libvirtd that already runs on the
-# host, and keeps everything it owns under ${LIGHTSTAR_ROOT} (/opt/lightstar):
+# Everything lives under ${LIGHTSTAR_ROOT} (/opt/lightstar by default):
 #
 #   docker compose -f docker/docker-compose.yml up -d
 #
-# With libvirt in containers as well, for hosts that cannot run libvirtd:
+# A host that already runs libvirtd only needs the client, pointed at the host
+# socket instead of the container one:
 #
-#   LIGHTSTAR_SOCKET=/opt/lightstar/run \
-#   docker compose -f docker/docker-compose.yml --profile libvirt up -d
+#   LIGHTSTAR_SOCKET=/var/run/libvirt \
+#   docker compose -f docker/docker-compose.yml up -d lightstar
 #
 services:
-  # Virtualisation host in a box. Only started with --profile libvirt.
+  # Virtualisation host in a box, started together with the client.
   libvirtd:
-    profiles: ["libvirt"]
     build:
       context: ..
       dockerfile: docker/libvirtd.Dockerfile
@@ -61,8 +60,9 @@ services:
     network_mode: host
 
     volumes:
-      # Host libvirtd by default; the libvirt profile shares the container one.
-      - ${LIGHTSTAR_SOCKET:-/var/run/libvirt}:/var/run/libvirt
+      # The socket of the libvirtd service above. Point it at
+      # /var/run/libvirt to use a libvirt that runs on the host instead.
+      - ${LIGHTSTAR_SOCKET:-/opt/lightstar/run}:/var/run/libvirt
       - ${LIGHTSTAR_ROOT:-/opt/lightstar}/conf:/etc/lightstar
       - ${LIGHTSTAR_ROOT:-/opt/lightstar}/cert:/var/lightstar/cert
       # The libvirt pool path: the daemon defines pool "01" here.
@@ -71,6 +71,6 @@ services:
       - /var/lib/libvirt/images:/var/lib/libvirt/images
 
     environment:
-      LIGHTSTAR_LISTEN: 0.0.0.0:10010
+      LIGHTSTAR_LISTEN: ${LIGHTSTAR_LISTEN:-0.0.0.0:10010}
       LIGHTSTAR_HYPER: qemu:///system
       LIGHTSTAR_LOG_LEVEL: "2"

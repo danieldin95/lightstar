@@ -74,10 +74,12 @@ docker run -d --name lightstar \
 ```
 
 or the compose file, which reads the same layout from `LIGHTSTAR_ROOT`
-(`/opt/lightstar` by default):
+(`/opt/lightstar` by default) and starts libvirtd next to the client:
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d --build
+# host libvirtd already running: client only
+LIGHTSTAR_SOCKET=/var/run/libvirt \
+  docker compose -f docker/docker-compose.yml up -d lightstar
 ```
 
 The entrypoint seeds `/etc/lightstar/{auth,zone,permission}.json` from the
@@ -177,13 +179,13 @@ qemu move into containers too, and the topology becomes:
         └────────────── shared datastore volumes ────────────────────┘
 ```
 
-One compose file covers both shapes: the `libvirtd` service sits behind the
-`libvirt` profile, so the default run is the client-only shape A.
+One compose file covers both shapes. The default run starts the pair; a host
+that already runs libvirtd only needs the client, pointed at the host socket.
 
 | run | containers |
 | --- | --- |
-| `docker compose -f docker/docker-compose.yml up -d` | lightstar only, against the host libvirtd |
-| `LIGHTSTAR_SOCKET=${LIGHTSTAR_ROOT}/run docker compose -f docker/docker-compose.yml --profile libvirt up -d` | libvirtd + lightstar |
+| `docker compose -f docker/docker-compose.yml up -d` | libvirtd + lightstar |
+| `LIGHTSTAR_SOCKET=/var/run/libvirt docker compose -f docker/docker-compose.yml up -d lightstar` | lightstar only, against the host libvirtd |
 
 An all-in-one image (both daemons in one container) is not shipped: it saves a
 container and loses the only isolation left.
