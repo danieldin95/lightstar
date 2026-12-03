@@ -280,5 +280,13 @@
 	"local ip": "本地 IP（可选）",
 	"destination port": "目的端口",
 	"vxlan hint": "创建 VXLAN 接口并加入当前网桥。",
-	"invalid vxlan": "请输入 1-16777215 的 VNI、远端 IP，以及 1-65535 的端口。"
+	"invalid vxlan": "请输入 1-16777215 的 VNI、远端 IP，以及 1-65535 的端口。",
+	"filter fdb": "过滤 FDB",
+	"port no": "端口号",
+	"is local": "是否本地？",
+	"ageing timer": "老化时间",
+	"no fdb match": "没有匹配的 FDB 表项。",
+	"yes": "是",
+	"no": "否",
+	"interface": "接口"
 }

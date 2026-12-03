@@ -28,10 +28,6 @@ Linux Bridges
 
 ![Linux Bridges](misc/images/linux-bridge.png)
 
-Linux Bridge Network
-
-![Linux bridge network](misc/images/network-host-only.png)
-
 VXLAN Interface
 
 ![VXLAN interface](misc/images/vxlan.png)
@@ -88,8 +84,8 @@ host-only Linux bridge selected from the bridges that are not already bound to
 a network.
 
 Linux bridges use a list and detail view: create or delete a bridge, attach and
-detach host interfaces, inspect the forwarding database (MAC, port, VLAN,
-state, and flags), and see which virtual network owns a bridge. Adding a
+detach host interfaces, filter the forwarding database (port, MAC, local
+flag, and ageing timer), and see which virtual network owns a bridge. Adding a
 member takes an optional VLAN: 0 attaches the whole interface, while 1-4094
 creates <interface>.<vlan> and attaches that. A down parent is brought up
 automatically for a VLAN subinterface. VXLAN interfaces can be created from the

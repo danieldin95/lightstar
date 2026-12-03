@@ -280,5 +280,13 @@
 	"local ip": "Local IP (optional)",
 	"destination port": "Destination port",
 	"vxlan hint": "Creates a VXLAN interface and attaches it to this bridge.",
-	"invalid vxlan": "Enter a VNI between 1 and 16777215, a remote IP, and a port between 1 and 65535."
+	"invalid vxlan": "Enter a VNI between 1 and 16777215, a remote IP, and a port between 1 and 65535.",
+	"filter fdb": "Filter FDB",
+	"port no": "Port no",
+	"is local": "Is local?",
+	"ageing timer": "Ageing timer",
+	"no fdb match": "No FDB entries match the filter.",
+	"yes": "Yes",
+	"no": "No",
+	"interface": "Interface"
 }

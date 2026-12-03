@@ -67,6 +67,7 @@ export class Bridges {
         this.filter = "";
         this.detailSeq = 0;
         this.view = $(this.template());
+        this.view.find("[data-member-vlan-hint]").text(I18N.i("vlan hint"));
         this.view.find("[data-title]").text(I18N.i("node bridges"));
         this.view.find("[data-description]").text(I18N.i("linux bridges on this host"));
         this.view.find("[data-create-label], [data-create-title], [data-submit]").text(I18N.i("create bridge"));
@@ -172,6 +173,50 @@ export class Bridges {
                     </div>
                 </div>
             </div>
+            <div id="bridgeMemberModal" class="modal fade" tabindex="-1" role="dialog"
+                 aria-labelledby="bridgeMemberTitle" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered" role="document">
+                    <div class="modal-content bridge-modal">
+                        <form data-member-form>
+                            <div class="modal-header">
+                                <div class="page-head">
+                                    <span class="page-mark tone-emerald"><i class="bi bi-plus-lg"
+                                                                           aria-hidden="true"></i></span>
+                                    <h2 class="modal-title h5" id="bridgeMemberTitle">${I18N.i("add member")}</h2>
+                                </div>
+                                <button type="button" class="close" data-dismiss="modal"
+                                        aria-label="${I18N.i("close")}">
+                                    <span aria-hidden="true">&times;</span>
+                                </button>
+                            </div>
+                            <div class="modal-body">
+                                <p class="bridge-modal-desc">${I18N.i("available interfaces hint")}</p>
+                                <div class="form-group">
+                                    <label class="bridge-field-label" for="bridge-member-interface">${I18N.i("interface")}</label>
+                                    <select id="bridge-member-interface" name="interface"
+                                            class="form-control form-control-sm" required></select>
+                                </div>
+                                <div class="form-group">
+                                    <label class="bridge-field-label" for="bridge-member-vlan">${I18N.i("vlan")}</label>
+                                    <input id="bridge-member-vlan" name="vlan" type="number" min="0" max="4094"
+                                           step="1" value="0" class="form-control form-control-sm">
+                                </div>
+                                <p class="bridge-field-hint" data-member-vlan-hint></p>
+                                <div class="alert alert-danger bridge-modal-error" role="alert"
+                                     data-member-error></div>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">
+                                    ${I18N.i("cancel")}
+                                </button>
+                                <button type="submit" class="btn btn-outline-info btn-sm" data-member-submit>
+                                    ${I18N.i("add member")}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
             <div id="bridgeVxlanModal" class="modal fade" tabindex="-1" role="dialog"
                  aria-labelledby="bridgeVxlanTitle" aria-hidden="true">
                 <div class="modal-dialog modal-dialog-centered" role="document">
@@ -258,6 +303,10 @@ export class Bridges {
         this.view.find("#createBridgeModal")
             .on("shown.bs.modal", () => this.view.find("#node-bridge-name").trigger("focus"))
             .on("hidden.bs.modal", () => this.resetCreate());
+        this.view.find("[data-member-form]").on("submit", (event) => this.createMember(event));
+        this.view.find("#bridgeMemberModal")
+            .on("shown.bs.modal", () => this.view.find("#bridge-member-interface").trigger("focus"))
+            .on("hidden.bs.modal", () => this.resetMember());
         this.view.find("[data-vxlan-form]").on("submit", (event) => this.createVxlan(event));
         this.view.find("#bridgeVxlanModal")
             .on("shown.bs.modal", () => this.view.find("#bridge-vxlan-vni").trigger("focus"))
@@ -527,12 +576,11 @@ export class Bridges {
         const members = bridge.members || [];
         this.detailName = bridge.name;
         this.details.removeAttr("aria-busy").empty();
-        this.details.append(this.detailHead(bridge, members), this.detailMetrics(bridge, available),
-            this.detailMembers(bridge, members), this.detailFDB(fdb, fdbError),
-            this.detailAdd(bridge, available));
+        this.details.append(this.detailHead(bridge, members, available), this.detailMetrics(bridge, available),
+            this.detailMembers(bridge, members), this.detailFDB(fdb, fdbError));
     }
 
-    detailHead(bridge, members) {
+    detailHead(bridge, members, available) {
         const head = $("<div>").addClass("bridge-detail-head");
         head.append($("<span>").addClass("bridge-detail-mark")
             .append($("<i>").addClass("bi bi-diagram-3").attr("aria-hidden", "true")));
@@ -552,6 +600,12 @@ export class Bridges {
             blocked = I18N.i("remove members first");
         }
         const actions = $("<div>").addClass("bridge-detail-actions");
+        const member = $("<button>").attr("type", "button").addClass("btn btn-outline-info btn-sm")
+            .prop("disabled", available.length === 0)
+            .attr("title", available.length === 0 ? I18N.i("no available interfaces") : I18N.i("add member"))
+            .append($("<i>").addClass("bi bi-plus-lg").attr("aria-hidden", "true"))
+            .append($("<span>").text(I18N.i("add member")))
+            .on("click", () => this.openMember(bridge, available));
         const vxlan = $("<button>").attr("type", "button").addClass("btn btn-outline-info btn-sm")
             .append($("<i>").addClass("bi bi-diagram-2").attr("aria-hidden", "true"))
             .append($("<span>").text(I18N.i("add vxlan")))
@@ -563,7 +617,7 @@ export class Bridges {
             .append($("<i>").addClass("bi bi-trash").attr("aria-hidden", "true"))
             .append($("<span>").text(I18N.i("delete bridge")))
             .on("click", () => this.confirmDelete(bridge));
-        actions.append(vxlan, remove);
+        actions.append(member, vxlan, remove);
         head.append(actions);
         return head;
     }
@@ -620,10 +674,12 @@ export class Bridges {
 
     detailFDB(fdb, fdbError) {
         const section = $("<div>").addClass("bridge-section");
-        const head = $("<div>").addClass("bridge-section-head");
-        head.append($("<h3>").addClass("bridge-section-title")
-            .append($("<span>").text(I18N.i("forwarding database")))
-            .append($("<span>").addClass("bridge-count").text(String(fdb.length))));
+        const head = $("<div>").addClass("bridge-fdb-toolbar");
+        const title = $("<h3>").addClass("bridge-section-title")
+            .append($("<span>").text(I18N.i("forwarding database")));
+        const count = $("<span>").addClass("bridge-count").text(String(fdb.length));
+        title.append(count);
+        head.append(title);
         section.append(head);
 
         if (fdbError) {
@@ -640,72 +696,62 @@ export class Bridges {
             return section;
         }
 
+        const search = $("<div>").addClass("bridge-fdb-search")
+            .append($("<i>").addClass("bi bi-search").attr("aria-hidden", "true"))
+            .append($("<input>").attr({
+                type: "search",
+                placeholder: I18N.i("filter fdb"),
+                "aria-label": I18N.i("filter fdb"),
+                autocomplete: "off",
+            }).addClass("form-control form-control-sm"));
+        head.append(search);
+
         const wrap = $("<div>").addClass("bridge-fdb-wrap");
         const table = $("<table>").addClass("bridge-fdb")
             .attr("aria-label", I18N.i("forwarding database"));
         const headRow = $("<tr>");
-        for (const label of ["mac", "port", "vlan", "state", "flags"]) {
+        for (const label of ["port no", "mac", "is local", "ageing timer"]) {
             headRow.append($("<th>").attr("scope", "col").text(I18N.i(label)));
         }
         table.append($("<thead>").append(headRow));
         const body = $("<tbody>");
+        const rows = [];
         for (const entry of fdb) {
+            const ageing = Number(entry.ageing || 0).toFixed(2);
+            const local = entry.local ? I18N.i("yes") : I18N.i("no");
             const row = $("<tr>");
+            row.append($("<td>").addClass("bridge-fdb-portno").text(String(entry.portNo)));
             row.append($("<td>").addClass("bridge-fdb-mac").text(entry.mac || "—"));
-            row.append($("<td>").addClass("bridge-fdb-port").text(entry.port || "—"));
-            row.append($("<td>").addClass("bridge-fdb-vlan").text(entry.vlan > 0 ? String(entry.vlan) : "—"));
-            row.append($("<td>").addClass("bridge-fdb-state").text(entry.state || "—"));
-            const flags = Array.isArray(entry.flags) ? entry.flags.join(", ") : "";
-            row.append($("<td>").addClass("bridge-fdb-flags").text(flags || "—"));
+            row.append($("<td>").addClass("bridge-fdb-local").text(local));
+            row.append($("<td>").addClass("bridge-fdb-ageing").text(ageing));
+            row.attr("data-fdb-search", [
+                entry.portNo, entry.mac || "", entry.local ? "yes local" : "no",
+                ageing,
+            ].join(" ").toLowerCase());
             body.append(row);
+            rows.push(row);
         }
+        const noMatch = $("<tr>").addClass("bridge-fdb-no-match d-none")
+            .append($("<td>").attr("colspan", "4").text(I18N.i("no fdb match")));
+        body.append(noMatch);
         table.append(body);
         wrap.append(table);
         section.append(wrap);
-        return section;
-    }
 
-    detailAdd(bridge, available) {
-        const add = $("<div>").addClass("bridge-add");
-        add.append($("<label>").addClass("bridge-add-label").attr("for", "bridge-add-select")
-            .text(I18N.i("available interfaces")));
-        const row = $("<div>").addClass("bridge-add-row");
-        const select = $("<select>").attr("id", "bridge-add-select")
-            .addClass("form-control form-control-sm")
-            .prop("disabled", available.length === 0);
-        if (available.length === 0) {
-            select.append(new Option(I18N.i("no available interfaces"), ""));
-        }
-        for (const port of available) {
-            select.append(new Option(port, port));
-        }
-        const vlanId = $("<input>").attr({
-            id: "bridge-vlan-id",
-            type: "number",
-            min: "0",
-            max: "4094",
-            step: "1",
-            value: "0",
-            placeholder: "0",
-            title: I18N.i("vlan id"),
-            "aria-label": I18N.i("vlan id"),
-        }).addClass("form-control form-control-sm bridge-vlan-id")
-            .prop("disabled", available.length === 0);
-        const button = $("<button>").attr("type", "button").addClass("btn btn-outline-info btn-sm")
-            .prop("disabled", available.length === 0)
-            .append($("<i>").addClass("bi bi-plus-lg").attr("aria-hidden", "true"))
-            .append($("<span>").text(I18N.i("add member")))
-            .on("click", () => this.attachMember(bridge, String(select.val() || ""),
-                String(vlanId.val() || "0"), button));
-        const vlanField = $("<div>").addClass("bridge-vlan-field")
-            .append($("<span>").addClass("bridge-vlan-prefix").text(I18N.i("vlan")))
-            .append(vlanId);
-        row.append(select, vlanField, button);
-        add.append(row);
-        add.append($("<p>").addClass("bridge-hint")
-            .append($("<i>").addClass("bi bi-info-circle").attr("aria-hidden", "true"))
-            .append($("<span>").text(I18N.i("vlan hint"))));
-        return add;
+        search.find("input").on("input", (event) => {
+            const needle = String(event.target.value || "").trim().toLowerCase();
+            let shown = 0;
+            for (const row of rows) {
+                const match = !needle || String(row.attr("data-fdb-search") || "").includes(needle);
+                row.toggleClass("d-none", !match);
+                if (match) {
+                    shown++;
+                }
+            }
+            count.text(String(shown));
+            noMatch.toggleClass("d-none", shown > 0);
+        });
+        return section;
     }
 
     renderDetailPlaceholder() {
@@ -763,27 +809,74 @@ export class Bridges {
         this.view.find("[data-create-error]").removeClass("is-visible").text("");
     }
 
-    attachMember(bridge, member, rawVlan, button) {
-        if (!member) {
+    openMember(bridge, available) {
+        this.memberBridge = bridge.name;
+        this.resetMember();
+        const select = this.view.find("#bridge-member-interface");
+        const submit = this.view.find("[data-member-submit]");
+        select.empty();
+        if (available.length === 0) {
+            select.append(new Option(I18N.i("no available interfaces"), ""));
+            select.prop("disabled", true);
+            submit.prop("disabled", true);
+            this.memberError(I18N.i("no available interfaces"));
+        } else {
+            for (const port of available) {
+                select.append(new Option(port, port));
+            }
+            select.prop("disabled", false);
+            submit.prop("disabled", false);
+        }
+        $("#bridgeMemberModal").modal("show");
+    }
+
+    resetMember() {
+        const form = this.view.find("[data-member-form]")[0];
+        if (form) {
+            form.reset();
+        }
+        this.view.find("#bridge-member-vlan").val("0");
+        this.view.find("[data-member-error]").removeClass("is-visible").text("");
+        this.view.find("[data-member-submit]").prop("disabled", false);
+        this.view.find("#bridge-member-interface").prop("disabled", false);
+    }
+
+    memberError(message) {
+        this.view.find("[data-member-error]").text(message).addClass("is-visible");
+    }
+
+    createMember(event) {
+        event.preventDefault();
+        const bridge = this.memberBridge || this.detailName;
+        const form = this.view.find("[data-member-form]");
+        const iface = String(form.find("[name='interface']").val() || "");
+        const vlan = Number(String(form.find("[name='vlan']").val() || "0").trim());
+        if (!iface) {
+            this.memberError(I18N.i("no available interfaces"));
             return;
         }
-        const vlan = Number(String(rawVlan).trim() || "0");
         if (!Number.isInteger(vlan) || vlan < 0 || vlan > 4094) {
-            Toast.show("danger", I18N.i("invalid vlan id"));
+            this.memberError(I18N.i("invalid vlan id"));
             return;
         }
-        button.prop("disabled", true);
+        if (!bridge) {
+            return;
+        }
+        this.view.find("[data-member-error]").removeClass("is-visible").text("");
+        const submit = form.find("[data-member-submit]").prop("disabled", true);
         $.ajax({
-            url: this.api.url(encodeURIComponent(bridge.name) + "/vlan"),
+            url: this.api.url(encodeURIComponent(bridge) + "/vlan"),
             method: "POST",
-            data: JSON.stringify({parent: member, vlan}),
+            data: JSON.stringify({parent: iface, vlan}),
             contentType: "application/json",
         }).done(() => {
+            $("#bridgeMemberModal").modal("hide");
+            this.memberBridge = "";
             Toast.show("success", I18N.i("bridge operation complete"));
-            this.refresh(bridge.name);
+            this.refresh(bridge);
         }).fail((error) => {
-            Toast.show("danger", this.errorText(error));
-        }).always(() => button.prop("disabled", false));
+            this.memberError(this.errorText(error));
+        }).always(() => submit.prop("disabled", false));
     }
 
     openVxlan(bridge) {

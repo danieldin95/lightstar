@@ -39,6 +39,7 @@ RUN set -eu; \
     apt-get install -y --no-install-recommends \
         libvirt-clients \
         iproute2 \
+        bridge-utils \
         qemu-utils \
         ca-certificates \
         tzdata; \

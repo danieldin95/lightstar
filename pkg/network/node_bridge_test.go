@@ -87,12 +87,12 @@ func TestAdminUp(t *testing.T) {
 }
 
 func TestParseBridgeFDB(t *testing.T) {
-	data := []byte(`[
-		{"mac":"42:b2:ab:e6:42:23","ifname":"veth1","vlan":1,"flags":[],"state":"permanent"},
-		{"mac":"33:33:00:00:00:01","ifname":"br0","flags":["self"],"state":"permanent"},
-		{"mac":"","ifname":"ignored","state":"permanent"},
-		{"mac":"02:00:00:00:00:01","ifname":"","state":"permanent"}
-	]`)
+	data := []byte(`port no	mac addr		is local?	ageing timer
+  2	42:b2:ab:e6:42:23	no		12.34
+  1	33:33:00:00:00:01	yes		0.00
+  invalid line
+  3	not-a-mac	no	1.00
+`)
 	entries, err := parseBridgeFDB(data)
 	if err != nil {
 		t.Fatalf("parseBridgeFDB returned error: %v", err)
@@ -100,17 +100,13 @@ func TestParseBridgeFDB(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("parseBridgeFDB returned %d entries, want 2", len(entries))
 	}
-	if entries[0].MAC != "42:b2:ab:e6:42:23" || entries[0].VLAN != 1 {
+	if entries[0].PortNo != 1 || entries[0].MAC != "33:33:00:00:00:01" ||
+		!entries[0].Local || entries[0].Ageing != 0 {
 		t.Fatalf("unexpected first entry: %+v", entries[0])
 	}
-	if entries[1].MAC != "33:33:00:00:00:01" || entries[1].Port != "br0" ||
-		entries[1].VLAN != 0 || entries[1].State != "permanent" ||
-		len(entries[1].Flags) != 1 || entries[1].Flags[0] != "self" {
+	if entries[1].PortNo != 2 || entries[1].MAC != "42:b2:ab:e6:42:23" ||
+		entries[1].Local || entries[1].Ageing != 12.34 {
 		t.Fatalf("unexpected second entry: %+v", entries[1])
-	}
-
-	if _, err := parseBridgeFDB([]byte(`{"not":"an array"}`)); err == nil {
-		t.Fatal("expected an error for a non-array fdb payload")
 	}
 }
 

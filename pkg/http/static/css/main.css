@@ -2387,6 +2387,7 @@ select {
 .bridge-detail-actions {
     display: flex;
     flex: 0 0 auto;
+    flex-wrap: wrap;
     gap: .35rem;
     margin-left: auto;
 }
@@ -2524,9 +2525,39 @@ select {
     background: rgba(15, 23, 42, .35);
 }
 
+.bridge-fdb-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .6rem;
+}
+
+.bridge-fdb-search {
+    position: relative;
+    flex: 0 1 14rem;
+    min-width: 10rem;
+    margin-left: auto;
+}
+
+.bridge-fdb-search .bi {
+    position: absolute;
+    top: 50%;
+    left: .55rem;
+    color: #7c8fa8;
+    font-size: .7rem;
+    pointer-events: none;
+    transform: translateY(-50%);
+}
+
+.bridge-fdb-search .form-control {
+    height: 1.8rem;
+    padding-left: 1.55rem;
+    font-size: .7rem;
+}
+
 .bridge-fdb {
     width: 100%;
-    min-width: 34rem;
+    min-width: 28rem;
     border-collapse: collapse;
     font-size: .7rem;
 }
@@ -2564,18 +2595,21 @@ select {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-.bridge-fdb-port {
+.bridge-fdb-portno {
     color: #9fd0f5;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-.bridge-fdb-vlan,
-.bridge-fdb-state {
+.bridge-fdb-local,
+.bridge-fdb-ageing {
     color: #a7b7cc;
+    font-variant-numeric: tabular-nums;
 }
 
-.bridge-fdb-flags {
+.bridge-fdb-no-match td {
+    padding: .8rem .55rem;
     color: #7c8fa8;
+    text-align: center;
 }
 
 .bridge-fdb-empty {
@@ -2589,76 +2623,12 @@ select {
     font-size: .74rem;
 }
 
-.bridge-add {
-    display: flex;
-    flex-direction: column;
-    gap: .4rem;
-    padding: .6rem .65rem;
-    border: 1px solid #26344d;
-    border-radius: 8px;
-    background: rgba(148, 163, 184, .04);
-}
-
-.bridge-add-label {
-    margin: 0;
-    font-size: .72rem;
-    color: #cbd8ea;
-}
-
-.bridge-add-row {
-    display: flex;
-    gap: .4rem;
-}
-
-.bridge-add-row select {
-    flex: 1 1 auto;
-    min-width: 0;
-}
-
-.bridge-add-row .bridge-vlan-field {
-    display: flex;
-    flex: 0 0 auto;
-    align-items: center;
-    gap: .35rem;
-}
-
-.bridge-add-row .bridge-vlan-prefix {
-    color: #7c8fa8;
-    font-size: .68rem;
-}
-
-.bridge-add-row .bridge-vlan-id {
-    flex: 0 0 auto;
-    width: 5.25rem;
-    min-width: 4.25rem;
-}
-
 .bridge-page .form-control:disabled,
 .bridge-page .form-control[readonly] {
     background-color: rgba(15, 23, 42, .55);
     color: #7c8fa8;
     -webkit-text-fill-color: #7c8fa8;
     opacity: 1;
-}
-
-.bridge-add-row .btn {
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    gap: .3rem;
-    white-space: nowrap;
-}
-
-.bridge-hint {
-    display: flex;
-    gap: .35rem;
-    margin: 0;
-    color: #7c8fa8;
-    font-size: .68rem;
-}
-
-.bridge-hint .bi {
-    color: #7eb6e8;
 }
 
 /* Empty, loading and error states --------------------------------------- */
@@ -2842,22 +2812,13 @@ select {
         grid-template-columns: 1fr;
     }
 
-    .bridge-add-row {
-        flex-direction: column;
-    }
-
-    .bridge-add-row .bridge-vlan-field {
+    .bridge-fdb-search {
+        flex: 1 1 100%;
         width: 100%;
+        margin-left: 0;
     }
 
-    .bridge-add-row .bridge-vlan-id {
-        flex: 1 1 auto;
-        width: auto;
-    }
 
-    .bridge-add-row .btn {
-        justify-content: center;
-    }
 }
 
 /* Header rows that carry a mark lay themselves out horizontally. */

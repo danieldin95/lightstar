@@ -63,12 +63,13 @@ type VxlanConfig struct {
 	Port   int    `json:"port"`
 }
 
+// FDBEntry mirrors a brctl showmacs row: bridge port number, MAC address,
+// whether the MAC is local, and the remaining ageing time in seconds.
 type FDBEntry struct {
-	MAC   string   `json:"mac"`
-	Port  string   `json:"port"`
-	VLAN  int      `json:"vlan,omitempty"`
-	State string   `json:"state,omitempty"`
-	Flags []string `json:"flags,omitempty"`
+	PortNo int     `json:"portNo"`
+	MAC    string  `json:"mac"`
+	Local  bool    `json:"local"`
+	Ageing float64 `json:"ageing"`
 }
 
 func runNet(name string, args ...string) ([]byte, error) {
@@ -83,10 +84,6 @@ func runNet(name string, args ...string) ([]byte, error) {
 
 func runIP(args ...string) ([]byte, error) {
 	return runNet("ip", args...)
-}
-
-func runBridge(args ...string) ([]byte, error) {
-	return runNet("bridge", args...)
 }
 
 func nodeLinks() (map[string]nodeLink, error) {
@@ -163,62 +160,53 @@ func vlanDeviceName(parent string, id int) (string, error) {
 	return name, nil
 }
 
-type bridgeFDBEntry struct {
-	MAC    string   `json:"mac"`
-	Ifname string   `json:"ifname"`
-	VLAN   int      `json:"vlan"`
-	State  string   `json:"state"`
-	Flags  []string `json:"flags"`
-}
-
 func parseBridgeFDB(data []byte) ([]FDBEntry, error) {
-	var raw []bridgeFDBEntry
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("decode bridge fdb: %w", err)
-	}
-	entries := make([]FDBEntry, 0, len(raw))
-	for _, entry := range raw {
-		if entry.MAC == "" || entry.Ifname == "" {
+	entries := make([]FDBEntry, 0, 32)
+	seen := make(map[string]struct{}, 32)
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
 			continue
 		}
-		entries = append(entries, FDBEntry{
-			MAC:   entry.MAC,
-			Port:  entry.Ifname,
-			VLAN:  entry.VLAN,
-			State: entry.State,
-			Flags: entry.Flags,
-		})
-	}
-	isSelf := func(entry FDBEntry) bool {
-		for _, flag := range entry.Flags {
-			if flag == "self" {
-				return true
-			}
+		portNo, err := strconv.Atoi(fields[0])
+		if err != nil {
+			continue
 		}
-		return false
+		mac := fields[1]
+		if !strings.Contains(mac, ":") {
+			continue
+		}
+		ageing, err := strconv.ParseFloat(fields[3], 64)
+		if err != nil {
+			continue
+		}
+		entry := FDBEntry{
+			PortNo: portNo,
+			MAC:    mac,
+			Local:  strings.EqualFold(fields[2], "yes"),
+			Ageing: ageing,
+		}
+		key := fmt.Sprintf("%d|%s|%t", entry.PortNo, entry.MAC, entry.Local)
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		entries = append(entries, entry)
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
-		// Learned and static port entries are more useful than the local
-		// multicast addresses that every bridge owns, so keep those last.
-		if isSelf(entries[i]) != isSelf(entries[j]) {
-			return !isSelf(entries[i])
-		}
-		if entries[i].Port != entries[j].Port {
-			return entries[i].Port < entries[j].Port
-		}
-		if entries[i].VLAN != entries[j].VLAN {
-			return entries[i].VLAN < entries[j].VLAN
+		if entries[i].PortNo != entries[j].PortNo {
+			return entries[i].PortNo < entries[j].PortNo
 		}
 		if entries[i].MAC != entries[j].MAC {
 			return entries[i].MAC < entries[j].MAC
 		}
-		return entries[i].State < entries[j].State
+		return entries[i].Ageing < entries[j].Ageing
 	})
 	return entries, nil
 }
 
 func nodeFDB(name string) ([]FDBEntry, error) {
-	data, err := runBridge("-j", "fdb", "show", "br", name)
+	data, err := runNet("brctl", "showmacs", name)
 	if err != nil {
 		return nil, err
 	}
