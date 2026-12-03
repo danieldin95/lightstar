@@ -4,6 +4,9 @@ build/
 .gitignore
 docker/conf/
 docker/cert/
+docker/run/
+docker/images/
+docker/boot/
 *.patch
 *.bin
 *.tar.gz

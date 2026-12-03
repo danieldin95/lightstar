@@ -1,0 +1,64 @@
+# Everything in containers: libvirtd/qemu and the LightStar client.
+#
+#   docker compose -f docker/docker-compose.full.yml up -d --build
+#
+# Both services share the host network namespace so that the console proxy in
+# LightStar can reach the qemu VNC/SPICE ports on 127.0.0.1, and they share the
+# libvirt socket plus every datastore directory at identical paths, which is
+# what the domain XML relies on.
+#
+services:
+  libvirtd:
+    build:
+      context: ..
+      dockerfile: docker/libvirtd.Dockerfile
+    image: lightstar-libvirtd:0.9.4
+    container_name: lightstar-libvirtd
+    restart: unless-stopped
+
+    # A libvirt host in a box: qemu needs the kernel, so this is privileged by
+    # design. Do not expose this container beyond the machine it runs on.
+    privileged: true
+    # compose spells it `cgroup`; `docker run` uses --cgroupns=host.
+    cgroup: host
+    security_opt:
+      - apparmor=unconfined
+      - seccomp=unconfined
+
+    network_mode: host
+
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - /dev/kvm:/dev/kvm
+      - /dev/net/tun:/dev/net/tun
+      # The socket this container creates is mounted by lightstar below.
+      - ./run:/var/run/libvirt
+      # Datastores: identical path in both containers.
+      - ./images:/var/lib/libvirt/images
+      - ./boot:/var/lib/libvirt/boot
+
+  lightstar:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        VERSION: "0.9.4"
+    image: lightstar:0.9.4
+    container_name: lightstar
+    restart: unless-stopped
+    depends_on:
+      libvirtd:
+        condition: service_healthy
+
+    network_mode: host
+
+    volumes:
+      - ./run:/var/run/libvirt
+      - ./images:/var/lib/libvirt/images
+      - ./boot:/var/lib/libvirt/boot
+      - ./conf:/etc/lightstar
+      - ./cert:/var/lightstar/cert
+
+    environment:
+      LIGHTSTAR_LISTEN: 0.0.0.0:10010
+      LIGHTSTAR_HYPER: qemu:///system

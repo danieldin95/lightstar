@@ -127,17 +127,71 @@ mount or its permissions are wrong.
   changes inside the container, but the URLs must be reachable from it (host
   networking makes this the same as running on the host).
 
-## Shape B: all-in-one (for tests only)
+## Shape B: libvirt in a container as well
 
-Running the whole stack in one container means:
+Sometimes the host cannot run libvirt: an immutable OS, a demo laptop, a CI
+runner, a Kubernetes node where everything must be a pod. Then libvirtd and
+qemu move into containers too, and the topology becomes:
 
-- libvirtd, qemu, dnsmasq and the network bridges inside the container,
-- `--privileged` plus `/dev/kvm`, `/sys/fs/cgroup` and `/sys/fs/fuse`
-  (or the newer cgroup namespace),
-- `network_mode: host` so the guests are reachable,
-- a storage directory that is either an image volume or a host bind mount.
+```
+┌─ lightstar container ─┐        ┌─ libvirtd container ──────────────┐
+│ lightstar ── virsh ───┼──sock──┤ libvirtd ── qemu ── VNC/SPICE :59xx│
+│ (client only)         │        │ (privileged, host network)        │
+└───────────────────────┘        └───────────────────────────────────┘
+        └────────────── shared datastore volumes ────────────────────┘
+```
 
-It is a lot of surface for little gain: the container becomes a full
-virtualisation host, images grow by hundreds of megabytes, and nested
-virtualisation is required when the host is itself a VM. Use it only to try
-the UI, never for production.
+Two variants, both in this directory:
+
+| variant | file | shape |
+| --- | --- | --- |
+| **B1, split** (recommended) | `docker-compose.full.yml` + `libvirtd.Dockerfile` | two containers, one privileged |
+| **B2, all-in-one** | not shipped (see the last bullet) | smallest footprint, worst isolation |
+
+The split is preferred because LightStar keeps running unprivileged: only the
+libvirtd container is root-equivalent.
+
+### What a libvirt container needs
+
+| requirement | reason |
+| --- | --- |
+| `privileged: true` (or `/dev/kvm` + `/dev/net/tun` + `SYS_ADMIN`/`NET_ADMIN`) | qemu opens `/dev/kvm`, NAT networks need a tun device |
+| `cgroup: host` (`--cgroupns=host`) and `/sys/fs/cgroup` read-write | libvirt applies cpu/memory limits through cgroups |
+| host network namespace | `virbr0` bridges and the guests' VNC ports must be reachable |
+| shared `/var/run/libvirt` between the two containers | `qemu:///system` is a unix socket, and the URI hard-codes that path |
+| identical datastore paths in **both** containers | domain XML and `vol-*` commands use absolute paths |
+| `apparmor=unconfined` (and often `seccomp=unconfined`) | the host profile forbids what qemu does |
+
+### What changes for LightStar
+
+Nothing. It still runs `virsh --connect qemu:///system`; the socket simply
+belongs to another container now. The client image stays small and unprivileged.
+
+### Caveats of running libvirt in containers
+
+- **Root equivalence.** Anyone who can reach the libvirtd container can run a
+  guest that owns the host kernel. Treat it like an SSH server, never publish
+  the socket over TCP without SASL and TLS.
+- **The host `virsh` sees nothing.** Guests live in the container's libvirt
+  instance; `virsh list` on the host stays empty and host tools (virt-manager,
+  monitoring agents, `virsh` in cron) are blind to them.
+- **Firewall.** With the host network namespace, libvirt writes iptables rules
+  on the host for the `default` NAT network. Expect host rule changes.
+- **Nested virtualisation.** `/dev/kvm` only exists if the host exposes it; on
+  a cloud VM enable nested virt or guests run under emulation and crawl.
+- **Storage drivers.** Keep images on a real volume (bind mount or block
+  device), not on overlayfs: qcow2 on overlay costs a copy-up per write.
+- **Device passthrough** (USB, PCI, GPU) needs those devices in the container
+  and a working IOMMU group; it is doable but no longer a copy/paste recipe.
+- **Upgrades** mean replacing the libvirtd container; guests survive only if
+  the images volume is persisted. Guest definitions live in `/etc/libvirt`,
+  so it has to be persisted too — but mounting an empty directory over it
+  hides the packaged `qemu.conf`/`libvirtd.conf`, so copy `/etc/libvirt` out
+  of a running container first, then mount it back.
+- **All-in-one** (B2) is just the two images merged into one entrypoint; it
+  saves a container and loses the only isolation left, so it is not shipped
+  here.
+
+Still, the client-only shape A is the better default: it keeps the
+virtualisation host on the host, where the kernel, the devices and the
+networking already are.
