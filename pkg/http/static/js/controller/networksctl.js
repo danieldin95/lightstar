@@ -37,6 +37,8 @@ export class NetworksCtl extends Controller {
             $(this.confirm).modal("show");
         });
 
+        this.bindFilter(this.child('#display-table'));
+
         // refresh table and register refresh click.
         $(this.child('#refresh')).on("click", (e) => {
             this.refresh();
@@ -57,6 +59,9 @@ export class NetworksCtl extends Controller {
         this.table.refresh((e) => {
             this.CheckboxWid.refresh();
             this.updateFooter(e);
+            if (this.applyFilter) {
+                this.applyFilter();
+            }
             // register click on this table row.
             let func = this.props.onthis;
             if (func) {

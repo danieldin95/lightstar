@@ -99,7 +99,13 @@ export class DataStores extends Container {
                             <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
                         </button>
                     </div>
-                    <div class="col-auto">
+                    <div class="col-auto list-toolbar-right">
+                        <div class="list-filter">
+                            <i class="bi bi-search" aria-hidden="true"></i>
+                            <input id="filter" type="search" class="form-control form-control-sm"
+                                   autocomplete="off" placeholder="{{'filter datastores' | i}}"
+                                   aria-label="{{'filter datastores' | i}}">
+                        </div>
                         <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
                             <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
                         </button>

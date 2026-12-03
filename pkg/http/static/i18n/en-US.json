@@ -288,5 +288,9 @@
 	"no fdb match": "No FDB entries match the filter.",
 	"yes": "Yes",
 	"no": "No",
-	"interface": "Interface"
+	"interface": "Interface",
+	"filter instances": "Filter instances",
+	"filter datastores": "Filter datastores",
+	"filter networks": "Filter networks",
+	"no matching entries": "No matching entries."
 }

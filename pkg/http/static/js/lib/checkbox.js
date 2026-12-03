@@ -38,6 +38,9 @@ export class CheckboxWid {
             storage = []; // empty
             if ($(this).prop('checked')) {
                 $(your.one).each(function (i, e) {
+                    if ($(e).closest('tr').hasClass('d-none')) {
+                        return;
+                    }
                     storage.push($(e).attr('data'));
                     $(e).prop('checked', true);
                 });

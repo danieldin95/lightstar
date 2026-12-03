@@ -288,5 +288,9 @@
 	"no fdb match": "没有匹配的 FDB 表项。",
 	"yes": "是",
 	"no": "否",
-	"interface": "接口"
+	"interface": "接口",
+	"filter instances": "过滤实例",
+	"filter datastores": "过滤数据存储",
+	"filter networks": "过滤网络",
+	"no matching entries": "没有匹配的条目。"
 }

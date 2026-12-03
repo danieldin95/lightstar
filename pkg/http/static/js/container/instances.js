@@ -81,7 +81,13 @@ export class Instances extends Container {
                             <a id="more-destroy" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-x-octagon" aria-hidden="true"></i>{{'destroy' | i}}</a>
                         </div>
                     </div>
-                    <div class="col-auto">
+                    <div class="col-auto list-toolbar-right">
+                        <div class="list-filter">
+                            <i class="bi bi-search" aria-hidden="true"></i>
+                            <input id="filter" type="search" class="form-control form-control-sm"
+                                   autocomplete="off" placeholder="{{'filter instances' | i}}"
+                                   aria-label="{{'filter instances' | i}}">
+                        </div>
                         <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
                             <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
                         </button>

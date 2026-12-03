@@ -2007,6 +2007,34 @@ select {
     color: #fde68a;
 }
 
+/* Compact search box for instance, datastore and network tables. */
+.list-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+.list-filter {
+    position: relative;
+    width: 12rem;
+}
+
+.list-filter .bi {
+    position: absolute;
+    top: 50%;
+    left: .55rem;
+    color: #7c8fa8;
+    font-size: .7rem;
+    pointer-events: none;
+    transform: translateY(-50%);
+}
+
+.list-filter .form-control {
+    height: 1.8rem;
+    padding-left: 1.6rem;
+    font-size: .72rem;
+}
+
 /* Action buttons carry a leading Bootstrap icon; icon-only buttons keep no gap. */
 .btn > .bi {
     margin-right: .3rem;
@@ -2836,6 +2864,17 @@ select {
         flex: 1 1 100%;
         width: 100%;
         margin-left: 0;
+    }
+
+    .list-toolbar-right {
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+        width: 100%;
+    }
+
+    .list-filter {
+        flex: 1 1 100%;
+        width: 100%;
     }
 
 

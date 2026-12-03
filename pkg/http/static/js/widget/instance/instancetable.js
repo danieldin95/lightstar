@@ -46,6 +46,9 @@ export class InstanceTableWid extends Widget {
                 <td style="width: 13rem;">{{v.title}}</td>
             </tr>
         {{/each}}
+            <tr class="d-none" data-filter-empty>
+                <td colspan="7" class="text-center">{{'no matching entries' | i}}</td>
+            </tr>
         `, data);
     }
 }

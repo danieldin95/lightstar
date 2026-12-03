@@ -25,6 +25,13 @@ export class CheckboxWid {
         this.top.refresh();
     }
 
+    clear() {
+        $(this.child('#on-all')).prop('checked', false);
+        $(this.child('#on-one')).prop('checked', false);
+        this.uuids.store = [];
+        this.change(this.uuids);
+    }
+
     child(id) {
         return [this.id, id].join(" ")
     }

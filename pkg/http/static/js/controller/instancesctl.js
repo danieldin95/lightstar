@@ -78,6 +78,8 @@ export class InstancesCtl extends Controller {
             $(this.confirm).modal("show");
         });
 
+        this.bindFilter(this.child('#display-body'));
+
         // refresh table and register refresh click.
         $(this.child('#refresh')).on("click", (e) => {
             this.refresh();
@@ -88,6 +90,9 @@ export class InstancesCtl extends Controller {
     refresh() {
         this.table.refresh((e) => {
             this.CheckboxWid.refresh();
+            if (this.applyFilter) {
+                this.applyFilter();
+            }
             // register click on this table row.
             let func = this.props.onthis;
             if (func) {

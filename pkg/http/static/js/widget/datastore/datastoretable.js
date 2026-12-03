@@ -47,6 +47,9 @@ export class DataStoreTableWid extends Widget {
                 <td><span class="st-{{v.state}}">{{v.state}}</span></td>
             </tr>
         {{/each}}
+            <tr class="d-none" data-filter-empty>
+                <td colspan="7" class="text-center">{{'no matching entries' | i}}</td>
+            </tr>
         `, data);
     }
 }
