@@ -179,6 +179,9 @@ func (d *Domain) SetCpu(max, mode string) error {
 	}
 	cpuEle.RemoveAttr("mode")
 	cpuEle.CreateAttr("mode", mode)
+	if mode != "host-passthrough" && mode != "maximum" {
+		cpuEle.RemoveAttr("migratable")
+	}
 	newXML, err := doc.WriteToString()
 	if err != nil {
 		return err

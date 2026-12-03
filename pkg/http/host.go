@@ -82,16 +82,19 @@ func (h Host) Filter(r *http.Response, w http.ResponseWriter, data interface{}) 
 		libstar.Info("Host.Filter %s %s %s", user.Name, req.Method, req.URL.Path)
 	}
 
+	if r.StatusCode != http.StatusOK {
+		return false
+	}
 	u := strings.Split(req.URL.Path, "/")
 	if len(u) == 3 && u[1] == "api" && u[2] == "instance" {
 		h.filterInstance(r, w, user)
+		return true
 	}
 	if len(u) == 5 && u[1] == "api" && u[2] == "network" && u[4] == "interface" {
 		h.filterPort(r, w, user)
-	} else {
-		return false
+		return true
 	}
-	return true
+	return false
 }
 
 func (h Host) Handle(w http.ResponseWriter, r *http.Request) {

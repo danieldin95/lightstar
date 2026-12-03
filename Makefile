@@ -75,7 +75,8 @@ tar: env lightstar ## build tar packages
 	@popd
 
 
-startctl: env ## build the command line client
+startctl: ## build the command line client
+	@mkdir -p $(BUR_DIR)
 	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/startctl ./cmd/startctl
 
 ## container images: the lightstar client and the libvirt host
@@ -90,7 +91,7 @@ test: ## execute the unit test
 	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/compute
 	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/http/client
 
-test-e2e: ## run the API scenario against LIGHTSTAR_URL (see tests/README.md)
+test-e2e: startctl ## run the CLI scenario against LIGHTSTAR_URL (see tests/README.md)
 	tests/scenario.sh
 
 scenario: test-e2e ## alias of test-e2e

@@ -31,9 +31,14 @@ startctl datastore create datastore@05
 startctl network create vlan-100 --mode nat --address 10.10.0.1
 ```
 
-`--json` prints the raw API answer, `--password` (or `LIGHTSTAR_PASSWORD`) is
-required, `--verify` turns TLS verification on. `startctl --help` lists all
-commands.
+`startctl --help` lists guest devices and snapshots, network and storage
+operations, console and XML exports, and history. Use `--host <name>` for a
+configured zone and `--verify` to validate the TLS certificate. For API
+responses, `--json` preserves the original JSON. Volume downloads and viewer
+configuration go to stdout and can be redirected to a file.
+
+Run `make test-e2e` against a running test server to exercise the CLI and verify
+state changes. See [the scenario guide](tests/README.md) for setup and coverage.
 
 ## Ubuntu Server
 

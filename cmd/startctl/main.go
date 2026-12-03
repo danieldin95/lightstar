@@ -8,6 +8,9 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/satori/go.uuid"
 )
 
 const usage = `startctl - command line client for LightStar
@@ -22,38 +25,75 @@ Options:
   --insecure           skip TLS verification (default true, use --verify to check)
   --timeout <seconds>  request timeout (default 30)
   --json               print the raw JSON answer
+  --host <name>        target a configured Dashboard host
 
 Commands:
   version                        server version and user
   hyper                          hypervisor address and capacity
+  hyper stats                    Dashboard capacity and resource counts
   zone                           configured zones
+  history [--csv]                 operation history
+  bridge list                    host bridges
+  passwd                         change local account password using LIGHTSTAR_NEW_PASSWORD
 
   guest list                     list guests
   guest show <id|name>           show one guest
   guest create <name> [flags]    create a guest
         --cpu <n>                vcpus (default 1)
         --mem <MiB>              memory (default 512)
-        --disk <GiB>             disk size (default 1, 0 for none)
+        --disk <size>            disk size (default 1GiB, bare numbers in GiB, 0 for none)
         --datastore <alias>      datastore (default datastore@01)
         --family <name>          linux, windows or other (default linux)
         --cpu-mode <mode>        host-passthrough or host-model
         --start                  boot it right after create
+        --iso <store:/file>      attach installation media
+        --disk-source <path>     use a backing image instead of a blank disk
+        --bridge <name>          attach an interface at creation
   guest start <id|name>          start a guest
   guest stop <id|name>           force stop a guest
   guest destroy <id|name>        alias of stop
   guest remove <id|name> [--force]  remove a guest (stops it first with --force)
+  guest shutdown|reset|suspend|resume <id|name>
+  guest title <id|name> <title>
+  guest cpu <id|name> <count> [mode]
+  guest memory <id|name> <MiB>
+  guest stats
+  guest xml|console|viewer <id|name>
+  guest disk list <guest>
+  guest disk add <guest> <size> <slot> [bus]   e.g. 512MiB or 2GiB
+  guest disk iso <guest> <store:/file> <slot>
+  guest disk remove <guest> <device>
+  guest interface list <guest>
+  guest interface add <guest> <bridge> <slot> [model] [type]
+  guest interface remove <guest> <MAC>
+  guest graphics list <guest>
+  guest graphics add <guest> <vnc|spice>
+  guest snapshot list <guest>
+  guest snapshot show|create|revert|remove <guest> <name>
 
   datastore list                 list datastores
-  datastore create <alias>       create a directory datastore, e.g. datastore@05
+  datastore create <alias> [--type dir|netfs] [--host <host> --path <export>]
   datastore remove <id|name>     remove a datastore
+  datastore show|xml|start|stop|refresh|clean|undefine <id|name>
+  datastore autostart <id|name> <true|false>
+  datastore upload <id|name> <file>
+  datastore volume list <id|name>
+  datastore volume download <id|name> <name>   stream to stdout
+  datastore volume remove <id|name> <name>
+  datastore iso <alias>          list ISO images in a datastore
 
   network list                   list networks
   network create <name> [flags]  define a network
         --bridge <name>          bridge name (default ltbr<name suffix>)
-        --mode <mode>            nat or empty for an isolated bridge
+        --mode <mode>            nat, bridge or empty for an isolated bridge
+        --type <type>            openvswitch when using an OVS bridge
+        --dhcp-range <start,end> DHCP range (repeatable)
         --address <addr>         IPv4 address, e.g. 10.0.0.1
         --prefix <n>             prefix length, default 24
   network remove <id|name>       remove a network
+  network show|xml|start|stop|undefine|ports <id|name>
+  network autostart <id|name> <true|false>
+  network leases [id|name]       list DHCP leases for one or all networks
 `
 
 type options struct {
@@ -87,6 +127,7 @@ func run(args []string) int {
 	fs.BoolVar(&opts.json, "json", false, "")
 	fs.IntVar(&opts.timeout, "timeout", 30, "")
 	verify := fs.Bool("verify", false, "verify the TLS certificate")
+	host := fs.String("host", "", "target a configured Dashboard host")
 	help := fs.Bool("help", false, "show this help")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -107,13 +148,26 @@ func run(args []string) int {
 	}
 
 	c := NewClient(opts.url, opts.user, opts.password, opts.insecure, time.Duration(opts.timeout)*time.Second)
+	c.host = *host
 	cmd := &commands{client: c, json: opts.json}
 	rest := fs.Args()
 	switch rest[0] {
 	case "version":
 		return cmd.version()
 	case "hyper":
+		if len(rest) == 2 && rest[1] == "stats" {
+			return cmd.get("/api/hyper/statics")
+		}
 		return cmd.hyper()
+	case "history":
+		return cmd.history(rest[1:])
+	case "bridge":
+		if len(rest) == 2 && rest[1] == "list" {
+			return cmd.get("/api/bridge")
+		}
+		return cmd.missing("bridge list")
+	case "passwd":
+		return cmd.changePassword(rest[1:])
 	case "zone":
 		return cmd.zone()
 	case "guest":
@@ -230,13 +284,19 @@ func (c *commands) guest(args []string) int {
 		return c.guestShow(args[1])
 	case "create":
 		return c.guestCreate(args[1:])
-	case "start", "stop", "destroy", "remove":
+	case "start", "stop", "destroy", "remove", "shutdown", "reset", "suspend", "resume":
 		if len(args) < 2 {
 			return c.missing("guest " + args[0] + " <id|name>")
 		}
 		return c.guestAction(args[0], args[1], args[2:])
+	case "stats":
+		return c.get("/api/instance/stats")
+	case "title", "cpu", "memory", "xml", "console", "viewer":
+		return c.guestDetail(args)
+	case "disk", "interface", "graphics", "snapshot":
+		return c.guestDevice(args[0], args[1:])
 	default:
-		return c.missing("guest list|show|create|start|stop|remove")
+		return c.missing("a guest command from startctl --help")
 	}
 }
 
@@ -262,11 +322,11 @@ func (c *commands) guestList() int {
 }
 
 func (c *commands) guestShow(id string) int {
-	uuid, err := c.resolve("/api/instance", id)
+	path, err := c.resourcePath("/api/instance", id)
 	if err != nil {
 		return c.fail(err)
 	}
-	raw, err := c.client.Get("/api/instance/" + uuid + "?format=schema")
+	raw, err := c.client.Get(path + "?format=schema")
 	if err != nil {
 		return c.fail(err)
 	}
@@ -289,13 +349,20 @@ func (c *commands) guestCreate(args []string) int {
 	fs.SetOutput(os.Stderr)
 	cpu := fs.Uint("cpu", 1, "")
 	mem := fs.Uint64("mem", 512, "")
-	disk := fs.Uint64("disk", 1, "")
+	disk := fs.String("disk", "1", "")
 	store := fs.String("datastore", env("LIGHTSTAR_STORE", "datastore@01"), "")
 	family := fs.String("family", "linux", "")
 	cpuMode := fs.String("cpu-mode", "host-passthrough", "")
 	boot := fs.Bool("start", false, "")
-	if err := fs.Parse(args[1:]); err != nil {
+	iso := fs.String("iso", "", "")
+	diskSource := fs.String("disk-source", "", "")
+	bridge := fs.String("bridge", "", "")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return 2
+	}
+	diskSize, diskUnit, validDisk := parseDiskSize(*disk)
+	if !validDisk {
+		return c.missing("--disk in MiB, GiB or TiB")
 	}
 	body := guestCreate{
 		Name:      name,
@@ -310,8 +377,16 @@ func (c *commands) guestCreate(args []string) int {
 	if *boot {
 		body.Start = "true"
 	}
-	if *disk > 0 {
-		body.Disks = []guestDisk{{Size: fmt.Sprint(*disk), SizeUnit: "GiB"}}
+	if *iso != "" {
+		body.Disks = append(body.Disks, guestDisk{Source: *iso})
+	}
+	if *diskSource != "" {
+		body.Disks = append(body.Disks, guestDisk{Source: *diskSource})
+	} else if diskSize != "0" {
+		body.Disks = append(body.Disks, guestDisk{Size: diskSize, SizeUnit: diskUnit})
+	}
+	if *bridge != "" {
+		body.Interfaces = []schema.Interface{{Source: *bridge}}
 	}
 	raw, err := c.client.Post("/api/instance", body)
 	if err != nil {
@@ -324,37 +399,40 @@ func (c *commands) guestCreate(args []string) int {
 }
 
 func (c *commands) guestAction(action, id string, args []string) int {
-	uuid, err := c.resolve("/api/instance", id)
+	force := action == "remove" && len(args) == 1 && (args[0] == "--force" || args[0] == "-force")
+	if len(args) != 0 && !force {
+		return c.missing("guest " + action + " <id|name>")
+	}
+	path, err := c.resourcePath("/api/instance", id)
 	if err != nil {
 		return c.fail(err)
 	}
 	switch action {
+	case "shutdown", "reset", "suspend", "resume":
+		return c.send("PUT", path+"/"+action, nil)
 	case "start":
-		if _, err := c.client.Put("/api/instance/" + uuid + "/start"); err != nil {
+		raw, err := c.client.Put(path + "/start")
+		if err != nil {
 			return c.fail(err)
 		}
-		fmt.Printf("started  %s\n", uuid)
+		return c.actionResult(raw, "started", path)
 	case "stop", "destroy":
-		if _, err := c.client.Put("/api/instance/" + uuid + "/destroy"); err != nil {
+		raw, err := c.client.Put(path + "/destroy")
+		if err != nil {
 			return c.fail(err)
 		}
-		fmt.Printf("stopped  %s\n", uuid)
+		return c.actionResult(raw, "stopped", path)
 	case "remove":
-		force := false
-		for _, a := range args {
-			if a == "--force" || a == "-force" {
-				force = true
-			}
-		}
 		if force {
-			if _, err := c.client.Put("/api/instance/" + uuid + "/destroy"); err != nil {
+			if _, err := c.client.Put(path + "/destroy"); err != nil {
 				fmt.Fprintf(os.Stderr, "startctl: stop before remove: %v\n", err)
 			}
 		}
-		if _, err := c.client.Delete("/api/instance/" + uuid); err != nil {
+		raw, err := c.client.Delete(path)
+		if err != nil {
 			return c.fail(err)
 		}
-		fmt.Printf("removed  %s\n", uuid)
+		return c.actionResult(raw, "removed", path)
 	}
 	return 0
 }
@@ -390,7 +468,29 @@ func (c *commands) datastore(args []string) int {
 		if !strings.Contains(alias, "@") {
 			alias = "datastore@" + alias
 		}
-		raw, err := c.client.Post("/api/datastore", datastoreCreate{Name: alias, Type: "dir"})
+		fs := flag.NewFlagSet("datastore create", flag.ContinueOnError)
+		typ := fs.String("type", "dir", "datastore type")
+		host := fs.String("host", "", "NFS server")
+		path := fs.String("path", "", "NFS export")
+		if fs.Parse(args[2:]) != nil || fs.NArg() != 0 {
+			return 2
+		}
+		body := schema.DataStore{Name: alias, Type: *typ}
+		switch *typ {
+		case "netfs", "nfs":
+			if *host == "" || *path == "" {
+				return c.missing("--host and --path for an NFS datastore")
+			}
+			body.Type = "netfs"
+			body.NFS = &schema.NFS{Host: *host, Path: *path, Format: "nfs"}
+		case "dir":
+			if *host != "" || *path != "" {
+				return c.missing("--type netfs with --host or --path")
+			}
+		default:
+			return c.missing("--type dir or netfs")
+		}
+		raw, err := c.client.Post("/api/datastore", body)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -401,20 +501,20 @@ func (c *commands) datastore(args []string) int {
 		fmt.Printf("created  %s\n", alias)
 		return 0
 	case "remove":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			return c.missing("datastore remove <id|name>")
 		}
-		uuid, err := c.resolve("/api/datastore", args[1])
+		path, err := c.resourcePath("/api/datastore", args[1])
 		if err != nil {
 			return c.fail(err)
 		}
-		if _, err := c.client.Delete("/api/datastore/" + uuid); err != nil {
+		raw, err := c.client.Delete(path)
+		if err != nil {
 			return c.fail(err)
 		}
-		fmt.Printf("removed  %s\n", uuid)
-		return 0
+		return c.actionResult(raw, "removed", path)
 	default:
-		return c.missing("datastore list|create|remove")
+		return c.datastoreDetail(args)
 	}
 }
 
@@ -452,7 +552,10 @@ func (c *commands) network(args []string) int {
 		mode := fs.String("mode", "", "")
 		address := fs.String("address", "", "")
 		prefix := fs.String("prefix", "24", "")
-		if err := fs.Parse(args[2:]); err != nil {
+		typ := fs.String("type", "", "")
+		var ranges []schema.Range
+		fs.Var(&dhcpRanges{ranges: &ranges}, "dhcp-range", "DHCP start,end")
+		if err := fs.Parse(args[2:]); err != nil || fs.NArg() != 0 {
 			return 2
 		}
 		if *bridge == "" {
@@ -465,7 +568,10 @@ func (c *commands) network(args []string) int {
 				*bridge = (*bridge)[:15]
 			}
 		}
-		body := networkCreate{Name: name, Bridge: *bridge, Mode: *mode, Address: *address}
+		if len(ranges) > 0 && *address == "" {
+			return c.missing("--address with --dhcp-range")
+		}
+		body := schema.Network{Name: name, Bridge: *bridge, Mode: *mode, Type: *typ, Address: *address, Range: ranges}
 		if *address != "" {
 			body.Prefix = *prefix
 		}
@@ -480,20 +586,20 @@ func (c *commands) network(args []string) int {
 		fmt.Printf("created  %s on %s\n", name, *bridge)
 		return 0
 	case "remove":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			return c.missing("network remove <id|name>")
 		}
-		uuid, err := c.resolve("/api/network", args[1])
+		path, err := c.resourcePath("/api/network", args[1])
 		if err != nil {
 			return c.fail(err)
 		}
-		if _, err := c.client.Delete("/api/network/" + uuid); err != nil {
+		raw, err := c.client.Delete(path)
+		if err != nil {
 			return c.fail(err)
 		}
-		fmt.Printf("removed  %s\n", uuid)
-		return 0
+		return c.actionResult(raw, "removed", path)
 	default:
-		return c.missing("network list|create|remove")
+		return c.networkDetail(args)
 	}
 }
 
@@ -501,7 +607,7 @@ func (c *commands) network(args []string) int {
 
 // resolve turns a name into the uuid the API expects; a uuid passes through.
 func (c *commands) resolve(path, id string) (string, error) {
-	if strings.Count(id, "-") == 4 { // looks like a uuid
+	if parsed, err := uuid.FromString(id); err == nil && strings.EqualFold(parsed.String(), id) {
 		return id, nil
 	}
 	raw, err := c.client.Get(path)
@@ -513,7 +619,7 @@ func (c *commands) resolve(path, id string) (string, error) {
 		return "", err
 	}
 	for _, it := range l.Items {
-		if it.Name == id || it.UUID == id {
+		if (it.Name == id || it.UUID == id) && it.UUID != "" {
 			return it.UUID, nil
 		}
 	}

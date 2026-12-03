@@ -139,7 +139,7 @@ func dirList(w http.ResponseWriter, r *http.Request, f http.File) {
 			GetTime(d.ModTime()),
 			d.IsDir(),
 		}
-		libstar.Info("%s", d.ModTime().Year())
+		libstar.Info("%d", d.ModTime().Year())
 		list.Items = append(list.Items, *info)
 	}
 	sort.Slice(list.Items, func(i, j int) bool {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"os"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
@@ -48,6 +49,7 @@ func pprof(file string) {
 }
 
 func main() {
+	fmt.Printf("%s %s %s\n", libstar.Version, libstar.Date, libstar.Commit)
 	flag.StringVar(&cfg.Listen, "listen", cfg.Listen, "the address http listen.")
 	flag.IntVar(&cfg.Verbose, "log:level", cfg.Verbose, "logger level")
 	flag.StringVar(&cfg.Hyper, "hyper", cfg.Hyper, "hypervisor connecting to.")

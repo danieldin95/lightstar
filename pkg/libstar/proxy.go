@@ -28,8 +28,9 @@ func (pri *Proxy) Initialize() {
 }
 
 func (pri *Proxy) GetPath(req *http.Request) string {
-	path := req.URL.Path
-	size := len(pri.Prefix)
+	path := req.URL.EscapedPath()
+	prefix := (&url.URL{Path: pri.Prefix}).EscapedPath()
+	size := len(prefix)
 	if size > 0 && len(path) >= size {
 		path = path[size:]
 	}
@@ -58,20 +59,16 @@ func (pri *ProxyUrl) ServeHttp(w http.ResponseWriter, r *http.Request) {
 	}
 	defer pri.Transport.CloseIdleConnections()
 	defer p.Body.Close()
+	if pri.Filter != nil && pri.Filter(p, w, pri.Data) {
+		return
+	}
 	for key, value := range p.Header {
 		for _, v := range value {
 			w.Header().Add(key, v)
 		}
 	}
-	status := p.StatusCode
-	w.WriteHeader(status)
-	filtered := false
-	if pri.Filter != nil {
-		filtered = pri.Filter(p, w, pri.Data)
-	}
-	if !filtered {
-		_, _ = io.Copy(w, p.Body)
-	}
+	w.WriteHeader(p.StatusCode)
+	_, _ = io.Copy(w, p.Body)
 }
 
 func (pri *ProxyUrl) Handler(w http.ResponseWriter, req *http.Request) {
