@@ -8,7 +8,7 @@ step really happened.
 
 It needs a reachable instance (the host libvirtd and, for the guest part, a
 working qemu), `bash`, `curl` and `python3`. The same steps can be repeated by
-hand with `lightstarctl` once `make lightstarctl` has built it. It creates only namespaced
+hand with `startctl` once `make startctl` has built it. It creates only namespaced
 resources and removes them again, also when a check fails:
 
 - guest `lt-vm-<stamp>` in the scratch datastore (falls back to `LIGHTSTAR_STORE`),

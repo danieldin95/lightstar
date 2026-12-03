@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-const usage = `lightstarctl - command line client for LightStar
+const usage = `startctl - command line client for LightStar
 
 Usage:
-  lightstarctl [options] <command> [arguments]
+  startctl [options] <command> [arguments]
 
 Options:
   --url <url>          server address (LIGHTSTAR_URL, default https://127.0.0.1:10010)
@@ -78,7 +78,7 @@ func env(key, def string) string {
 
 func run(args []string) int {
 	opts := &options{}
-	fs := flag.NewFlagSet("lightstarctl", flag.ContinueOnError)
+	fs := flag.NewFlagSet("startctl", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&opts.url, "url", env("LIGHTSTAR_URL", "https://127.0.0.1:10010"), "")
 	fs.StringVar(&opts.user, "user", env("LIGHTSTAR_USER", "admin"), "")
@@ -102,7 +102,7 @@ func run(args []string) int {
 		opts.insecure = false
 	}
 	if opts.password == "" {
-		fmt.Fprintln(os.Stderr, "lightstarctl: a password is required (--password or LIGHTSTAR_PASSWORD)")
+		fmt.Fprintln(os.Stderr, "startctl: a password is required (--password or LIGHTSTAR_PASSWORD)")
 		return 2
 	}
 
@@ -123,7 +123,7 @@ func run(args []string) int {
 	case "network":
 		return cmd.network(rest[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "lightstarctl: unknown command %q\n\n%s", rest[0], usage)
+		fmt.Fprintf(os.Stderr, "startctl: unknown command %q\n\n%s", rest[0], usage)
 		return 2
 	}
 }
@@ -134,7 +134,7 @@ type commands struct {
 }
 
 func (c *commands) fail(err error) int {
-	fmt.Fprintf(os.Stderr, "lightstarctl: %v\n", err)
+	fmt.Fprintf(os.Stderr, "startctl: %v\n", err)
 	return 1
 }
 
@@ -241,7 +241,7 @@ func (c *commands) guest(args []string) int {
 }
 
 func (c *commands) missing(what string) int {
-	fmt.Fprintf(os.Stderr, "lightstarctl: expected %s\n", what)
+	fmt.Fprintf(os.Stderr, "startctl: expected %s\n", what)
 	return 2
 }
 
@@ -348,7 +348,7 @@ func (c *commands) guestAction(action, id string, args []string) int {
 		}
 		if force {
 			if _, err := c.client.Put("/api/instance/" + uuid + "/destroy"); err != nil {
-				fmt.Fprintf(os.Stderr, "lightstarctl: stop before remove: %v\n", err)
+				fmt.Fprintf(os.Stderr, "startctl: stop before remove: %v\n", err)
 			}
 		}
 		if _, err := c.client.Delete("/api/instance/" + uuid); err != nil {

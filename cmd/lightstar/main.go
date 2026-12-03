@@ -20,6 +20,7 @@ type StarConfig struct {
 	Verbose   int    `json:"log.level"`
 	LogFile   string `json:"log.file"`
 	Listen    string `json:"listen"`
+	Console   string `json:"console"`
 }
 
 var cfg = StarConfig{
@@ -53,6 +54,7 @@ func main() {
 	flag.StringVar(&cfg.CrtDir, "crt:dir", cfg.CrtDir, "the directory X509 certificate file on.")
 	flag.StringVar(&cfg.StaticDir, "static:dir", cfg.StaticDir, "the directory to serve files from.")
 	flag.StringVar(&cfg.ConfDir, "conf", cfg.ConfDir, "the directory configuration on")
+	flag.StringVar(&cfg.Console, "console:host", cfg.Console, "the address the console proxy dials, default to the hypervisor address.")
 	flag.Parse()
 
 	libstar.PreNotify()
@@ -71,6 +73,9 @@ func main() {
 	_, _ = storage.SetHyper(cfg.Hyper)
 	_, _ = network.SetHyper(cfg.Hyper)
 	// Configure cert and auth.
+	if cfg.Console != "" {
+		http.SetConsoleHost(cfg.Console)
+	}
 	authFile := cfg.ConfDir + "/auth.json"
 	h := http.NewServer(cfg.Listen, cfg.StaticDir, authFile)
 	if _, err := os.Stat(cfg.CrtDir); !os.IsNotExist(err) {
