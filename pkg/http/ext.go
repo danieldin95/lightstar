@@ -90,6 +90,16 @@ func (w WsGraphics) GetRemote(id, name, typ string) string {
 	return host + ":" + port
 }
 
+// consoleHost overrides the address the console proxy dials. The hypervisor
+// address is "localhost" for qemu:///system, which only works when the daemon
+// shares the network namespace of libvirt/qemu; in a bridged container it has
+// to point at a reachable host instead.
+var consoleHost string
+
+func SetConsoleHost(host string) {
+	consoleHost = host
+}
+
 func (w WsGraphics) GetLocal(id, typ string) string {
 	libstar.Debug("WsGraphics.GetLocal %s://%s", typ, id)
 	hyper, err := compute.GetHyper()
@@ -109,7 +119,11 @@ func (w WsGraphics) GetLocal(id, typ string) string {
 	if _, port := instXml.GraphicsAddr(typ); port == "" || port == "-1" {
 		return ""
 	} else {
-		return hyper.Address + ":" + port
+		address := hyper.Address
+		if consoleHost != "" {
+			address = consoleHost
+		}
+		return address + ":" + port
 	}
 }
 
