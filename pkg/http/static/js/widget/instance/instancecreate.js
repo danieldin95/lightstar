@@ -4,6 +4,8 @@ import {FormWizardWid} from "../form/formwizard.js";
 import {BridgeApi} from "../../api/bridgeapi.js";
 import {IsoApi} from "../../api/isoapi.js"
 import {DataStoreApi} from "../../api/datastoresapi.js";
+import {Toast} from "../../lib/toast.js";
+import {I18N} from "../../lib/i18n.js";
 
 
 export class InstanceCreateWid extends FormModalWid {
@@ -108,6 +110,14 @@ export class InstanceCreateWid extends FormModalWid {
             },
         }).load({
             submit: (e) => {
+                // An empty name would make the server create a pool on the
+                // datastore root, which libvirt refuses.
+                let name = ($(this.id).find("input[name='name']").val() || "").trim();
+                if (!name) {
+                    Toast.show("warning", I18N.i("the guest name is required"));
+                    $(this.id).find("input[name='name']").focus();
+                    return;
+                }
                 this.submit(e);
                 $(this.id).modal('hide');
             },

@@ -469,6 +469,14 @@ func (ins Instance) Post(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// An empty name collapses the per-guest pool path to the datastore itself,
+	// which libvirt rejects with "Storage source conflict with pool", so check
+	// it here where the message can be useful.
+	conf.Name = strings.TrimSpace(conf.Name)
+	if conf.Name == "" {
+		http.Error(w, "the guest name is required", http.StatusBadRequest)
+		return
+	}
 	if dom, _ := hyper.LookupDomainByName(conf.Name); dom != nil {
 		http.Error(w, conf.Name+" already existed", http.StatusConflict)
 		return

@@ -208,5 +208,6 @@
 	"bridges and nat networks on this host": "Bridges and NAT networks on this host",
 	"processor and memory usage": "Processor and memory usage",
 	"hypervisor build and connection": "Hypervisor build and connection",
-	"not available yet": "Not available yet"
+	"not available yet": "Not available yet",
+	"the guest name is required": "Enter a guest name"
 }
