@@ -184,7 +184,7 @@ export class NavigationWid extends Widget {
                 <li class="nav-item">
                     <a id="system" class="nav-link" href="${this.url('#/system')}">
                         <i class="bi bi-grid-1x2" aria-hidden="true"></i>
-                        <span>{{'home' | i}}</span>
+                        <span>{{'dashboard' | i}}</span>
                     </a>
                 </li>
                 <li class="nav-item">
