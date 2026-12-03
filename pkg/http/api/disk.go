@@ -1,13 +1,15 @@
 package api
 
 import (
+	"fmt"
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/storage"
 	"github.com/gorilla/mux"
 	"net/http"
-	"path"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,58 +25,6 @@ func (disk Disk) Router(router *mux.Router) {
 	router.HandleFunc("/api/instance/{id}/disk/{dev}", disk.Delete).Methods("DELETE")
 }
 
-func (disk Disk) Travel(instance schema.Instance) map[string]storage.VolumeInfo {
-	name := instance.Name
-	disks := instance.Disks
-
-	vols := make(map[string]storage.VolumeInfo, 32)
-	sources := make(map[string]int, 4)
-	for _, disk := range disks { // to traver all disks and record it's path.
-		if _, ok := vols[disk.Name]; ok {
-			continue
-		}
-		dir := path.Dir(disk.Name)
-		if volsDir, err := (&storage.Pool{Path: dir}).ListByTarget(); err == nil {
-			for file, vol := range volsDir {
-				vols[file] = vol
-			}
-			continue
-		}
-		if _, ok := sources[dir]; ok {
-			sources[dir] += 1
-		} else {
-			sources[dir] = 1
-		}
-	}
-	libstar.Debug("Disk.Check %v", sources)
-	curDir := ""
-	curUsed := 0
-	// figure out default pool
-	for dir, c := range sources {
-		if curUsed < c { // dir has more used wined.
-			curUsed = c
-			curDir = dir
-		} else if curUsed == c {
-			// select has more deep directory.
-			if len(strings.Split(curDir, "/")) < len(strings.Split(dir, "/")) {
-				curDir = dir
-			}
-		}
-	}
-	if curDir != "" { // try to create it.
-		if _, err := storage.CreatePool(storage.ToDomainPool(name), curDir); err != nil {
-			libstar.Warn("Disk.Travel %s", err)
-		}
-	}
-	pol := &storage.Pool{Name: storage.ToDomainPool(name)}
-	if volsDir, err := pol.List(); err == nil {
-		for file, vol := range volsDir {
-			vols[file] = vol
-		}
-	}
-	return vols
-}
-
 func (disk Disk) Get(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
 	dev, ok := GetArg(r, "dev")
@@ -86,12 +36,11 @@ func (disk Disk) Get(w http.ResponseWriter, r *http.Request) {
 		}
 		defer dom.Free()
 		instance := compute.NewInstance(*dom)
-		vols := disk.Travel(instance)
 		list := schema.ListDisk{
 			Items: make([]schema.Disk, 0, 32),
 		}
 		for _, disk := range instance.Disks {
-			if vol, ok := vols[disk.Name]; ok {
+			if vol, err := storage.FileVolumeInfo(disk.Source, disk.Format); err == nil {
 				disk.Volume = schema.Volume{
 					Type:       vol.Type,
 					Capacity:   vol.Capacity,
@@ -113,24 +62,28 @@ func (disk Disk) Get(w http.ResponseWriter, r *http.Request) {
 	ResponseMsg(w, 0, dev)
 }
 
-func IsVolume(file string) bool {
-	if !strings.HasPrefix(file, storage.Location) {
-		return false
+func Disk2XML(conf *schema.Disk, dom *compute.Domain) (*compute.DiskXML, error) {
+	slotValue, err := strconv.ParseUint(conf.Seq, 10, 8)
+	if err != nil {
+		slotValue, err = strconv.ParseUint(conf.Seq, 0, 8)
 	}
-	if strings.HasSuffix(file, ".img") || strings.HasSuffix(file, ".qcow2") ||
-		strings.HasSuffix(file, ".raw") || strings.HasSuffix(file, ".qcow") {
-		return true
+	if err != nil || slotValue < 1 || slotValue > 26 {
+		return nil, fmt.Errorf("invalid disk slot %q", conf.Seq)
 	}
-	return false
-}
-
-func Disk2XML(conf *schema.Disk) (*compute.DiskXML, error) {
+	slot := uint8(slotValue)
 	xml := &compute.DiskXML{}
 	if conf.Source == "" { // create new disk firstly.
 		size := libstar.ToBytes(conf.Size, conf.SizeUnit)
-		slot := libstar.H2D8(conf.Seq)
-		name := compute.DISK.Slot2Name(slot)
-		vol, err := NewVolume(conf.Name, name, size)
+		switch conf.Bus {
+		case "virtio", "ide", "scsi":
+		default:
+			return nil, fmt.Errorf("invalid disk bus %q", conf.Bus)
+		}
+		dir, err := guestDiskDir(dom, conf.Name, conf.Store)
+		if err != nil {
+			return nil, err
+		}
+		file, err := storage.CreateImage(dir, compute.DISK.Slot2Name(slot), size, "")
 		if err != nil {
 			return nil, err
 		}
@@ -139,10 +92,10 @@ func Disk2XML(conf *schema.Disk) (*compute.DiskXML, error) {
 			Device: "disk",
 			Driver: compute.DiskDriverXML{
 				Name: "qemu",
-				Type: vol.Target.Format.Type,
+				Type: "qcow2",
 			},
 			Source: compute.DiskSourceXML{
-				File: vol.Target.Path,
+				File: file,
 			},
 			Target: compute.DiskTargetXML{
 				Bus: conf.Bus,
@@ -152,8 +105,10 @@ func Disk2XML(conf *schema.Disk) (*compute.DiskXML, error) {
 	} else if strings.HasSuffix(conf.Source, ".iso") ||
 		strings.HasSuffix(conf.Source, ".ISO") {
 		// attach cdrom.
-		file := storage.PATH.Unix(conf.Source)
-		seq, _ := strconv.Atoi(conf.Seq)
+		file, err := datastoreImage(conf.Source)
+		if err != nil {
+			return nil, err
+		}
 		xml = &compute.DiskXML{
 			Type:   "file",
 			Device: "cdrom",
@@ -166,9 +121,11 @@ func Disk2XML(conf *schema.Disk) (*compute.DiskXML, error) {
 			},
 			Target: compute.DiskTargetXML{
 				Bus: "ide",
-				Dev: compute.DISK.Slot2Dev("ide", uint8(seq)),
+				Dev: compute.DISK.Slot2Dev("ide", slot),
 			},
 		}
+	} else {
+		return nil, fmt.Errorf("disk source must be an ISO")
 	}
 	switch conf.Bus {
 	case "virtio":
@@ -176,7 +133,7 @@ func Disk2XML(conf *schema.Disk) (*compute.DiskXML, error) {
 			Type:     "pci",
 			Domain:   compute.PciDomain,
 			Bus:      compute.PciDiskBus,
-			Slot:     conf.Seq,
+			Slot:     fmt.Sprintf("0x%x", slot),
 			Function: compute.PciFunc,
 		}
 	}
@@ -184,6 +141,8 @@ func Disk2XML(conf *schema.Disk) (*compute.DiskXML, error) {
 }
 
 func (disk Disk) Post(w http.ResponseWriter, r *http.Request) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	conf := &schema.Disk{}
 	if err := GetData(r, conf); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -198,10 +157,12 @@ func (disk Disk) Post(w http.ResponseWriter, r *http.Request) {
 	}
 	defer dom.Free()
 
-	if conf.Name == "" {
-		conf.Name, _ = dom.GetName()
+	conf.Name, err = dom.GetName()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	xmlObj, err := Disk2XML(conf)
+	xmlObj, err := Disk2XML(conf, dom)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -213,9 +174,9 @@ func (disk Disk) Post(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := dom.AttachDeviceFlags(libstar.XML.Encode(xmlObj), flags); err != nil {
 		file := xmlObj.Source.File
-		if IsVolume(file) {
-			volume := path.Base(file)
-			_ = storage.RemoveVolume(storage.ToDomainPool(conf.Name), volume)
+		if conf.Source == "" {
+			_ = os.Remove(file)
+			_ = os.Remove(filepath.Dir(file))
 		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -238,6 +199,8 @@ func (disk Disk) FindByDev(devices *compute.DevicesXML, dev string) *compute.Dis
 }
 
 func (disk Disk) Delete(w http.ResponseWriter, r *http.Request) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	uuid, _ := GetArg(r, "id")
 	dom, err := compute.LookupDomainByUUIDString(uuid)
 	if err != nil {
@@ -253,7 +216,13 @@ func (disk Disk) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if d := disk.FindByDev(&xml.Devices, dev); d != nil {
-		// found device
+		owned := ownedDisk(xml.Name, *d)
+		if owned {
+			if err := ensureUnusedImage(d.Source.File, uuid, dev); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+		}
 		flags := compute.DomainDeviceModifyPersistent
 		if active, _ := dom.IsActive(); !active {
 			flags = compute.DomainDeviceModifyConfig
@@ -262,12 +231,18 @@ func (disk Disk) Delete(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		file := d.Source.File
-		if IsVolume(file) {
-			dir := path.Dir(file)
-			volume := path.Base(file)
-			pool := path.Base(dir)
-			_ = storage.RemoveVolume(storage.ToDomainPool(pool), volume)
+		if owned {
+			// Live device detach may finish asynchronously. Verify the disk is
+			// no longer attached before unlinking its image.
+			if err := ensureUnusedImage(d.Source.File, "", ""); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			if err := deleteImage(d.Source.File); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			_ = os.Remove(filepath.Dir(d.Source.File))
 		}
 	}
 	ResponseMsg(w, 0, "")

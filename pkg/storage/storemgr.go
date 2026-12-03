@@ -64,19 +64,6 @@ type StoreMgr struct {
 	Store []Store `json:"storage"`
 }
 
-func (store *StoreMgr) Init() {
-	AddHyperListener(HyperListener{
-		Opened: func(_ *HyperVisor) error {
-			_, err := CreatePool("01", PATH.Unix("datastore@01"))
-			if err != nil {
-				libstar.Error("StoreMgr.Init CreatePool %s", err)
-			}
-			return nil
-		},
-		Closed: nil,
-	})
-}
-
 func (store *StoreMgr) List() []Store {
 	stores := make([]Store, 0, 32)
 	pools, err := ListPools()

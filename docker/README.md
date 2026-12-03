@@ -34,28 +34,40 @@ The rest of this file describes shape A. Shape B is only a sketch at the end.
 | requirement | reason |
 | --- | --- |
 | `libvirt-clients` (virsh) in the image | every API call shells out to it |
+| `iproute2` and `NET_ADMIN` | administrators can manage Linux bridges in the host network namespace |
 | `/var/run/libvirt/libvirt-sock` mounted | `qemu:///system` connects through this socket |
 | host network namespace | the UI proxies the console over `/ext/ws/graphics` to the qemu VNC/SPICE port, which listens on loopback |
 | datastore paths mounted at the **same** path | domain XML stores host paths; ISO upload writes into the pool directory |
-| `/lightstar` mounted | the daemon defines its own pool `01` at `/lightstar/datastore/01` and writes the domain XML under `/lightstar/datastore/libvirt`; on the host this can be `${LIGHTSTAR_ROOT}/data` |
+| `/lightstar` mounted | datastore `01` is at `/lightstar/datastore/01`. Guest disk paths must be identical in LightStar and libvirt |
 | `/etc/lightstar` writable | `history.json` and `session.json` are rewritten periodically |
 | `/var/lightstar/cert` with `crt` + `key` | optional, switches the listener to HTTPS |
 | root inside the container | the socket is `root:libvirt 0660`; otherwise map the libvirt GID |
 
-Everything else — creating VMs, defining networks, refreshing pools — is done
-by the **host** libvirtd, so the container needs no `NET_ADMIN`, no `/dev/kvm`
-and no privileged mode.
+The container can manage Linux bridges with `--network host --cap-add NET_ADMIN`.
+Libvirt still handles VM and virtual network operations through its control socket.
+Linux bridge changes apply to the running kernel. Use the node's network
+configuration for settings that must survive a reboot.
 
 ### Build
 
 ```bash
-docker build -f docker/Dockerfile -t lightstar:0.9.4 .
+docker build -f docker/Dockerfile -t lightstar:1.0.0 .
 ```
 
 The build stage uses the vendored dependencies (`-mod=vendor`) with
 `CGO_ENABLED=0`. The runtime image includes the server, the `startctl` CLI,
-`virsh`, and the static assets. Run `docker exec lightstar startctl --help`
+`virsh`, `qemu-img`, and the static assets. Run `docker exec lightstar startctl --help`
 to see the available commands.
+
+LightStar records directory datastores in `datastores.json` under its
+configuration directory. On first startup it imports standard numbered libvirt
+directory pools in place, preserving their UUIDs and disk paths. Existing
+libvirt pool definitions are retained for rollback. NFS and other non-directory
+pools still use libvirt.
+
+Removing a directory datastore unregisters it and preserves its files. Cleaning
+it requires an empty directory. Remove volumes individually so LightStar can
+check guest and backing-image references before deletion.
 
 ### Run
 
@@ -66,12 +78,13 @@ mkdir -p /opt/lightstar/{conf,cert,data}
 
 docker run -d --name lightstar \
   --network host \
+  --cap-add NET_ADMIN \
   -v /var/run/libvirt/libvirt-sock:/var/run/libvirt/libvirt-sock \
   -v /opt/lightstar/conf:/etc/lightstar \
   -v /opt/lightstar/cert:/var/lightstar/cert \
   -v /opt/lightstar/data:/lightstar \
   -v /var/lib/libvirt/images:/var/lib/libvirt/images \
-  lightstar:0.9.4
+  lightstar:1.0.0
 ```
 
 or the compose file, which reads the same layout from `LIGHTSTAR_ROOT`

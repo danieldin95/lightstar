@@ -7,7 +7,6 @@ import (
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
-	"github.com/danieldin95/lightstar/pkg/storage"
 	"github.com/gorilla/mux"
 	"io/ioutil"
 	"net/http"
@@ -70,70 +69,6 @@ func ResponseMsg(w http.ResponseWriter, code int, message string) {
 		Message: message,
 	}
 	ResponseJson(w, ret)
-}
-
-// store: datastore@01
-// name: domain name
-func GetPath(store, name string) string {
-	return storage.PATH.Unix(store) + "/" + name + "/"
-}
-
-// name: domain name
-// disk: disk name
-// size: disk size using bytes
-func NewVolume(name, disk string, size uint64) (*storage.VolumeXML, error) {
-	vol, err := storage.CreateVolume(storage.ToDomainPool(name), disk, size)
-	if err != nil {
-		return nil, err
-	}
-	return vol.GetXMLObj()
-}
-
-// name: Domain name.
-// store: like: datatore@01
-func NewVolumeAndPool(store, name, disk string, size uint64) (*storage.VolumeXML, error) {
-	path := GetPath(store, name)
-	pol, err := storage.CreatePool(storage.ToDomainPool(name), path)
-	if err != nil {
-		return nil, err
-	}
-	vol, err := storage.CreateVolume(pol.Name, disk, size)
-	if err != nil {
-		return nil, err
-	}
-	return vol.GetXMLObj()
-}
-
-// name: Domain name.
-// store: like: datatore@01
-func NewBackingVolumeAndPool(store, name, disk, backingFle, backingFmt string) (*storage.VolumeXML, error) {
-	path := GetPath(store, name)
-	pol, err := storage.CreatePool(storage.ToDomainPool(name), path)
-	if err != nil {
-		return nil, err
-	}
-	vol, err := storage.CreateBackingVolume(pol.Name, disk, backingFle, backingFmt)
-	if err != nil {
-		return nil, err
-	}
-	return vol.GetXMLObj()
-}
-
-// name: Domain name.
-func RemovePool(name string) error {
-	pol := &storage.Pool{Name: name}
-	if err := pol.Remove(); err != nil {
-		return err
-	}
-	return nil
-}
-
-func CleanPool(name string) error {
-	pol := &storage.Pool{Name: name}
-	if err := pol.Clean(); err != nil {
-		return err
-	}
-	return nil
 }
 
 var pubDir = ""

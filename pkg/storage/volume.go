@@ -1,6 +1,9 @@
 package storage
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -28,6 +31,7 @@ type StorageVolume struct {
 	Pool string
 	Name string
 	Path string
+	file bool
 }
 
 func (v *StorageVolume) Free() error { return nil }
@@ -61,6 +65,9 @@ func (v *StorageVolume) GetXMLDesc(_ uint32) (string, error) {
 }
 
 func (v *StorageVolume) Delete(_ uint32) error {
+	if v.file {
+		return os.Remove(v.Path)
+	}
 	_, err := v.run("vol-delete", v.Name, "--pool", v.Pool)
 	return err
 }
@@ -175,6 +182,24 @@ func (vol *Volume) Remove() error {
 }
 
 func (pol *Pool) LookupStorageVolByName(name string) (*StorageVolume, error) {
+	if pol.directory {
+		if !ValidFileName(name) {
+			return nil, fmt.Errorf("invalid volume name")
+		}
+		root, err := pol.TargetPath()
+		if err != nil {
+			return nil, err
+		}
+		path := filepath.Join(root, name)
+		stat, err := os.Lstat(path)
+		if err != nil {
+			return nil, err
+		}
+		if !stat.Mode().IsRegular() {
+			return nil, fmt.Errorf("%q is not a regular volume", name)
+		}
+		return &StorageVolume{Pool: pol.Name, Name: name, Path: path, file: true}, nil
+	}
 	if _, err := pol.run("vol-info", name, "--pool", pol.Name); err != nil {
 		return nil, err
 	}

@@ -12,11 +12,13 @@ export class UploadApi extends Api {
     constructor(props) {
         super(props);
         this.id = props.id;
+        this.directory = props.directory || "";
     }
 
     url(uuid) {
         if (uuid) {
-            return super.url(`/upload/${uuid}`);
+            const query = this.directory ? `?directory=${encodeURIComponent(this.directory)}` : "";
+            return super.url(`/upload/${uuid}${query}`);
         }
         return super.url(`/upload`);
     }

@@ -71,7 +71,7 @@ export class InstanceCreateWid extends FormModalWid {
                     let older = selector.val();
                     selector.find("option").remove();
                     for (let ele of data.resp) {
-                        selector.append(Option(`${ele['network']} #${ele['name']}`, ele['name']));
+                        selector.append(Option(ele.network ? `${ele.network} #${ele.name}` : ele.name, ele.name));
                     }
                     if (older) {
                         selector.val(older);

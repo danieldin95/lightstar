@@ -9,7 +9,8 @@ import (
 	"github.com/danieldin95/lightstar/pkg/storage"
 	"github.com/gorilla/mux"
 	"net/http"
-	"path"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,32 +33,6 @@ func (ins Instance) Router(router *mux.Router) {
 	router.HandleFunc("/api/instance/{id}/title", ins.Title).Methods("PUT")
 	router.HandleFunc("/api/instance/{id}/destroy", ins.Destroy).Methods("PUT")
 	router.HandleFunc("/api/instance/{id}", ins.Delete).Methods("DELETE")
-}
-
-func GetTypeByVolume(file string) (string, string) {
-	if file == "" {
-		return "", ""
-	}
-	vol := storage.Volume{
-		Pool: path.Dir(file),
-		Name: path.Base(file),
-	}
-	desc, err := vol.GetXMLObj()
-	if err != nil {
-		libstar.Warn("GetTypeByVolume: %s %s", vol.Pool, err)
-		vol.Pool = path.Base(vol.Pool)
-		desc, err = vol.GetXMLObj()
-		if err != nil {
-			libstar.Warn("GetTypeByVolume: %s %s", vol.Pool, err)
-			return "disk", ""
-		}
-	}
-	libstar.Debug("GetTypeByVolume: %s:%v", file, desc.Target.Format)
-	format := desc.Target.Format.Type
-	if format == "iso" {
-		return "cdrom", "raw"
-	}
-	return "disk", format
 }
 
 type diskSeq struct {
@@ -97,9 +72,7 @@ func NewIsoXML(file, family string, seq *diskSeq) compute.DiskXML {
 		},
 	}
 	name := strings.ToUpper(file)
-	device, format := GetTypeByVolume(file)
-	xml.Device = device
-	xml.Driver.Type = format
+	xml.Device = "cdrom"
 	if family == "linux" && !strings.HasSuffix(name, ".ISO") {
 		seq.VdId++
 		xml.Target = compute.DiskTargetXML{
@@ -152,39 +125,28 @@ func NewDiskXML(format, file, bus string, seq *diskSeq) compute.DiskXML {
 	return disk
 }
 
-func NewFileXML(disk *schema.Disk, conf *schema.Instance, seq *diskSeq) (compute.DiskXML, error) {
-	obj := compute.DiskXML{}
-	file := storage.PATH.Unix(disk.Source)
-	name := compute.DISK.Slot2Name(seq.VdId)
-	size := libstar.ToBytes(disk.Size, disk.SizeUnit)
-	device, format := GetTypeByVolume(file)
-	if file == "" {
-		vol, err := NewVolumeAndPool(conf.DataStore, conf.Name, name, size)
+func NewFileXML(disk *schema.Disk, dir, family string, seq *diskSeq, created *[]string) (compute.DiskXML, error) {
+	var backing string
+	if disk.Source != "" {
+		var err error
+		backing, err = datastoreImage(disk.Source)
 		if err != nil {
-			return obj, err
+			return compute.DiskXML{}, err
 		}
-		file = vol.Target.Path
-		format = vol.Target.Format.Type
-	} else if device == "disk" && (format == "raw" || format == "qcow2" || format == "qcow") {
-		vol, err := NewBackingVolumeAndPool(conf.DataStore, conf.Name, name, file, format)
-		if err != nil {
-			return obj, err
-		}
-		file = vol.Target.Path
-		format = vol.Target.Format.Type
 	}
-	switch conf.Family {
-	case "linux":
-		obj = NewDiskXML(format, file, "virtio", seq)
-	case "windows": // not scsi.
-		obj = NewDiskXML(format, file, "ide", seq)
-	default:
-		obj = NewDiskXML(format, file, "ide", seq)
+	file, err := storage.CreateImage(dir, compute.DISK.Slot2Name(seq.VdId), libstar.ToBytes(disk.Size, disk.SizeUnit), backing)
+	if err != nil {
+		return compute.DiskXML{}, err
 	}
-	return obj, nil
+	*created = append(*created, file)
+	bus := "ide"
+	if family == "linux" {
+		bus = "virtio"
+	}
+	return NewDiskXML("qcow2", file, bus, seq), nil
 }
 
-func Instance2XML(conf *schema.Instance) (compute.DomainXML, error) {
+func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (compute.DomainXML, error) {
 	dom := compute.DomainXML{
 		Type: "kvm",
 		Name: conf.Name,
@@ -288,10 +250,14 @@ func Instance2XML(conf *schema.Instance) (compute.DomainXML, error) {
 		if strings.HasPrefix(file, "/dev") {
 			obj = NewCdXML(file, conf.Family, seq)
 		} else if strings.HasSuffix(file, ".iso") || strings.HasSuffix(file, ".ISO") {
-			obj = NewIsoXML(storage.PATH.Unix(file), conf.Family, seq)
+			source, err := datastoreImage(file)
+			if err != nil {
+				return dom, err
+			}
+			obj = NewIsoXML(source, conf.Family, seq)
 		} else {
 			var err error
-			if obj, err = NewFileXML(&disk, conf, seq); err != nil {
+			if obj, err = NewFileXML(&disk, guestDir, conf.Family, seq, created); err != nil {
 				return dom, err
 			}
 		}
@@ -459,6 +425,8 @@ func (ins Instance) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ins Instance) Post(w http.ResponseWriter, r *http.Request) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	hyper, err := compute.GetHyper()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -473,15 +441,35 @@ func (ins Instance) Post(w http.ResponseWriter, r *http.Request) {
 	// which libvirt rejects with "Storage source conflict with pool", so check
 	// it here where the message can be useful.
 	conf.Name = strings.TrimSpace(conf.Name)
-	if conf.Name == "" {
-		http.Error(w, "the guest name is required", http.StatusBadRequest)
+	if !storage.ValidFileName(conf.Name) {
+		http.Error(w, "a valid guest name is required", http.StatusBadRequest)
 		return
 	}
 	if dom, _ := hyper.LookupDomainByName(conf.Name); dom != nil {
 		http.Error(w, conf.Name+" already existed", http.StatusConflict)
 		return
 	}
-	xmlObj, err := Instance2XML(conf)
+	pool, err := datastoreForGuest(conf.DataStore)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	guestDir, err := pool.GuestDirectory(conf.Name, true)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var created []string
+	defined := false
+	defer func() {
+		if !defined {
+			for _, file := range created {
+				_ = os.Remove(file)
+			}
+			_ = os.Remove(guestDir)
+		}
+	}()
+	xmlObj, err := Instance2XML(conf, guestDir, &created)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -489,21 +477,18 @@ func (ins Instance) Post(w http.ResponseWriter, r *http.Request) {
 	libstar.Info("Instance.Post %s: %s", xmlObj.Name, xmlObj.UUID)
 	xmlData := libstar.XML.Encode(xmlObj)
 	if xmlData == "" {
-		// If name already existed, will be clear.
-		//RemovePool(conf.Name)
 		http.Error(w, "DomainXML.Encode has error.", http.StatusInternalServerError)
 		return
 	}
-	file := storage.PATH.RootXML() + conf.Name + ".xml"
-	_ = libstar.XML.MarshalSave(xmlObj, file, true)
-
 	dom, err := hyper.DomainDefineXML(xmlData)
 	if err != nil {
-		//RemovePool(conf.Name)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	defer dom.Free()
+	defined = true
+	file := filepath.Join(storage.PATH.RootXML(), conf.Name+".xml")
+	_ = libstar.XML.MarshalSave(xmlObj, file, true)
 	if conf.Start == "true" {
 		if err := dom.Create(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -519,6 +504,8 @@ func (ins Instance) Post(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ins Instance) Execute(w http.ResponseWriter, uuid, action string) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	hyper, err := compute.GetHyper()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -640,6 +627,8 @@ func (ins Instance) Title(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ins Instance) Delete(w http.ResponseWriter, r *http.Request) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	uuid, _ := GetArg(r, "id")
 
 	hyper, err := compute.GetHyper()
@@ -654,22 +643,41 @@ func (ins Instance) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	defer dom.Free()
 
-	if ok, _ := dom.IsActive(); ok {
-		http.Error(w, "not allowed with active instance", http.StatusInternalServerError)
+	active, err := dom.IsActive()
+	if err != nil || active {
+		http.Error(w, "guest must be inactive before removal", http.StatusConflict)
 		return
 	}
-	name, err := dom.GetName()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	xml := compute.NewDomainXMLFromDom(dom, false)
+	if xml == nil {
+		http.Error(w, "cannot read guest disk paths", http.StatusInternalServerError)
 		return
+	}
+	var owned []string
+	for _, disk := range xml.Devices.Disks {
+		if ownedDisk(xml.Name, disk) {
+			if err := ensureUnusedImage(disk.Source.File, xml.UUID, ""); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			owned = append(owned, disk.Source.File)
+		}
 	}
 	if err := dom.Undefine(); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := CleanPool(storage.ToDomainPool(name)); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	for _, file := range owned {
+		if err := deleteImage(file); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	pools, _ := storage.ListPools()
+	for _, pool := range pools {
+		if dir, err := pool.GuestDirectory(xml.Name, false); err == nil {
+			_ = os.Remove(dir)
+		}
 	}
 	ResponseMsg(w, 0, "success")
 }

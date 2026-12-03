@@ -1,68 +1,63 @@
 package network
 
-import (
-	"github.com/danieldin95/lightstar/pkg/libstar"
-)
+import "sort"
 
 type Bridge struct {
-	Network string `json:"network"`
-	Name    string `json:"name"`
-	Type    string `json:"type"` // bridge, ovs etc.
+	Network string   `json:"network"`
+	Name    string   `json:"name"`
+	Type    string   `json:"type"`
+	Node    bool     `json:"node"`
+	Members []string `json:"members"`
 }
 
-type BridgeMgr struct {
-	Bridges []Bridge `json:"bridge"`
-}
+type BridgeMgr struct{}
 
 func (br *BridgeMgr) List() []Bridge {
-	brs := make([]Bridge, 0, 32)
-
+	bridges := make([]Bridge, 0, 32)
+	links, _ := nodeLinks()
+	for name, link := range links {
+		if link.LinkInfo.Kind == "bridge" {
+			bridges = append(bridges, localBridge(name, links))
+		}
+	}
 	hyper, err := GetHyper()
-	if err != nil {
-		libstar.Warn("BridgeMgr.List %s", err)
-		return brs
-	}
-	nets, err := hyper.ListAllNetworks()
-	if err != nil {
-		return brs
-	}
-	for _, net := range nets {
-		if is, _ := net.IsActive(); !is {
-			continue
+	if err == nil {
+		nets, _ := hyper.ListAllNetworks()
+		for _, net := range nets {
+			if active, _ := net.IsActive(); !active {
+				continue
+			}
+			desc := NewNetworkXMLFromNet(&net)
+			if desc == nil || desc.Bridge.Name == "" {
+				continue
+			}
+			typ := "bridge"
+			if desc.VirtualPort != nil {
+				typ = desc.VirtualPort.Type
+			}
+			if typ == "bridge" && links[desc.Bridge.Name].LinkInfo.Kind == "bridge" {
+				for i := range bridges {
+					if bridges[i].Name == desc.Bridge.Name && bridges[i].Network == "" {
+						bridges[i].Network = desc.Name
+						break
+					}
+				}
+				continue
+			}
+			bridges = append(bridges, Bridge{Name: desc.Bridge.Name, Network: desc.Name, Type: typ})
 		}
-		xmlObj := NewNetworkXMLFromNet(&net)
-		if xmlObj == nil {
-			continue
-		}
-		if xmlObj.VirtualPort != nil {
-			brs = append(brs, Bridge{Network: xmlObj.Name, Name: xmlObj.Bridge.Name, Type: xmlObj.VirtualPort.Type})
-		} else {
-			brs = append(brs, Bridge{Network: xmlObj.Name, Name: xmlObj.Bridge.Name, Type: "bridge"})
-		}
 	}
-	return brs
+	sort.Slice(bridges, func(i, j int) bool { return bridges[i].Name < bridges[j].Name })
+	return bridges
 }
 
 func (br *BridgeMgr) Get(name string) (Bridge, error) {
-	b := Bridge{}
-	hyper, err := GetHyper()
-	if err != nil {
-		libstar.Warn("BridgeMgr.Get %s", err)
-		return b, err
-	}
-	net, err := hyper.LookupNetwork(name)
-	if err != nil {
-		return b, nil
-	}
-	xmlObj := NewNetworkXMLFromNet(net)
-	if xmlObj != nil {
-		if xmlObj.VirtualPort != nil {
-			b = Bridge{Name: xmlObj.Name, Type: xmlObj.VirtualPort.Type}
-		} else {
-			b = Bridge{Name: xmlObj.Name, Type: "bridge"}
+	for _, bridge := range br.List() {
+		if bridge.Name == name || bridge.Network == name {
+			return bridge, nil
 		}
 	}
-	return b, nil
+	return Bridge{}, nil
 }
 
-var BRIDGE = BridgeMgr{Bridges: make([]Bridge, 0, 32)}
+var BRIDGE BridgeMgr

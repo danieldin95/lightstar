@@ -11,7 +11,8 @@ VER = $(shell cat VERSION)
 
 ## version
 MOD = github.com/danieldin95/lightstar/pkg/libstar
-LDFLAGS += -X $(MOD).Commit=$(shell git rev-list -1 HEAD)
+COMMIT ?= $(shell git rev-list -1 HEAD 2>/dev/null || echo unknown)
+LDFLAGS += -X $(MOD).Commit=$(COMMIT)
 LDFLAGS += -X $(MOD).Date=$(shell date +%FT%T%z)
 LDFLAGS += -X $(MOD).Version=$(VER)
 
@@ -44,7 +45,7 @@ lightstar: env
 	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/lightstar ./cmd/lightstar
 
 
-tar: env lightstar ## build tar packages
+tar: env lightstar startctl ## build tar packages
 	@pushd $(BUR_DIR)
 	@rm -rf $(LIN_DIR) && mkdir -p $(LIN_DIR)
 
@@ -66,6 +67,7 @@ tar: env lightstar ## build tar packages
 
 	@mkdir -p $(LIN_DIR)/usr/bin
 	@cp -rvf $(BUR_DIR)/lightstar $(LIN_DIR)/usr/bin
+	@cp -rvf $(BUR_DIR)/startctl $(LIN_DIR)/usr/bin
 
 	@mkdir -p $(LIN_DIR)/usr/lib/systemd/system
 	@cp $(SRC_DIR)/dist/resource/lightstar.service $(LIN_DIR)/usr/lib/systemd/system

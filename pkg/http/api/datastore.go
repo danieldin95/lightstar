@@ -64,23 +64,24 @@ func (store DataStore) Get(w http.ResponseWriter, r *http.Request) {
 		list := schema.ListDataStore{
 			Items: make([]schema.DataStore, 0, 32),
 		}
-		if pools, err := storage.ListPools(); err == nil {
-			for _, p := range pools {
-				store := storage.NewDataStore(p)
-				list.Items = append(list.Items, store)
-				_ = p.Free()
-			}
-			sort.SliceStable(list.Items, func(i, j int) bool {
-				return list.Items[i].Name < list.Items[j].Name
-			})
-			list.Metadata.Size = len(list.Items)
-			list.Metadata.Total = len(list.Items)
+		pools, err := storage.ListPools()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
 		}
+		for _, pool := range pools {
+			list.Items = append(list.Items, storage.NewDataStore(pool))
+		}
+		sort.SliceStable(list.Items, func(i, j int) bool {
+			return list.Items[i].Name < list.Items[j].Name
+		})
+		list.Metadata.Size = len(list.Items)
+		list.Metadata.Total = len(list.Items)
 		ResponseJson(w, list)
 		return
 	}
 
-	pool, err := storage.LookupPoolByUUID(uuid)
+	pool, err := storage.LookupPoolByUUIDOrName(uuid)
 
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -101,12 +102,31 @@ func (store DataStore) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (store DataStore) Post(w http.ResponseWriter, r *http.Request) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	data := schema.DataStore{}
 	if err := GetData(r, &data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
+	name := storage.PATH.GetStoreID(data.Name)
+	if !storage.IsStoreID(name) {
+		http.Error(w, "expected a datastore alias such as datastore@01", http.StatusBadRequest)
+		return
+	}
+	if data.Type == "dir" {
+		if err := storage.CreateDirectory(name); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		ResponseMsg(w, 0, "success")
+		return
+	}
+	if pool, err := storage.LookupPoolByUUIDOrName(name); err == nil && pool.IsDirectory() {
+		http.Error(w, "datastore alias already exists", http.StatusConflict)
+		return
+	}
 	pol := DataStore2XML(data)
 	libstar.Debug("DataStore.Post %s", pol.XML)
 	if err := pol.Create(); err != nil {
@@ -121,6 +141,8 @@ func (store DataStore) Put(w http.ResponseWriter, r *http.Request) {
 }
 
 func (store DataStore) execute(w http.ResponseWriter, uuid, action string) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	pol, err := storage.LookupPoolByUUIDOrName(uuid)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -203,10 +225,5 @@ func (store DataStore) Remove(w http.ResponseWriter, r *http.Request) {
 }
 
 func (store DataStore) Delete(w http.ResponseWriter, r *http.Request) {
-	uuid, _ := GetArg(r, "id")
-	if err := RemovePool(uuid); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	ResponseMsg(w, 0, "success")
+	store.Remove(w, r)
 }

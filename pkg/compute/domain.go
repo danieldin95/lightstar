@@ -405,7 +405,7 @@ func (s *DomainSnapshot) IsCurrent(_ int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return strings.TrimSpace(out) == s.Name, nil
+	return strings.TrimRight(out, "\r\n") == s.Name, nil
 }
 
 func (s *DomainSnapshot) RevertToSnapshot(_ int) error {
@@ -451,9 +451,12 @@ func (d *Domain) ListAllSnapshots(_ int) ([]DomainSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	lines := virsh.Lines(out)
+	lines := strings.Split(strings.TrimRight(out, "\r\n"), "\n")
 	ret := make([]DomainSnapshot, 0, len(lines))
 	for _, line := range lines {
+		if line == "" {
+			continue
+		}
 		ret = append(ret, DomainSnapshot{Domain: d.domainRef(), Name: line, hyper: d.hyper})
 	}
 	return ret, nil

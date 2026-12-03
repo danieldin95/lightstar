@@ -1740,6 +1740,48 @@ select {
     color: #fde68a;
 }
 
+.bridge-row-active td {
+    background: rgba(52, 211, 153, .1) !important;
+}
+
+section[aria-labelledby="linux-bridge-title"] .card-body {
+    min-height: 460px;
+    max-height: 720px;
+}
+
+.bridge-detail {
+    margin-top: 1rem;
+    padding: 1rem;
+    border: 1px solid #33445f;
+    border-radius: 10px;
+    background: rgba(11, 19, 35, .36);
+}
+
+.bridge-members {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    min-height: 2rem;
+    align-items: center;
+}
+
+.bridge-member {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    padding: .3rem .55rem;
+    border: 1px solid #365273;
+    border-radius: 6px;
+    background: rgba(42, 68, 99, .3);
+}
+
+.bridge-member .btn {
+    color: #fda4af;
+    font-size: 1rem;
+    line-height: 1;
+    text-decoration: none;
+}
+
 /* Header rows that carry a mark lay themselves out horizontally. */
 .card-header .page-head {
     display: flex;

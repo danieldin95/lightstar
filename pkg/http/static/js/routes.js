@@ -1,3 +1,4 @@
+import {Bridges} from "./container/bridges.js";
 import {Location} from "./lib/location.js";
 import {Home} from "./container/home.js";
 import {Guest} from "./container/guest.js";
@@ -64,6 +65,10 @@ export class Routes {
                         name: props.hyper.attr('name'),
                     });
                 },
+            },
+            {
+                prefix: "/bridges",
+                function: () => new Bridges({parent: props.container}),
             },
             {
                 prefix: "/networks",

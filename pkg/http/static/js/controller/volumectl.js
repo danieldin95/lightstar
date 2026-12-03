@@ -34,6 +34,7 @@ export class VolumeCtl extends Controller {
         this.upload.onsubmit((e) => {
             new UploadApi({
                 uuids: this.table.pool,
+                directory: this.table.directory,
                 id: '#process'
             }).upload(e.form);
         });
@@ -45,6 +46,7 @@ export class VolumeCtl extends Controller {
         $(this.child('#remove')).on("click", (e) => {
             let data = {
                 pool: this.table.pool,
+                directory: this.table.directory,
                 uuids: this.uuids.store,
             };
             if (this.props.onRemove) {
@@ -58,11 +60,13 @@ export class VolumeCtl extends Controller {
         });
         $(this.child("#datastore")).on("click", (e) => {
             this.table.pool = this.pool;
+            this.table.directory = "";
             this.current("");
             this.refresh();
         });
         $(this.child("#current")).on("click", (e) => {
             this.table.pool = this.pool;
+            this.table.directory = "";
             this.current("");
             this.refresh();
         });
@@ -90,13 +94,14 @@ export class VolumeCtl extends Controller {
                 let type = $(this).attr('data-type');
 
                 if (type === "dir") {
-                    e.data.table.pool = `.${name}`;
-                    e.data.current(name);
+                    e.data.table.directory = e.data.table.directory ? `${e.data.table.directory}/${name}` : name;
+                    e.data.current(e.data.table.directory);
                     e.data.refresh();
                 } else {
                     e.data.uuids = [name];
                     new VolumeApi({
                         pool: e.data.table.pool,
+                        directory: e.data.table.directory,
                         uuids: name,
                     }).get(e.data, ()=>{});
                 }

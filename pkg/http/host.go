@@ -100,6 +100,11 @@ func (h Host) Filter(r *http.Response, w http.ResponseWriter, data interface{}) 
 func (h Host) Handle(w http.ResponseWriter, r *http.Request) {
 	user, _ := api.GetUser(r)
 	name, _ := api.GetArg(r, "name")
+	path := strings.TrimPrefix(r.URL.Path, "/host/"+name)
+	if r.Method != http.MethodGet && (path == "/api/bridge" || strings.HasPrefix(path, "/api/bridge/")) && user.Type != "admin" {
+		http.Error(w, "administrator access required", http.StatusForbidden)
+		return
+	}
 	node := service.SERVICE.Zone.Get(name)
 	if node == nil {
 		http.Error(w, "host not found", http.StatusNotFound)

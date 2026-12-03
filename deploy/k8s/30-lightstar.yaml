@@ -1,4 +1,4 @@
-# The LightStar client: unprivileged, but glued to the libvirtd pod.
+# The LightStar client shares the node with the libvirtd pod.
 #
 # It shares the control socket and every datastore path with 20-libvirtd.yaml
 # through hostPath volumes, and it shares the host network namespace so the
@@ -38,8 +38,11 @@ spec:
                   app.kubernetes.io/name: lightstar-libvirtd
       containers:
         - name: lightstar
-          image: lightstar:0.9.4
+          image: lightstar:1.0.0
           imagePullPolicy: IfNotPresent
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN"]
           ports:
             - name: http
               containerPort: 10010

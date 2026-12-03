@@ -205,6 +205,12 @@ export class NavigationWid extends Widget {
                         <span>{{'virtual networks' | i}}</span>
                     </a>
                 </li>
+                <li class="nav-item">
+                    <a id="bridges" class="nav-link" href="${this.url('#/bridges')}">
+                        <i class="bi bi-hdd-network" aria-hidden="true"></i>
+                        <span>{{'node bridges' | i}}</span>
+                    </a>
+                </li>
             </ul>
             <!-- User -->      
             <ul class="navbar-nav">

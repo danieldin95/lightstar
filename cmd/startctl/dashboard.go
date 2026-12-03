@@ -40,6 +40,34 @@ func (c *commands) get(path string) int {
 	return c.send("GET", path, nil)
 }
 
+func (c *commands) bridge(args []string) int {
+	switch len(args) {
+	case 1:
+		if args[0] == "list" {
+			return c.get("/api/bridge")
+		}
+	case 2:
+		path := "/api/bridge/" + url.PathEscape(args[1])
+		switch args[0] {
+		case "show":
+			return c.get(path)
+		case "create":
+			return c.send("POST", "/api/bridge", map[string]string{"name": args[1]})
+		case "remove":
+			return c.send("DELETE", path, nil)
+		}
+	case 3:
+		path := "/api/bridge/" + url.PathEscape(args[1]) + "/member/" + url.PathEscape(args[2])
+		switch args[0] {
+		case "add-member":
+			return c.send("PUT", path, nil)
+		case "remove-member":
+			return c.send("DELETE", path, nil)
+		}
+	}
+	return c.missing("bridge list|show|create|remove|add-member|remove-member")
+}
+
 func (c *commands) actionResult(raw []byte, action, path string) int {
 	if c.json {
 		return c.output(raw)

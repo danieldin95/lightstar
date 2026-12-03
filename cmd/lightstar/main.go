@@ -67,12 +67,14 @@ func main() {
 	}
 	libstar.Init(cfg.LogFile, cfg.Verbose)
 	// Initialize storage
-	storage.DATASTOR.Init()
 	service.SERVICE.Load(cfg.ConfDir)
 	go service.SERVICE.Loop()
 	// Initialize hyper
 	_, _ = compute.SetHyper(cfg.Hyper)
 	_, _ = storage.SetHyper(cfg.Hyper)
+	if err := storage.InitializeDirectories(cfg.ConfDir); err != nil {
+		libstar.Error("initialize directory datastores: %v", err)
+	}
 	_, _ = network.SetHyper(cfg.Hyper)
 	// Configure cert and auth.
 	if cfg.Console != "" {

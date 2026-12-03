@@ -28,7 +28,7 @@ export class InterfaceCreateWid extends FormModalWid {
                 new BridgeApi().list((data) => {
                     selector.find("option").remove();
                     for (let e of data.resp) {
-                        selector.append(Option(`${e['network']} #${e['name']}`, e['name']));
+                        selector.append(Option(e.network ? `${e.network} #${e.name}` : e.name, e['name']));
                     }
                 });
             },

@@ -9,7 +9,7 @@ Usage:
 
 Options:
   --tar <file>      Path to lightstar tar/tar.gz package (optional when embedded)
-  --target <dir>    Target root directory, default '/'
+  --target <dir>    Target root directory, default '/' (skips host dependencies)
   --nodeps          Skip dependency installation
   -h, --help        Show this help
 USAGE
@@ -26,10 +26,12 @@ ARCHIVE_LINE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --tar)
+      [[ $# -ge 2 ]] && [[ -n "$2" ]] || { echo "--tar needs a file" >&2; exit 2; }
       ARCHIVE_FILE="${2:-}"
       shift 2
       ;;
     --target)
+      [[ $# -ge 2 ]] && [[ -n "$2" ]] || { echo "--target needs a directory" >&2; exit 2; }
       TARGET_ROOT="${2:-}"
       shift 2
       ;;
@@ -68,6 +70,13 @@ if [[ ! -d "$TARGET_ROOT" ]]; then
   exit 1
 fi
 
+if [[ "$TARGET_ROOT" != "/" ]]; then
+  INSTALL_DEPS="no"
+elif [[ "$(id -u)" != 0 ]]; then
+  echo "installing to / requires root privileges" >&2
+  exit 1
+fi
+
 find_sys() {
   if command -v yum >/dev/null 2>&1; then
     SYS="redhat"
@@ -79,13 +88,13 @@ find_sys() {
 requires() {
   echo "Installing dependencies ..."
   if [[ "$SYS" == "redhat" ]]; then
-    yum update -y
-    yum install -y libvirt-daemon libvirt qemu-kvm qemu-img unzip
+    yum install -y libvirt-daemon libvirt qemu-kvm qemu-img iproute
   elif [[ "$SYS" == "debian" ]]; then
-    apt-get update -y
-    apt-get install -y libvirt-daemon-system libvirt-clients qemu-kvm qemu-utils unzip
+    apt-get update
+    apt-get install -y libvirt-daemon-system libvirt-clients qemu-kvm qemu-utils iproute2
   else
-    echo "Unknown platform, skip dependency installation."
+    echo "unsupported package manager; use --nodeps after installing libvirt, qemu-img, and iproute2" >&2
+    exit 1
   fi
 }
 
@@ -104,13 +113,17 @@ unpack_archive() {
 }
 
 find_payload_root() {
-  local roots
-  roots="$(find "$TMP_DIR" -type d \( -name etc -o -name usr -o -name var \) -print | sed 's#/[a-z]*$##' | sort -u)"
-  if [[ -z "$roots" ]]; then
-    echo "Cannot find payload root containing etc/usr/var in zip" >&2
+  local root count=0 found=""
+  for root in "$TMP_DIR"/*; do
+    [[ -d "$root/etc" && -d "$root/usr" && -d "$root/var" ]] || continue
+    found="$root"
+    count=$((count + 1))
+  done
+  if [[ $count -ne 1 ]]; then
+    echo "expected one payload directory containing etc, usr, and var" >&2
     exit 1
   fi
-  echo "$roots" | head -n1
+  printf '%s\n' "$found"
 }
 
 install_files() {
@@ -129,34 +142,27 @@ install_files() {
     chmod +x "$TARGET_ROOT"/var/lightstar/script/*.sh || true
   fi
 
-  if [[ -d "$payload_root" ]]; then
-    find "$payload_root" -type f > "$TARGET_ROOT/usr/share/lightstar.db" 2>/dev/null || true
-  fi
+  mkdir -p "$TARGET_ROOT/usr/share"
+  (cd "$payload_root" && find etc usr var -type f | sort) > "$TARGET_ROOT/usr/share/lightstar.db"
 }
 
 post_install() {
-  if [[ "$TARGET_ROOT" != "/" ]]; then
-    return
+  local etc_dir="$TARGET_ROOT/etc/lightstar" file
+  for file in auth permission zone; do
+    if [[ ! -e "$etc_dir/$file.json" ]]; then
+      cp "$etc_dir/$file.json.example" "$etc_dir/$file.json"
+      if [[ "$file" == auth ]]; then
+        chmod 0600 "$etc_dir/$file.json"
+      fi
+    fi
+  done
+  if [[ "$TARGET_ROOT" == "/" ]]; then
+    echo "Check /etc/lightstar/auth.json and change the default admin password."
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl daemon-reload
+      systemctl enable lightstar
+    fi
   fi
-
-  if command -v systemctl >/dev/null 2>&1; then
-    systemctl daemon-reload || true
-    systemctl enable lightstar || true
-  fi
-
-  local etc_dir="/etc/lightstar"
-  [ -e "$etc_dir/auth.json" ] || {
-    cp -rf $etc_dir/auth.json.example $etc_dir/auth.json
-    echo "!!! Please change default password for admin."
-  }
-  [ -e "$etc_dir/permission.json" ] || {
-    cp -rf $etc_dir/permission.json.example $etc_dir/permission.json
-  }
-  [ -e "$etc_dir/zone.json" ] || {
-    cat > $etc_dir/zone.json << EOF
-{}
-EOF
-  }
 }
 
 cleanup() {

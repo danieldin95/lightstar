@@ -106,6 +106,10 @@ func (in Interface) Post(w http.ResponseWriter, r *http.Request) {
 	}
 	defer dom.Free()
 
+	if conf.Type == "" {
+		bridge, _ := network.BRIDGE.Get(conf.Source)
+		conf.Type = bridge.Type
+	}
 	xmlObj := Interface2XML(conf.Source, conf.Model, conf.Seq, conf.Type, "", "")
 	libstar.Debug("Interface.Post: %s", libstar.XML.Encode(xmlObj))
 

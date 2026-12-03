@@ -34,7 +34,10 @@ Commands:
   hyper stats                    Dashboard capacity and resource counts
   zone                           configured zones
   history [--csv]                 operation history
-  bridge list                    host bridges
+  bridge list                    list node bridges and libvirt bridges
+  bridge show <name>             show members and available interfaces
+  bridge create|remove <name>    create or remove a Linux bridge
+  bridge add-member|remove-member <name> <interface>
   passwd                         change local account password using LIGHTSTAR_NEW_PASSWORD
 
   guest list                     list guests
@@ -168,10 +171,7 @@ func run(args []string) int {
 	case "history":
 		return cmd.history(rest[1:])
 	case "bridge":
-		if len(rest) == 2 && rest[1] == "list" {
-			return cmd.get("/api/bridge")
-		}
-		return cmd.missing("bridge list")
+		return cmd.bridge(rest[1:])
 	case "passwd":
 		return cmd.changePassword(rest[1:])
 	case "zone":

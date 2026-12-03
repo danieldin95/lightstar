@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 )
 
 type Upload struct {
@@ -26,6 +27,25 @@ func (up Upload) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	defer pool.Free()
 	name, _ := GetArg(r, "name")
+	if directory := r.URL.Query().Get("directory"); directory != "" {
+		if !storage.ValidFileName(name) {
+			http.Error(w, "invalid volume name", http.StatusBadRequest)
+			return
+		}
+		dir, err := pool.DirectoryPath(directory)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			http.Error(w, "volume not found", http.StatusNotFound)
+			return
+		}
+		http.ServeFile(w, r, path)
+		return
+	}
 	vol, err := pool.LookupStorageVolByName(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -54,17 +74,6 @@ func (up Upload) Post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer pol.Free()
-	desc, err := pol.GetXMLDesc(0)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	pool := &storage.PoolXML{}
-	if err := libstar.XML.Decode(pool, desc); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	path := pool.Target.Path
 	// no more than 50MiB of memory
 	_ = r.ParseMultipartForm(50 << 20)
 	file, handler, err := r.FormFile("file")
@@ -74,15 +83,43 @@ func (up Upload) Post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	modes := os.O_RDWR | os.O_CREATE | os.O_EXCL
-	tempFile, err := os.OpenFile(path+"/"+handler.Filename, modes, 0660)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		libstar.Error("Upload.Post: %v", err)
+	if !storage.ValidFileName(handler.Filename) {
+		http.Error(w, "invalid volume name", http.StatusBadRequest)
 		return
 	}
-	defer tempFile.Close()
-	_, _ = io.Copy(tempFile, file)
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
+	path, err := pol.TargetPath()
+	if directory := r.URL.Query().Get("directory"); directory != "" {
+		path, err = pol.DirectoryPath(directory)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	temp, err := os.CreateTemp(path, ".upload-*")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer os.Remove(temp.Name())
+	_, err = io.Copy(temp, file)
+	if err == nil {
+		err = temp.Chmod(0660)
+	}
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Link(temp.Name(), filepath.Join(path, handler.Filename))
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	libstar.Info("Upload.Post saved to %s", path)
 	ResponseMsg(w, 0, handler.Filename+" success")

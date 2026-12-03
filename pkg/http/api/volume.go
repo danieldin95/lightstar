@@ -1,6 +1,10 @@
 package api
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
+
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/storage"
 	"github.com/gorilla/mux"
@@ -21,8 +25,40 @@ func (v Volume) Get(w http.ResponseWriter, r *http.Request) {
 	data := schema.Volumes{
 		Items: make([]schema.Volume, 0, 32),
 	}
-	pool := &storage.Pool{Name: uuid}
-	infos, err := pool.List()
+	var infos map[string]storage.VolumeInfo
+	var err error
+	if strings.HasPrefix(uuid, ".") {
+		// Older Dashboard versions use .<directory> instead of a datastore ID.
+		var pools []storage.Pool
+		pools, err = storage.ListPools()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		matches := 0
+		for _, pool := range pools {
+			if !pool.IsDirectory() {
+				continue
+			}
+			if found, listErr := pool.ListDirectory(strings.TrimPrefix(uuid, ".")); listErr == nil {
+				infos = found
+				matches++
+			}
+		}
+		if matches != 1 {
+			http.Error(w, "directory not found or ambiguous", http.StatusNotFound)
+			return
+		}
+	} else if directory := r.URL.Query().Get("directory"); directory != "" {
+		var pool *storage.Pool
+		pool, err = storage.LookupPoolByUUIDOrName(uuid)
+		if err == nil {
+			infos, err = pool.ListDirectory(directory)
+		}
+	} else {
+		pool := &storage.Pool{Name: uuid}
+		infos, err = pool.List()
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -54,6 +90,8 @@ func (v Volume) Put(w http.ResponseWriter, r *http.Request) {
 }
 
 func (v Volume) Delete(w http.ResponseWriter, r *http.Request) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	uuid, _ := GetArg(r, "id")
 	pool, err := storage.LookupPoolByUUIDOrName(uuid)
 	if err != nil {
@@ -62,12 +100,50 @@ func (v Volume) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	defer pool.Free()
 	name, _ := GetArg(r, "name")
+	if directory := r.URL.Query().Get("directory"); directory != "" {
+		if !storage.ValidFileName(name) {
+			http.Error(w, "invalid volume name", http.StatusBadRequest)
+			return
+		}
+		dir, err := pool.DirectoryPath(directory)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			http.Error(w, "volume not found", http.StatusNotFound)
+			return
+		}
+		if err := ensureUnusedImage(path, "", ""); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		if err := os.Remove(path); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		ResponseMsg(w, 0, "")
+		return
+	}
 	vol, err := pool.LookupStorageVolByName(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 	defer vol.Free()
+	if pool.IsDirectory() {
+		path, err := vol.GetPath()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := ensureUnusedImage(path, "", ""); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+	}
 	if err := vol.Delete(0); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -11,6 +11,7 @@ export class VolumeTableWid extends Widget {
         super(props);
         this.CheckboxWid = new CheckboxWid(props);
         this.pool = props.pool;
+        this.directory = "";
     }
 
     loading() {
@@ -24,7 +25,8 @@ export class VolumeTableWid extends Widget {
         }
         $(this.id).html(this.loading());
         new VolumeApi({
-            pool: this.pool
+            pool: this.pool,
+            directory: this.directory
         }).list(this, function (e) {
             $(e.data.id).html(e.data.render(e.resp));
             func({data, resp: e.resp});
@@ -44,6 +46,7 @@ export class VolumeTableWid extends Widget {
 
     render(data) {
         let prefix = Api.path('/api/upload/'+this.pool+'/volume');
+        let query = this.directory ? `?directory=${encodeURIComponent(this.directory)}` : "";
 
         return this.compile(`
             {{if (items.length === 0)}}
@@ -65,7 +68,7 @@ export class VolumeTableWid extends Widget {
                       {{if v.type == "dir"}}
                       <a id="on-this" data-name="{{v.name}}" data-type="{{v.type}}" href="javascript:void(0)">{{v.name}}</a>
                       {{else if v.type == "file"}}
-                      <a href="${prefix}/{{v.fullName || v.name}}">{{v.name}}</a>
+                      <a href="${prefix}/{{v.fullName || v.name}}${query}">{{v.name}}</a>
                       {{else}}
                       <a data-name="{{v.name}}" href="#">{{v.name}}</a>
                       {{/if}}

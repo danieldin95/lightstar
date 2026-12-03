@@ -16,7 +16,7 @@ services:
     build:
       context: ..
       dockerfile: docker/libvirtd.Dockerfile
-    image: lightstar-libvirtd:0.9.4
+    image: lightstar-libvirtd:1.0.0
     container_name: lightstar-libvirtd
     restart: unless-stopped
 
@@ -48,7 +48,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    image: lightstar:0.9.4
+    image: lightstar:1.0.0
     container_name: lightstar
     restart: unless-stopped
     # No depends_on: a dependency would force the profiled libvirtd service on,
@@ -58,6 +58,8 @@ services:
     # Needed twice over: the unix socket for libvirt and the qemu VNC/SPICE
     # ports that /ext/ws/graphics proxies to (they usually listen on loopback).
     network_mode: host
+    cap_add:
+      - NET_ADMIN
 
     volumes:
       # The socket of the libvirtd service above. Point it at

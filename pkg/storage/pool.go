@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/danieldin95/lightstar/pkg/libstar"
@@ -53,7 +54,8 @@ type Pool struct {
 	Path string
 	XML  string
 
-	hyper *HyperVisor
+	hyper     *HyperVisor
+	directory bool
 }
 
 func (pol *Pool) run(args ...string) (string, error) {
@@ -70,6 +72,9 @@ func (pol *Pool) run(args ...string) (string, error) {
 func (pol *Pool) Free() error { return nil }
 
 func LookupPoolByUUID(uuid string) (*Pool, error) {
+	if pool, found, err := lookupDirectory(uuid); found || err != nil {
+		return pool, err
+	}
 	h, err := GetHyper()
 	if err != nil {
 		return nil, err
@@ -79,10 +84,20 @@ func LookupPoolByUUID(uuid string) (*Pool, error) {
 		return nil, err
 	}
 	name := strings.TrimSpace(nameOut)
+	if pool, found, err := lookupDirectory(name); found || err != nil {
+		if err == nil && pool.UUID != uuid {
+			return nil, libstar.NewErr("datastore UUID no longer registered")
+		}
+		return pool, err
+	}
 	return &Pool{Name: name, UUID: strings.TrimSpace(uuid), hyper: h}, nil
 }
 
 func LookupPoolByUUIDOrName(uuid string) (*Pool, error) {
+	if pool, found, err := lookupDirectory(uuid); found || err != nil {
+		return pool, err
+	}
+	uuid = strings.TrimPrefix(uuid, DataStore)
 	h, err := GetHyper()
 	if err != nil {
 		return nil, err
@@ -90,8 +105,17 @@ func LookupPoolByUUIDOrName(uuid string) (*Pool, error) {
 	name := uuid
 	if out, err := virsh.Run(h.Name, "pool-name", uuid); err == nil {
 		name = strings.TrimSpace(out)
+		if pool, found, err := lookupDirectory(name); found || err != nil {
+			if err == nil && pool.UUID != uuid {
+				return nil, libstar.NewErr("datastore UUID no longer registered")
+			}
+			return pool, err
+		}
 	}
-	uuidOut, _ := virsh.Run(h.Name, "pool-uuid", name)
+	uuidOut, err := virsh.Run(h.Name, "pool-uuid", name)
+	if err != nil {
+		return nil, err
+	}
 	return &Pool{Name: name, UUID: strings.TrimSpace(uuidOut), hyper: h}, nil
 }
 
@@ -109,7 +133,7 @@ func LookupPoolByTargetPath(target string) (*Pool, error) {
 		if err := libstar.XML.Decode(obj, xmlData); err != nil {
 			continue
 		}
-		if obj.Target.Path == target {
+		if filepath.Clean(obj.Target.Path) == filepath.Clean(target) {
 			p := p
 			return &p, nil
 		}
@@ -156,6 +180,9 @@ func (pol *Pool) Create() error {
 }
 
 func (pol *Pool) Clean() error {
+	if pol.directory {
+		return pol.removeDirectory(true)
+	}
 	p, err := LookupPoolByUUIDOrName(pol.Name)
 	if err != nil {
 		return nil
@@ -181,6 +208,9 @@ func (pol *Pool) Clean() error {
 }
 
 func (pol *Pool) Remove() error {
+	if pol.directory {
+		return pol.removeDirectory(false)
+	}
 	p, err := LookupPoolByUUIDOrName(pol.Name)
 	if err != nil {
 		return nil
@@ -219,6 +249,9 @@ func (pol *Pool) listVolumeNames() ([]string, error) {
 }
 
 func (pol *Pool) list() (map[string]VolumeInfo, error) {
+	if pol.directory {
+		return pol.listFiles()
+	}
 	_, _ = pol.run("pool-refresh", pol.Name)
 	out, err := pol.run("vol-list", "--pool", pol.Name)
 	if err != nil {
@@ -269,6 +302,31 @@ func (pol *Pool) ListByTarget() (map[string]VolumeInfo, error) {
 }
 
 func ListPools() ([]Pool, error) {
+	directoryMu.Lock()
+	dirs, err := readDirectories()
+	directoryMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	legacy, err := legacyPools()
+	if err != nil && len(dirs) == 0 {
+		return nil, err
+	}
+	pools := make([]Pool, 0, len(dirs)+len(legacy))
+	for _, dir := range dirs {
+		if !dir.Removed {
+			pools = append(pools, dir.pool())
+		}
+	}
+	for _, pool := range legacy {
+		if _, managed := dirs[pool.Name]; !managed {
+			pools = append(pools, pool)
+		}
+	}
+	return pools, nil
+}
+
+func legacyPools() ([]Pool, error) {
 	h, err := GetHyper()
 	if err != nil {
 		return nil, err
@@ -293,6 +351,9 @@ func poolStateFromText(text string) StoragePoolState {
 }
 
 func (pol *Pool) GetInfo() (PoolInfo, error) {
+	if pol.directory {
+		return pol.directoryInfo()
+	}
 	out, err := pol.run("pool-info", pol.Name)
 	if err != nil {
 		return PoolInfo{}, err
@@ -307,6 +368,9 @@ func (pol *Pool) GetInfo() (PoolInfo, error) {
 }
 
 func (pol *Pool) GetXMLDesc(flags uint32) (string, error) {
+	if pol.directory {
+		return libstar.XML.Encode(&PoolXML{Type: "dir", Name: pol.Name, UUID: pol.UUID, Target: TargetXML{Path: pol.Path}}), nil
+	}
 	args := []string{"pool-dumpxml", pol.Name}
 	if flags != 0 {
 		args = append(args, "--inactive")
@@ -327,6 +391,12 @@ func (pol *Pool) IsActive() (bool, error) {
 }
 
 func (pol *Pool) IsAutostart() (bool, error) {
+	if pol.directory {
+		directoryMu.Lock()
+		defer directoryMu.Unlock()
+		dir, err := pol.directoryState()
+		return dir.Autostart, err
+	}
 	out, err := pol.run("pool-info", pol.Name)
 	if err != nil {
 		return false, err
@@ -336,21 +406,40 @@ func (pol *Pool) IsAutostart() (bool, error) {
 }
 
 func (pol *Pool) Start() error {
+	if pol.directory {
+		return pol.updateDirectory(func(dir *directoryPool) error {
+			if _, err := directoryPath(dir.Path); err != nil {
+				return err
+			}
+			dir.Active = true
+			return nil
+		})
+	}
 	_, err := pol.run("pool-start", pol.Name)
 	return err
 }
 
 func (pol *Pool) Destroy() error {
+	if pol.directory {
+		return pol.updateDirectory(func(dir *directoryPool) error { dir.Active = false; return nil })
+	}
 	_, err := pol.run("pool-destroy", pol.Name)
 	return err
 }
 
 func (pol *Pool) Refresh() error {
+	if pol.directory {
+		_, err := pol.TargetPath()
+		return err
+	}
 	_, err := pol.run("pool-refresh", pol.Name)
 	return err
 }
 
 func (pol *Pool) SetAutostart(enable bool) error {
+	if pol.directory {
+		return pol.updateDirectory(func(dir *directoryPool) error { dir.Autostart = enable; return nil })
+	}
 	args := []string{"pool-autostart", pol.Name}
 	if !enable {
 		args = append(args, "--disable")

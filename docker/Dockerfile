@@ -31,13 +31,15 @@ RUN set -eu; \
 
 FROM debian:bookworm-slim
 
-# virsh is the only runtime dependency: the service shells out to it for every
-# libvirt operation, so the client package is required even though nothing is
-# linked against libvirt.
+LABEL org.opencontainers.image.source="https://github.com/danieldin95/lightstar"
+
+# virsh handles libvirt operations and qemu-img manages filesystem disk images.
 RUN set -eu; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
         libvirt-clients \
+        iproute2 \
+        qemu-utils \
         ca-certificates \
         tzdata; \
     rm -rf /var/lib/apt/lists/*

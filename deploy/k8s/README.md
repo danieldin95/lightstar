@@ -37,12 +37,12 @@ stacks competing for the same directories.
 kubectl label node <name> lightstar.io/kvm=true
 
 # 2. Build and push the two images (see ../docker/README.md).
-docker build -f docker/Dockerfile          -t lightstar:0.9.4 .
-docker build -f docker/libvirtd.Dockerfile -t lightstar-libvirtd:0.9.4 .
+docker build -f docker/Dockerfile          -t lightstar:1.0.0 .
+docker build -f docker/libvirtd.Dockerfile -t lightstar-libvirtd:1.0.0 .
 
 # 3. Seed /var/lib/lightstar/libvirt-etc on the node, otherwise the empty
 #    hostPath hides the packaged qemu.conf and libvirtd.conf.
-docker run --rm --entrypoint tar lightstar-libvirtd:0.9.4 \
+docker run --rm --entrypoint tar lightstar-libvirtd:1.0.0 \
     -C /etc/libvirt -cf - . | ssh <node> tar -C /var/lib/lightstar/libvirt-etc -xf -
 
 # 4. Apply (the namespace is part of the directory).

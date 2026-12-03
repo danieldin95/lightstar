@@ -5,6 +5,9 @@ The scenario checks HTTP authentication and static assets with `curl`, then uses
 results and reads back state through the CLI. It needs Bash, curl, Python 3, and
 administrator access to the test server.
 
+`tests/scenario.sh` is the entry point and owns setup, cleanup, and the summary.
+The checks are split into `tests/scenarios/{access,dashboard,bridge,datastore,network,guest}.sh`.
+
 ## Run
 
 ```bash
@@ -34,6 +37,8 @@ names and pass, fail, and skip counts.
 | `--no-insecure` | `LIGHTSTAR_INSECURE=0` | skip TLS verification |
 | | `LIGHTSTAR_STARTCTL` | `build/startctl` |
 | | `LIGHTSTAR_TEST_HOST` | optional configured zone for proxy checks. It must point to the same test server |
+| | `LIGHTSTAR_TEST_LIBVIRT_CONTAINER` | optional container with `virsh` connected to the tested hypervisor, for verifying that new directory datastores and guests have no libvirt pools |
+| | `LIGHTSTAR_TEST_BRIDGE_CONTAINER` | optional LightStar container with `ip` and `NET_ADMIN`, in the same network namespace as the tested service |
 
 ## Coverage
 
@@ -42,9 +47,14 @@ names and pass, fail, and skip counts.
 - Directory datastore creation, autostart, stop/start, refresh, XML, and cleanup.
   Uploads a small ISO fixture, compares downloaded bytes, and verifies removal.
 - NAT and DHCP configuration, autostart, stop/start, XML, leases, and virtual ports.
+- Optional Linux bridge creation, temporary member attachment and removal,
+  rejection of deletion while a member is attached, and bridge cleanup.
 - Guest creation, title, CPU and memory changes, XML, disk and interface attach
   and detach, ISO attach, and offline snapshot create, list, show, revert, and
   remove.
+- Create a guest from an uploaded template, reject deletion while it backs the
+  guest disk, compare the template bytes after guest removal, and browse the
+  guest directory through both the current and legacy volume URLs.
 - Start, reset, suspend, resume, ACPI shutdown request, force stop when needed,
   and guest removal. Checks the browser console URL and virt-viewer configuration.
 

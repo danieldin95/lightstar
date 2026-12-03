@@ -73,6 +73,8 @@ func (in Snapshot) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (in Snapshot) Post(w http.ResponseWriter, r *http.Request) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	conf := &schema.Snapshot{}
 	if err := GetData(r, conf); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -100,6 +102,8 @@ func (in Snapshot) Post(w http.ResponseWriter, r *http.Request) {
 }
 
 func (in Snapshot) Revert(w http.ResponseWriter, r *http.Request) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	uuid, _ := GetArg(r, "id")
 	dom, err := compute.LookupDomainByUUIDString(uuid)
 	if err != nil {
@@ -126,6 +130,8 @@ func (in Snapshot) Revert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (in Snapshot) Delete(w http.ResponseWriter, r *http.Request) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	uuid, _ := GetArg(r, "id")
 	dom, err := compute.LookupDomainByUUIDString(uuid)
 	if err != nil {
