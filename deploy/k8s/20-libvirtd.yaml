@@ -1,0 +1,91 @@
+# libvirtd + qemu on the node pinned by 10-pause.yaml.
+#
+# The deployment rides along with the pause anchor, so it always lands on a
+# node that was labelled lightstar.io/kvm=true.
+#
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lightstar-libvirtd
+  namespace: lightstar
+  labels:
+    app.kubernetes.io/name: lightstar-libvirtd
+    app.kubernetes.io/part-of: lightstar
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: lightstar-libvirtd
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: lightstar-libvirtd
+        app.kubernetes.io/part-of: lightstar
+    spec:
+      # Guests need the host network for their bridges and for the VNC ports
+      # the client proxies over websockets.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: lightstar-pause
+      containers:
+        - name: libvirtd
+          image: lightstar-libvirtd:0.9.4
+          imagePullPolicy: IfNotPresent
+          # A virtualisation host in a pod: qemu needs the kernel.
+          securityContext:
+            privileged: true
+          readinessProbe:
+            exec:
+              command: ["virsh", "--connect", "qemu:///system", "uri"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: libvirt-run
+              mountPath: /var/run/libvirt
+            - name: libvirt-etc
+              mountPath: /etc/libvirt
+            - name: images
+              mountPath: /var/lib/libvirt/images
+            - name: boot
+              mountPath: /var/lib/libvirt/boot
+            - name: kvm
+              mountPath: /dev/kvm
+            - name: tun
+              mountPath: /dev/net/tun
+      volumes:
+        # Shared with the lightstar pod: the control socket.
+        - name: libvirt-run
+          hostPath:
+            path: /var/lib/lightstar/run
+            type: DirectoryOrCreate
+        # Guest definitions. Seed it once from the image (see README), an empty
+        # directory hides the packaged qemu.conf/libvirtd.conf.
+        - name: libvirt-etc
+          hostPath:
+            path: /var/lib/lightstar/libvirt-etc
+            type: DirectoryOrCreate
+        - name: images
+          hostPath:
+            path: /var/lib/libvirt/images
+            type: DirectoryOrCreate
+        - name: boot
+          hostPath:
+            path: /var/lib/libvirt/boot
+            type: DirectoryOrCreate
+        - name: kvm
+          hostPath:
+            path: /dev/kvm
+            type: CharDevice
+        - name: tun
+          hostPath:
+            path: /dev/net/tun
+            type: CharDevice

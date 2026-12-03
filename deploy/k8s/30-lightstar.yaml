@@ -1,0 +1,97 @@
+# The LightStar client: unprivileged, but glued to the libvirtd pod.
+#
+# It shares the control socket and every datastore path with 20-libvirtd.yaml
+# through hostPath volumes, and it shares the host network namespace so the
+# console proxy can reach the qemu VNC/SPICE ports on 127.0.0.1.
+#
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lightstar
+  namespace: lightstar
+  labels:
+    app.kubernetes.io/name: lightstar
+    app.kubernetes.io/part-of: lightstar
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: lightstar
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: lightstar
+        app.kubernetes.io/part-of: lightstar
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      # Same node as libvirtd, always: the socket and the datastores are
+      # hostPath mounts, they are not shared across nodes.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: lightstar-libvirtd
+      containers:
+        - name: lightstar
+          image: lightstar:0.9.4
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 10010
+          env:
+            - name: LIGHTSTAR_LISTEN
+              value: 0.0.0.0:10010
+            - name: LIGHTSTAR_HYPER
+              value: qemu:///system
+          readinessProbe:
+            httpGet:
+              path: /ui/login
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /ui/login
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          volumeMounts:
+            - name: libvirt-run
+              mountPath: /var/run/libvirt
+            - name: images
+              mountPath: /var/lib/libvirt/images
+            - name: boot
+              mountPath: /var/lib/libvirt/boot
+            # Users, zones, permissions, sessions and history. The entrypoint
+            # seeds the packaged examples on first start.
+            - name: conf
+              mountPath: /etc/lightstar
+            # Optional: put crt and key here to switch the UI to https.
+            - name: cert
+              mountPath: /var/lightstar/cert
+      volumes:
+        - name: libvirt-run
+          hostPath:
+            path: /var/lib/lightstar/run
+            type: DirectoryOrCreate
+        - name: images
+          hostPath:
+            path: /var/lib/libvirt/images
+            type: DirectoryOrCreate
+        - name: boot
+          hostPath:
+            path: /var/lib/libvirt/boot
+            type: DirectoryOrCreate
+        - name: conf
+          hostPath:
+            path: /var/lib/lightstar/conf
+            type: DirectoryOrCreate
+        - name: cert
+          hostPath:
+            path: /var/lib/lightstar/cert
+            type: DirectoryOrCreate

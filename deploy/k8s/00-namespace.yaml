@@ -1,0 +1,11 @@
+# The libvirtd pod is privileged, which the default Pod Security Admission
+# level rejects, so the stack gets its own namespace with an explicit policy.
+#
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lightstar
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged

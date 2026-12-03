@@ -1,0 +1,63 @@
+# A zero-privilege placeholder that pins a node for the LightStar stack.
+#
+# It does nothing but sleep, and exists for two reasons:
+#
+#   * scheduling: once it is running, the privileged libvirtd pod and the
+#     lightstar client can be placed on the same node with podAffinity instead
+#     of hoping the scheduler agrees (they share the hostPath socket, the
+#     datastores and the host network namespace, so they *must* be co-located);
+#   * smoke test: it applies the same node rules as the real stack, so a pod
+#     that stays Running proves the node is labelled before anything
+#     privileged is created.
+#
+#   kubectl apply -f deploy/k8s/10-pause.yaml
+#   kubectl get pod -l app.kubernetes.io/name=lightstar-pause -o wide
+#
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lightstar-pause
+  namespace: lightstar
+  labels:
+    app.kubernetes.io/name: lightstar-pause
+    app.kubernetes.io/part-of: lightstar
+spec:
+  # Only nodes that can host guests. Label them once:
+  #   kubectl label node <name> lightstar.io/kvm=true
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: lightstar.io/kvm
+                operator: In
+                values: ["true"]
+    # One anchor per node: a second copy would only compete for the same
+    # hostPath directories.
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: lightstar-pause
+  containers:
+    # Stands in for the pause image: the sandbox is implicit in Kubernetes, and
+    # a shell image keeps `kubectl exec` usable while debugging placement.
+    - name: pause
+      image: busybox:1.36
+      command: ["sh", "-c", "sleep infinity"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          cpu: 50m
+          memory: 32Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        runAsNonRoot: true
+        runAsUser: 65534
+        capabilities:
+          drop: ["ALL"]
+  restartPolicy: Always
+  terminationGracePeriodSeconds: 5
