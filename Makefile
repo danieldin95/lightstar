@@ -38,7 +38,7 @@ env:
 	gofmt -w -s ./pkg ./cmd
 
 ## light star
-.PHONY: lightstar
+.PHONY: lightstar image
 
 lightstar: env
 	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/lightstar ./cmd/lightstar
@@ -74,6 +74,14 @@ tar: env lightstar ## build tar packages
 	@rm -rf $(LIN_DIR)
 	@popd
 
+
+## container image (client of the host libvirtd)
+image: ## build the container image
+	docker build \
+		-f docker/Dockerfile \
+		--build-arg VERSION=$(VER) \
+		--build-arg COMMIT=$(shell git rev-list -1 --short HEAD) \
+		-t lightstar:$(VER) .
 
 ## upgrade
 upgrade:

@@ -1,0 +1,40 @@
+# Run LightStar against the host libvirtd.
+#
+# Libvirt itself (libvirtd, qemu, the networks and the storage pools) stays on
+# the host; this container is only the client that drives it through virsh.
+#
+# docker compose -f docker/docker-compose.yml up -d --build
+#
+services:
+  lightstar:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        VERSION: "0.9.4"
+    image: lightstar:0.9.4
+    container_name: lightstar
+    restart: unless-stopped
+
+    # Needed twice over: the unix socket for libvirt and the qemu VNC/SPICE
+    # ports that /ext/ws/graphics proxies to (they usually listen on loopback).
+    network_mode: host
+
+    volumes:
+      # Control socket of the host libvirtd.
+      - /var/run/libvirt/libvirt-sock:/var/run/libvirt/libvirt-sock
+
+      # Every datastore must be mounted at the path libvirt reports, because
+      # the paths in the domain XML are host paths. Add one line per pool.
+      - /var/lib/libvirt/images:/var/lib/libvirt/images
+
+      # Users, zones, permissions, sessions and history.
+      - ./conf:/etc/lightstar
+
+      # Optional: put crt/key here to switch the UI to https.
+      - ./cert:/var/lightstar/cert
+
+    environment:
+      LIGHTSTAR_LISTEN: 0.0.0.0:10010
+      LIGHTSTAR_HYPER: qemu:///system
+      LIGHTSTAR_LOG_LEVEL: "2"

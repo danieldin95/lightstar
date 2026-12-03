@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+#
+# Prepare the configuration volume on first start and hand over to LightStar.
+# Every path can be overridden with an environment variable, so the same image
+# works for a plain docker run and for the compose file next to it.
+#
+set -euo pipefail
+
+conf="${LIGHTSTAR_CONF:-/etc/lightstar}"
+static="${LIGHTSTAR_STATIC:-/var/lightstar/static}"
+cert="${LIGHTSTAR_CRT:-/var/lightstar/cert}"
+listen="${LIGHTSTAR_LISTEN:-0.0.0.0:10010}"
+hyper="${LIGHTSTAR_HYPER:-qemu:///system}"
+level="${LIGHTSTAR_LOG_LEVEL:-2}"
+
+log() {
+    echo "lightstar: $*" >&2
+}
+
+mkdir -p "$conf" "$cert"
+
+# Seed the shipped examples once. An existing file is never overwritten, so
+# users, zones and permissions survive `docker compose up --force-recreate`.
+for name in auth zone permission; do
+    target="$conf/$name.json"
+    if [[ ! -f "$target" ]]; then
+        install -m 0600 "/usr/share/lightstar/$name.json" "$target"
+        log "seeded $target from the packaged example"
+    fi
+done
+
+# The image ships virsh, but a wrong base image would fail much later with a
+# confusing "virsh: executable file not found" on the first request.
+if ! command -v virsh >/dev/null 2>&1; then
+    log "virsh is missing; mount the libvirt socket and install libvirt-clients"
+    exit 1
+fi
+
+# qemu:///system talks to libvirtd over this socket; without it the UI loads
+# but every resource call fails, which is hard to diagnose from the web page.
+if [[ "$hyper" == qemu:///system* && ! -S /var/run/libvirt/libvirt-sock ]]; then
+    log "warning: /var/run/libvirt/libvirt-sock is not mounted, libvirt calls will fail"
+fi
+
+args=(
+    -conf "$conf"
+    -static:dir "$static"
+    -listen "$listen"
+    -hyper "$hyper"
+    -log:level "$level"
+)
+
+# Only ask for TLS when a usable pair is actually mounted: the daemon enables
+# HTTPS as soon as the certificate directory exists.
+if [[ -s "$cert/crt" && -s "$cert/key" ]]; then
+    args+=(-crt:dir "$cert")
+    log "serving https with $cert/crt"
+fi
+
+exec lightstar "${args[@]}"

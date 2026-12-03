@@ -1,0 +1,13 @@
+# Build output and local state: never needed inside the image.
+build/
+.git/
+.gitignore
+docker/conf/
+docker/cert/
+*.patch
+*.bin
+*.tar.gz
+
+# Docs and screenshots only make the context bigger.
+misc/images/
+misc/playbook/
