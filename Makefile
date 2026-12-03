@@ -38,7 +38,7 @@ env:
 	gofmt -w -s ./pkg ./cmd
 
 ## light star
-.PHONY: lightstar image
+.PHONY: lightstar image scenario
 
 lightstar: env
 	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/lightstar ./cmd/lightstar
@@ -79,6 +79,10 @@ tar: env lightstar ## build tar packages
 image: ## build the container images
 	docker build -f docker/Dockerfile -t lightstar:$(VER) .
 	docker build -f docker/libvirtd.Dockerfile -t lightstar-libvirtd:$(VER) .
+
+## scenario test against a running instance (see tests/README.md)
+scenario: ## run the API scenario against LIGHTSTAR_URL
+	tests/scenario.sh
 
 ## upgrade
 upgrade:
