@@ -122,6 +122,7 @@ export class DataStores extends Container {
                             <th>{{'name' | i}}</th>
                             <th>{{'type' | i}}</th>
                             <th>{{'source' | i}}</th>
+                            <th>{{'capacity' | i}}</th>
                             <th>{{'autostart' | i}}</th>
                             <th>{{'state' | i}}</th>
                         </tr>

@@ -1307,7 +1307,7 @@ select {
 }
 
 #datastores .card-body-tbl .table {
-    min-width: 860px;
+    min-width: 980px;
 }
 
 #networks .card-body-tbl .table {
