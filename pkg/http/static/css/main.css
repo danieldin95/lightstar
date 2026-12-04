@@ -2506,34 +2506,18 @@ select {
     font-variant-numeric: tabular-nums;
 }
 
+.bridge-member-table-wrap.card-body-tbl,
+.bridge-fdb-wrap.card-body-tbl {
+    min-height: 0;
+}
+
 .bridge-member-table-wrap {
     overflow-x: auto;
-    border: 1px solid #26344d;
-    border-radius: 8px;
-    background: rgba(15, 23, 42, .35);
 }
 
 .bridge-member-table {
     width: 100%;
     min-width: 40rem;
-    border-collapse: collapse;
-    font-size: .72rem;
-}
-
-.bridge-member-table th {
-    padding: .42rem .55rem;
-    border-bottom: 1px solid #26344d;
-    color: #7c8fa8;
-    font-weight: 600;
-    text-align: left;
-    white-space: nowrap;
-}
-
-.bridge-member-table td {
-    padding: .38rem .55rem;
-    border-top: 1px solid rgba(148, 163, 184, .08);
-    color: #cbd8ea;
-    white-space: nowrap;
 }
 
 .bridge-fdb th.is-numeric,
@@ -2542,16 +2526,8 @@ select {
     text-align: right;
 }
 
-.bridge-member-table tbody tr:first-child td {
-    border-top: none;
-}
-
 .bridge-member-table tbody tr {
     cursor: pointer;
-}
-
-.bridge-member-table tbody tr:hover {
-    background: rgba(56, 189, 248, .05);
 }
 
 .bridge-member-name {
@@ -2701,9 +2677,6 @@ select {
 .bridge-fdb-wrap {
     max-height: 13.5rem;
     overflow: auto;
-    border: 1px solid #26344d;
-    border-radius: 8px;
-    background: rgba(15, 23, 42, .35);
 }
 
 .bridge-fdb-toolbar {
@@ -2739,36 +2712,6 @@ select {
 .bridge-fdb {
     width: 100%;
     min-width: 28rem;
-    border-collapse: collapse;
-    font-size: .7rem;
-}
-
-.bridge-fdb th {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    padding: .42rem .55rem;
-    border-bottom: 1px solid #26344d;
-    background: #111c2f;
-    color: #7c8fa8;
-    font-weight: 600;
-    text-align: left;
-    white-space: nowrap;
-}
-
-.bridge-fdb td {
-    padding: .36rem .55rem;
-    border-top: 1px solid rgba(148, 163, 184, .08);
-    color: #cbd8ea;
-    white-space: nowrap;
-}
-
-.bridge-fdb tbody tr:first-child td {
-    border-top: none;
-}
-
-.bridge-fdb tbody tr:hover {
-    background: rgba(56, 189, 248, .05);
 }
 
 .bridge-fdb-port {
@@ -2793,7 +2736,6 @@ select {
 }
 
 .bridge-fdb-no-match td {
-    padding: .8rem .55rem;
     color: #7c8fa8;
     text-align: center;
 }

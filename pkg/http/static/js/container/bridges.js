@@ -690,8 +690,8 @@ export class Bridges {
             return section;
         }
 
-        const wrap = $("<div>").addClass("bridge-member-table-wrap");
-        const table = $("<table>").addClass("bridge-member-table");
+        const wrap = $("<div>").addClass("bridge-member-table-wrap card-body-tbl");
+        const table = $("<table>").addClass("table table-striped bridge-member-table");
         const headRow = $("<tr>");
         for (const label of ["interface", "type", "stp", "mac", "link", "admin state", ""]) {
             headRow.append($("<th>").attr("scope", "col").text(label ? I18N.i(label) : ""));
@@ -836,8 +836,8 @@ export class Bridges {
             }).addClass("form-control form-control-sm"));
         head.append(search);
 
-        const wrap = $("<div>").addClass("bridge-fdb-wrap");
-        const table = $("<table>").addClass("bridge-fdb")
+        const wrap = $("<div>").addClass("bridge-fdb-wrap card-body-tbl");
+        const table = $("<table>").addClass("table table-striped bridge-fdb")
             .attr("aria-label", I18N.i("forwarding database"));
         const headRow = $("<tr>");
         for (const label of ["port no", "interface", "mac", "is local", "ageing timer"]) {
