@@ -3313,3 +3313,21 @@ select {
 .sriov-switch.is-disabled .sriov-switch-track {
     opacity: .45;
 }
+
+.devices-tab-count {
+    min-width: 1.15rem;
+    padding: 0 .3rem;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, .12);
+    color: #8ea1ba;
+    font-size: .6rem;
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.devices-tab.is-active .devices-tab-count {
+    background: rgba(56, 189, 248, .16);
+    color: #bae6fd;
+}

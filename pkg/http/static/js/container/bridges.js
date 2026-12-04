@@ -60,8 +60,9 @@ export class Bridges {
     // {
     //   parent: "#container",
     // }
-    constructor({parent, embedded = false}) {
+    constructor({parent, embedded = false, onCount}) {
         this.embedded = embedded;
+        this.onCount = onCount;
         this.api = new BridgeApi({silent: true});
         this.bridges = [];
         this.selected = "";
@@ -364,6 +365,9 @@ export class Bridges {
         this.api.list(({resp}) => {
             const bridges = (Array.isArray(resp) ? resp : []).filter((bridge) => bridge && bridge.node);
             this.bridges = bridges;
+            if (this.onCount) {
+                this.onCount(bridges.length);
+            }
             if (select && bridges.some((bridge) => bridge.name === select)) {
                 this.selected = select;
             } else if (!bridges.some((bridge) => bridge.name === this.selected)) {

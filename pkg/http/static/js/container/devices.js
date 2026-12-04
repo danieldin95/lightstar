@@ -3,6 +3,8 @@ import {Location} from "../lib/location.js";
 import {Container} from "./container.js";
 import {Bridges} from "./bridges.js";
 import {PhysicalPage} from "./physical.js";
+import {BridgeApi} from "../api/bridgeapi.js";
+import {PhysicalApi} from "../api/physicalapi.js";
 
 
 export class Devices {
@@ -16,10 +18,34 @@ export class Devices {
         $(document).attr("title", I18N.i("device management") + " - " + (Container.alias() || "LightStar"));
         const content = this.view.find("[data-content]");
         if (tab === "physical") {
-            new PhysicalPage({parent: content, embedded: true});
+            new PhysicalPage({
+                parent: content,
+                embedded: true,
+                onCount: (count) => this.setTabCount("physical", count),
+            });
         } else {
-            new Bridges({parent: content, embedded: true});
+            new Bridges({
+                parent: content,
+                embedded: true,
+                onCount: (count) => this.setTabCount("bridges", count),
+            });
         }
+        this.loadCounts();
+    }
+
+    setTabCount(tab, count) {
+        this.view.find(`[data-tab-count="${tab}"]`).text(String(count));
+    }
+
+    loadCounts() {
+        new BridgeApi({silent: true}).list(({resp}) => {
+            const bridges = (Array.isArray(resp) ? resp : []).filter((item) => item && item.node);
+            this.setTabCount("bridges", bridges.length);
+        });
+        new PhysicalApi({silent: true}).list(({resp}) => {
+            const interfaces = (resp && resp.interfaces) ? resp.interfaces : [];
+            this.setTabCount("physical", interfaces.length);
+        });
     }
 
     tabHref(tab) {
@@ -45,12 +71,14 @@ export class Devices {
                    aria-selected="${tab === "bridges" ? "true" : "false"}">
                     <i class="bi bi-diagram-3" aria-hidden="true"></i>
                     <span>${I18N.i("node bridges")}</span>
+                    <span class="devices-tab-count" data-tab-count="bridges">0</span>
                 </a>
                 <a class="devices-tab${tab === "physical" ? " is-active" : ""}"
                    href="${this.tabHref("physical")}" role="tab"
                    aria-selected="${tab === "physical" ? "true" : "false"}">
                     <i class="bi bi-hdd-network" aria-hidden="true"></i>
                     <span>${I18N.i("physical interfaces")}</span>
+                    <span class="devices-tab-count" data-tab-count="physical">0</span>
                 </a>
             </div>
             <div class="devices-content" data-content></div>

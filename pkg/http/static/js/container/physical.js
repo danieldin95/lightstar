@@ -48,8 +48,9 @@ class PhysicalConfirmWid extends FormModalWid {
 
 
 export class PhysicalPage {
-    constructor({parent, embedded = false}) {
+    constructor({parent, embedded = false, onCount}) {
         this.embedded = embedded;
+        this.onCount = onCount;
         this.api = new PhysicalApi({silent: true});
         this.interfaces = [];
         this.view = $(this.template());
@@ -101,6 +102,9 @@ export class PhysicalPage {
             .append($("<span>").text(I18N.i("loading"))));
         this.api.list(({resp}) => {
             this.interfaces = (resp && resp.interfaces) ? resp.interfaces : [];
+            if (this.onCount) {
+                this.onCount(this.interfaces.length);
+            }
             this.render();
         }, () => {
             this.content.empty().append($("<div>").addClass("sriov-empty is-error")
