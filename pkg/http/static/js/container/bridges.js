@@ -689,12 +689,75 @@ export class Bridges {
                 .append($("<span>").text(I18N.i("no bridge members"))));
             return section;
         }
-        const chips = $("<div>").addClass("bridge-members");
-        for (const member of members) {
-            chips.append(this.memberChip(bridge, member));
+
+        const wrap = $("<div>").addClass("bridge-member-table-wrap");
+        const table = $("<table>").addClass("bridge-member-table");
+        const headRow = $("<tr>");
+        for (const label of ["interface", "type", "stp", "port no", ""]) {
+            headRow.append($("<th>").attr("scope", "col").text(label ? I18N.i(label) : ""));
         }
-        section.append(chips);
+        table.append($("<thead>").append(headRow));
+        const body = $("<tbody>");
+        for (const member of members) {
+            body.append(this.memberRow(bridge, member));
+        }
+        table.append(body);
+        wrap.append(table);
+        section.append(wrap);
         return section;
+    }
+
+    memberType(detail) {
+        if (!detail.kind) {
+            return I18N.i("physical");
+        }
+        if (detail.kind === "vlan") {
+            return "VLAN";
+        }
+        if (detail.kind === "vxlan") {
+            return "VXLAN";
+        }
+        return detail.kind;
+    }
+
+    memberRow(bridge, member) {
+        const detail = (this.memberDetails || []).find((item) => item.name === member) || {};
+        const row = $("<tr>").attr("title", I18N.i("member details"))
+            .on("click", () => this.showMemberDetail(member));
+        const name = $("<button>").attr({
+            type: "button",
+            title: I18N.i("member details"),
+        }).addClass("bridge-member-name")
+            .append($("<i>").addClass("bi bi-hdd-network").attr("aria-hidden", "true"))
+            .append($("<span>").text(member))
+            .on("click", (event) => {
+                event.stopPropagation();
+                this.showMemberDetail(member);
+            });
+        row.append($("<td>").addClass("bridge-member-interface").append(name));
+        row.append($("<td>").addClass("bridge-member-type").text(this.memberType(detail)));
+
+        const stp = $("<td>").addClass("bridge-member-stp-cell");
+        if (bridge.stp && detail.stpState) {
+            stp.append($("<span>").addClass("bridge-member-stp is-" + detail.stpState)
+                .text(I18N.i(detail.stpState)));
+        } else {
+            stp.text("—");
+        }
+        row.append(stp);
+        row.append($("<td>").addClass("bridge-member-portno").text(detail.portNo || "—"));
+        row.append($("<td>").addClass("bridge-member-actions")
+            .append($("<button>").attr({
+                type: "button",
+                title: I18N.i("remove member"),
+                "aria-label": I18N.i("remove member") + " " + member,
+            }).addClass("bridge-member-remove")
+                .append($("<i>").addClass("bi bi-x").attr("aria-hidden", "true"))
+                .on("click", (event) => {
+                    event.stopPropagation();
+                    this.confirmRemoveMember(bridge, member);
+                })));
+        return row;
     }
 
     showMemberDetail(name) {
@@ -711,15 +774,9 @@ export class Bridges {
             }
             body.append(item);
         };
-        let type = detail.kind || I18N.i("physical");
-        if (detail.kind === "vlan") {
-            type = "VLAN";
-        } else if (detail.kind === "vxlan") {
-            type = "VXLAN";
-        }
         add(I18N.i("name"), detail.name || name, true);
         add(I18N.i("port no"), detail.portNo);
-        add(I18N.i("type"), type);
+        add(I18N.i("type"), this.memberType(detail));
         if (this.bridgeSTP && detail.stpState) {
             add(I18N.i("stp state"), I18N.i(detail.stpState));
         }
@@ -738,31 +795,6 @@ export class Bridges {
             ? detail.addresses.join(", ") : I18N.i("none");
         add(I18N.i("addresses"), addresses, true);
         $("#bridgeMemberDetailModal").modal("show");
-    }
-
-    memberChip(bridge, member) {
-        const detail = (this.memberDetails || []).find((item) => item.name === member) || {};
-        const chip = $("<span>").addClass("bridge-member");
-        const info = $("<button>").attr({
-            type: "button",
-            title: I18N.i("member details"),
-        }).addClass("bridge-member-info")
-            .append($("<i>").addClass("bi bi-hdd-network").attr("aria-hidden", "true"))
-            .append($("<span>").addClass("bridge-member-name").text(member))
-            .on("click", () => this.showMemberDetail(member));
-        if (bridge.stp && detail.stpState) {
-            info.append($("<span>").addClass("bridge-member-stp is-" + detail.stpState)
-                .text(I18N.i(detail.stpState)));
-        }
-        chip.append(info);
-        chip.append($("<button>").attr({
-            type: "button",
-            title: I18N.i("remove member"),
-            "aria-label": I18N.i("remove member") + " " + member,
-        }).addClass("bridge-member-remove")
-            .append($("<i>").addClass("bi bi-x").attr("aria-hidden", "true"))
-            .on("click", () => this.confirmRemoveMember(bridge, member)));
-        return chip;
     }
 
     detailFDB(fdb, fdbError) {

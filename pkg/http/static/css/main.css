@@ -2506,58 +2506,87 @@ select {
     font-variant-numeric: tabular-nums;
 }
 
-.bridge-members {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: .4rem;
+.bridge-member-table-wrap {
+    overflow-x: auto;
+    border: 1px solid #26344d;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, .35);
 }
 
-.bridge-member {
-    display: inline-flex;
-    align-items: center;
-    gap: .4rem;
-    padding: .25rem .3rem .25rem .55rem;
-    border: 1px solid #365273;
-    border-radius: 7px;
-    background: rgba(42, 68, 99, .3);
-    color: #dbe6f5;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: .75rem;
+.bridge-member-table {
+    width: 100%;
+    min-width: 32rem;
+    border-collapse: collapse;
+    font-size: .72rem;
 }
 
-.bridge-member-info {
+.bridge-member-table th {
+    padding: .42rem .55rem;
+    border-bottom: 1px solid #26344d;
+    color: #7c8fa8;
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.bridge-member-table td {
+    padding: .38rem .55rem;
+    border-top: 1px solid rgba(148, 163, 184, .08);
+    color: #cbd8ea;
+    white-space: nowrap;
+}
+
+.bridge-member-table tbody tr:first-child td {
+    border-top: none;
+}
+
+.bridge-member-table tbody tr {
+    cursor: pointer;
+}
+
+.bridge-member-table tbody tr:hover {
+    background: rgba(56, 189, 248, .05);
+}
+
+.bridge-member-name {
     display: inline-flex;
     align-items: center;
     gap: .4rem;
     padding: 0;
     border: 0;
     background: transparent;
-    color: inherit;
-    font: inherit;
+    color: #dbe6f5;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .74rem;
     text-align: left;
     cursor: pointer;
 }
 
-.bridge-member-info > .bi {
+.bridge-member-name > .bi {
     color: #7fb2e5;
     font-size: .75rem;
 }
 
-.bridge-member-info:hover,
-.bridge-member-info:focus {
+.bridge-member-name:hover,
+.bridge-member-name:focus {
     color: #ffffff;
     outline: none;
-}
-
-.bridge-member-info:hover .bridge-member-name,
-.bridge-member-info:focus .bridge-member-name {
     text-decoration: underline;
 }
 
-.bridge-member-info:focus-visible {
+.bridge-member-name:focus-visible {
     outline: 1px solid #56b4f8;
     outline-offset: 2px;
+}
+
+.bridge-member-type,
+.bridge-member-portno {
+    color: #a7b7cc;
+}
+
+.bridge-member-actions {
+    width: 2.5rem;
+    text-align: right;
 }
 
 .bridge-member-stp {
