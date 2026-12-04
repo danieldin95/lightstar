@@ -112,6 +112,7 @@ export class Networks extends Container {
                             <th>{{'bridge' | i}}</th>
                             <th>{{'mode' | i}}</th>
                             <th>{{'address' | i}}</th>
+                            <th>{{'interfaces' | i}}</th>
                             <th>{{'autostart' | i}}</th>
                             <th>{{'state' | i}}</th>
                         </tr>
