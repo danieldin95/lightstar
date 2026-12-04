@@ -1302,6 +1302,11 @@ select {
     white-space: nowrap;
 }
 
+.card-body-tbl .table th,
+.card-body-tbl .table td {
+    text-align: left;
+}
+
 #instances .card-body-tbl .table {
     min-width: 1120px;
 }
@@ -1321,12 +1326,12 @@ select {
 }
 
 .cell-num {
-    text-align: center;
+    text-align: left;
     font-variant-numeric: tabular-nums;
 }
 
 .cell-bool {
-    text-align: center;
+    text-align: left;
 }
 
 .cell-bool .on {
