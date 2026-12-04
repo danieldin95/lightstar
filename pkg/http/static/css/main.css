@@ -2520,12 +2520,6 @@ select {
     min-width: 40rem;
 }
 
-.bridge-fdb th.is-numeric,
-.bridge-fdb td.bridge-fdb-portno,
-.bridge-fdb td.bridge-fdb-ageing {
-    text-align: right;
-}
-
 .bridge-member-table tbody tr {
     cursor: pointer;
 }

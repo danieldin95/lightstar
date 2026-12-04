@@ -841,11 +841,7 @@ export class Bridges {
             .attr("aria-label", I18N.i("forwarding database"));
         const headRow = $("<tr>");
         for (const label of ["port no", "interface", "mac", "is local", "ageing timer"]) {
-            const th = $("<th>").attr("scope", "col").text(I18N.i(label));
-            if (label === "port no" || label === "ageing timer") {
-                th.addClass("is-numeric");
-            }
-            headRow.append(th);
+            headRow.append($("<th>").attr("scope", "col").text(I18N.i(label)));
         }
         table.append($("<thead>").append(headRow));
         const body = $("<tbody>");
