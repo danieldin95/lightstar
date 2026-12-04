@@ -314,5 +314,12 @@
 	"listening": "侦听",
 	"learning": "学习",
 	"admin state": "管理状态",
-	"link": "链路"
+	"link": "链路",
+	"interface type": "接口类型",
+	"sr-iov vf": "SR-IOV VF",
+	"mac address": "MAC 地址",
+	"optional": "可选",
+	"no sriov vfs": "没有可用的 SR-IOV VF",
+	"sriov unavailable": "SR-IOV 信息不可用",
+	"sriov hint": "请先在物理网卡上启用 VF。"
 }

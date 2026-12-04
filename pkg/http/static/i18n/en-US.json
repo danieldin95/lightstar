@@ -314,5 +314,12 @@
 	"listening": "listening",
 	"learning": "learning",
 	"admin state": "Admin state",
-	"link": "Link"
+	"link": "Link",
+	"interface type": "Interface type",
+	"sr-iov vf": "SR-IOV VF",
+	"mac address": "MAC address",
+	"optional": "Optional",
+	"no sriov vfs": "No free SR-IOV VFs",
+	"sriov unavailable": "SR-IOV inventory unavailable",
+	"sriov hint": "VFs must be enabled on the physical NIC first."
 }

@@ -58,7 +58,7 @@ export class InterfaceTableWid extends Widget {
                 let sourceText = v.source == "" ? (v.network == "" ? v.hostDev : v.network) : v.source;
                 return Object.assign({}, v, {
                     sourceText: sourceText || "-",
-                    sourceBridge: sourceText || "",
+                    sourceBridge: (v.type === "bridge" || v.type === "network") ? sourceText : "",
                 });
             }),
         });

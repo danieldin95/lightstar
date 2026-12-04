@@ -272,15 +272,15 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 		obj := Interface2XML(source, "virtio", seq, br.Type, "", "")
 		switch conf.Family {
 		case "linux":
-			obj.Model = compute.InterfaceModelXML{
+			obj.Model = &compute.InterfaceModelXML{
 				Type: "virtio",
 			}
 		case "windows":
-			obj.Model = compute.InterfaceModelXML{
+			obj.Model = &compute.InterfaceModelXML{
 				Type: "rtl8139", //e1000,rtl8139
 			}
 		default:
-			obj.Model = compute.InterfaceModelXML{
+			obj.Model = &compute.InterfaceModelXML{
 				Type: "rtl8139",
 			}
 		}

@@ -3007,3 +3007,10 @@ select {
     pointer-events: none;
     opacity: .5;
 }
+
+
+.modal-footer .btn:disabled,
+.modal-footer .btn.disabled {
+    opacity: .55;
+    cursor: not-allowed;
+}

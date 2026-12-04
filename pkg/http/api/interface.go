@@ -1,6 +1,8 @@
 package api
 
 import (
+	"fmt"
+
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/network"
@@ -106,11 +108,29 @@ func (in Interface) Post(w http.ResponseWriter, r *http.Request) {
 	}
 	defer dom.Free()
 
-	if conf.Type == "" {
-		bridge, _ := network.BRIDGE.Get(conf.Source)
-		conf.Type = bridge.Type
+	var xmlObj *compute.InterfaceXML
+	if conf.Type == "hostdev" {
+		vf, err := network.ResolveSRIOVVF(conf.Source)
+		if err != nil {
+			http.Error(w, "SR-IOV VF not found: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if guest, ok := sriovUsage()[vf.PCI]; ok {
+			http.Error(w, fmt.Sprintf("VF is already used by guest %s", guest.Name), http.StatusConflict)
+			return
+		}
+		xmlObj, err = Interface2HostdevXML(vf, conf.Address, conf.Vlan)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	} else {
+		if conf.Type == "" {
+			bridge, _ := network.BRIDGE.Get(conf.Source)
+			conf.Type = bridge.Type
+		}
+		xmlObj = Interface2XML(conf.Source, conf.Model, conf.Seq, conf.Type, "", "")
 	}
-	xmlObj := Interface2XML(conf.Source, conf.Model, conf.Seq, conf.Type, "", "")
 	libstar.Debug("Interface.Post: %s", libstar.XML.Encode(xmlObj))
 
 	flags := compute.DomainDeviceModifyPersistent

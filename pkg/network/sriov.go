@@ -1,0 +1,156 @@
+package network
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// ErrSRIOVNotFound is returned when a VF cannot be resolved.
+var ErrSRIOVNotFound = errors.New("sriov vf not found")
+
+// SRIOVVF describes one virtual function exposed by a physical NIC.
+type SRIOVVF struct {
+	Index     int    `json:"index"`
+	Name      string `json:"name,omitempty"`
+	PCI       string `json:"pci"`
+	MAC       string `json:"mac,omitempty"`
+	State     string `json:"state,omitempty"`
+	Guest     string `json:"guest,omitempty"`
+	GuestUUID string `json:"guestUuid,omitempty"`
+}
+
+// SRIOVPF describes one SR-IOV capable physical interface.
+type SRIOVPF struct {
+	Name     string    `json:"name"`
+	PCI      string    `json:"pci"`
+	Driver   string    `json:"driver,omitempty"`
+	TotalVFs int       `json:"totalVfs"`
+	NumVFs   int       `json:"numVfs"`
+	LinkUp   bool      `json:"linkUp"`
+	VFs      []SRIOVVF `json:"vfs"`
+}
+
+var sysClassNet = "/sys/class/net"
+
+// ListSRIOV returns all SR-IOV capable interfaces on the host.
+func ListSRIOV() ([]SRIOVPF, error) {
+	return listSRIOV(sysClassNet)
+}
+
+func listSRIOV(root string) ([]SRIOVPF, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	ports := make([]SRIOVPF, 0, 4)
+	for _, entry := range entries {
+		name := entry.Name()
+		base := filepath.Join(root, name)
+		total, err := readSysInt(filepath.Join(base, "device", "sriov_totalvfs"))
+		if err != nil || total <= 0 {
+			continue
+		}
+		num, _ := readSysInt(filepath.Join(base, "device", "sriov_numvfs"))
+		port := SRIOVPF{
+			Name:     name,
+			PCI:      pciAddress(filepath.Join(base, "device")),
+			Driver:   driverName(filepath.Join(base, "device", "driver")),
+			TotalVFs: total,
+			NumVFs:   num,
+			LinkUp:   readSysText(filepath.Join(base, "operstate")) == "up",
+			VFs:      []SRIOVVF{},
+		}
+		port.VFs = readVFs(root, base)
+		ports = append(ports, port)
+	}
+	sort.Slice(ports, func(i, j int) bool { return ports[i].Name < ports[j].Name })
+	return ports, nil
+}
+
+func readVFs(root, pfBase string) []SRIOVVF {
+	deviceDir := filepath.Join(pfBase, "device")
+	entries, err := os.ReadDir(deviceDir)
+	if err != nil {
+		return nil
+	}
+	vfs := make([]SRIOVVF, 0, 8)
+	for _, entry := range entries {
+		suffix := strings.TrimPrefix(entry.Name(), "virtfn")
+		if suffix == entry.Name() || suffix == "" {
+			continue
+		}
+		index, err := strconv.Atoi(suffix)
+		if err != nil {
+			continue
+		}
+		virt := filepath.Join(deviceDir, entry.Name())
+		vf := SRIOVVF{
+			Index: index,
+			PCI:   pciAddress(virt),
+		}
+		if names, err := os.ReadDir(filepath.Join(virt, "net")); err == nil && len(names) > 0 {
+			vf.Name = names[0].Name()
+			vf.MAC = readSysText(filepath.Join(root, vf.Name, "address"))
+			vf.State = readSysText(filepath.Join(root, vf.Name, "operstate"))
+		}
+		vfs = append(vfs, vf)
+	}
+	sort.Slice(vfs, func(i, j int) bool { return vfs[i].Index < vfs[j].Index })
+	return vfs
+}
+
+// ResolveSRIOVVF finds a VF by netdev name or PCI address.
+func ResolveSRIOVVF(identifier string) (SRIOVVF, error) {
+	identifier = strings.TrimSpace(identifier)
+	if identifier == "" {
+		return SRIOVVF{}, ErrSRIOVNotFound
+	}
+	ports, err := ListSRIOV()
+	if err != nil {
+		return SRIOVVF{}, err
+	}
+	for _, port := range ports {
+		for _, vf := range port.VFs {
+			if vf.Name == identifier || vf.PCI == identifier {
+				return vf, nil
+			}
+		}
+	}
+	return SRIOVVF{}, ErrSRIOVNotFound
+}
+
+func pciAddress(path string) string {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(target)
+}
+
+func driverName(path string) string {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(target)
+}
+
+func readSysText(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func readSysInt(path string) (int, error) {
+	value, err := strconv.Atoi(readSysText(path))
+	if err != nil {
+		return 0, err
+	}
+	return value, nil
+}

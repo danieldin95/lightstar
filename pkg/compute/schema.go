@@ -21,6 +21,7 @@ func NewFromInterfaceXML(xml InterfaceXML, domain schema.Instance) (int schema.I
 		UUID: domain.UUID,
 		Name: domain.Name,
 	}
+	int.Type = xml.Type
 	switch xml.Type {
 	case "bridge":
 		int.Source = xml.Source.Bridge
@@ -30,18 +31,24 @@ func NewFromInterfaceXML(xml InterfaceXML, domain schema.Instance) (int schema.I
 		int.Source = xml.Source.Path
 	case "direct":
 		int.Source = xml.Source.Dev
+	case "hostdev":
+		if xml.Source.Address != nil {
+			int.Source = formatPCIAddress(xml.Source.Address)
+		}
 	default:
 		int.Source = "unknown"
 	}
 	addr := xml.Source.Address
 	if addr != nil && addr.Type == "pci" {
-		int.HostDev = addr.Type
-		int.HostDev += fmt.Sprintf(":%02x", libstar.H2D16(addr.Bus))
-		int.HostDev += fmt.Sprintf(":%02x", libstar.H2D16(addr.Slot))
-		int.HostDev += fmt.Sprintf(".%x", libstar.H2D16(addr.Function))
+		int.HostDev = formatPCIAddress(addr)
+	}
+	if xml.VLAN != nil && len(xml.VLAN.Tags) > 0 {
+		int.Vlan = xml.VLAN.Tags[0].ID
 	}
 	int.Address = xml.Mac.Address
-	int.Model = xml.Model.Type
+	if xml.Model != nil {
+		int.Model = xml.Model.Type
+	}
 	if int.Model == "" && xml.Driver != nil {
 		int.Model = xml.Driver.Name
 	}
@@ -57,6 +64,15 @@ func NewFromInterfaceXML(xml InterfaceXML, domain schema.Instance) (int schema.I
 		}
 	}
 	return int
+}
+
+func formatPCIAddress(addr *AddressXML) string {
+	if addr == nil || addr.Type != "pci" {
+		return ""
+	}
+	return fmt.Sprintf("%04x:%02x:%02x.%x",
+		libstar.H2D16(addr.Domain), libstar.H2D16(addr.Bus),
+		libstar.H2D16(addr.Slot), libstar.H2D16(addr.Function))
 }
 
 func NewFromDiskXML(xml DiskXML, domain schema.Instance) (disk schema.Disk) {

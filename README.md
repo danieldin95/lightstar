@@ -81,6 +81,11 @@ virtual networks are not supported. A Linux bridge network is backed by a
 host-only Linux bridge selected from the bridges that are not already bound to
 a network.
 
+SR-IOV virtual functions can be attached to a guest from the interface dialog.
+VFs must be enabled on the physical NIC first; LightStar lists free VFs, passes
+the selected VF through with libvirt hostdev, and accepts an optional MAC and
+VLAN. This requires IOMMU and VFIO on the host.
+
 Linux bridges use a list and detail view: create or delete a bridge, attach and
 detach host interfaces, click a member to inspect its type, state, MAC, MTU,
 parent/VLAN/VXLAN fields and addresses, filter the forwarding database (port

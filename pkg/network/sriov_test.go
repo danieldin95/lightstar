@@ -1,0 +1,87 @@
+package network
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestListSRIOV(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "devices", "0000:00:02.0")
+	vf0 := filepath.Join(root, "devices", "0000:00:02.1")
+	vf1 := filepath.Join(root, "devices", "0000:00:02.2")
+	driver := filepath.Join(root, "drivers", "ice")
+	for _, dir := range []string{device, vf0, vf1, driver,
+		filepath.Join(vf0, "net", "eth0v0"), filepath.Join(vf1, "net", "eth0v1")} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, filepath.Join(device, "sriov_totalvfs"), "4\n")
+	writeTestFile(t, filepath.Join(device, "sriov_numvfs"), "2\n")
+	writeTestFile(t, filepath.Join(root, "eth0", "operstate"), "up\n")
+	writeTestFile(t, filepath.Join(vf0, "net", "eth0v0", "address"), "aa:bb:cc:dd:ee:01\n")
+	writeTestFile(t, filepath.Join(vf0, "net", "eth0v0", "operstate"), "up\n")
+	writeTestFile(t, filepath.Join(vf1, "net", "eth0v1", "address"), "aa:bb:cc:dd:ee:02\n")
+	writeTestFile(t, filepath.Join(vf1, "net", "eth0v1", "operstate"), "down\n")
+	for _, link := range []struct{ path, target string }{
+		{filepath.Join(root, "eth0", "device"), "../devices/0000:00:02.0"},
+		{filepath.Join(device, "driver"), "../../drivers/ice"},
+		{filepath.Join(device, "virtfn0"), "../0000:00:02.1"},
+		{filepath.Join(device, "virtfn1"), "../0000:00:02.2"},
+		{filepath.Join(root, "eth0v0"), "devices/0000:00:02.1/net/eth0v0"},
+		{filepath.Join(root, "eth0v1"), "devices/0000:00:02.2/net/eth0v1"},
+	} {
+		if err := os.Symlink(link.target, link.path); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ports, err := listSRIOV(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ports) != 1 {
+		t.Fatalf("expected 1 PF, got %d", len(ports))
+	}
+	pf := ports[0]
+	if pf.Name != "eth0" || pf.PCI != "0000:00:02.0" || pf.Driver != "ice" ||
+		pf.TotalVFs != 4 || pf.NumVFs != 2 || !pf.LinkUp {
+		t.Fatalf("unexpected PF: %+v", pf)
+	}
+	if len(pf.VFs) != 2 {
+		t.Fatalf("expected 2 VFs, got %d", len(pf.VFs))
+	}
+	if pf.VFs[0].Name != "eth0v0" || pf.VFs[0].PCI != "0000:00:02.1" ||
+		pf.VFs[0].MAC != "aa:bb:cc:dd:ee:01" || pf.VFs[0].State != "up" {
+		t.Fatalf("unexpected VF0: %+v", pf.VFs[0])
+	}
+	if pf.VFs[1].Name != "eth0v1" || pf.VFs[1].State != "down" {
+		t.Fatalf("unexpected VF1: %+v", pf.VFs[1])
+	}
+}
+
+func TestListSRIOVIgnoresPlainNICs(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "eth0"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	ports, err := listSRIOV(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ports) != 0 {
+		t.Fatalf("expected no SR-IOV PFs, got %+v", ports)
+	}
+}
+
+func writeTestFile(t *testing.T, path, value string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(value), 0644); err != nil {
+		t.Fatal(err)
+	}
+}

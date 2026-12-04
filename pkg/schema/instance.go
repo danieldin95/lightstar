@@ -96,6 +96,7 @@ type Interface struct {
 	Type       string   `json:"type,omitempty"` //bridge or openvswitch
 	IpAddr     string   `json:"ipaddr"`
 	Address    string   `json:"address"`
+	Vlan       int      `json:"vlan,omitempty"`
 	Network    string   `json:"network"`
 	Source     string   `json:"source"`
 	HostDev    string   `json:"hostDev"`

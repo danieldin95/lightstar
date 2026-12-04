@@ -4,6 +4,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"testing"
+
+	"github.com/danieldin95/lightstar/pkg/schema"
 )
 
 func TestInstanceXML(t *testing.T) {
@@ -122,5 +124,27 @@ func TestInstanceXML(t *testing.T) {
 
 	if data, err := xml.MarshalIndent(&v, "", "  "); err == nil {
 		fmt.Printf("-- pretty\n%s\n", string(data))
+	}
+}
+
+func TestHostdevInterfaceXML(t *testing.T) {
+	data := `<interface type='hostdev' managed='yes'>
+  <source>
+    <address type='pci' domain='0x0000' bus='0x3b' slot='0x02' function='0x1'/>
+  </source>
+  <mac address='52:54:00:12:34:56'/>
+  <vlan>
+    <tag id='100'/>
+  </vlan>
+</interface>`
+	var iface InterfaceXML
+	if err := xml.Unmarshal([]byte(data), &iface); err != nil {
+		t.Fatal(err)
+	}
+	got := NewFromInterfaceXML(iface, schema.Instance{})
+	if got.Type != "hostdev" || got.Source != "0000:3b:02.1" ||
+		got.HostDev != "0000:3b:02.1" || got.Vlan != 100 ||
+		got.Address != "52:54:00:12:34:56" {
+		t.Fatalf("unexpected hostdev interface: %+v", got)
 	}
 }

@@ -136,6 +136,7 @@ type DevicesXML struct {
 	Graphics    []GraphicsXML      `xml:"graphics" json:"graphics"`
 	Disks       []DiskXML          `xml:"disk" json:"disk"`
 	Interfaces  []InterfaceXML     `xml:"interface" json:"interface"`
+	HostDevs    []HostDevXML       `xml:"hostdev" json:"hostdev,omitempty"`
 	Controllers []ControllerXML    `xml:"controller" json:"controller"`
 	Inputs      []InputDeviceXML   `xml:"input" json:"input"`
 	Sound       SoundDeviceXML     `xml:"sound" json:"sound"`
@@ -207,12 +208,14 @@ type DiskTargetXML struct {
 type InterfaceXML struct {
 	XMLName     xml.Name             `xml:"interface" json:"-"`
 	Type        string               `xml:"type,attr" json:"type"`
+	Managed     string               `xml:"managed,attr,omitempty" json:"managed,omitempty"`
 	Mac         InterfaceMacXML      `xml:"mac" json:"mac"`
 	Source      InterfaceSourceXML   `xml:"source" json:"source"`
-	Model       InterfaceModelXML    `xml:"model" json:"model"`
+	Model       *InterfaceModelXML   `xml:"model,omitempty" json:"model,omitempty"`
 	Driver      *InterfaceDriverXML  `xml:"driver" json:"driver"`
 	Target      InterfaceTargetXML   `xml:"target" json:"target"`
 	VirtualPort *InterfaceVirPortXML `xml:"virtualport,omitempty" json:"virtualport"`
+	VLAN        *InterfaceVLANXML    `xml:"vlan,omitempty" json:"vlan,omitempty"`
 	Address     *AddressXML          `xml:"address,omitempty" json:"address"`
 }
 
@@ -252,6 +255,29 @@ type InterfaceTargetXML struct {
 type InterfaceVirPortXML struct {
 	XMLName xml.Name `xml:"virtualport" json:"-"`
 	Type    string   `xml:"type,attr,omitempty" json:"type"` //openvswitch
+}
+
+type HostDevXML struct {
+	XMLName xml.Name         `xml:"hostdev" json:"-"`
+	Mode    string           `xml:"mode,attr" json:"mode"`
+	Type    string           `xml:"type,attr" json:"type"`
+	Managed string           `xml:"managed,attr,omitempty" json:"managed,omitempty"`
+	Source  HostDevSourceXML `xml:"source" json:"source"`
+}
+
+type HostDevSourceXML struct {
+	XMLName xml.Name    `xml:"source" json:"-"`
+	Address *AddressXML `xml:"address,omitempty" json:"address,omitempty"`
+}
+
+type InterfaceVLANXML struct {
+	XMLName xml.Name              `xml:"vlan" json:"-"`
+	Tags    []InterfaceVLANTagXML `xml:"tag" json:"tag"`
+}
+
+type InterfaceVLANTagXML struct {
+	XMLName xml.Name `xml:"tag" json:"-"`
+	ID      int      `xml:"id,attr" json:"id"`
 }
 
 type InputDeviceXML struct {
