@@ -2144,7 +2144,7 @@ select {
 .bridge-grid {
     display: grid;
     flex: 1 1 auto;
-    grid-template-columns: minmax(260px, .9fr) minmax(0, 1.7fr);
+    grid-template-columns: minmax(240px, 350px) minmax(0, 1fr);
     gap: .85rem;
     min-height: 0;
 }
