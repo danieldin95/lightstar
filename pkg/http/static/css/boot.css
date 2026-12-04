@@ -8,7 +8,7 @@ body {
 :root {
     --border-dark: #334155;
     --border-dark-soft: #475569;
-    --nav-rail-width: 186px;
+    --nav-rail-width: 200px;
 
     /* Card surfaces: keep every panel visibly wrapped in one surface. */
     --card-radius: 12px;
