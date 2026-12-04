@@ -4,7 +4,6 @@ import {DataStoresCtl} from "../controller/datastoresctl.js";
 import {DirCreateWid} from "../widget/datastore/dircreate.js";
 import {NFSCreateWid} from "../widget/datastore/nfscreate.js";
 import {ISCSICreateWid} from "../widget/datastore/iscsicreate.js";
-import {DatastoreUsageWid} from "../widget/datastore/datastoreusage.js";
 import {Pool} from "./pool.js";
 import {I18N} from "../lib/i18n.js";
 
@@ -23,12 +22,8 @@ export class DataStores extends Container {
     loading() {
         this.title(I18N.i('datastore'));
         // loading data storage.
-        let usage = new DatastoreUsageWid({id: this.id('#datastore-usage')});
         let sCtl = new DataStoresCtl({
             id: this.id('#datastores'),
-            onData: (items) => {
-                usage.update(items);
-            },
             onthis: (e) => {
                 new Pool({
                     parent: this.parent,
@@ -115,11 +110,6 @@ export class DataStores extends Container {
                             <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
                         </button>
                     </div>
-                </div>
-
-                <!-- Datastore usage cards -->
-                <div id="datastore-usage" class="ds-usage">
-                    <div class="ds-usage-skeleton"></div>
                 </div>
 
                 <!-- DataStore display -->

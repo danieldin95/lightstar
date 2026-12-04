@@ -1048,38 +1048,6 @@ select {
 }
 
 /* Datastore capacity/usage cards above the table ------------------------- */
-.ds-usage {
-    margin-bottom: .9rem;
-}
-
-.ds-usage-skeleton {
-    height: 118px;
-    border: 1px dashed #2a3854;
-    border-radius: 12px;
-    background: rgba(15, 23, 42, .25);
-}
-
-.ds-usage-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: .5rem;
-    margin-bottom: .55rem;
-}
-
-.ds-usage-title {
-    color: #8ea1ba;
-    font-size: .7rem;
-    font-weight: 600;
-    letter-spacing: .07em;
-    text-transform: uppercase;
-}
-
-.ds-usage-count {
-    color: #6f849e;
-    font-size: .68rem;
-}
-
 .ds-usage-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

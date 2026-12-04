@@ -54,7 +54,6 @@ export class DataStoresCtl extends Controller {
         $(this.child('#refresh')).on("click", (e) => {
             this.table.refresh((e) => {
                 this.CheckboxWid.refresh();
-                this.updateFooter(e);
                 if (this.applyFilter) {
                     this.applyFilter();
                 }
@@ -62,7 +61,6 @@ export class DataStoresCtl extends Controller {
         });
         this.table.refresh((e) => {
             this.CheckboxWid.refresh();
-            this.updateFooter(e);
             if (this.applyFilter) {
                 this.applyFilter();
             }
@@ -75,17 +73,9 @@ export class DataStoresCtl extends Controller {
         new DataStoreApi().create(data);
     }
 
-    updateFooter(e) {
-        let items = (e && e.resp && e.resp.items) ? e.resp.items : [];
-        if (typeof this.props.onData === "function") {
-            this.props.onData(items);
-        }
-    }
-
     refresh() {
         this.table.refresh((e) => {
             this.CheckboxWid.refresh();
-            this.updateFooter(e);
             if (this.applyFilter) {
                 this.applyFilter();
             }
