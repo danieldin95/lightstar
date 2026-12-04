@@ -79,7 +79,7 @@ export class Routes {
             {
                 prefix: "/sriov",
                 function: () => {
-                    window.location.hash = "#/devices?tab=sriov";
+                    window.location.hash = "#/devices?tab=physical";
                 },
             },
             {

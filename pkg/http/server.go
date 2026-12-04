@@ -118,6 +118,7 @@ func (h *Server) LoadRouter() {
 	api.Volume{}.Router(router)
 	api.Bridger{}.Router(router)
 	api.SRIOV{}.Router(router)
+	api.Physical{}.Router(router)
 	api.DataStore{}.Router(router)
 	api.Network{}.Router(router)
 	api.Instance{}.Router(router)

@@ -81,10 +81,12 @@ virtual networks are not supported. A Linux bridge network is backed by a
 host-only Linux bridge selected from the bridges that are not already bound to
 a network.
 
-Linux bridges and SR-IOV are grouped under **Device management**. The SR-IOV
-page lists physical functions and their VFs, shows which guest owns each VF,
-and can change the VF count when the host permits writes to
-`/sys/class/net/<pf>/device/sriov_numvfs`.
+**Device management** combines Linux bridges and physical interfaces. The
+physical interface list shows every NIC and exposes SR-IOV as a per-interface
+feature toggle. Enabling it creates VFs, shows the VF table, and allows the VF
+count to be changed when the host permits writes to
+`/sys/class/net/<pf>/device/sriov_numvfs`. Interfaces without SR-IOV show the
+toggle disabled.
 
 SR-IOV virtual functions can be attached to a guest from the interface dialog.
 VFs must be enabled on the physical NIC first; LightStar lists free VFs, passes

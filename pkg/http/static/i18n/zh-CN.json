@@ -345,5 +345,17 @@
 	"index": "序号",
 	"pci": "PCI",
 	"guest": "虚拟机",
-	"device management description": "本机 Linux 网桥与 SR-IOV 设备"
+	"device management description": "本机 Linux 网桥与物理网卡",
+	"physical interfaces": "物理网卡",
+	"physical interfaces description": "本机物理网卡与 SR-IOV 能力",
+	"physical summary": "{count} 个网卡 · {capable} 个支持 SR-IOV · 已启用 {enabled} 个 VF · 使用中 {used} 个",
+	"physical empty": "没有物理网卡",
+	"physical empty hint": "请检查主机网络驱动后刷新。",
+	"physical load failed": "加载物理网卡失败",
+	"sriov not supported": "该网卡不支持 SR-IOV。",
+	"sriov disabled hint": "SR-IOV 未启用，打开开关以创建 VF。",
+	"enable sriov": "启用 SR-IOV",
+	"disable sriov": "禁用 SR-IOV",
+	"enable sriov warning": "在 {name} 上启用 SR-IOV 并创建 {count} 个 VF？该操作会重置物理功能，可能导致主机网络中断。",
+	"disable sriov warning": "禁用 {name} 的 SR-IOV 并移除所有 VF？可能导致主机网络中断。"
 }

@@ -113,3 +113,57 @@ func TestSetSRIOVNumVFs(t *testing.T) {
 		t.Fatalf("expected ErrSRIOVNotFound, got %v", err)
 	}
 }
+
+func TestListPhysical(t *testing.T) {
+	root := t.TempDir()
+	eth0 := filepath.Join(root, "devices", "0000:00:02.0")
+	eth1 := filepath.Join(root, "devices", "0000:00:03.0")
+	vf := filepath.Join(root, "devices", "0000:00:02.1")
+	for _, dir := range []string{eth0, eth1, vf} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, filepath.Join(eth0, "sriov_totalvfs"), "4\n")
+	writeTestFile(t, filepath.Join(eth0, "sriov_numvfs"), "1\n")
+	for _, dir := range []string{filepath.Join(root, "eth0"), filepath.Join(root, "eth1"), filepath.Join(root, "eth0v0"), filepath.Join(root, "lo")} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, filepath.Join(root, "eth0", "address"), "aa:bb:cc:dd:ee:00\n")
+	writeTestFile(t, filepath.Join(root, "eth0", "mtu"), "1500\n")
+	writeTestFile(t, filepath.Join(root, "eth0", "operstate"), "up\n")
+	writeTestFile(t, filepath.Join(root, "eth1", "address"), "aa:bb:cc:dd:ee:01\n")
+	writeTestFile(t, filepath.Join(root, "eth1", "mtu"), "9000\n")
+	writeTestFile(t, filepath.Join(root, "eth1", "operstate"), "down\n")
+	for _, link := range []struct{ path, target string }{
+		{filepath.Join(root, "eth0", "device"), "../devices/0000:00:02.0"},
+		{filepath.Join(root, "eth1", "device"), "../devices/0000:00:03.0"},
+		{filepath.Join(root, "eth0v0", "device"), "../devices/0000:00:02.1"},
+		{filepath.Join(vf, "physfn"), "../0000:00:02.0"},
+		{filepath.Join(eth0, "virtfn0"), "../0000:00:02.1"},
+		{filepath.Join(vf, "net", "eth0v0"), "../net/eth0v0"},
+	} {
+		if err := os.MkdirAll(filepath.Dir(link.path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(link.target, link.path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := listPhysical(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 physical interfaces, got %+v", items)
+	}
+	if items[0].Name != "eth0" || !items[0].SRIOVCapable || items[0].TotalVFs != 4 ||
+		items[0].NumVFs != 1 || items[0].MTU != 1500 || !items[0].LinkUp {
+		t.Fatalf("unexpected eth0: %+v", items[0])
+	}
+	if items[1].Name != "eth1" || items[1].SRIOVCapable || items[1].MTU != 9000 || items[1].LinkUp {
+		t.Fatalf("unexpected eth1: %+v", items[1])
+	}
+}

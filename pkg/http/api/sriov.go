@@ -142,3 +142,28 @@ func (s SRIOV) Put(w http.ResponseWriter, r *http.Request) {
 	}
 	ResponseMsg(w, 0, "success")
 }
+
+type Physical struct {
+}
+
+func (p Physical) Router(router *mux.Router) {
+	router.HandleFunc("/api/physical", p.List).Methods("GET")
+}
+
+func (p Physical) List(w http.ResponseWriter, r *http.Request) {
+	items, err := network.ListPhysical()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	used := sriovUsage()
+	for i := range items {
+		for j := range items[i].VFs {
+			if guest, ok := used[items[i].VFs[j].PCI]; ok {
+				items[i].VFs[j].Guest = guest.Name
+				items[i].VFs[j].GuestUUID = guest.UUID
+			}
+		}
+	}
+	ResponseJson(w, map[string]interface{}{"interfaces": items})
+}

@@ -202,3 +202,62 @@ func setSRIOVNumVFs(root, name string, count int) error {
 	}
 	return nil
 }
+
+// PhysicalInterface describes a host NIC and its optional SR-IOV capability.
+type PhysicalInterface struct {
+	Name         string    `json:"name"`
+	PCI          string    `json:"pci"`
+	Driver       string    `json:"driver,omitempty"`
+	MAC          string    `json:"mac,omitempty"`
+	MTU          int       `json:"mtu,omitempty"`
+	LinkUp       bool      `json:"linkUp"`
+	SRIOVCapable bool      `json:"sriovCapable"`
+	TotalVFs     int       `json:"totalVfs,omitempty"`
+	NumVFs       int       `json:"numVfs,omitempty"`
+	VFs          []SRIOVVF `json:"vfs,omitempty"`
+}
+
+// ListPhysical returns all physical NICs, including NICs without SR-IOV.
+func ListPhysical() ([]PhysicalInterface, error) {
+	return listPhysical(sysClassNet)
+}
+
+func listPhysical(root string) ([]PhysicalInterface, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]PhysicalInterface, 0, 8)
+	for _, entry := range entries {
+		name := entry.Name()
+		base := filepath.Join(root, name)
+		if _, err := os.Lstat(filepath.Join(base, "device")); err != nil {
+			continue
+		}
+		// Virtual functions are shown inside their physical function card.
+		if _, err := os.Lstat(filepath.Join(base, "device", "physfn")); err == nil {
+			continue
+		}
+		pci := pciAddress(filepath.Join(base, "device"))
+		if pci == "" {
+			continue
+		}
+		item := PhysicalInterface{
+			Name:   name,
+			PCI:    pci,
+			Driver: driverName(filepath.Join(base, "device", "driver")),
+			MAC:    readSysText(filepath.Join(base, "address")),
+			LinkUp: readSysText(filepath.Join(base, "operstate")) == "up",
+		}
+		item.MTU, _ = readSysInt(filepath.Join(base, "mtu"))
+		item.TotalVFs, _ = readSysInt(filepath.Join(base, "device", "sriov_totalvfs"))
+		if item.TotalVFs > 0 {
+			item.SRIOVCapable = true
+			item.NumVFs, _ = readSysInt(filepath.Join(base, "device", "sriov_numvfs"))
+			item.VFs = readVFs(root, base)
+		}
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	return items, nil
+}

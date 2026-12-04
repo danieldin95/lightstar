@@ -345,5 +345,17 @@
 	"index": "Index",
 	"pci": "PCI",
 	"guest": "Guest",
-	"device management description": "Linux bridges and SR-IOV devices on this host"
+	"device management description": "Linux bridges and physical interfaces on this host",
+	"physical interfaces": "Physical interfaces",
+	"physical interfaces description": "Physical NICs and SR-IOV capabilities",
+	"physical summary": "{count} interfaces · {capable} SR-IOV capable · {enabled} VFs · {used} in use",
+	"physical empty": "No physical interfaces",
+	"physical empty hint": "Check the host network drivers and refresh.",
+	"physical load failed": "Failed to load physical interfaces",
+	"sriov not supported": "SR-IOV is not supported by this interface.",
+	"sriov disabled hint": "SR-IOV is disabled. Toggle it on to create VFs.",
+	"enable sriov": "Enable SR-IOV",
+	"disable sriov": "Disable SR-IOV",
+	"enable sriov warning": "Enable SR-IOV on {name} and create {count} VF(s)? This resets the physical function and may interrupt host networking.",
+	"disable sriov warning": "Disable SR-IOV on {name} and remove all VFs? This may interrupt host networking."
 }

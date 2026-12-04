@@ -1,11 +1,11 @@
-import {SRIOVApi} from "../api/sriovapi.js";
+import {PhysicalApi} from "../api/physicalapi.js";
 import {I18N} from "../lib/i18n.js";
 import {Toast} from "../lib/toast.js";
 import {FormModalWid} from "../widget/form/formmodal.js";
 import {Container} from "./container.js";
 
 
-class SRIOVConfirmWid extends FormModalWid {
+class PhysicalConfirmWid extends FormModalWid {
     constructor(props) {
         super({id: props.id});
         this.title = props.title || "";
@@ -47,23 +47,23 @@ class SRIOVConfirmWid extends FormModalWid {
 }
 
 
-export class SRIOVPage {
+export class PhysicalPage {
     constructor({parent, embedded = false}) {
         this.embedded = embedded;
-        this.api = new SRIOVApi({silent: true});
-        this.ports = [];
+        this.api = new PhysicalApi({silent: true});
+        this.interfaces = [];
         this.view = $(this.template());
         if (this.embedded) {
             this.view.addClass("is-embedded");
         }
-        this.view.find("[data-title]").text(I18N.i("sriov"));
-        this.view.find("[data-description]").text(I18N.i("sriov description"));
+        this.view.find("[data-title]").text(I18N.i("physical interfaces"));
+        this.view.find("[data-description]").text(I18N.i("physical interfaces description"));
         this.view.find("[data-refresh-label]").text(I18N.i("refresh"));
         this.content = this.view.find("[data-content]");
         this.summary = this.view.find("[data-summary]");
         $(parent).empty().append(this.view);
         if (!this.embedded) {
-            $(document).attr("title", I18N.i("sriov") + " - " + (Container.alias() || "LightStar"));
+            $(document).attr("title", I18N.i("physical interfaces") + " - " + (Container.alias() || "LightStar"));
         }
         this.view.find("[data-refresh]").on("click", () => this.refresh());
         this.refresh();
@@ -71,12 +71,12 @@ export class SRIOVPage {
 
     template() {
         return `
-        <section class="card shadow sriov-page" aria-labelledby="sriov-title">
+        <section class="card shadow sriov-page" aria-labelledby="physical-title">
             <div class="card-header">
                 <div class="page-head">
-                    <span class="page-mark tone-sky"><i class="bi bi-cpu" aria-hidden="true"></i></span>
+                    <span class="page-mark tone-sky"><i class="bi bi-hdd-network" aria-hidden="true"></i></span>
                     <span class="page-head-text">
-                        <span class="page-head-title" id="sriov-title" data-title></span>
+                        <span class="page-head-title" id="physical-title" data-title></span>
                         <span class="page-head-desc" data-description></span>
                     </span>
                 </div>
@@ -100,66 +100,83 @@ export class SRIOVPage {
             .append($("<i>").addClass("bi bi-arrow-clockwise").attr("aria-hidden", "true"))
             .append($("<span>").text(I18N.i("loading"))));
         this.api.list(({resp}) => {
-            this.ports = (resp && resp.ports) ? resp.ports : [];
+            this.interfaces = (resp && resp.interfaces) ? resp.interfaces : [];
             this.render();
         }, () => {
             this.content.empty().append($("<div>").addClass("sriov-empty is-error")
                 .append($("<i>").addClass("bi bi-exclamation-triangle").attr("aria-hidden", "true"))
-                .append($("<span>").text(I18N.i("sriov load failed"))));
+                .append($("<span>").text(I18N.i("physical load failed"))));
             this.summary.text("");
         });
     }
 
     render() {
         this.content.empty();
-        const total = this.ports.reduce((sum, port) => sum + (port.totalVfs || 0), 0);
-        const enabled = this.ports.reduce((sum, port) => sum + (port.numVfs || 0), 0);
-        const used = this.ports.reduce((sum, port) => sum + (port.vfs || []).filter((vf) => vf.guest).length, 0);
-        this.summary.text(I18N.i("sriov summary")
-            .replace("{pf}", String(this.ports.length))
-            .replace("{total}", String(total))
+        const count = this.interfaces.length;
+        const capable = this.interfaces.filter((item) => item.sriovCapable).length;
+        const enabled = this.interfaces.reduce((sum, item) => sum + (item.numVfs || 0), 0);
+        const used = this.interfaces.reduce((sum, item) => sum + (item.vfs || []).filter((vf) => vf.guest).length, 0);
+        this.summary.text(I18N.i("physical summary")
+            .replace("{count}", String(count))
+            .replace("{capable}", String(capable))
             .replace("{enabled}", String(enabled))
             .replace("{used}", String(used)));
-        if (this.ports.length === 0) {
+        if (count === 0) {
             this.content.append($("<div>").addClass("sriov-empty")
-                .append($("<i>").addClass("bi bi-cpu").attr("aria-hidden", "true"))
-                .append($("<span>").text(I18N.i("sriov empty")))
-                .append($("<small>").text(I18N.i("sriov empty hint"))));
+                .append($("<i>").addClass("bi bi-hdd-network").attr("aria-hidden", "true"))
+                .append($("<span>").text(I18N.i("physical empty")))
+                .append($("<small>").text(I18N.i("physical empty hint"))));
             return;
         }
-        for (const port of this.ports) {
-            this.content.append(this.card(port));
+        for (const item of this.interfaces) {
+            this.content.append(this.card(item));
         }
     }
 
-    card(port) {
+    card(item) {
         const card = $("<article>").addClass("sriov-card");
         const head = $("<div>").addClass("sriov-card-head");
         head.append($("<span>").addClass("sriov-card-mark")
-            .append($("<i>").addClass("bi bi-cpu").attr("aria-hidden", "true")));
+            .append($("<i>").addClass("bi bi-hdd-network").attr("aria-hidden", "true")));
+
         const title = $("<div>").addClass("sriov-card-title");
-        title.append($("<h3>").text(port.name));
+        title.append($("<h3>").text(item.name));
         const tags = $("<div>").addClass("sriov-tags");
-        tags.append(this.tag(`PCI ${port.pci || "-"}`));
-        tags.append(this.tag(port.driver || "-"));
-        tags.append(this.tag(I18N.i(port.linkUp ? "link up" : "link down"),
-            port.linkUp ? "is-up" : "is-down"));
+        tags.append(this.tag(`PCI ${item.pci || "-"}`));
+        tags.append(this.tag(item.driver || "-"));
+        tags.append(this.tag(item.mac || "-"));
+        tags.append(this.tag(I18N.i(item.linkUp ? "link up" : "link down"),
+            item.linkUp ? "is-up" : "is-down"));
+        if (item.mtu) {
+            tags.append(this.tag(`MTU ${item.mtu}`));
+        }
         title.append(tags);
         head.append(title);
+        head.append(this.feature(item));
         card.append(head);
 
-        const used = (port.vfs || []).filter((vf) => vf.guest).length;
+        if (!item.sriovCapable) {
+            card.append($("<div>").addClass("sriov-vf-empty").text(I18N.i("sriov not supported")));
+            return card;
+        }
+
+        const used = (item.vfs || []).filter((vf) => vf.guest).length;
         const metrics = $("<div>").addClass("sriov-metrics");
-        metrics.append(this.metric(port.totalVfs || 0, I18N.i("total vfs")));
-        metrics.append(this.metric(port.numVfs || 0, I18N.i("enabled vfs")));
+        metrics.append(this.metric(item.totalVfs || 0, I18N.i("total vfs")));
+        metrics.append(this.metric(item.numVfs || 0, I18N.i("enabled vfs")));
         metrics.append(this.metric(used, I18N.i("vfs in use")));
         card.append(metrics);
+
+        if ((item.numVfs || 0) === 0) {
+            card.append($("<div>").addClass("sriov-vf-empty").text(I18N.i("sriov disabled hint")));
+            return card;
+        }
 
         const control = $("<div>").addClass("sriov-control");
         const field = $("<div>").addClass("sriov-count");
         field.append($("<label>").text(I18N.i("vf count")));
         const input = $("<input>").addClass("form-control form-control-sm")
-            .attr({type: "number", min: 0, max: port.totalVfs, value: port.numVfs});
+            .attr({type: "number", min: 0, max: item.totalVfs, value: item.numVfs});
         field.append(input);
         control.append(field);
         const apply = $("<button>").attr("type", "button")
@@ -169,19 +186,15 @@ export class SRIOVPage {
             .prop("disabled", true);
         const sync = () => {
             const value = Number(input.val());
-            apply.prop("disabled", !Number.isInteger(value) || value < 0 ||
-                value > port.totalVfs || value === port.numVfs);
+            apply.prop("disabled", !Number.isInteger(value) || value < 1 ||
+                value > item.totalVfs || value === item.numVfs);
         };
         input.on("input", sync);
-        apply.on("click", () => this.confirm(port, Number(input.val())));
+        apply.on("click", () => this.confirm(item, Number(input.val()), true, true));
         control.append(apply);
         control.append($("<span>").addClass("sriov-hint").text(I18N.i("sriov apply hint")));
         card.append(control);
 
-        if ((port.vfs || []).length === 0) {
-            card.append($("<div>").addClass("sriov-vf-empty").text(I18N.i("no vfs enabled")));
-            return card;
-        }
         const wrap = $("<div>").addClass("sriov-vf-wrap card-body-tbl");
         const table = $("<table>").addClass("table table-striped sriov-vf-table");
         const headRow = $("<tr>");
@@ -190,7 +203,7 @@ export class SRIOVPage {
         }
         table.append($("<thead>").append(headRow));
         const body = $("<tbody>");
-        for (const vf of port.vfs) {
+        for (const vf of (item.vfs || [])) {
             const row = $("<tr>");
             row.append($("<td>").text(vf.index));
             row.append($("<td>").addClass("is-mono").text(vf.name || "-"));
@@ -206,6 +219,67 @@ export class SRIOVPage {
         return card;
     }
 
+    feature(item) {
+        const feature = $("<label>").addClass("sriov-switch");
+        const toggle = $("<input>").attr({
+            type: "checkbox",
+            role: "switch",
+            "aria-label": I18N.i("sriov"),
+        }).prop("checked", (item.numVfs || 0) > 0)
+            .prop("disabled", !item.sriovCapable);
+        feature.append(toggle);
+        feature.append($("<span>").addClass("sriov-switch-track").attr("aria-hidden", "true"));
+        feature.append($("<span>").addClass("sriov-switch-label").text(I18N.i("sriov")));
+        if (!item.sriovCapable) {
+            feature.addClass("is-disabled");
+        }
+        toggle.on("change", () => this.toggle(item, toggle.prop("checked")));
+        return feature;
+    }
+
+    toggle(item, enabled) {
+        const count = enabled ? ((item.numVfs || 0) > 0 ? item.numVfs : 1) : 0;
+        this.confirm(item, count, enabled, false);
+    }
+
+    confirm(item, count, enabled, adjust) {
+        const title = adjust ? I18N.i("change vf count")
+            : I18N.i(enabled ? "enable sriov" : "disable sriov");
+        const message = adjust ? I18N.i("change vf count warning")
+            .replace("{name}", item.name).replace("{from}", String(item.numVfs)).replace("{to}", String(count))
+            : I18N.i(enabled ? "enable sriov warning" : "disable sriov warning")
+                .replace("{name}", item.name).replace("{count}", String(count));
+        let confirmed = false;
+        const modal = $("#sriovConfirmModal");
+        modal.off("hidden.bs.modal.sriov").on("hidden.bs.modal.sriov", () => {
+            modal.off("hidden.bs.modal.sriov");
+            if (!confirmed) {
+                this.refresh();
+            }
+        });
+        new PhysicalConfirmWid({
+            id: "#sriovConfirmModal",
+            title,
+            message,
+            action: I18N.i("apply"),
+            onConfirm: () => {
+                confirmed = true;
+                this.apply(item, count);
+            },
+        });
+        modal.modal("show");
+    }
+
+    apply(item, count) {
+        this.api.setNumVFs(item.name, count).done(() => {
+            Toast.show("success", I18N.i("sriov updated"));
+            this.refresh();
+        }).fail((error) => {
+            Toast.show("danger", this.errorText(error));
+            this.refresh();
+        });
+    }
+
     tag(text, tone) {
         return $("<span>").addClass("sriov-tag")
             .addClass(tone ? "is-" + tone : "").text(text);
@@ -215,30 +289,6 @@ export class SRIOVPage {
         return $("<div>").addClass("sriov-metric")
             .append($("<span>").addClass("sriov-metric-value").text(String(value)))
             .append($("<span>").addClass("sriov-metric-label").text(label));
-    }
-
-    confirm(port, count) {
-        const message = I18N.i("change vf count warning")
-            .replace("{name}", port.name)
-            .replace("{from}", String(port.numVfs))
-            .replace("{to}", String(count));
-        new SRIOVConfirmWid({
-            id: "#sriovConfirmModal",
-            title: I18N.i("change vf count"),
-            message,
-            action: I18N.i("apply"),
-            onConfirm: () => this.apply(port, count),
-        });
-        $("#sriovConfirmModal").modal("show");
-    }
-
-    apply(port, count) {
-        this.api.setNumVFs(port.name, count).done(() => {
-            Toast.show("success", I18N.i("sriov updated"));
-            this.refresh();
-        }).fail((error) => {
-            Toast.show("danger", this.errorText(error));
-        });
     }
 
     errorText(error) {

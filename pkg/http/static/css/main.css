@@ -3250,3 +3250,66 @@ select {
 .devices-content > .is-embedded > .card-header {
     display: none;
 }
+
+.sriov-switch {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: .4rem;
+    margin: 0 0 0 auto;
+    color: #a7b7cc;
+    font-size: .68rem;
+    cursor: pointer;
+}
+
+.sriov-switch input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+
+.sriov-switch-track {
+    position: relative;
+    display: inline-block;
+    width: 2rem;
+    height: 1.1rem;
+    border-radius: 999px;
+    background: #334155;
+    transition: background-color .14s ease-in-out;
+}
+
+.sriov-switch-track::after {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: calc(1.1rem - 4px);
+    height: calc(1.1rem - 4px);
+    border-radius: 50%;
+    background: #cbd5e1;
+    content: "";
+    transition: transform .14s ease-in-out, background-color .14s ease-in-out;
+}
+
+.sriov-switch input:checked + .sriov-switch-track {
+    background: #0ea5e9;
+}
+
+.sriov-switch input:checked + .sriov-switch-track::after {
+    background: #ffffff;
+    transform: translateX(calc(2rem - 1.1rem));
+}
+
+.sriov-switch input:focus-visible + .sriov-switch-track {
+    outline: 1px solid #56b4f8;
+    outline-offset: 2px;
+}
+
+.sriov-switch.is-disabled {
+    color: #64748b;
+    cursor: not-allowed;
+}
+
+.sriov-switch.is-disabled .sriov-switch-track {
+    opacity: .45;
+}
