@@ -228,3 +228,21 @@ func TestLocalBridgeSTP(t *testing.T) {
 		t.Fatal("localBridge() reported STP enabled when stp_state is 0")
 	}
 }
+
+func TestSTPStateName(t *testing.T) {
+	states := map[string]string{
+		"0": "disabled",
+		"1": "listening",
+		"2": "learning",
+		"3": "forwarding",
+		"4": "blocking",
+	}
+	for value, want := range states {
+		if got := stpStateName(value); got != want {
+			t.Errorf("stpStateName(%q) = %q, want %q", value, got, want)
+		}
+	}
+	if stpStateName("9") != "" {
+		t.Error("stpStateName(9) should be empty")
+	}
+}

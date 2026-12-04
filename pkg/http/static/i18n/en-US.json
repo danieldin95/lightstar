@@ -307,5 +307,10 @@
 	"enabled": "Enabled",
 	"disabled": "Disabled",
 	"stp enabled": "STP enabled.",
-	"stp disabled": "STP disabled."
+	"stp disabled": "STP disabled.",
+	"stp state": "STP state",
+	"forwarding": "forwarding",
+	"blocking": "blocking",
+	"listening": "listening",
+	"learning": "learning"
 }

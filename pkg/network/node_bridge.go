@@ -68,6 +68,7 @@ type BridgeMemberDetail struct {
 	Name      string   `json:"name"`
 	PortNo    int      `json:"portNo,omitempty"`
 	Kind      string   `json:"kind"`
+	STPState  string   `json:"stpState,omitempty"`
 	State     string   `json:"state"`
 	OperState string   `json:"operState,omitempty"`
 	MAC       string   `json:"mac,omitempty"`
@@ -273,6 +274,31 @@ func bridgePortNo(bridge, member string) int {
 	return int(value)
 }
 
+func stpStateName(value string) string {
+	switch strings.TrimSpace(value) {
+	case "0":
+		return "disabled"
+	case "1":
+		return "listening"
+	case "2":
+		return "learning"
+	case "3":
+		return "forwarding"
+	case "4":
+		return "blocking"
+	default:
+		return ""
+	}
+}
+
+func bridgePortSTPState(bridge, member string) string {
+	data, err := os.ReadFile(filepath.Join("/sys/class/net", bridge, "brif", member, "state"))
+	if err != nil {
+		return ""
+	}
+	return stpStateName(string(data))
+}
+
 func assignFDBPorts(entries []FDBEntry, details []BridgeMemberDetail) {
 	names := make(map[int]string, len(details))
 	for _, detail := range details {
@@ -292,6 +318,7 @@ func bridgeMemberDetail(bridge string, link nodeLink) BridgeMemberDetail {
 		Name:      link.Name,
 		PortNo:    bridgePortNo(bridge, link.Name),
 		Kind:      link.LinkInfo.Kind,
+		STPState:  bridgePortSTPState(bridge, link.Name),
 		OperState: link.OperState,
 		MAC:       link.Address,
 		MTU:       link.MTU,

@@ -2560,6 +2560,37 @@ select {
     outline-offset: 2px;
 }
 
+.bridge-member-stp {
+    padding: 0 .3rem;
+    border-radius: 999px;
+    font-size: .6rem;
+    font-weight: 600;
+    line-height: 1.6;
+    letter-spacing: .02em;
+    text-transform: capitalize;
+}
+
+.bridge-member-stp.is-forwarding {
+    background: rgba(52, 211, 153, .16);
+    color: #a7f3d0;
+}
+
+.bridge-member-stp.is-blocking {
+    background: rgba(248, 113, 113, .16);
+    color: #fecaca;
+}
+
+.bridge-member-stp.is-learning,
+.bridge-member-stp.is-listening {
+    background: rgba(251, 191, 36, .16);
+    color: #fde68a;
+}
+
+.bridge-member-stp.is-disabled {
+    background: rgba(148, 163, 184, .14);
+    color: #8ea1ba;
+}
+
 .bridge-member-remove {
     display: inline-flex;
     align-items: center;

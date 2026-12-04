@@ -307,5 +307,10 @@
 	"enabled": "已启用",
 	"disabled": "已禁用",
 	"stp enabled": "STP 已开启。",
-	"stp disabled": "STP 已禁用。"
+	"stp disabled": "STP 已禁用。",
+	"stp state": "STP 状态",
+	"forwarding": "转发",
+	"blocking": "阻塞",
+	"listening": "侦听",
+	"learning": "学习"
 }

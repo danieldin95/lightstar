@@ -608,6 +608,7 @@ export class Bridges {
     renderDetail(bridge, available, fdb, fdbError) {
         const members = bridge.members || [];
         this.detailName = bridge.name;
+        this.bridgeSTP = Boolean(bridge.stp);
         this.details.removeAttr("aria-busy").empty();
         this.details.append(this.detailHead(bridge, members, available), this.detailMetrics(bridge, available),
             this.detailMembers(bridge, members), this.detailFDB(fdb, fdbError));
@@ -719,6 +720,9 @@ export class Bridges {
         add(I18N.i("name"), detail.name || name, true);
         add(I18N.i("port no"), detail.portNo);
         add(I18N.i("type"), type);
+        if (this.bridgeSTP && detail.stpState) {
+            add(I18N.i("stp state"), I18N.i(detail.stpState));
+        }
         add(I18N.i("state"), I18N.i(detail.state || "unknown"));
         add(I18N.i("oper state"), detail.operState ? String(detail.operState).toLowerCase() : "");
         add(I18N.i("mac"), detail.mac, true);
@@ -737,6 +741,7 @@ export class Bridges {
     }
 
     memberChip(bridge, member) {
+        const detail = (this.memberDetails || []).find((item) => item.name === member) || {};
         const chip = $("<span>").addClass("bridge-member");
         const info = $("<button>").attr({
             type: "button",
@@ -745,6 +750,10 @@ export class Bridges {
             .append($("<i>").addClass("bi bi-hdd-network").attr("aria-hidden", "true"))
             .append($("<span>").addClass("bridge-member-name").text(member))
             .on("click", () => this.showMemberDetail(member));
+        if (bridge.stp && detail.stpState) {
+            info.append($("<span>").addClass("bridge-member-stp is-" + detail.stpState)
+                .text(I18N.i(detail.stpState)));
+        }
         chip.append(info);
         chip.append($("<button>").attr({
             type: "button",
