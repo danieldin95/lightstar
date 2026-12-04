@@ -86,6 +86,19 @@ func (c *commands) bridge(args []string) int {
 			return c.send("DELETE", path, nil)
 		}
 	case 3:
+		if args[0] == "stp" {
+			var enabled bool
+			switch strings.ToLower(args[2]) {
+			case "on", "true", "1", "enable", "enabled":
+				enabled = true
+			case "off", "false", "0", "disable", "disabled":
+				enabled = false
+			default:
+				return c.missing("bridge stp <name> <on|off>")
+			}
+			path := "/api/bridge/" + url.PathEscape(args[1]) + "/stp"
+			return c.send("PUT", path, map[string]bool{"enabled": enabled})
+		}
 		path := "/api/bridge/" + url.PathEscape(args[1]) + "/member/" + url.PathEscape(args[2])
 		switch args[0] {
 		case "add-member":

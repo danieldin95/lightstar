@@ -300,5 +300,12 @@
 	"parent": "Parent",
 	"addresses": "Addresses",
 	"none": "None",
-	"physical": "Physical"
+	"physical": "Physical",
+	"stp": "STP",
+	"enable stp": "Enable STP",
+	"disable stp": "Disable STP",
+	"enabled": "Enabled",
+	"disabled": "Disabled",
+	"stp enabled": "STP enabled.",
+	"stp disabled": "STP disabled."
 }

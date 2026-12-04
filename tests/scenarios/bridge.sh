@@ -11,6 +11,22 @@ scenario_node_bridge() {
     NODE_MEMBER_CREATED=1
     cli_check "create node bridge" bridge create "$NODE_BRIDGE" || return
     NODE_BRIDGE_CREATED=1
+    cli_check "enable bridge stp" bridge stp "$NODE_BRIDGE" on || return
+    if cli_check "show bridge with stp enabled" bridge show "$NODE_BRIDGE"; then
+        if python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["bridge"]["stp"] is True' "$BODY"; then
+            ok "stp is enabled"
+        else
+            bad "stp was not enabled"
+        fi
+    fi
+    cli_check "disable bridge stp" bridge stp "$NODE_BRIDGE" off || return
+    if cli_check "show bridge with stp disabled" bridge show "$NODE_BRIDGE"; then
+        if python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["bridge"]["stp"] is False' "$BODY"; then
+            ok "stp is disabled"
+        else
+            bad "stp was not disabled"
+        fi
+    fi
     if cli_check "list node bridges" bridge list; then
         expect_item name "$NODE_BRIDGE"
     fi

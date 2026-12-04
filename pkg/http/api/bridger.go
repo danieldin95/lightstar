@@ -21,6 +21,7 @@ func (br Bridger) Router(router *mux.Router) {
 	router.HandleFunc("/api/bridge/{name}/member/{member}", br.Delete).Methods("DELETE")
 	router.HandleFunc("/api/bridge/{name}/vlan", br.PostVlan).Methods("POST")
 	router.HandleFunc("/api/bridge/{name}/vxlan", br.PostVxlan).Methods("POST")
+	router.HandleFunc("/api/bridge/{name}/stp", br.PutSTP).Methods("PUT")
 }
 
 func bridgeResult(w http.ResponseWriter, err error) {
@@ -109,6 +110,22 @@ func (br Bridger) PostVxlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bridgeResult(w, network.CreateNodeBridgeVxlan(name, request))
+}
+
+func (br Bridger) PutSTP(w http.ResponseWriter, r *http.Request) {
+	if !bridgeAdmin(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	var request struct {
+		Enabled bool `json:"enabled"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := GetData(r, &request); err != nil {
+		http.Error(w, "invalid stp request", http.StatusBadRequest)
+		return
+	}
+	bridgeResult(w, network.SetNodeBridgeSTP(name, request.Enabled))
 }
 
 func (br Bridger) Put(w http.ResponseWriter, r *http.Request) {

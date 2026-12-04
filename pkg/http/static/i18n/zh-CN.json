@@ -300,5 +300,12 @@
 	"parent": "父接口",
 	"addresses": "地址",
 	"none": "无",
-	"physical": "物理接口"
+	"physical": "物理接口",
+	"stp": "STP",
+	"enable stp": "开启 STP",
+	"disable stp": "禁用 STP",
+	"enabled": "已启用",
+	"disabled": "已禁用",
+	"stp enabled": "STP 已开启。",
+	"stp disabled": "STP 已禁用。"
 }

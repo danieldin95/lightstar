@@ -213,3 +213,18 @@ func TestAssignFDBPorts(t *testing.T) {
 		t.Fatalf("unexpected port mapping: %+v", entries)
 	}
 }
+
+func TestLocalBridgeSTP(t *testing.T) {
+	link := testNodeLink("br0", "bridge")
+	link.LinkInfo.InfoData.STPState = 1
+	links := map[string]nodeLink{"br0": link}
+	bridge := localBridge("br0", links)
+	if !bridge.STP {
+		t.Fatal("localBridge() did not copy the STP state")
+	}
+	link.LinkInfo.InfoData.STPState = 0
+	links["br0"] = link
+	if localBridge("br0", links).STP {
+		t.Fatal("localBridge() reported STP enabled when stp_state is 0")
+	}
+}

@@ -40,6 +40,7 @@ Commands:
   bridge add-member|remove-member <name> <interface>
   bridge add-vlan <name> <parent> <vlan>
   bridge add-vxlan <name> <vxlan|-> <vni> <remote> [local] [port]
+  bridge stp <name> <on|off>     enable or disable spanning tree
   passwd                         change local account password using LIGHTSTAR_NEW_PASSWORD
 
   guest list                     list guests

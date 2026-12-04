@@ -92,8 +92,8 @@ network owns a bridge. Adding a
 member takes an optional VLAN: 0 attaches the whole interface, while 1-4094
 creates <interface>.<vlan> and attaches that. A down parent is brought up
 automatically for a VLAN subinterface. VXLAN interfaces can be created from the
-bridge detail and attached directly. Both interfaces and subinterfaces must be
-free of addresses. A bridge cannot be deleted
+bridge detail and attached directly, and STP can be enabled or disabled per
+bridge. Both interfaces and subinterfaces must be free of addresses. A bridge cannot be deleted
 while it still has member interfaces or is used by a virtual network. Bridge
 changes take effect immediately; configure settings that must survive a reboot
 through the host's network configuration.

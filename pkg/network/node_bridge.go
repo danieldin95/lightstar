@@ -44,10 +44,11 @@ type nodeLink struct {
 	LinkInfo  struct {
 		Kind     string `json:"info_kind"`
 		InfoData struct {
-			ID     int    `json:"id"`
-			Remote string `json:"remote"`
-			Local  string `json:"local"`
-			Port   int    `json:"port"`
+			ID       int    `json:"id"`
+			Remote   string `json:"remote"`
+			Local    string `json:"local"`
+			Port     int    `json:"port"`
+			STPState int    `json:"stp_state"`
 		} `json:"info_data"`
 	} `json:"linkinfo"`
 	Addresses []nodeAddress `json:"addr_info"`
@@ -244,7 +245,13 @@ func nodeFDB(name string) ([]FDBEntry, error) {
 }
 
 func localBridge(name string, links map[string]nodeLink) Bridge {
-	bridge := Bridge{Name: name, Type: "bridge", Node: true, Members: []string{}}
+	bridge := Bridge{
+		Name:    name,
+		Type:    "bridge",
+		Node:    true,
+		STP:     links[name].LinkInfo.InfoData.STPState == 1,
+		Members: []string{},
+	}
 	for _, port := range links {
 		if port.Master == name {
 			bridge.Members = append(bridge.Members, port.Name)
@@ -623,6 +630,28 @@ func CreateNodeBridgeVxlan(name string, conf VxlanConfig) error {
 		return err
 	}
 	return nil
+}
+
+// SetNodeBridgeSTP enables or disables spanning tree protocol on a bridge.
+func SetNodeBridgeSTP(name string, enabled bool) error {
+	if !linkNamePattern.MatchString(name) {
+		return ErrLinkName
+	}
+	bridgeChanges.Lock()
+	defer bridgeChanges.Unlock()
+	links, err := nodeLinks()
+	if err != nil {
+		return err
+	}
+	if links[name].LinkInfo.Kind != "bridge" {
+		return ErrBridgeNotFound
+	}
+	state := "0"
+	if enabled {
+		state = "1"
+	}
+	_, err = runIP("link", "set", "dev", name, "type", "bridge", "stp_state", state)
+	return err
 }
 
 func DeleteNodeBridge(name string, check func(string) error) error {

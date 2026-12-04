@@ -643,6 +643,10 @@ export class Bridges {
             .append($("<i>").addClass("bi bi-diagram-2").attr("aria-hidden", "true"))
             .append($("<span>").text(I18N.i("add vxlan")))
             .on("click", () => this.openVxlan(bridge));
+        const stp = $("<button>").attr("type", "button").addClass("btn btn-outline-dark btn-sm")
+            .append($("<i>").addClass("bi bi-arrow-repeat").attr("aria-hidden", "true"))
+            .append($("<span>").text(bridge.stp ? I18N.i("disable stp") : I18N.i("enable stp")))
+            .on("click", () => this.setSTP(bridge, !bridge.stp));
         const remove = $("<button>").attr("type", "button")
             .addClass("btn btn-outline-danger btn-sm")
             .prop("disabled", Boolean(blocked))
@@ -650,7 +654,7 @@ export class Bridges {
             .append($("<i>").addClass("bi bi-trash").attr("aria-hidden", "true"))
             .append($("<span>").text(I18N.i("delete bridge")))
             .on("click", () => this.confirmDelete(bridge));
-        actions.append(member, vxlan, remove);
+        actions.append(member, vxlan, stp, remove);
         head.append(actions);
         return head;
     }
@@ -666,6 +670,7 @@ export class Bridges {
         metrics.append(metric(I18N.i("members"), String((bridge.members || []).length)));
         metrics.append(metric(I18N.i("network"), bridge.network || I18N.i("host only")));
         metrics.append(metric(I18N.i("available interfaces"), String(available.length)));
+        metrics.append(metric(I18N.i("stp"), bridge.stp ? I18N.i("enabled") : I18N.i("disabled")));
         return metrics;
     }
 
@@ -1029,6 +1034,20 @@ export class Bridges {
             method: "DELETE",
         }).done(() => {
             Toast.show("success", I18N.i("bridge operation complete"));
+            this.refresh(bridge.name);
+        }).fail((error) => {
+            Toast.show("danger", this.errorText(error));
+        });
+    }
+
+    setSTP(bridge, enabled) {
+        $.ajax({
+            url: this.api.url(encodeURIComponent(bridge.name) + "/stp"),
+            method: "PUT",
+            data: JSON.stringify({enabled}),
+            contentType: "application/json",
+        }).done(() => {
+            Toast.show("success", I18N.i(enabled ? "stp enabled" : "stp disabled"));
             this.refresh(bridge.name);
         }).fail((error) => {
             Toast.show("danger", this.errorText(error));

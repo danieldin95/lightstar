@@ -47,7 +47,8 @@ names and pass, fail, and skip counts.
 - Directory datastore creation, autostart, stop/start, refresh, XML, and cleanup.
   Uploads a small ISO fixture, compares downloaded bytes, and verifies removal.
 - NAT and DHCP configuration, autostart, stop/start, XML, leases, and virtual ports.
-- Optional Linux bridge creation, temporary member attachment with VLAN 0,
+- Optional Linux bridge creation, STP enable/disable, temporary member
+  attachment with VLAN 0,
   VLAN subinterface creation (including bringing a down parent up), rejection
   when the parent or subinterface has an address, rejection of deletion while
   a member is attached, and bridge cleanup.

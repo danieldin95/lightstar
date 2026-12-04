@@ -7,6 +7,7 @@ type Bridge struct {
 	Name    string   `json:"name"`
 	Type    string   `json:"type"`
 	Node    bool     `json:"node"`
+	STP     bool     `json:"stp"`
 	Members []string `json:"members"`
 }
 
