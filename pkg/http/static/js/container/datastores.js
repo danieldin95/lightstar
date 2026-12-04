@@ -132,9 +132,6 @@ export class DataStores extends Container {
                             <th>{{'name' | i}}</th>
                             <th>{{'type' | i}}</th>
                             <th>{{'source' | i}}</th>
-                            <th>{{'capacity' | i}}</th>
-                            <th>{{'allocation' | i}}</th>
-                            <th>{{'available' | i}}</th>
                             <th>{{'autostart' | i}}</th>
                             <th>{{'state' | i}}</th>
                         </tr>
@@ -145,7 +142,6 @@ export class DataStores extends Container {
                     </table>
                 </div>
             </div>
-            <div class="card-footer" id="footer"></div>
         </div>
         <!-- Modal -->
         <div id="modals">
