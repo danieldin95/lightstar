@@ -167,10 +167,11 @@ func TestBridgeMemberDetail(t *testing.T) {
 	link.Address = "00:11:22:33:44:55"
 	link.MTU = 1500
 	link.OperState = "UP"
-	link.Flags = []string{"UP"}
+	link.Flags = []string{"UP", "LOWER_UP"}
 	link.Addresses = []nodeAddress{{Address: "192.0.2.10", PrefixLen: 24, Scope: "global"}}
 	detail := bridgeMemberDetail("br0", link)
-	if detail.Name != "eno1" || detail.State != "up" || detail.MAC != "00:11:22:33:44:55" ||
+	if detail.Name != "eno1" || detail.State != "up" || !detail.LinkUp ||
+		detail.MAC != "00:11:22:33:44:55" ||
 		detail.MTU != 1500 || detail.Master != "br0" || detail.Kind != "" {
 		t.Fatalf("unexpected physical member detail: %+v", detail)
 	}

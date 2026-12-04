@@ -312,5 +312,7 @@
 	"forwarding": "forwarding",
 	"blocking": "blocking",
 	"listening": "listening",
-	"learning": "learning"
+	"learning": "learning",
+	"admin state": "Admin state",
+	"link": "Link"
 }

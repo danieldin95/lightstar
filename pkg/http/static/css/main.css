@@ -2515,7 +2515,7 @@ select {
 
 .bridge-member-table {
     width: 100%;
-    min-width: 32rem;
+    min-width: 40rem;
     border-collapse: collapse;
     font-size: .72rem;
 }
@@ -2536,8 +2536,6 @@ select {
     white-space: nowrap;
 }
 
-.bridge-member-table th.is-numeric,
-.bridge-member-table td.bridge-member-portno,
 .bridge-fdb th.is-numeric,
 .bridge-fdb td.bridge-fdb-portno,
 .bridge-fdb td.bridge-fdb-ageing {
@@ -2587,9 +2585,23 @@ select {
     outline-offset: 2px;
 }
 
-.bridge-member-type,
-.bridge-member-portno {
+.bridge-member-type {
     color: #a7b7cc;
+}
+
+.bridge-member-mac {
+    color: #dbe6f5;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.bridge-member-link.is-up,
+.bridge-member-admin.is-up {
+    color: #a7f3d0;
+}
+
+.bridge-member-link.is-down,
+.bridge-member-admin.is-down {
+    color: #fca5a5;
 }
 
 .bridge-member-actions {

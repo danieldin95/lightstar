@@ -70,6 +70,7 @@ type BridgeMemberDetail struct {
 	Kind      string   `json:"kind"`
 	STPState  string   `json:"stpState,omitempty"`
 	State     string   `json:"state"`
+	LinkUp    bool     `json:"linkUp"`
 	OperState string   `json:"operState,omitempty"`
 	MAC       string   `json:"mac,omitempty"`
 	MTU       int      `json:"mtu,omitempty"`
@@ -330,6 +331,12 @@ func bridgeMemberDetail(bridge string, link nodeLink) BridgeMemberDetail {
 		detail.State = "up"
 	} else {
 		detail.State = "down"
+	}
+	for _, flag := range link.Flags {
+		if flag == "LOWER_UP" {
+			detail.LinkUp = true
+			break
+		}
 	}
 	switch detail.Kind {
 	case "vlan":

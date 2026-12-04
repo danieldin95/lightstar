@@ -693,12 +693,8 @@ export class Bridges {
         const wrap = $("<div>").addClass("bridge-member-table-wrap");
         const table = $("<table>").addClass("bridge-member-table");
         const headRow = $("<tr>");
-        for (const label of ["interface", "type", "stp", "port no", ""]) {
-            const th = $("<th>").attr("scope", "col").text(label ? I18N.i(label) : "");
-            if (label === "port no") {
-                th.addClass("is-numeric");
-            }
-            headRow.append(th);
+        for (const label of ["interface", "type", "stp", "mac", "link", "admin state", ""]) {
+            headRow.append($("<th>").attr("scope", "col").text(label ? I18N.i(label) : ""));
         }
         table.append($("<thead>").append(headRow));
         const body = $("<tbody>");
@@ -749,7 +745,13 @@ export class Bridges {
             stp.text("—");
         }
         row.append(stp);
-        row.append($("<td>").addClass("bridge-member-portno").text(detail.portNo || "—"));
+        row.append($("<td>").addClass("bridge-member-mac").text(detail.mac || "—"));
+        row.append($("<td>").addClass("bridge-member-link")
+            .addClass(detail.linkUp ? "is-up" : "is-down")
+            .text(I18N.i(detail.linkUp ? "up" : "down")));
+        row.append($("<td>").addClass("bridge-member-admin")
+            .addClass(detail.state === "up" ? "is-up" : "is-down")
+            .text(I18N.i(detail.state || "unknown")));
         row.append($("<td>").addClass("bridge-member-actions")
             .append($("<button>").attr({
                 type: "button",
@@ -779,13 +781,12 @@ export class Bridges {
             body.append(item);
         };
         add(I18N.i("name"), detail.name || name, true);
-        add(I18N.i("port no"), detail.portNo);
         add(I18N.i("type"), this.memberType(detail));
         if (this.bridgeSTP && detail.stpState) {
             add(I18N.i("stp state"), I18N.i(detail.stpState));
         }
-        add(I18N.i("state"), I18N.i(detail.state || "unknown"));
-        add(I18N.i("oper state"), detail.operState ? String(detail.operState).toLowerCase() : "");
+        add(I18N.i("admin state"), I18N.i(detail.state || "unknown"));
+        add(I18N.i("link"), I18N.i(detail.linkUp ? "up" : "down"));
         add(I18N.i("mac"), detail.mac, true);
         add(I18N.i("mtu"), detail.mtu);
         add(I18N.i("master"), detail.master, true);

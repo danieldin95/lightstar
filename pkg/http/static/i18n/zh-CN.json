@@ -312,5 +312,7 @@
 	"forwarding": "转发",
 	"blocking": "阻塞",
 	"listening": "侦听",
-	"learning": "学习"
+	"learning": "学习",
+	"admin state": "管理状态",
+	"link": "链路"
 }
