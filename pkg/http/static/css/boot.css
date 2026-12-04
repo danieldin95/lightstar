@@ -460,22 +460,21 @@ ol, ul, dl {
     }
 
     #navigation #navs .nav-top {
-        flex-wrap: wrap;
-        row-gap: .35rem;
         margin-bottom: .85rem;
     }
 
-    #navigation #navs .nav-zone-top {
-        width: 100%;
-        margin-left: 0;
+    #navigation #navs .nav-top .nav-zone-top {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        margin-left: auto;
     }
 
-    #navigation #navs .nav-zone-top .nav-item {
-        width: 100%;
+    #navigation #navs .nav-top .nav-zone-top .nav-item {
+        width: auto !important;
     }
 
     #navigation #navs .nav-zone-top .nav-link {
-        padding-right: .65rem;
+        padding-right: .25rem;
     }
 
     #navigation #navs .navbar-toggler {
