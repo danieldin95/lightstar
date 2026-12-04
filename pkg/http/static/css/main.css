@@ -891,11 +891,136 @@ select {
         border-top: 1px solid #26344d;
     }
 
-    /* The account menu is pinned to the bottom now, so its dropdown has to
-       open upwards instead of dropping off the viewport. */
+    /* Both rail menus open as floating popovers to the right of the rail:
+       the zone menu at the top, the account menu bottom-aligned. This keeps
+       them from covering the navigation and history list. */
+    #navigation #navs .nav-zone-top .dropdown-menu,
+    #navigation #navs .nav-user .dropdown-menu {
+        position: absolute;
+        z-index: 1050;
+        min-width: 0;
+        margin: 0;
+        padding: .35rem;
+        border: 1px solid #2a3a52;
+        border-radius: 12px;
+        background: #0e1929;
+        box-shadow: 0 18px 40px rgba(2, 8, 20, .55), 0 2px 8px rgba(0, 0, 0, .35);
+        overflow: visible !important;
+        transform: none !important;
+    }
+
+    #navigation #navs .nav-zone-top .dropdown-menu {
+        top: calc(100% + .5rem) !important;
+        bottom: auto !important;
+        left: 0 !important;
+        right: auto !important;
+        width: 200px;
+    }
+
     #navigation #navs .nav-user .dropdown-menu {
         top: auto !important;
-        bottom: calc(100% + .2rem) !important;
+        bottom: 0 !important;
+        left: calc(100% + .55rem) !important;
+        right: auto !important;
+        width: 220px;
+    }
+
+    #navigation #navs .nav-zone-top .dropdown-menu::before,
+    #navigation #navs .nav-user .dropdown-menu::before {
+        content: "";
+        position: absolute;
+        width: .65rem;
+        height: .65rem;
+        background: #0e1929;
+        border: 1px solid #2a3a52;
+        transform: rotate(45deg);
+    }
+
+    #navigation #navs .nav-zone-top .dropdown-menu::before {
+        top: -.34rem;
+        left: 2.1rem;
+    }
+
+    #navigation #navs .nav-user .dropdown-menu::before {
+        bottom: .9rem;
+        left: -.34rem;
+    }
+
+    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item,
+    #navigation #navs .nav-user .dropdown-menu .dropdown-item {
+        display: flex;
+        align-items: center;
+        gap: .55rem;
+        padding: .48rem .55rem;
+        border-radius: 8px;
+        color: #cbd8ea;
+        font-size: .78rem;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+
+    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item i,
+    #navigation #navs .nav-user .dropdown-menu .dropdown-item i {
+        width: 1rem;
+        color: #7f96b3;
+        font-size: .85rem;
+        text-align: center;
+    }
+
+    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item:hover,
+    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item:focus,
+    #navigation #navs .nav-user .dropdown-menu .dropdown-item:hover,
+    #navigation #navs .nav-user .dropdown-menu .dropdown-item:focus {
+        background: #1a2a42;
+        color: #ffffff;
+    }
+
+    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-header,
+    #navigation #navs .nav-user .dropdown-menu .dropdown-header {
+        padding: .25rem .55rem .2rem;
+        color: #7f96b3;
+        font-size: .64rem;
+        font-weight: 600;
+        letter-spacing: .07em;
+        text-transform: uppercase;
+    }
+
+    #navigation #navs .nav-user .dropdown-menu .nav-user-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: .5rem;
+        padding: .3rem .55rem .25rem;
+        letter-spacing: 0;
+        text-transform: none;
+        font-size: .72rem;
+    }
+
+    #navigation #navs .nav-user .dropdown-menu .nav-user-head b {
+        overflow: hidden;
+        color: #e8eef8;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item.active,
+    #navigation #navs .nav-user .dropdown-menu .dropdown-item.active {
+        background: #16263e;
+        color: #ffffff;
+    }
+
+    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item.active::after {
+        content: "\2713";
+        margin-left: auto;
+        color: #38bdf8;
+        font-size: .75rem;
+    }
+
+    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-divider,
+    #navigation #navs .nav-user .dropdown-menu .dropdown-divider {
+        margin: .3rem .25rem;
+        border-top-color: #223149;
     }
 }
 
@@ -920,6 +1045,221 @@ select {
     #navigation #navs .nav-history-foot {
         margin-top: .4rem;
     }
+}
+
+/* Datastore capacity/usage cards above the table ------------------------- */
+.ds-usage {
+    margin-bottom: .9rem;
+}
+
+.ds-usage-skeleton {
+    height: 118px;
+    border: 1px dashed #2a3854;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, .25);
+}
+
+.ds-usage-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .5rem;
+    margin-bottom: .55rem;
+}
+
+.ds-usage-title {
+    color: #8ea1ba;
+    font-size: .7rem;
+    font-weight: 600;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+}
+
+.ds-usage-count {
+    color: #6f849e;
+    font-size: .68rem;
+}
+
+.ds-usage-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: .75rem;
+}
+
+.ds-usage-card {
+    display: block;
+    padding: .8rem .9rem;
+    border: 1px solid #2a3854;
+    border-radius: 12px;
+    background: linear-gradient(180deg, rgba(23, 35, 55, .85), rgba(12, 21, 35, .92));
+    color: inherit;
+    text-decoration: none;
+    transition: border-color .14s ease, box-shadow .14s ease, transform .14s ease;
+}
+
+.ds-usage-card:hover,
+.ds-usage-card:focus {
+    border-color: #3b82f6;
+    color: inherit;
+    text-decoration: none;
+    transform: translateY(-1px);
+    box-shadow: 0 8px 20px rgba(2, 8, 20, .35);
+}
+
+.ds-usage-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+
+.ds-usage-name {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    min-width: 0;
+    color: #e8eef8;
+    font-size: .82rem;
+    font-weight: 600;
+}
+
+.ds-usage-name > i {
+    color: #8ea1ba;
+}
+
+.ds-usage-type {
+    padding: .05rem .32rem;
+    border: 1px solid #2a3a52;
+    border-radius: 999px;
+    color: #8ea1ba;
+    font-size: .62rem;
+    font-weight: 400;
+    text-transform: lowercase;
+}
+
+.ds-usage-state {
+    flex: none;
+    color: #8ea1ba;
+    font-size: .66rem;
+}
+
+.ds-usage-state.st-running,
+.ds-usage-state.st-active {
+    color: #34d399;
+}
+
+.ds-usage-state.st-shutoff,
+.ds-usage-state.st-inactive {
+    color: #f87171;
+}
+
+.ds-usage-card-body {
+    display: flex;
+    align-items: center;
+    gap: .85rem;
+    margin-top: .6rem;
+}
+
+.ds-usage-pct {
+    flex: none;
+    min-width: 3.6rem;
+    color: #e8eef8;
+    font-size: 1.45rem;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+
+.ds-usage-pct i {
+    margin-left: .08rem;
+    color: #8ea1ba;
+    font-size: .7rem;
+    font-style: normal;
+}
+
+.ds-usage-bars {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.ds-usage-bar {
+    height: 7px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: #1e293b;
+}
+
+.ds-usage-bar span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #22c55e, #4ade80);
+}
+
+.ds-usage-bar span.is-warn {
+    background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+
+.ds-usage-bar span.is-danger {
+    background: linear-gradient(90deg, #ef4444, #f87171);
+}
+
+.ds-usage-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .15rem .75rem;
+    margin-top: .4rem;
+    color: #8ea1ba;
+    font-size: .66rem;
+}
+
+.ds-usage-meta em {
+    color: #6f849e;
+    font-style: normal;
+}
+
+.ds-usage-meta b {
+    color: #cbd8ea;
+    font-weight: 600;
+}
+
+.ds-usage-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    margin-top: .55rem;
+    padding-top: .45rem;
+    border-top: 1px solid rgba(51, 65, 85, .55);
+}
+
+.ds-usage-path {
+    min-width: 0;
+    overflow: hidden;
+    color: #7f96b3;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .66rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ds-usage-card-foot .on {
+    color: #34d399;
+}
+
+.ds-usage-card-foot .off {
+    color: #5b6b82;
+}
+
+.ds-usage-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100px;
+    border: 1px dashed #2a3854;
+    border-radius: 12px;
+    color: #6b7f99;
+    font-size: .78rem;
 }
 
 /* Unified table style for instance/datastore/network and other business tables */
@@ -961,11 +1301,100 @@ select {
 }
 
 .card-body-tbl {
-    overflow: hidden;
+    overflow-x: auto;
+    overflow-y: hidden;
     border: 1px solid #2a3854;
     border-radius: 10px;
     background: rgba(9, 14, 25, .38);
     box-shadow: inset 0 1px 0 rgba(148, 163, 184, .06);
+}
+
+.card-body-tbl .table th {
+    white-space: nowrap;
+}
+
+.card-body-tbl .table td {
+    white-space: nowrap;
+}
+
+#instances .card-body-tbl .table {
+    min-width: 1120px;
+}
+
+#datastores .card-body-tbl .table {
+    min-width: 1120px;
+}
+
+#networks .card-body-tbl .table {
+    min-width: 900px;
+}
+
+.cell-uuid {
+    color: #93a4b8;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .74rem;
+}
+
+.cell-num {
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.cell-bool {
+    text-align: center;
+}
+
+.cell-bool .on {
+    color: #34d399;
+}
+
+.cell-bool .off {
+    color: #5b6b82;
+}
+
+.cell-source,
+.cell-title {
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cell-source {
+    color: #9fb0c5;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .74rem;
+}
+
+.cell-title {
+    color: #a8b8cc;
+}
+
+.cell-usage {
+    min-width: 8.5rem;
+}
+
+.usage-bar {
+    display: inline-block;
+    width: 4.5rem;
+    height: 6px;
+    margin-right: .45rem;
+    overflow: hidden;
+    vertical-align: middle;
+    border-radius: 999px;
+    background: #1e293b;
+}
+
+.usage-bar i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #22c55e, #4ade80);
+}
+
+.usage-pct {
+    color: #cbd8ea;
+    font-size: .72rem;
+    font-variant-numeric: tabular-nums;
 }
 
 .error {
@@ -1758,6 +2187,297 @@ select {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: .74rem;
     color: #9fd0ff;
+}
+
+/* datastore usage -------------------------------------------------------- */
+.ds-card .dash-card-head {
+    flex-wrap: wrap;
+    gap: .5rem;
+}
+
+.ds-card .dash-card-body {
+    padding: .85rem .95rem 1rem;
+}
+
+.ds-summary {
+    font-size: .76rem;
+    color: #a8b8cc;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.ds-summary b {
+    margin-left: .45rem;
+    color: #e8eef8;
+    font-weight: 600;
+}
+
+.ds-body {
+    display: flex;
+    flex-direction: column;
+    gap: .85rem;
+}
+
+.ds-row {
+    min-width: 0;
+}
+
+.ds-row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    margin-bottom: .35rem;
+}
+
+.ds-name {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    min-width: 0;
+    font-size: .82rem;
+    font-weight: 600;
+    color: #e8eef8;
+}
+
+.ds-name i {
+    color: #8ea1ba;
+}
+
+.ds-type {
+    padding: .05rem .32rem;
+    border: 1px solid var(--card-border);
+    border-radius: 999px;
+    color: #8ea1ba;
+    font-size: .64rem;
+    font-weight: 400;
+    text-transform: lowercase;
+}
+
+.ds-percent {
+    flex: none;
+    color: #cbd8ea;
+    font-size: .76rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.ds-bar {
+    height: 8px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: #1e293b;
+}
+
+.ds-bar-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #22c55e, #4ade80);
+    transition: width .3s ease;
+}
+
+.ds-bar-fill.is-warn {
+    background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+
+.ds-bar-fill.is-danger {
+    background: linear-gradient(90deg, #ef4444, #f87171);
+}
+
+.ds-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .3rem .9rem;
+    margin-top: .4rem;
+    color: #8ea1ba;
+    font-size: .7rem;
+}
+
+.ds-meta b {
+    color: #cbd8ea;
+    font-weight: 600;
+}
+
+.ds-path {
+    min-width: 0;
+    color: #7f96b3;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow-wrap: anywhere;
+}
+
+.ds-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .4rem;
+    min-height: 90px;
+    color: #6b7f99;
+    font-size: .78rem;
+}
+
+/* performance charts ----------------------------------------------------- */
+.perf-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+}
+
+.perf-toggle {
+    display: inline-flex;
+    overflow: hidden;
+    border: 1px solid var(--card-border);
+    border-radius: 6px;
+}
+
+.perf-toggle button {
+    padding: .22rem .55rem;
+    border: 0;
+    background: transparent;
+    color: #8ea1ba;
+    font-size: .7rem;
+    line-height: 1.2;
+    cursor: pointer;
+}
+
+.perf-toggle button:hover {
+    color: #dbe6f5;
+}
+
+.perf-toggle button.active {
+    background: #1e293b;
+    color: #eef4ff;
+}
+
+.perf-select {
+    max-width: 180px;
+    padding: .22rem .4rem;
+    border: 1px solid var(--card-border);
+    border-radius: 6px;
+    background: #0f172a;
+    color: #cbd8ea;
+    font-size: .72rem;
+}
+
+.perf-body {
+    padding: .85rem .95rem 1rem;
+}
+
+.perf-charts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .85rem;
+}
+
+.perf-chart {
+    min-width: 0;
+    padding: .6rem .7rem .4rem;
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    background: rgba(15, 23, 42, .35);
+}
+
+.perf-chart-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    margin-bottom: .35rem;
+}
+
+.perf-chart-title {
+    font-size: .76rem;
+    color: #a8b8cc;
+}
+
+.perf-chart-value {
+    font-size: .78rem;
+    font-weight: 600;
+    color: #e8eef8;
+    font-variant-numeric: tabular-nums;
+}
+
+.perf-chart-legend {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: .7rem;
+    font-size: .68rem;
+    color: #93a4b8;
+}
+
+.perf-chart-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+}
+
+.perf-chart-legend b {
+    color: #dbe6f5;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.perf-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+}
+
+.perf-dot.rx {
+    background: #34d399;
+}
+
+.perf-dot.tx {
+    background: #fbbf24;
+}
+
+.line-chart {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.line-chart-grid {
+    stroke: rgba(148, 163, 184, .13);
+    stroke-width: 1;
+}
+
+.line-chart-axis-line {
+    stroke: rgba(148, 163, 184, .45);
+    stroke-width: 1;
+}
+
+.line-chart-tick {
+    stroke: rgba(148, 163, 184, .35);
+    stroke-width: 1;
+}
+
+.line-chart-axis {
+    fill: #6f849e;
+    font-size: 10px;
+    font-family: inherit;
+}
+
+.line-chart-line {
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+.line-chart-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 170px;
+    color: #6b7f99;
+    font-size: .76rem;
+}
+
+@media (max-width: 1100px) {
+    .perf-charts {
+        grid-template-columns: 1fr;
+    }
 }
 
 /* loading and error states ---------------------------------------------- */

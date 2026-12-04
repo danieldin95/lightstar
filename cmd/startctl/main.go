@@ -62,6 +62,7 @@ Commands:
   guest remove <id|name> [--force]  remove a guest (stops it first with --force)
   guest shutdown|reset|suspend|resume <id|name>
   guest title <id|name> <title>
+  guest autostart <id|name> <true|false>
   guest cpu <id|name> <count> [mode]
   guest memory <id|name> <MiB>
   guest stats
@@ -299,7 +300,7 @@ func (c *commands) guest(args []string) int {
 		return c.guestAction(args[0], args[1], args[2:])
 	case "stats":
 		return c.get("/api/instance/stats")
-	case "title", "cpu", "memory", "xml", "console", "viewer":
+	case "title", "cpu", "memory", "xml", "console", "viewer", "autostart":
 		return c.guestDetail(args)
 	case "disk", "interface", "graphics", "snapshot":
 		return c.guestDevice(args[0], args[1:])

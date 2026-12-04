@@ -185,6 +185,9 @@ func (net Network) execute(w http.ResponseWriter, uuid, action string) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if err := schema.AUTOSTART.Remove(schema.AutostartNetwork, netvir.Name); err != nil {
+			libstar.Warn("Network.Remove autostart %s", err)
+		}
 	default:
 		http.Error(w, "unsupported action", http.StatusBadRequest)
 		return

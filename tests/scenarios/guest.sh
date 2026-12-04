@@ -142,6 +142,26 @@ scenario_instance() {
             expect_absent address "$mac"
         fi
     fi
+    cli_check "enable guest autostart" guest autostart "$CREATED_VM" true
+    if cli_check "read guest autostart" guest show "$CREATED_VM"; then
+        expect autostart True
+        expect state shutoff
+    fi
+    if [[ -n "$LIBVIRT_CONTAINER" ]]; then
+        if docker exec "$LIBVIRT_CONTAINER" virsh dominfo "$VM_NAME" 2>/dev/null |
+            grep -qi 'Autostart:.*disable'; then
+            ok "libvirt autostart stays off"
+        else
+            bad "libvirt autostart flag is set"
+        fi
+    fi
+    cli_check "disable guest autostart" guest autostart "$CREATED_VM" false
+    if cli_check "read guest autostart after disable" guest show "$CREATED_VM"; then
+        expect autostart False
+    fi
+    if [[ -n "$SERVICE_CONTAINER" ]]; then
+        scenario_autostart_restart
+    fi
     [[ $KEEP -eq 0 ]] || return
     if cli_check "remove guest" guest remove "$VM_NAME"; then
         CREATED_VM=""

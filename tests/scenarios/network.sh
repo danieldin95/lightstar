@@ -23,6 +23,22 @@ scenario_network() {
         expect range.0.start 10.77.0.10
         expect range.0.end 10.77.0.50
     fi
+    cli_check "enable network autostart" network autostart "$CREATED_NET" true
+    if cli_check "read enabled network autostart" network show "$CREATED_NET"; then
+        expect autostart True
+    fi
+    if [[ -n "$LIBVIRT_CONTAINER" ]]; then
+        if docker exec "$LIBVIRT_CONTAINER" virsh net-info "$NET_NAME" 2>/dev/null |
+            grep -qi 'Autostart:.*no'; then
+            ok "libvirt autostart stays off"
+        else
+            bad "libvirt autostart flag is set"
+        fi
+    fi
+    cli_check "disable network autostart" network autostart "$CREATED_NET" false
+    if cli_check "read network autostart after disable" network show "$CREATED_NET"; then
+        expect autostart False
+    fi
     if cli_check "dump network XML" network xml "$CREATED_NET"; then
         grep -q '<network' "$BODY" && ok "network XML" || bad "network XML missing"
     fi

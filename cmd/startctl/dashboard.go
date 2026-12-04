@@ -172,6 +172,10 @@ func (c *commands) guestDetail(args []string) int {
 		if action != "title" && !positiveInt(args[2]) {
 			return c.missing("a positive " + action + " value")
 		}
+	case "autostart":
+		if len(args) != 3 || (args[2] != "true" && args[2] != "false") {
+			return c.missing("guest autostart <id|name> <true|false>")
+		}
 	default:
 		if len(args) != 2 {
 			return c.missing("guest " + action + " <id|name>")
@@ -193,6 +197,8 @@ func (c *commands) guestDetail(args []string) int {
 		return c.send("PUT", path+"/processor", map[string]string{"cpu": args[2], "mode": mode})
 	case "memory":
 		return c.send("PUT", path+"/memory", map[string]string{"size": args[2], "unit": "MiB"})
+	case "autostart":
+		return c.send("PUT", path+"/autostart?enable="+args[2], nil)
 	case "xml":
 		return c.get(path + "?format=xml")
 	case "viewer":

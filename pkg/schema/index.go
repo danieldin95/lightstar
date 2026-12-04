@@ -3,17 +3,26 @@ package schema
 import "github.com/danieldin95/lightstar/pkg/libstar"
 
 type Version struct {
-	Version string `json:"version"`
-	Date    string `json:"date"`
-	Commit  string `json:"commit"`
+	Version     string `json:"version"`
+	Date        string `json:"date"`
+	Commit      string `json:"commit"`
+	CommitShort string `json:"commitShort"`
 }
 
 func NewVersion() Version {
 	return Version{
-		Version: libstar.Version,
-		Date:    libstar.Date,
-		Commit:  libstar.Commit,
+		Version:     libstar.Version,
+		Date:        libstar.Date,
+		Commit:      libstar.Commit,
+		CommitShort: shortCommit(libstar.Commit),
 	}
+}
+
+func shortCommit(commit string) string {
+	if len(commit) > 12 {
+		return commit[:12]
+	}
+	return commit
 }
 
 type Hyper struct {

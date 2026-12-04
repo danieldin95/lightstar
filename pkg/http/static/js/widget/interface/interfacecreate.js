@@ -23,8 +23,28 @@ export class InterfaceCreateWid extends FormModalWid {
     setUsedSeqs({pciSeqs}) {
         this.usedPciSeqs = new Set(pciSeqs || []);
         this.sriovLoaded = false;
-        this.render();
-        this.loading();
+        // Update the options in place. A full render here replaces the
+        // .modal-dialog while the dialog is still opening, which cancels
+        // Bootstrap's transition and leaves the modal stuck (cancel then
+        // cannot be reopened).
+        this.renderSeqOptions();
+        this.renderVFOptions();
+        this.syncMode();
+        this.loadSRIOV();
+    }
+
+    renderSeqOptions() {
+        let seqSelector = this.view.find("select[name='seq']");
+        let current = seqSelector.val();
+        seqSelector.find("option").remove();
+        for (let i = 1; i < 17; i++) {
+            if (!this.usedPciSeqs.has(i)) {
+                seqSelector.append(new Option(i, i));
+            }
+        }
+        if (current && !this.usedPciSeqs.has(Number(current))) {
+            seqSelector.val(current);
+        }
     }
 
     render() {
@@ -42,20 +62,8 @@ export class InterfaceCreateWid extends FormModalWid {
             },
             selector: this.view.find("[data-bridge-source]"),
         };
-        let cpu = {
-            fresh: function() {
-                this.selector.find('option').remove();
-                for (let i = 1; i < 17; i++) {
-                    if (!this.usedPciSeqs.has(i)) {
-                        this.selector.append(new Option(i, i));
-                    }
-                }
-            },
-            selector: this.view.find("select[name='seq']"),
-            usedPciSeqs: this.usedPciSeqs,
-        };
 
-        cpu.fresh();
+        this.renderSeqOptions();
         iface.fresh();
         this.view.find("select[name='type']").on("change", () => this.syncMode());
         this.renderVFOptions();

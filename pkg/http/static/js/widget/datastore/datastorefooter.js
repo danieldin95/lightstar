@@ -20,7 +20,7 @@ export class DataStoreFooterWid extends Widget {
         let capacity = 0;
         let allocation = 0;
         for (let item of list) {
-            if (item.state === "active") {
+            if (item.state === "active" || item.state === "running") {
                 active += 1;
             }
             capacity += Number(item.capacity) || 0;

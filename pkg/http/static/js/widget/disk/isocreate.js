@@ -16,20 +16,28 @@ export class IsoCreateWid extends FormModalWid {
 
     setUsedSeqs({driveSeqs}) {
         this.usedDriveSeqs = new Set(driveSeqs || []);
-        this.render();
-        this.loading();
+        // Refreshing the options in place keeps the dialog's .modal-dialog
+        // alive during Bootstrap's opening transition.
+        this.renderSeqOptions();
     }
 
-    render() {
-        super.render();
-
+    renderSeqOptions() {
         let seqSelector = this.view.find("select[name='seq']");
+        let current = seqSelector.val();
         seqSelector.find("option").remove();
         for (let i = 1; i < 16; i++) {
             if (!this.usedDriveSeqs.has(i)) {
                 seqSelector.append(Option(i, i));
             }
         }
+        if (current && !this.usedDriveSeqs.has(Number(current))) {
+            seqSelector.val(current);
+        }
+    }
+
+    render() {
+        super.render();
+        this.renderSeqOptions();
 
         let iso = {
             selector: this.view.find("select[name='source']"),

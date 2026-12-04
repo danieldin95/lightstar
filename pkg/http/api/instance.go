@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type Instance struct {
@@ -31,6 +32,7 @@ func (ins Instance) Router(router *mux.Router) {
 	router.HandleFunc("/api/instance/{id}/resume", ins.Resume).Methods("PUT")
 	router.HandleFunc("/api/instance/{id}/suspend", ins.Suspend).Methods("PUT")
 	router.HandleFunc("/api/instance/{id}/title", ins.Title).Methods("PUT")
+	router.HandleFunc("/api/instance/{id}/autostart", ins.Autostart).Methods("PUT")
 	router.HandleFunc("/api/instance/{id}/destroy", ins.Destroy).Methods("PUT")
 	router.HandleFunc("/api/instance/{id}", ins.Delete).Methods("DELETE")
 }
@@ -341,17 +343,28 @@ func (ins Instance) HasPermission(user *schema.User, instance string) bool {
 }
 
 func (ins Instance) GetByUser(user *schema.User, list *schema.ListInstance) {
-	if domains, err := compute.ListDomains(); err == nil {
-		for _, d := range domains {
-			inst := compute.NewInstance(d)
-			if user == nil {
-				list.Items = append(list.Items, inst)
-			} else {
-				if ins.HasPermission(user, inst.Name) {
-					list.Items = append(list.Items, inst)
-				}
-			}
-			_ = d.Free()
+	domains, err := compute.ListDomains()
+	if err != nil {
+		return
+	}
+	// Each domain needs several virsh round-trips; build them in parallel so
+	// the instances page and the dashboard counters do not add up serially.
+	items := make([]schema.Instance, len(domains))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i := range domains {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			items[index] = compute.NewInstance(domains[index])
+		}(i)
+	}
+	wg.Wait()
+	for _, inst := range items {
+		if user == nil || ins.HasPermission(user, inst.Name) {
+			list.Items = append(list.Items, inst)
 		}
 	}
 }
@@ -524,13 +537,19 @@ func (ins Instance) Execute(w http.ResponseWriter, uuid, action string) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if err := dom.SetAutostart(true); err != nil {
+		if err := schema.AUTOSTART.Add(schema.AutostartGuest, dom.Name); err != nil {
+			libstar.Warn("Instance.Put: start autostart %s", err)
+		}
+		if err := dom.SetAutostart(false); err != nil {
 			libstar.Warn("Instance.Put: start %s", err)
 		}
 	case "shutdown":
 		if err := dom.ShutdownFlags(compute.DomainShutdownAcpi); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if err := schema.AUTOSTART.Remove(schema.AutostartGuest, dom.Name); err != nil {
+			libstar.Warn("Instance.Put: shutdown autostart %s", err)
 		}
 		if err := dom.SetAutostart(false); err != nil {
 			libstar.Warn("Instance.Put: shutdown %s", err)
@@ -559,6 +578,9 @@ func (ins Instance) Execute(w http.ResponseWriter, uuid, action string) {
 		if err := dom.Undefine(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if err := schema.AUTOSTART.Remove(schema.AutostartGuest, dom.Name); err != nil {
+			libstar.Warn("Instance.Put: undefine autostart %s", err)
 		}
 	}
 	ResponseMsg(w, 0, "success")
@@ -597,6 +619,39 @@ func (ins Instance) Reset(w http.ResponseWriter, r *http.Request) {
 func (ins Instance) Undefine(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
 	ins.Execute(w, uuid, "undefine")
+}
+
+func (ins Instance) Autostart(w http.ResponseWriter, r *http.Request) {
+	uuid, _ := GetArg(r, "id")
+	enable := GetQueryOne(r, "enable")
+	on := !(enable == "false" || enable == "0" || enable == "no" || enable == "off")
+	hyper, err := compute.GetHyper()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	dom, err := hyper.LookupDomainByUUIDName(uuid)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	defer dom.Free()
+
+	var aerr error
+	if on {
+		aerr = schema.AUTOSTART.Add(schema.AutostartGuest, dom.Name)
+	} else {
+		aerr = schema.AUTOSTART.Remove(schema.AutostartGuest, dom.Name)
+	}
+	if aerr != nil {
+		http.Error(w, aerr.Error(), http.StatusInternalServerError)
+		return
+	}
+	// libvirt must never start the guest behind our back.
+	if err := dom.SetAutostart(false); err != nil {
+		libstar.Warn("Instance.Autostart: disable hyper autostart %s", err)
+	}
+	ResponseMsg(w, 0, "success")
 }
 
 func (ins Instance) Title(w http.ResponseWriter, r *http.Request) {
@@ -666,6 +721,9 @@ func (ins Instance) Delete(w http.ResponseWriter, r *http.Request) {
 	if err := dom.Undefine(); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if err := schema.AUTOSTART.Remove(schema.AutostartGuest, dom.Name); err != nil {
+		libstar.Warn("Instance.Delete: autostart %s", err)
 	}
 	for _, file := range owned {
 		if err := deleteImage(file); err != nil {

@@ -15,6 +15,7 @@
 #   LIGHTSTAR_INSECURE  1                skip TLS verification
 #   LIGHTSTAR_STARTCTL  build/startctl   CLI binary
 #   LIGHTSTAR_TEST_HOST                 optional configured zone for proxy checks
+#   LIGHTSTAR_TEST_SERVICE_CONTAINER    optional LightStar container for restart checks
 #
 set -uo pipefail
 
@@ -32,11 +33,13 @@ STARTCTL="${LIGHTSTAR_STARTCTL:-$ROOT/build/startctl}"
 ZONE_HOST="${LIGHTSTAR_TEST_HOST:-}"
 LIBVIRT_CONTAINER="${LIGHTSTAR_TEST_LIBVIRT_CONTAINER:-}"
 BRIDGE_TEST_CONTAINER="${LIGHTSTAR_TEST_BRIDGE_CONTAINER:-}"
+SERVICE_CONTAINER="${LIGHTSTAR_TEST_SERVICE_CONTAINER:-}"
 
 SUFFIX="$(date +%m%d%H%M%S)"
 VM_NAME="lt-vm-${SUFFIX}"
 NET_NAME="lt-net-${SUFFIX}"
 BRIDGE_NAME="ltbr${SUFFIX: -6}"
+AUTOSTART_BRIDGE="ltat${SUFFIX: -6}"
 NODE_BRIDGE="ltnb${SUFFIX: -6}"
 NODE_MEMBER="ltnm${SUFFIX: -6}"
 NODE_VLAN_PARENT="ltvp${SUFFIX: -6}"
@@ -47,7 +50,7 @@ TEMPLATE_NAME="lt-${SUFFIX}.raw"
 STORE_ALIAS=""
 
 usage() {
-    sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -92,6 +95,7 @@ NODE_BRIDGE_CREATED=0
 NODE_MEMBER_CREATED=0
 NODE_VLAN_CREATED=0
 NODE_GUEST_CREATED=0
+AUTOSTART_BRIDGE_CREATED=0
 
 cleanup_node_bridge() {
     if [[ "$NODE_GUEST_CREATED" == 1 ]]; then
@@ -110,8 +114,16 @@ cleanup_node_bridge() {
     fi
 }
 
+cleanup_autostart() {
+    [[ "$AUTOSTART_BRIDGE_CREATED" == 1 ]] || return
+    cli bridge remove "$AUTOSTART_BRIDGE" >/dev/null 2>&1 ||
+        docker exec "$BRIDGE_TEST_CONTAINER" ip link delete dev "$AUTOSTART_BRIDGE" >/dev/null 2>&1
+    AUTOSTART_BRIDGE_CREATED=0
+}
+
 cleanup() {
     local rc=$?
+    cleanup_autostart
     cleanup_node_bridge
     if [[ $KEEP -eq 1 ]]; then
         echo "keep: guest ${CREATED_VM:-none}, network ${CREATED_NET:-none}, datastore ${CREATED_STORE:-none}"
@@ -301,6 +313,7 @@ source "$ROOT/tests/scenarios/bridge.sh"
 source "$ROOT/tests/scenarios/datastore.sh"
 source "$ROOT/tests/scenarios/network.sh"
 source "$ROOT/tests/scenarios/guest.sh"
+source "$ROOT/tests/scenarios/autostart.sh"
 
 # -------------------------------------------------------------------- run ---
 

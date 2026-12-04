@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/danieldin95/lightstar/pkg/libstar"
+	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/virsh"
 )
 
@@ -173,8 +174,13 @@ func (pol *Pool) Create() error {
 	if _, err := virsh.Run(h.Name, "pool-start", pol.Name); err != nil {
 		return err
 	}
-	if _, err := virsh.Run(h.Name, "pool-autostart", pol.Name); err != nil {
-		libstar.Warn("Pool.Create SetAutoStart %s", err)
+	// New non-directory pools autostart through LightStar, never through
+	// libvirtd: the daemon restores host networking before starting them.
+	if err := schema.AUTOSTART.Add(schema.AutostartDatastore, pol.Name); err != nil {
+		libstar.Warn("Pool.Create autostart %s", err)
+	}
+	if _, err := virsh.Run(h.Name, "pool-autostart", pol.Name, "--disable"); err != nil {
+		libstar.Warn("Pool.Create disable hyper autostart %s", err)
 	}
 	return nil
 }
@@ -204,6 +210,7 @@ func (pol *Pool) Clean() error {
 	if _, err := p.run("pool-undefine", p.Name); err != nil {
 		libstar.Warn("Pool.Remove %s", err)
 	}
+	_ = schema.AUTOSTART.Remove(schema.AutostartDatastore, p.Name)
 	return nil
 }
 
@@ -224,6 +231,7 @@ func (pol *Pool) Remove() error {
 	if _, err := p.run("pool-undefine", p.Name); err != nil {
 		libstar.Warn("Pool.Remove %s", err)
 	}
+	_ = schema.AUTOSTART.Remove(schema.AutostartDatastore, p.Name)
 	return nil
 }
 
@@ -438,13 +446,28 @@ func (pol *Pool) Refresh() error {
 
 func (pol *Pool) SetAutostart(enable bool) error {
 	if pol.directory {
-		return pol.updateDirectory(func(dir *directoryPool) error { dir.Autostart = enable; return nil })
+		if err := pol.updateDirectory(func(dir *directoryPool) error { dir.Autostart = enable; return nil }); err != nil {
+			return err
+		}
+		_ = pol.DisableHyperAutostart()
+		return nil
 	}
-	args := []string{"pool-autostart", pol.Name}
-	if !enable {
-		args = append(args, "--disable")
+	var err error
+	if enable {
+		err = schema.AUTOSTART.Add(schema.AutostartDatastore, pol.Name)
+	} else {
+		err = schema.AUTOSTART.Remove(schema.AutostartDatastore, pol.Name)
 	}
-	_, err := pol.run(args...)
+	if err != nil {
+		return err
+	}
+	return pol.DisableHyperAutostart()
+}
+
+// DisableHyperAutostart clears libvirt's own autostart flag. The flag is not
+// the source of truth anymore; LightStar starts pools itself in order.
+func (pol *Pool) DisableHyperAutostart() error {
+	_, err := pol.run("pool-autostart", pol.Name, "--disable")
 	return err
 }
 

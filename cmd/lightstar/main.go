@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/danieldin95/lightstar/pkg/autostart"
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/http"
 	"github.com/danieldin95/lightstar/pkg/libstar"
+	"github.com/danieldin95/lightstar/pkg/metrics"
 	"github.com/danieldin95/lightstar/pkg/network"
+	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/storage"
 )
@@ -66,6 +69,7 @@ func main() {
 		cfg.LogFile = ""
 	}
 	libstar.Init(cfg.LogFile, cfg.Verbose)
+	metrics.Start()
 	// Initialize storage
 	service.SERVICE.Load(cfg.ConfDir)
 	go service.SERVICE.Loop()
@@ -74,6 +78,12 @@ func main() {
 	_, _ = storage.SetHyper(cfg.Hyper)
 	if err := storage.InitializeDirectories(cfg.ConfDir); err != nil {
 		libstar.Error("initialize directory datastores: %v", err)
+	}
+	if err := schema.AUTOSTART.Load(cfg.ConfDir); err != nil {
+		libstar.Warn("autostart: load registry: %v", err)
+	}
+	if err := network.HOST.Load(cfg.ConfDir); err != nil {
+		libstar.Warn("autostart: load host state: %v", err)
 	}
 	_, _ = network.SetHyper(cfg.Hyper)
 	// Configure cert and auth.
@@ -87,6 +97,7 @@ func main() {
 	}
 	// Start
 	go h.Start()
+	go autostart.Run(cfg.ConfDir)
 	libstar.SdNotify()
 
 	libstar.Wait()

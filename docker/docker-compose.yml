@@ -71,6 +71,9 @@ services:
       - ${LIGHTSTAR_ROOT:-/opt/lightstar}/data:/lightstar
       # Any other host pool: add one line per pool listed by virsh pool-dumpxml.
       - /var/lib/libvirt/images:/var/lib/libvirt/images
+      # Restoring SR-IOV VF counts writes sriov_numvfs, which lives under
+      # /sys/devices. The container's default /sys is read-only.
+      - /sys/devices:/sys/devices:rw
 
     environment:
       LIGHTSTAR_LISTEN: ${LIGHTSTAR_LISTEN:-0.0.0.0:10010}

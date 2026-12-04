@@ -119,7 +119,7 @@ func (in Interface) Post(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("VF is already used by guest %s", guest.Name), http.StatusConflict)
 			return
 		}
-		xmlObj, err = Interface2HostdevXML(vf, conf.Address, conf.Vlan)
+		xmlObj, err = Interface2HostdevXML(vf, conf.Address, int(conf.Vlan))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

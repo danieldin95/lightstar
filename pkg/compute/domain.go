@@ -332,6 +332,22 @@ func (d *Domain) Undefine() error {
 	return err
 }
 
+func (d *Domain) IsAutostart() (bool, error) {
+	out, err := d.run("dominfo", d.domainRef())
+	if err != nil {
+		return false, err
+	}
+	return parseAutostart(out), nil
+}
+
+// parseAutostart reads a dominfo body. dominfo prints enable/disable, unlike
+// net-info and pool-info which use yes/no; accept both so the seed works
+// against every libvirt version.
+func parseAutostart(text string) bool {
+	val := strings.ToLower(strings.TrimSpace(virsh.ParseKV(text)["autostart"]))
+	return val == "yes" || val == "enable"
+}
+
 func (d *Domain) SetAutostart(enable bool) error {
 	args := []string{"autostart", d.domainRef()}
 	if !enable {

@@ -18,7 +18,13 @@ func NewDataStore(pol Pool) schema.DataStore {
 		obj.Name = "datastore@" + obj.Name
 	}
 	obj.Type = xmlObj.Type
-	obj.Auto, _ = pol.IsAutostart()
+	if pol.directory {
+		// Directory datastores already keep their autostart flag in
+		// datastores.json, which is LightStar-owned state.
+		obj.Auto, _ = pol.IsAutostart()
+	} else {
+		obj.Auto = schema.AUTOSTART.Has(schema.AutostartDatastore, pol.Name)
+	}
 	switch obj.Type {
 	case "netfs":
 		if xmlObj.Source.Format.Type == "nfs" {

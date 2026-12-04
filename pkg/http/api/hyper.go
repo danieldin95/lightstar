@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/metrics"
 	"github.com/danieldin95/lightstar/pkg/network"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/storage"
@@ -15,6 +16,18 @@ type Hyper struct {
 func (h Hyper) Router(router *mux.Router) {
 	router.HandleFunc("/api/hyper", h.Get).Methods("GET")
 	router.HandleFunc("/api/hyper/statics", h.Statics).Methods("GET")
+	router.HandleFunc("/api/hyper/history", h.History).Methods("GET")
+}
+
+// History returns the CPU and physical NIC series used by the dashboard
+// charts. range is 2h or 24h; nic selects one interface, empty sums all.
+func (h Hyper) History(w http.ResponseWriter, r *http.Request) {
+	result, err := metrics.HISTORY.Query(GetQueryOne(r, "range"), GetQueryOne(r, "nic"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	ResponseJson(w, result)
 }
 
 func (h Hyper) Get(w http.ResponseWriter, r *http.Request) {

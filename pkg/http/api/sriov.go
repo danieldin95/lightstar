@@ -140,6 +140,9 @@ func (s SRIOV) Put(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if err := network.HOST.SetSRIOV(name, request.NumVFs); err != nil {
+		libstar.Warn("SRIOV.Put: persist %s: %v", name, err)
+	}
 	ResponseMsg(w, 0, "success")
 }
 

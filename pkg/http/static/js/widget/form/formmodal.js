@@ -93,30 +93,30 @@ export class FormModalWid {
         }
     }
 
-    // Bootstrap 4.0 ignores modal('hide') while the show transition is still
-    // running, which leaves a dialog that is cancelled right after opening
-    // stuck on screen. Queue the close behind the shown event as well, and
-    // close it by hand if the transition state got stuck.
+    // Bootstrap 4.0 ignores modal('hide') while the open transition is still
+    // running. Calling hide() during that window used to force the DOM closed
+    // by hand, which left the plugin's internal _isShown flag set: the dialog
+    // could not be opened again after cancelling it right after opening.
+    // Defer the close to the shown event instead, so Bootstrap resets its own
+    // state and the dialog stays reopenable.
     hide() {
         let container = this.container();
         if (!container || container.length === 0) {
             return;
         }
-        if (!container.hasClass("show")) {
-            container.one("shown.bs.modal.formmodal", function() {
-                container.modal("hide");
-            });
+        let instance = container.data("bs.modal");
+        if (instance && instance._isTransitioning) {
+            // Only the opening transition needs to defer the close; a close
+            // already in progress would never emit shown and would poison the
+            // handler for the next open.
+            if (instance._isShown) {
+                container.one("shown.bs.modal.formmodal", function() {
+                    container.modal("hide");
+                });
+            }
+            return;
         }
         container.modal("hide");
-        window.setTimeout(function() {
-            if (!container.hasClass("show") && container.css("display") !== "block") {
-                return;
-            }
-            container.removeClass("show").css("display", "none").attr("aria-hidden", "true");
-            $(".modal-backdrop").remove();
-            $("body").removeClass("modal-open").css("padding-right", "");
-            container.trigger("hidden.bs.modal");
-        }, 400);
     }
 
     loading() {

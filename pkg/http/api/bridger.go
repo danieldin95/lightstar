@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/network"
 	"github.com/gorilla/mux"
 )
@@ -78,7 +79,14 @@ func (br Bridger) Post(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid bridge request", http.StatusBadRequest)
 		return
 	}
-	bridgeResult(w, network.CreateNodeBridge(request.Name))
+	if err := network.CreateNodeBridge(request.Name); err != nil {
+		bridgeResult(w, err)
+		return
+	}
+	if err := network.HOST.AddBridge(request.Name); err != nil {
+		libstar.Warn("Bridger.Post: persist %s: %v", request.Name, err)
+	}
+	ResponseMsg(w, 0, "success")
 }
 
 func (br Bridger) PostVlan(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +103,14 @@ func (br Bridger) PostVlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid vlan request", http.StatusBadRequest)
 		return
 	}
-	bridgeResult(w, network.CreateNodeBridgeVlan(name, request.Parent, request.Vlan))
+	if err := network.CreateNodeBridgeVlan(name, request.Parent, request.Vlan); err != nil {
+		bridgeResult(w, err)
+		return
+	}
+	if err := network.HOST.AddBridgeMember(name, request.Parent, request.Vlan); err != nil {
+		libstar.Warn("Bridger.PostVlan: persist %s: %v", name, err)
+	}
+	ResponseMsg(w, 0, "success")
 }
 
 func (br Bridger) PostVxlan(w http.ResponseWriter, r *http.Request) {
@@ -109,7 +124,14 @@ func (br Bridger) PostVxlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid vxlan request", http.StatusBadRequest)
 		return
 	}
-	bridgeResult(w, network.CreateNodeBridgeVxlan(name, request))
+	if err := network.CreateNodeBridgeVxlan(name, request); err != nil {
+		bridgeResult(w, err)
+		return
+	}
+	if err := network.HOST.AddBridgeVxlan(name, request); err != nil {
+		libstar.Warn("Bridger.PostVxlan: persist %s: %v", name, err)
+	}
+	ResponseMsg(w, 0, "success")
 }
 
 func (br Bridger) PutSTP(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +147,14 @@ func (br Bridger) PutSTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid stp request", http.StatusBadRequest)
 		return
 	}
-	bridgeResult(w, network.SetNodeBridgeSTP(name, request.Enabled))
+	if err := network.SetNodeBridgeSTP(name, request.Enabled); err != nil {
+		bridgeResult(w, err)
+		return
+	}
+	if err := network.HOST.SetBridgeSTP(name, request.Enabled); err != nil {
+		libstar.Warn("Bridger.PutSTP: persist %s: %v", name, err)
+	}
+	ResponseMsg(w, 0, "success")
 }
 
 func (br Bridger) Put(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +163,14 @@ func (br Bridger) Put(w http.ResponseWriter, r *http.Request) {
 	}
 	name, _ := GetArg(r, "name")
 	member, _ := GetArg(r, "member")
-	bridgeResult(w, network.SetNodeBridgeMember(name, member, true))
+	if err := network.SetNodeBridgeMember(name, member, true); err != nil {
+		bridgeResult(w, err)
+		return
+	}
+	if err := network.HOST.AddBridgeLink(name, member); err != nil {
+		libstar.Warn("Bridger.Put: persist %s: %v", name, err)
+	}
+	ResponseMsg(w, 0, "success")
 }
 
 func (br Bridger) Delete(w http.ResponseWriter, r *http.Request) {
@@ -143,10 +179,24 @@ func (br Bridger) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	name, _ := GetArg(r, "name")
 	if member, ok := GetArg(r, "member"); ok {
-		bridgeResult(w, network.SetNodeBridgeMember(name, member, false))
+		if err := network.SetNodeBridgeMember(name, member, false); err != nil {
+			bridgeResult(w, err)
+			return
+		}
+		if err := network.HOST.RemoveBridgeLink(name, member); err != nil {
+			libstar.Warn("Bridger.Delete: persist %s: %v", name, err)
+		}
+		ResponseMsg(w, 0, "success")
 		return
 	}
-	bridgeResult(w, network.DeleteNodeBridge(name, ensureUnusedBridge))
+	if err := network.DeleteNodeBridge(name, ensureUnusedBridge); err != nil {
+		bridgeResult(w, err)
+		return
+	}
+	if err := network.HOST.RemoveBridge(name); err != nil {
+		libstar.Warn("Bridger.Delete: persist %s: %v", name, err)
+	}
+	ResponseMsg(w, 0, "success")
 }
 
 func ensureUnusedBridge(name string) error {

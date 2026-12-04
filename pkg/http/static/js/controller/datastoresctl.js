@@ -80,6 +80,9 @@ export class DataStoresCtl extends Controller {
     updateFooter(e) {
         let items = (e && e.resp && e.resp.items) ? e.resp.items : [];
         this.footer.update(items);
+        if (typeof this.props.onData === "function") {
+            this.props.onData(items);
+        }
     }
 
     refresh() {

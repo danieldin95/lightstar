@@ -43,7 +43,7 @@ func NewFromInterfaceXML(xml InterfaceXML, domain schema.Instance) (int schema.I
 		int.HostDev = formatPCIAddress(addr)
 	}
 	if xml.VLAN != nil && len(xml.VLAN.Tags) > 0 {
-		int.Vlan = xml.VLAN.Tags[0].ID
+		int.Vlan = schema.JSONInt(xml.VLAN.Tags[0].ID)
 	}
 	int.Address = xml.Mac.Address
 	if xml.Model != nil {
@@ -123,6 +123,7 @@ func NewInstance(dom Domain) schema.Instance {
 	obj := schema.Instance{}
 	obj.UUID, _ = dom.GetUUIDString()
 	obj.Name, _ = dom.GetName()
+	obj.Auto = schema.AUTOSTART.Has(schema.AutostartGuest, obj.Name)
 	if info, err := dom.GetInfo(); err == nil {
 		obj.State = DomainState2Str(info.State)
 		obj.MaxMem = info.MaxMem

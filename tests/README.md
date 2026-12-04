@@ -39,6 +39,16 @@ names and pass, fail, and skip counts.
 | | `LIGHTSTAR_TEST_HOST` | optional configured zone for proxy checks. It must point to the same test server |
 | | `LIGHTSTAR_TEST_LIBVIRT_CONTAINER` | optional container with `virsh` connected to the tested hypervisor, for verifying that new directory datastores and guests have no libvirt pools |
 | | `LIGHTSTAR_TEST_BRIDGE_CONTAINER` | optional LightStar container with `ip` and `NET_ADMIN`, in the same network namespace as the tested service |
+| | `LIGHTSTAR_TEST_SERVICE_CONTAINER` | optional LightStar service container to restart, for the host-state and boot-id checks. It needs `LIGHTSTAR_TEST_BRIDGE_CONTAINER` as well |
+
+```bash
+# Full run including the restart checks (the service and bridge containers
+# share the host network namespace):
+LIGHTSTAR_TEST_SERVICE_CONTAINER=lightstar \
+LIGHTSTAR_TEST_BRIDGE_CONTAINER=lightstar \
+LIGHTSTAR_TEST_LIBVIRT_CONTAINER=lightstar-libvirtd \
+  tests/scenario.sh --url https://127.0.0.1:10010 --password secret
+```
 
 ## Coverage
 
@@ -47,6 +57,13 @@ names and pass, fail, and skip counts.
 - Directory datastore creation, autostart, stop/start, refresh, XML, and cleanup.
   Uploads a small ISO fixture, compares downloaded bytes, and verifies removal.
 - NAT and DHCP configuration, autostart, stop/start, XML, leases, and virtual ports.
+- Autostart is LightStar-owned: network, datastore and guest toggles flip the
+  API state while libvirt's own autostart flag stays off. A shut-off guest can
+  be marked for autostart without being started.
+- With both optional containers, restart the service and verify that a bridge
+  recorded in `host.json` is recreated, the recorded SR-IOV VF counts match the
+  host and the PFs are up, and a shut-off guest with autostart stays off
+  because the host did not reboot.
 - Optional Linux bridge creation, STP enable/disable, temporary member
   attachment with VLAN 0,
   VLAN subinterface creation (including bringing a down parent up), rejection

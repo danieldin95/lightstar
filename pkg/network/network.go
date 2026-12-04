@@ -1,9 +1,11 @@
 package network
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
+	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/virsh"
 )
 
@@ -87,7 +89,27 @@ func (n *Network) IsActive() (bool, error) {
 	return state == "yes", nil
 }
 
+func (n *Network) autostartName() string {
+	if n.Name != "" {
+		return n.Name
+	}
+	name, _ := n.GetName()
+	return name
+}
+
+// IsAutostart reads the LightStar registry, not libvirt: libvirtd is not
+// allowed to autostart networks anymore, the daemon does it in order.
 func (n *Network) IsAutostart() (bool, error) {
+	name := n.autostartName()
+	if name == "" {
+		return false, nil
+	}
+	return schema.AUTOSTART.Has(schema.AutostartNetwork, name), nil
+}
+
+// HyperAutostart reads the legacy libvirt autostart flag. It is only used to
+// seed the LightStar registry on the first start after an upgrade.
+func (n *Network) HyperAutostart() (bool, error) {
 	out, err := n.run("net-info", n.networkRef())
 	if err != nil {
 		return false, err
@@ -111,12 +133,29 @@ func (n *Network) Undefine() error {
 	return err
 }
 
+// SetAutostart stores the intent in the LightStar registry and always keeps
+// libvirt's own autostart flag off, so libvirtd cannot start the network
+// before the host bridges and SR-IOV functions are restored.
 func (n *Network) SetAutostart(enable bool) error {
-	args := []string{"net-autostart", n.networkRef()}
-	if !enable {
-		args = append(args, "--disable")
+	name := n.autostartName()
+	if name == "" {
+		return fmt.Errorf("network has no name")
 	}
-	_, err := n.run(args...)
+	var err error
+	if enable {
+		err = schema.AUTOSTART.Add(schema.AutostartNetwork, name)
+	} else {
+		err = schema.AUTOSTART.Remove(schema.AutostartNetwork, name)
+	}
+	if err != nil {
+		return err
+	}
+	return n.DisableHyperAutostart()
+}
+
+// DisableHyperAutostart clears the legacy libvirt flag.
+func (n *Network) DisableHyperAutostart() error {
+	_, err := n.run("net-autostart", n.networkRef(), "--disable")
 	return err
 }
 

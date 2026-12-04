@@ -1,6 +1,8 @@
 import {Container} from "./container.js"
 import {SystemWid} from "../widget/index/system.js";
 import {StaticsWid} from "../widget/index/statics.js";
+import {PerformanceWid} from "../widget/index/performance.js";
+import {DatastoreWid} from "../widget/index/datastore.js";
 import {I18N} from "../lib/i18n.js";
 import {InstanceCreateWid} from "../widget/instance/instancecreate.js";
 import {Utils} from "../lib/utils.js";
@@ -27,6 +29,12 @@ export class Home extends Container {
         let sts = new StaticsWid({
             id: this.id('#dash-statics'),
         });
+        let perf = new PerformanceWid({
+            id: this.id('#dash-performance'),
+        });
+        let ds = new DatastoreWid({
+            id: this.id('#dash-datastore'),
+        });
 
         let stamp = () => {
             let now = new Date();
@@ -37,6 +45,8 @@ export class Home extends Container {
         };
         let refresh = () => {
             sts.refresh(() => stamp());
+            ds.refresh();
+            perf.refresh();
             sys.refresh((e) => {
                 let hyper = (e.resp && e.resp.hyper) || {};
                 if (hyper.name) {
@@ -95,6 +105,14 @@ export class Home extends Container {
             <!-- SystemWid: host resources and host facts -->
             <section id="dash-system" class="dash-panels">
                 <div class="dash-panel-skeleton"></div>
+                <div class="dash-panel-skeleton"></div>
+            </section>
+            <!-- DatastoreWid: capacity and free space per datastore -->
+            <section id="dash-datastore" class="dash-panels dash-datastore">
+                <div class="dash-panel-skeleton"></div>
+            </section>
+            <!-- PerformanceWid: CPU and physical NIC history -->
+            <section id="dash-performance" class="dash-panels dash-performance">
                 <div class="dash-panel-skeleton"></div>
             </section>
             <!-- Modals -->

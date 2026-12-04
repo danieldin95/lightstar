@@ -38,6 +38,7 @@ type Instance struct {
 	Description string       `json:"description"`
 	Family      string       `json:"family,omitempty"` // linux, windows or others
 	State       string       `json:"state,omitempty"`
+	Auto        bool         `json:"autostart"`
 	Arch        string       `json:"arch,omitempty"` // x86_64 or i386
 	Type        string       `json:"type,omitempty"`
 	Boots       string       `json:"boots,omitempty"`
@@ -96,7 +97,7 @@ type Interface struct {
 	Type       string   `json:"type,omitempty"` //bridge or openvswitch
 	IpAddr     string   `json:"ipaddr"`
 	Address    string   `json:"address"`
-	Vlan       int      `json:"vlan,omitempty"`
+	Vlan       JSONInt  `json:"vlan,omitempty"`
 	Network    string   `json:"network"`
 	Source     string   `json:"source"`
 	HostDev    string   `json:"hostDev"`

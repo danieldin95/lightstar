@@ -12,7 +12,7 @@ export class InstanceTableWid extends Widget {
     }
 
     loading() {
-        return `<tr><td colspan="7" class="text-center">Loading...</td></tr>`;
+        return `<tr><td colspan="11" class="text-center">Loading...</td></tr>`;
     }
 
     refresh(data, func) {
@@ -32,7 +32,7 @@ export class InstanceTableWid extends Widget {
         return this.compile(`
         {{if (items.length === 0)}}
             <tr>
-                <td colspan="7" class="text-center">{{'no data to display' | i}}</td>
+                <td colspan="11" class="text-center">{{'no data to display' | i}}</td>
             </tr>
         {{/if}}
         {{each items v i}}
@@ -40,14 +40,24 @@ export class InstanceTableWid extends Widget {
                 <td><input id="on-one" type="checkbox" data="{{v.uuid}}" passwd="{{v | vncPassword}}" name="{{v.name}}"></td>
                 <td>{{i+1}}</td>
                 <td><a id="on-this" class="text-decoration-none" data="{{v.uuid}}" href="#/guest/{{v.uuid}}?${query}">{{v.name}}</a></td>
+                <td class="cell-uuid" title="{{v.uuid}}">{{v.uuid.substring(0, 8)}}</td>
                 <td>{{v.maxCpu}}</td>
                 <td>{{v.maxMem | prettyKiB}}</td>
+                <td class="cell-num">{{(v.disks || []).length}}</td>
+                <td class="cell-num">{{(v.interfaces || []).length}}</td>
                 <td><span class="st-{{v.state}}">{{v.state}}</span></td>
-                <td style="width: 13rem;">{{v.title}}</td>
+                <td class="cell-bool">
+                    {{if v.autostart}}
+                    <i class="bi bi-check-circle-fill on" title="{{'autostart' | i}}"></i>
+                    {{else}}
+                    <i class="bi bi-dash-circle off" title="{{'autostart' | i}}"></i>
+                    {{/if}}
+                </td>
+                <td class="cell-title" title="{{v.title}}">{{v.title}}</td>
             </tr>
         {{/each}}
             <tr class="d-none" data-filter-empty>
-                <td colspan="7" class="text-center">{{'no matching entries' | i}}</td>
+                <td colspan="11" class="text-center">{{'no matching entries' | i}}</td>
             </tr>
         `, data);
     }

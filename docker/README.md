@@ -84,6 +84,7 @@ docker run -d --name lightstar \
   -v /opt/lightstar/cert:/var/lightstar/cert \
   -v /opt/lightstar/data:/lightstar \
   -v /var/lib/libvirt/images:/var/lib/libvirt/images \
+  -v /sys/devices:/sys/devices:rw \
   lightstar:1.0.0
 ```
 
@@ -100,6 +101,52 @@ The entrypoint seeds `/etc/lightstar/{auth,zone,permission}.json` from the
 packaged examples on first start and then `exec`s the daemon, so `docker stop`
 delivers SIGTERM directly to LightStar (it flushes session and history on the
 way out).
+
+### Migrating a host that runs the binary package
+
+A host installed from `dist/` keeps its state in `/etc/lightstar`,
+`/var/lightstar/cert`, `/var/lightstar/static` and the datastore under
+`/lightstar` (pool `01`). Config and certificates move to new volumes; the SPA
+is baked into the image, and the datastore stays where it is because the domain
+XML, `qemu-img` backings and guest disks all use absolute paths.
+
+```bash
+# 1. Stage config and certificates; keep the old tree for rollback.
+mkdir -p /opt/lightstar/{conf,cert}
+cp -a /etc/lightstar/. /opt/lightstar/conf/
+cp -a /var/lightstar/cert/. /opt/lightstar/cert/
+tar czf /opt/lightstar/pre-docker.tgz -C / etc/lightstar lightstar/datastore/libvirt
+
+# 2. Run the client against the host libvirtd, with /lightstar as it is.
+docker run -d --name lightstar --restart unless-stopped \
+  --network host --cap-add NET_ADMIN \
+  -v /var/run/libvirt:/var/run/libvirt \
+  -v /opt/lightstar/conf:/etc/lightstar \
+  -v /opt/lightstar/cert:/var/lightstar/cert \
+  -v /lightstar:/lightstar \
+  -v /sys/devices:/sys/devices:rw \
+  ghcr.io/danieldin95/lightstar:1.0.0
+
+# 3. Take over :10010 from the systemd unit.
+systemctl stop lightstar && systemctl disable lightstar
+cp -a /etc/lightstar/{auth,permission,zone,history,session}.json /opt/lightstar/conf/
+curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:10010/ui/login
+
+# Rollback is the mirror image.
+docker rm -f lightstar
+systemctl enable --now lightstar
+```
+
+On the first start the daemon imports the legacy `virsh autostart` flags into
+`autostart.json`, clears them in libvirt, and from then on starts datastores,
+networks and guests in that order. Per-guest helper pools (names beginning with
+a dot) are not user datastores and are left out of the registry.
+
+The image ships libvirt 9.0's `virsh`; a host may still run libvirt 5.3 on
+CentOS 7. LightStar only issues long-standing subcommands, and that pairing was
+verified in production, but keep client and daemon within a few major releases.
+Because sessions live in the container's own `session.json`, users sign in once
+more after the switch.
 
 ### Configuration
 
@@ -136,6 +183,35 @@ into an image, and change the shipped `admin` password on first login.
 - starts the system bus when available (libvirt otherwise logs an error and
   drops firewalld integration),
 - defines and starts the `default` NAT network.
+
+### Autostart and host state
+
+LightStar owns autostart; libvirtd does not. On every start the daemon:
+
+1. waits for the libvirt socket,
+2. on the first start after an upgrade, copies the legacy `virsh autostart`
+   flags into `autostart.json` in the config volume,
+3. clears libvirt's own autostart flags, so libvirtd cannot start datastores,
+   networks or guests before host networking is ready,
+4. restores `host.json`: SR-IOV VF counts, the PFs' link state, and the Linux
+   bridges created through the bridge API (VLAN members, VXLANs, STP, links),
+5. starts autostart datastores, then networks, then guests.
+
+Both files live in the config volume next to `auth.json`. Only bridges created
+through LightStar are recorded; bridges owned by NetworkManager or libvirt stay
+under their owner's control. Writing `sriov_numvfs` requires `/sys/devices` to
+be mounted read-write (the compose file does this); without it LightStar can
+still autostart guests, but cannot restore VF counts after a host reboot.
+
+The sequence runs on the first start of each host boot, not on every container
+restart: `autostart.json` records the host boot id. A container restart still
+re-applies `host.json`, so a bridge deleted by hand is recreated, but a guest
+that was stopped on purpose is not started again.
+
+Guest autostart can be changed without starting the guest with
+`PUT /api/instance/{id}/autostart?enable=true|false`; networks and datastores
+have the same endpoint. Starting a guest still enables autostart and shutting
+it down disables it.
 
 ### Verify
 

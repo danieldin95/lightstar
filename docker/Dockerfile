@@ -15,16 +15,19 @@ COPY vendor ./vendor
 COPY cmd ./cmd
 COPY pkg ./pkg
 
-# Version and commit are baked in here, not passed by compose or make: the
-# VERSION file is authoritative, and an explicit --build-arg still wins.
+# Version, build date and commit are baked in here, not passed by compose or
+# make: the VERSION file is authoritative, and an explicit --build-arg wins.
 ARG VERSION=""
 ARG COMMIT=""
+ARG DATE=""
 RUN set -eu; \
     version="${VERSION:-$(cat VERSION)}"; \
     commit="${COMMIT:-unknown}"; \
+    date="${DATE:-$(date -u +%FT%T%z)}"; \
     go build -trimpath \
         -ldflags "-s -w \
             -X github.com/danieldin95/lightstar/pkg/libstar.Version=${version} \
+            -X github.com/danieldin95/lightstar/pkg/libstar.Date=${date} \
             -X github.com/danieldin95/lightstar/pkg/libstar.Commit=${commit}" \
         -o /out/lightstar ./cmd/lightstar; \
     go build -trimpath -ldflags "-s -w" -o /out/startctl ./cmd/startctl

@@ -16,8 +16,9 @@ export class DiskCreateWid extends FormModalWid {
     setUsedSeqs({pciSeqs, driveSeqs}) {
         this.usedPciSeqs = new Set(pciSeqs || []);
         this.usedDriveSeqs = new Set(driveSeqs || []);
-        this.render();
-        this.loading();
+        // Refreshing the options in place keeps the dialog's .modal-dialog
+        // alive during Bootstrap's opening transition.
+        this.renderSeqOptions();
     }
 
     renderSeqOptions() {

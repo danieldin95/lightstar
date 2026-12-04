@@ -9,6 +9,7 @@ import {ChangePasswordWid} from "./user/changepassword.js";
 import {PasswordApi} from "../api/passwordapi.js";
 import {Utils} from "../lib/utils.js";
 import {Widget} from "./widget.js";
+import {I18N} from "../lib/i18n.js";
 import {PreferencesWid} from "./user/preferences.js";
 import {HistoryWid} from "./index/history.js";
 
@@ -190,6 +191,11 @@ export class NavigationWid extends Widget {
                 }
                 view.find("#node").append(elem);
             });
+            view.find("#node").prepend(`<div class="dropdown-header">${I18N.i("zone")}</div>`);
+            view.find("#node a").each(function () {
+                let value = $(this).attr("data") || "";
+                $(this).toggleClass("active", value === (host || ""));
+            });
             view.find("#node a").on('click', this, function (e) {
                 let host = $(this).attr("data");
                 // reset host.
@@ -328,6 +334,11 @@ export class NavigationWid extends Widget {
                         <span class="nav-user-name">${this.user}@{{hyper.host}}</span>
                     </a>
                     <div class="dropdown-menu dropdown-left" aria-labelledby="userMore">
+                        <div class="dropdown-header nav-user-head">
+                            <span>{{'signed in as' | i}}</span>
+                            <b>${this.user}</b>
+                        </div>
+                        <div class="dropdown-divider"></div>
                         <a id="fullscreen" class="dropdown-item"><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>{{'full screen' | i}}</a>
                         <div class="dropdown-divider"></div>
                         <a class="dropdown-item" href="javascript:void(0)" data-toggle="modal" 

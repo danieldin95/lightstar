@@ -259,6 +259,13 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 			user, _ := api.GetUser(r)
 			if user.Type == "admin" || service.SERVICE.Permission.Has(r) {
 				api.UpdateCookie(w, r, user)
+				if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
+					// A write can change what any cached GET should return.
+					defer readCache.Clear()
+				}
+				if readCache.Serve(w, r, user.Name, next) {
+					return
+				}
 				rw := &historyResponseWriter{ResponseWriter: w}
 				next.ServeHTTP(rw, r)
 				h.History(user, r, rw.status, rw.body.String())
