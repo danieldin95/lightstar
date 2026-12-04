@@ -1,4 +1,5 @@
 import {Bridges} from "./container/bridges.js";
+import {SRIOVPage} from "./container/sriov.js";
 import {Location} from "./lib/location.js";
 import {Home} from "./container/home.js";
 import {Guest} from "./container/guest.js";
@@ -69,6 +70,10 @@ export class Routes {
             {
                 prefix: "/bridges",
                 function: () => new Bridges({parent: props.container}),
+            },
+            {
+                prefix: "/sriov",
+                function: () => new SRIOVPage({parent: props.container}),
             },
             {
                 prefix: "/networks",

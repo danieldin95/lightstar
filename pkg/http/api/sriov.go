@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -15,6 +16,7 @@ type SRIOV struct {
 
 func (s SRIOV) Router(router *mux.Router) {
 	router.HandleFunc("/api/sriov", s.List).Methods("GET")
+	router.HandleFunc("/api/sriov/{pf}", s.Put).Methods("PUT")
 }
 
 func (s SRIOV) List(w http.ResponseWriter, r *http.Request) {
@@ -83,4 +85,60 @@ func formatPCI(addr *compute.AddressXML) string {
 	return fmt.Sprintf("%04x:%02x:%02x.%x",
 		libstar.H2D16(addr.Domain), libstar.H2D16(addr.Bus),
 		libstar.H2D16(addr.Slot), libstar.H2D16(addr.Function))
+}
+
+func (s SRIOV) Put(w http.ResponseWriter, r *http.Request) {
+	if !bridgeAdmin(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "pf")
+	var request struct {
+		NumVFs int `json:"numVfs"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := GetData(r, &request); err != nil {
+		http.Error(w, "invalid sriov request", http.StatusBadRequest)
+		return
+	}
+	ports, err := network.ListSRIOV()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var port *network.SRIOVPF
+	for i := range ports {
+		if ports[i].Name == name {
+			port = &ports[i]
+			break
+		}
+	}
+	if port == nil {
+		http.Error(w, "SR-IOV physical function not found", http.StatusNotFound)
+		return
+	}
+	if request.NumVFs < 0 || request.NumVFs > port.TotalVFs {
+		http.Error(w, "invalid VF count", http.StatusBadRequest)
+		return
+	}
+	if request.NumVFs != port.NumVFs {
+		used := sriovUsage()
+		for _, vf := range port.VFs {
+			if guest, ok := used[vf.PCI]; ok {
+				http.Error(w, fmt.Sprintf("VF %d is used by guest %s", vf.Index, guest.Name),
+					http.StatusConflict)
+				return
+			}
+		}
+	}
+	err = network.SetSRIOVNumVFs(name, request.NumVFs)
+	if errors.Is(err, network.ErrSRIOVNotFound) || errors.Is(err, network.ErrSRIOVCount) ||
+		errors.Is(err, network.ErrLinkName) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	ResponseMsg(w, 0, "success")
 }

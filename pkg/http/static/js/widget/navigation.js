@@ -48,6 +48,10 @@ export class NavigationWid extends Widget {
             console.log("NavigationWid.force", cur);
             this.view.find('li').each((i, e) => {
                 let href = $(e).find('a').attr("href");
+                if (!href) {
+                    $(e).removeClass("active");
+                    return;
+                }
                 if (cur && cur === this.page(href)) {
                     $(e).addClass("active");
                 } else {
@@ -276,11 +280,18 @@ export class NavigationWid extends Widget {
                         <span class="nav-count" data-nav-count="networks">0</span>
                     </a>
                 </li>
+                <li class="nav-section-title">{{'device management' | i}}</li>
                 <li class="nav-item">
                     <a id="bridges" class="nav-link" href="${this.url('#/bridges')}">
                         <i class="bi bi-hdd-network" aria-hidden="true"></i>
                         <span>{{'node bridges' | i}}</span>
                         <span class="nav-count" data-nav-count="bridges">0</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a id="sriov" class="nav-link" href="${this.url('#/sriov')}">
+                        <i class="bi bi-cpu" aria-hidden="true"></i>
+                        <span>{{'sriov' | i}}</span>
                     </a>
                 </li>
             </ul>

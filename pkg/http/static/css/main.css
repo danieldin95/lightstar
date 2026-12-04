@@ -3014,3 +3014,190 @@ select {
     opacity: .55;
     cursor: not-allowed;
 }
+
+/* SR-IOV device management */
+.sriov-body {
+    max-height: none;
+    overflow: visible;
+    padding: 1rem;
+}
+
+.sriov-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .6rem;
+    margin-bottom: .75rem;
+}
+
+.sriov-summary {
+    color: #8ea1ba;
+    font-size: .72rem;
+}
+
+.sriov-card {
+    margin-bottom: .85rem;
+    padding: .85rem;
+    border: 1px solid #2a3854;
+    border-radius: 10px;
+    background: rgba(9, 14, 25, .38);
+}
+
+.sriov-card:last-child {
+    margin-bottom: 0;
+}
+
+.sriov-card-head {
+    display: flex;
+    align-items: flex-start;
+    gap: .6rem;
+}
+
+.sriov-card-mark {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 1.9rem;
+    height: 1.9rem;
+    border: 1px solid rgba(56, 189, 248, .2);
+    border-radius: 8px;
+    background: rgba(56, 189, 248, .1);
+    color: #7dd3fc;
+}
+
+.sriov-card-title h3 {
+    margin: 0;
+    color: #e2e8f0;
+    font-size: .95rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.sriov-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .3rem;
+    margin-top: .3rem;
+}
+
+.sriov-tag {
+    padding: 0 .35rem;
+    border: 1px solid #2a3854;
+    border-radius: 999px;
+    color: #8ea1ba;
+    font-size: .6rem;
+    line-height: 1.6;
+}
+
+.sriov-tag.is-up {
+    border-color: rgba(52, 211, 153, .25);
+    color: #a7f3d0;
+}
+
+.sriov-tag.is-down {
+    border-color: rgba(248, 113, 113, .25);
+    color: #fca5a5;
+}
+
+.sriov-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .5rem;
+    margin: .75rem 0;
+}
+
+.sriov-metric {
+    display: flex;
+    flex-direction: column;
+    padding: .4rem .55rem;
+    border: 1px solid rgba(148, 163, 184, .08);
+    border-radius: 8px;
+    background: rgba(15, 23, 42, .35);
+}
+
+.sriov-metric-value {
+    color: #e2e8f0;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.sriov-metric-label {
+    color: #7c8fa8;
+    font-size: .62rem;
+}
+
+.sriov-control {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: .5rem;
+    margin-bottom: .7rem;
+}
+
+.sriov-count {
+    display: flex;
+    flex-direction: column;
+    gap: .2rem;
+    width: 8rem;
+}
+
+.sriov-count label {
+    margin: 0;
+    color: #a7b7cc;
+    font-size: .68rem;
+}
+
+.sriov-hint {
+    color: #7c8fa8;
+    font-size: .64rem;
+}
+
+.sriov-control .btn:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+.sriov-vf-wrap.card-body-tbl {
+    min-height: 0;
+}
+
+.sriov-vf-table {
+    min-width: 38rem;
+    margin-bottom: 0;
+}
+
+.sriov-vf-table .is-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.sriov-vf-empty {
+    padding: .6rem .7rem;
+    border: 1px dashed #2a3854;
+    border-radius: 8px;
+    color: #7c8fa8;
+    font-size: .68rem;
+}
+
+.sriov-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: .35rem;
+    padding: 2rem 1rem;
+    color: #7c8fa8;
+    text-align: center;
+}
+
+.sriov-empty .bi {
+    color: #60a5fa;
+    font-size: 1.6rem;
+}
+
+.sriov-empty.is-error .bi {
+    color: #fca5a5;
+}
+
+.sriov-empty small {
+    color: #64748b;
+}

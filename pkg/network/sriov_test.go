@@ -85,3 +85,31 @@ func writeTestFile(t *testing.T, path, value string) {
 		t.Fatal(err)
 	}
 }
+
+func TestSetSRIOVNumVFs(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "devices", "0000:00:02.0")
+	if err := os.MkdirAll(device, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(device, "sriov_totalvfs"), "4\n")
+	writeTestFile(t, filepath.Join(device, "sriov_numvfs"), "0\n")
+	if err := os.MkdirAll(filepath.Join(root, "eth0"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../devices/0000:00:02.0", filepath.Join(root, "eth0", "device")); err != nil {
+		t.Fatal(err)
+	}
+	if err := setSRIOVNumVFs(root, "eth0", 2); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSysText(filepath.Join(device, "sriov_numvfs")); got != "2" {
+		t.Fatalf("sriov_numvfs = %q, want 2", got)
+	}
+	if err := setSRIOVNumVFs(root, "eth0", 5); err != ErrSRIOVCount {
+		t.Fatalf("expected ErrSRIOVCount, got %v", err)
+	}
+	if err := setSRIOVNumVFs(root, "missing", 1); err != ErrSRIOVNotFound {
+		t.Fatalf("expected ErrSRIOVNotFound, got %v", err)
+	}
+}

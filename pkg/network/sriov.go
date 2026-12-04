@@ -2,15 +2,22 @@ package network
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ErrSRIOVNotFound is returned when a VF cannot be resolved.
 var ErrSRIOVNotFound = errors.New("sriov vf not found")
+
+// ErrSRIOVCount is returned for an invalid virtual function count.
+var ErrSRIOVCount = errors.New("invalid sriov vf count")
+
+var sriovChanges sync.Mutex
 
 // SRIOVVF describes one virtual function exposed by a physical NIC.
 type SRIOVVF struct {
@@ -153,4 +160,45 @@ func readSysInt(path string) (int, error) {
 		return 0, err
 	}
 	return value, nil
+}
+
+// SetSRIOVNumVFs enables or disables virtual functions on a physical NIC.
+func SetSRIOVNumVFs(name string, count int) error {
+	return setSRIOVNumVFs(sysClassNet, name, count)
+}
+
+func setSRIOVNumVFs(root, name string, count int) error {
+	if !linkNamePattern.MatchString(name) {
+		return ErrLinkName
+	}
+	if count < 0 {
+		return ErrSRIOVCount
+	}
+	sriovChanges.Lock()
+	defer sriovChanges.Unlock()
+	ports, err := listSRIOV(root)
+	if err != nil {
+		return err
+	}
+	var port *SRIOVPF
+	for i := range ports {
+		if ports[i].Name == name {
+			port = &ports[i]
+			break
+		}
+	}
+	if port == nil {
+		return ErrSRIOVNotFound
+	}
+	if count > port.TotalVFs {
+		return ErrSRIOVCount
+	}
+	if count == port.NumVFs {
+		return nil
+	}
+	path := filepath.Join(root, name, "device", "sriov_numvfs")
+	if err := os.WriteFile(path, []byte(strconv.Itoa(count)), 0644); err != nil {
+		return fmt.Errorf("set %s to %d: %w", path, count, err)
+	}
+	return nil
 }
