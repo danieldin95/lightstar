@@ -357,5 +357,6 @@
 	"enable sriov": "启用 SR-IOV",
 	"disable sriov": "禁用 SR-IOV",
 	"enable sriov warning": "在 {name} 上启用 SR-IOV 并创建 {count} 个 VF？该操作会重置物理功能，可能导致主机网络中断。",
-	"disable sriov warning": "禁用 {name} 的 SR-IOV 并移除所有 VF？可能导致主机网络中断。"
+	"disable sriov warning": "禁用 {name} 的 SR-IOV 并移除所有 VF？可能导致主机网络中断。",
+	"devices": "设备"
 }

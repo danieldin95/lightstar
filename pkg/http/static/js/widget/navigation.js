@@ -278,7 +278,8 @@ export class NavigationWid extends Widget {
                 <li class="nav-item">
                     <a id="devices" class="nav-link" href="${this.url('#/devices')}">
                         <i class="bi bi-cpu" aria-hidden="true"></i>
-                        <span>{{'device management' | i}}</span>
+                        <span>{{'devices' | i}}</span>
+                        <span class="nav-count" data-nav-count="devices">2</span>
                     </a>
                 </li>
             </ul>

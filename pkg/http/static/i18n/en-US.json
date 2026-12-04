@@ -357,5 +357,6 @@
 	"enable sriov": "Enable SR-IOV",
 	"disable sriov": "Disable SR-IOV",
 	"enable sriov warning": "Enable SR-IOV on {name} and create {count} VF(s)? This resets the physical function and may interrupt host networking.",
-	"disable sriov warning": "Disable SR-IOV on {name} and remove all VFs? This may interrupt host networking."
+	"disable sriov warning": "Disable SR-IOV on {name} and remove all VFs? This may interrupt host networking.",
+	"devices": "Devices"
 }
