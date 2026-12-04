@@ -89,10 +89,54 @@ a:hover, a:focus {
     color: #dbe4f0;
 }
 
-#navigation #navs .nav-zone-top .nav-link,
-#navigation #navs #userMore {
+#navigation #navs .nav-zone-top .nav-link {
     color: #94a3b8;
     font-size: .9em;
+}
+
+#navigation #navs .nav-user .nav-link {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    width: 100%;
+    padding: .45rem .55rem;
+    border-radius: 8px;
+    color: #cbd8ea;
+    font-size: .8rem;
+    transition: background-color .14s ease-in-out, color .14s ease-in-out;
+}
+
+#navigation #navs .nav-user .nav-link:hover,
+#navigation #navs .nav-user .nav-link:focus {
+    background: rgba(148, 163, 184, .1);
+    color: #ffffff;
+}
+
+#navigation #navs .nav-user .nav-link::after {
+    margin-left: auto;
+    color: #7c8fa8;
+}
+
+#navigation #navs .nav-user-avatar {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    border: 1px solid rgba(125, 211, 252, .2);
+    border-radius: 50%;
+    background: linear-gradient(135deg, rgba(56, 189, 248, .24), rgba(129, 140, 248, .2));
+    color: #bae6fd;
+    font-size: .8rem;
+}
+
+#navigation #navs .nav-user-name {
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .navbar-dark .navbar-nav .nav-link:hover,

@@ -323,9 +323,10 @@ export class NavigationWid extends Widget {
             <!-- User -->      
             <ul class="navbar-nav nav-user">
                 <li class="nav-item dropdown">
-                    <a id="userMore" class="nav-link dropdown-toggle" href="javascript:void(0)" data-toggle="dropdown" 
+                    <a id="userMore" class="nav-link dropdown-toggle" href="javascript:void(0)" data-toggle="dropdown"
                         aria-haspopup="true" aria-expanded="false">
-                        ${this.user}@{{hyper.host}}
+                        <span class="nav-user-avatar" aria-hidden="true"><i class="bi bi-person"></i></span>
+                        <span class="nav-user-name">${this.user}@{{hyper.host}}</span>
                     </a>
                     <div class="dropdown-menu dropdown-left" aria-labelledby="userMore">
                         <a id="fullscreen" class="dropdown-item"><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>{{'full screen' | i}}</a>
