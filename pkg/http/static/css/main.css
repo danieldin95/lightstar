@@ -1262,6 +1262,23 @@ select {
     font-size: .78rem;
 }
 
+/* Inside the dashboard card the usage cards sit one level deeper; keep them
+   flat so the wrapper card remains the visual container. */
+.ds-usage-grid-dash {
+    margin-top: .1rem;
+}
+
+.ds-card .ds-usage-card {
+    background: rgba(15, 23, 42, .42);
+    box-shadow: none;
+}
+
+.ds-card .ds-usage-card:hover,
+.ds-card .ds-usage-card:focus {
+    background: rgba(22, 36, 56, .62);
+    box-shadow: none;
+}
+
 /* Unified table style for instance/datastore/network and other business tables */
 .card-body-tbl .table {
     margin-bottom: 0;
