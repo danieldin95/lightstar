@@ -322,7 +322,7 @@
 	"no sriov vfs": "No free SR-IOV VFs",
 	"sriov unavailable": "SR-IOV inventory unavailable",
 	"sriov hint": "VFs must be enabled on the physical NIC first.",
-	"device management": "Device management",
+	"device management": "Device Settings",
 	"sriov": "SR-IOV",
 	"sriov description": "Physical functions and virtual functions on this host",
 	"sriov summary": "{pf} physical functions · {total} VFs · {enabled} enabled · {used} in use",
@@ -358,5 +358,5 @@
 	"disable sriov": "Disable SR-IOV",
 	"enable sriov warning": "Enable SR-IOV on {name} and create {count} VF(s)? This resets the physical function and may interrupt host networking.",
 	"disable sriov warning": "Disable SR-IOV on {name} and remove all VFs? This may interrupt host networking.",
-	"devices": "Devices"
+	"devices": "Device Settings"
 }

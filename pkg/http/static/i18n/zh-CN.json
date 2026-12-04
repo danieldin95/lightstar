@@ -322,7 +322,7 @@
 	"no sriov vfs": "没有可用的 SR-IOV VF",
 	"sriov unavailable": "SR-IOV 信息不可用",
 	"sriov hint": "请先在物理网卡上启用 VF。",
-	"device management": "设备管理",
+	"device management": "设备设置",
 	"sriov": "SR-IOV",
 	"sriov description": "本机 SR-IOV 物理功能与虚拟功能",
 	"sriov summary": "{pf} 个物理功能 · {total} 个 VF · 已启用 {enabled} 个 · 使用中 {used} 个",
@@ -358,5 +358,5 @@
 	"disable sriov": "禁用 SR-IOV",
 	"enable sriov warning": "在 {name} 上启用 SR-IOV 并创建 {count} 个 VF？该操作会重置物理功能，可能导致主机网络中断。",
 	"disable sriov warning": "禁用 {name} 的 SR-IOV 并移除所有 VF？可能导致主机网络中断。",
-	"devices": "设备"
+	"devices": "设备设置"
 }

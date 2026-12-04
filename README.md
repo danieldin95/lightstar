@@ -81,7 +81,7 @@ virtual networks are not supported. A Linux bridge network is backed by a
 host-only Linux bridge selected from the bridges that are not already bound to
 a network.
 
-**Device management** combines Linux bridges and physical interfaces. The
+**Device Settings** combines Linux bridges and physical interfaces. The
 physical interface list shows every NIC and exposes SR-IOV as a per-interface
 feature toggle. Enabling it creates VFs, shows the VF table, and allows the VF
 count to be changed when the host permits writes to
