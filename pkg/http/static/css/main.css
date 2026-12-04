@@ -2536,6 +2536,14 @@ select {
     white-space: nowrap;
 }
 
+.bridge-member-table th.is-numeric,
+.bridge-member-table td.bridge-member-portno,
+.bridge-fdb th.is-numeric,
+.bridge-fdb td.bridge-fdb-portno,
+.bridge-fdb td.bridge-fdb-ageing {
+    text-align: right;
+}
+
 .bridge-member-table tbody tr:first-child td {
     border-top: none;
 }

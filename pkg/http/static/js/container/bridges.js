@@ -694,7 +694,11 @@ export class Bridges {
         const table = $("<table>").addClass("bridge-member-table");
         const headRow = $("<tr>");
         for (const label of ["interface", "type", "stp", "port no", ""]) {
-            headRow.append($("<th>").attr("scope", "col").text(label ? I18N.i(label) : ""));
+            const th = $("<th>").attr("scope", "col").text(label ? I18N.i(label) : "");
+            if (label === "port no") {
+                th.addClass("is-numeric");
+            }
+            headRow.append(th);
         }
         table.append($("<thead>").append(headRow));
         const body = $("<tbody>");
@@ -836,7 +840,11 @@ export class Bridges {
             .attr("aria-label", I18N.i("forwarding database"));
         const headRow = $("<tr>");
         for (const label of ["port no", "interface", "mac", "is local", "ageing timer"]) {
-            headRow.append($("<th>").attr("scope", "col").text(I18N.i(label)));
+            const th = $("<th>").attr("scope", "col").text(I18N.i(label));
+            if (label === "port no" || label === "ageing timer") {
+                th.addClass("is-numeric");
+            }
+            headRow.append(th);
         }
         table.append($("<thead>").append(headRow));
         const body = $("<tbody>");
