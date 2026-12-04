@@ -8,7 +8,7 @@ body {
 :root {
     --border-dark: #334155;
     --border-dark-soft: #475569;
-    --nav-rail-width: 168px;
+    --nav-rail-width: 186px;
 
     /* Card surfaces: keep every panel visibly wrapped in one surface. */
     --card-radius: 12px;
@@ -146,6 +146,33 @@ a:hover, a:focus {
     font-size: .95em;
     color: #7c8fa8;
     transition: color .14s ease-in-out;
+}
+
+#navigation #navs .nav-main .nav-link > span:not(.nav-count) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#navigation #navs .nav-main .nav-link .nav-count {
+    flex: 0 0 auto;
+    min-width: 1.25rem;
+    margin-left: auto;
+    padding: 0 .32rem;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, .14);
+    color: #8ea1ba;
+    font-size: .62rem;
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+#navigation #navs .nav-main .nav-item.active .nav-link .nav-count {
+    background: rgba(56, 189, 248, .18);
+    color: #bae6fd;
 }
 
 #navigation #navs .nav-main .nav-item:hover .nav-link .bi,

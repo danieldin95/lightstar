@@ -1,5 +1,9 @@
 import {Api} from "../api/api.js";
+import {BridgeApi} from "../api/bridgeapi.js";
+import {DataStoreApi} from "../api/datastoresapi.js";
 import {HyperApi} from "../api/hyperapi.js";
+import {InstanceApi} from "../api/instanceapi.js";
+import {NetworkApi} from "../api/networkapi.js";
 import {ZoneApi} from "../api/zoneapi.js";
 import {Location} from "../lib/location.js";
 import {ChangePasswordWid} from "./user/changepassword.js";
@@ -23,6 +27,7 @@ export class NavigationWid extends Widget {
         this.home = props.hyper.attr('name');
         this.active = "";
         this.history = null;
+        this.countSeq = 0;
         this.refresh();
     }
 
@@ -57,6 +62,7 @@ export class NavigationWid extends Widget {
             this.node();
             $(this.parent).html(this.view);
             this.historyPanel();
+            this.refreshCounts();
             // Move account modals to body to avoid sidebar stacking-context overlay issues.
             let prefsModal = this.view.find('#preferencesModal');
             let passwdModal = this.view.find('#changePasswdModal');
@@ -96,6 +102,7 @@ export class NavigationWid extends Widget {
             this.node();
             $(this.parent).html(this.view);
             this.historyPanel();
+            this.refreshCounts();
         });
     }
 
@@ -127,6 +134,33 @@ export class NavigationWid extends Widget {
         this.view.find("#nav-history-refresh").off("click").on("click", () => this.history.refresh());
         this.view.find("#nav-history-download").off("click").on("click", () => this.history.downloadCSV());
         this.history.refresh();
+    }
+
+    refreshCounts() {
+        const seq = ++this.countSeq;
+        const update = (key, value) => {
+            if (seq !== this.countSeq) {
+                return;
+            }
+            const count = Number(value);
+            this.view.find(`[data-nav-count="${key}"]`).text(Number.isFinite(count) ? String(count) : "—");
+        };
+        const total = (resp) => {
+            if (resp && resp.metadata && Number.isFinite(resp.metadata.total)) {
+                return resp.metadata.total;
+            }
+            return resp && Array.isArray(resp.items) ? resp.items.length : 0;
+        };
+        new InstanceApi({silent: true}).list(this, ({resp}) => update("instances", total(resp)),
+            () => update("instances", "—"));
+        new DataStoreApi({silent: true}).list(this, ({resp}) => update("datastores", total(resp)),
+            () => update("datastores", "—"));
+        new NetworkApi({silent: true}).list(this, ({resp}) => update("networks", total(resp)),
+            () => update("networks", "—"));
+        new BridgeApi({silent: true}).list(({resp}) => {
+            const bridges = Array.isArray(resp) ? resp.filter((item) => item && item.node) : [];
+            update("bridges", bridges.length);
+        }, () => update("bridges", "—"));
     }
 
     nodeName(host, view) {
@@ -225,24 +259,28 @@ export class NavigationWid extends Widget {
                     <a id="instances" class="nav-link" href="${this.url('#/instances')}">
                         <i class="bi bi-window" aria-hidden="true"></i>
                         <span>{{'guest instances' | i}}</span>
+                        <span class="nav-count" data-nav-count="instances">0</span>
                     </a>
                 </li>
                 <li class="nav-item">
                     <a id="datastore" class="nav-link" href="${this.url('#/datastores')}">
                         <i class="bi bi-hdd-stack" aria-hidden="true"></i>
                         <span>{{'local datastores' | i}}</span>
+                        <span class="nav-count" data-nav-count="datastores">0</span>
                     </a>
                 </li>
                 <li class="nav-item">
                     <a id="network" class="nav-link" href="${this.url('#/networks')}">
                         <i class="bi bi-diagram-3" aria-hidden="true"></i>
                         <span>{{'virtual networks' | i}}</span>
+                        <span class="nav-count" data-nav-count="networks">0</span>
                     </a>
                 </li>
                 <li class="nav-item">
                     <a id="bridges" class="nav-link" href="${this.url('#/bridges')}">
                         <i class="bi bi-hdd-network" aria-hidden="true"></i>
                         <span>{{'node bridges' | i}}</span>
+                        <span class="nav-count" data-nav-count="bridges">0</span>
                     </a>
                 </li>
             </ul>

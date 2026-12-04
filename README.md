@@ -76,7 +76,8 @@ When using the published image, run `docker compose pull lightstar` before the
 The Dashboard supports guest lifecycle and devices, snapshots, virtual
 networks, storage, operation history, and Linux Bridge management. Operation
 history lives in the left navigation rail, with search, paging, CSV export, and
-click-through details. Instance, datastore, and network lists have filters;
+click-through details. The rail shows counts for guests, datastores, networks,
+and Linux bridges. Instance, datastore, and network lists have filters;
 bulk selection only includes the rows currently visible.
 
 Virtual networks support NAT, isolated, and Linux bridge modes. Open vSwitch
