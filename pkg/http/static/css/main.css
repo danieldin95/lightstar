@@ -1311,7 +1311,7 @@ select {
 }
 
 #networks .card-body-tbl .table {
-    min-width: 900px;
+    min-width: 820px;
 }
 
 .cell-uuid {

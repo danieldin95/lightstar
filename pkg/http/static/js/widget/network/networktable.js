@@ -12,7 +12,7 @@ export class NetworkTableWid extends Widget {
     }
 
     loading() {
-        return `<tr><td colspan="9" class="text-center">Loading...</td></tr>`;
+        return `<tr><td colspan="8" class="text-center">Loading...</td></tr>`;
     }
 
     refresh(data, func) {
@@ -32,7 +32,7 @@ export class NetworkTableWid extends Widget {
         return this.compile(`
         {{if (items.length === 0)}}
             <tr>
-                <td colspan="9" class="text-center">{{'no data to display' | i}}</td>
+                <td colspan="8" class="text-center">{{'no data to display' | i}}</td>
             </tr>
         {{/if}}
         {{each items v i}}
@@ -42,7 +42,6 @@ export class NetworkTableWid extends Widget {
                 <td><a id="on-this" class="text-decoration-none" data="{{v.uuid}}" href="#/network/{{v.uuid}}?${query}">{{v.name}}</a></td>
                 <td>{{v.bridge}}</td>
                 <td>{{if v.mode}}{{v.mode}}{{else}}—{{/if}}</td>
-                <td>{{if v.type}}{{v.type}}{{else}}—{{/if}}</td>
                 <td class="cell-source" title="{{v.address}}">{{if v.address}}{{v.address}}{{else}}—{{/if}}</td>
                 <td class="cell-bool">
                     {{if v.autostart}}
@@ -55,7 +54,7 @@ export class NetworkTableWid extends Widget {
             </tr>
         {{/each}}
             <tr class="d-none" data-filter-empty>
-                <td colspan="9" class="text-center">{{'no matching entries' | i}}</td>
+                <td colspan="8" class="text-center">{{'no matching entries' | i}}</td>
             </tr>
         `, data);
     }
