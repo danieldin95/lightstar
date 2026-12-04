@@ -12,25 +12,21 @@ retaining their UUIDs and disk paths. See the
 
 ## Screenshots
 
-Dashboard
+Guest instances
 
-![LightStar Dashboard](misc/images/dashboard.png)
+![Guest instances](misc/images/guest-instances.png)
 
-Guest Instances
+Virtual networks
 
-![Guest Instances](misc/images/guest-instances.png)
+![Virtual networks](misc/images/networks.png)
 
-Guest Details
+Linux bridges
 
-![Guest Details](misc/images/guest-details.png)
+![Linux bridges](misc/images/linux-bridge.png)
 
-Linux Bridges
+Local datastores
 
-![Linux Bridges](misc/images/linux-bridge.png)
-
-VXLAN Interface
-
-![VXLAN interface](misc/images/vxlan.png)
+![Local datastores](misc/images/datastores.png)
 
 ## Run with Docker Compose
 
