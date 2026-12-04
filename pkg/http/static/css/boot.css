@@ -681,15 +681,3 @@ ol, ul, dl {
     background-color: #1f2937;
     color: #ffffff;
 }
-
-
-#navigation #navs .nav-main .nav-section-title {
-    margin-top: .45rem;
-    padding: .55rem .65rem .2rem;
-    border-top: 1px solid rgba(148, 163, 184, .1);
-    color: #64748b;
-    font-size: .6rem;
-    font-weight: 700;
-    letter-spacing: .08em;
-    text-transform: uppercase;
-}

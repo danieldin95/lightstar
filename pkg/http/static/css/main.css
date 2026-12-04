@@ -3201,3 +3201,52 @@ select {
 .sriov-empty small {
     color: #64748b;
 }
+
+/* Device management page with Linux bridges / SR-IOV sub-navigation */
+.devices-subnav {
+    display: flex;
+    gap: .2rem;
+    padding: 0 1rem;
+    border-bottom: 1px solid #2a3854;
+}
+
+.devices-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    padding: .55rem .7rem;
+    border-bottom: 2px solid transparent;
+    color: #8ea1ba;
+    font-size: .74rem;
+    text-decoration: none;
+}
+
+.devices-tab:hover,
+.devices-tab:focus {
+    color: #dbe6f5;
+    text-decoration: none;
+}
+
+.devices-tab.is-active {
+    border-bottom-color: #38bdf8;
+    color: #e0f2fe;
+}
+
+.devices-tab .bi {
+    color: #7c8fa8;
+}
+
+.devices-tab.is-active .bi {
+    color: #38bdf8;
+}
+
+.devices-content > .is-embedded {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.devices-content > .is-embedded > .card-header {
+    display: none;
+}

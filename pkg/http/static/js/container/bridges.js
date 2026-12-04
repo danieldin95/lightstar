@@ -60,7 +60,8 @@ export class Bridges {
     // {
     //   parent: "#container",
     // }
-    constructor({parent}) {
+    constructor({parent, embedded = false}) {
+        this.embedded = embedded;
         this.api = new BridgeApi({silent: true});
         this.bridges = [];
         this.selected = "";
@@ -69,6 +70,9 @@ export class Bridges {
         this.detailSeq = 0;
         this.memberDetails = [];
         this.view = $(this.template());
+        if (this.embedded) {
+            this.view.addClass("is-embedded");
+        }
         this.view.find("[data-member-vlan-hint]").text(I18N.i("vlan hint"));
         this.view.find("[data-title]").text(I18N.i("node bridges"));
         this.view.find("[data-description]").text(I18N.i("linux bridges on this host"));
@@ -91,7 +95,9 @@ export class Bridges {
         this.pageState = this.view.find("[data-page-state]");
 
         $(parent).empty().append(this.view);
-        $(document).attr("title", I18N.i("node bridges") + " - " + (Container.alias() || "LightStar"));
+        if (!this.embedded) {
+            $(document).attr("title", I18N.i("node bridges") + " - " + (Container.alias() || "LightStar"));
+        }
 
         this.bind();
         this.refresh();

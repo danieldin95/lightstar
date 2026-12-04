@@ -1,5 +1,4 @@
 import {Api} from "../api/api.js";
-import {BridgeApi} from "../api/bridgeapi.js";
 import {DataStoreApi} from "../api/datastoresapi.js";
 import {HyperApi} from "../api/hyperapi.js";
 import {InstanceApi} from "../api/instanceapi.js";
@@ -161,10 +160,6 @@ export class NavigationWid extends Widget {
             () => update("datastores", "—"));
         new NetworkApi({silent: true}).list(this, ({resp}) => update("networks", total(resp)),
             () => update("networks", "—"));
-        new BridgeApi({silent: true}).list(({resp}) => {
-            const bridges = Array.isArray(resp) ? resp.filter((item) => item && item.node) : [];
-            update("bridges", bridges.length);
-        }, () => update("bridges", "—"));
     }
 
     nodeName(host, view) {
@@ -280,18 +275,10 @@ export class NavigationWid extends Widget {
                         <span class="nav-count" data-nav-count="networks">0</span>
                     </a>
                 </li>
-                <li class="nav-section-title">{{'device management' | i}}</li>
                 <li class="nav-item">
-                    <a id="bridges" class="nav-link" href="${this.url('#/bridges')}">
-                        <i class="bi bi-hdd-network" aria-hidden="true"></i>
-                        <span>{{'node bridges' | i}}</span>
-                        <span class="nav-count" data-nav-count="bridges">0</span>
-                    </a>
-                </li>
-                <li class="nav-item">
-                    <a id="sriov" class="nav-link" href="${this.url('#/sriov')}">
+                    <a id="devices" class="nav-link" href="${this.url('#/devices')}">
                         <i class="bi bi-cpu" aria-hidden="true"></i>
-                        <span>{{'sriov' | i}}</span>
+                        <span>{{'device management' | i}}</span>
                     </a>
                 </li>
             </ul>

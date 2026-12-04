@@ -1,5 +1,4 @@
-import {Bridges} from "./container/bridges.js";
-import {SRIOVPage} from "./container/sriov.js";
+import {Devices} from "./container/devices.js";
 import {Location} from "./lib/location.js";
 import {Home} from "./container/home.js";
 import {Guest} from "./container/guest.js";
@@ -68,12 +67,20 @@ export class Routes {
                 },
             },
             {
+                prefix: "/devices",
+                function: () => new Devices({parent: props.container}),
+            },
+            {
                 prefix: "/bridges",
-                function: () => new Bridges({parent: props.container}),
+                function: () => {
+                    window.location.hash = "#/devices?tab=bridges";
+                },
             },
             {
                 prefix: "/sriov",
-                function: () => new SRIOVPage({parent: props.container}),
+                function: () => {
+                    window.location.hash = "#/devices?tab=sriov";
+                },
             },
             {
                 prefix: "/networks",

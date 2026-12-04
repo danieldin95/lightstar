@@ -344,5 +344,6 @@
 	"link down": "链路未连接",
 	"index": "序号",
 	"pci": "PCI",
-	"guest": "虚拟机"
+	"guest": "虚拟机",
+	"device management description": "本机 Linux 网桥与 SR-IOV 设备"
 }

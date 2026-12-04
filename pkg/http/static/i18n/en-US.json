@@ -344,5 +344,6 @@
 	"link down": "Link down",
 	"index": "Index",
 	"pci": "PCI",
-	"guest": "Guest"
+	"guest": "Guest",
+	"device management description": "Linux bridges and SR-IOV devices on this host"
 }

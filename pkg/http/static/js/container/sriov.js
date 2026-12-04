@@ -48,17 +48,23 @@ class SRIOVConfirmWid extends FormModalWid {
 
 
 export class SRIOVPage {
-    constructor({parent}) {
+    constructor({parent, embedded = false}) {
+        this.embedded = embedded;
         this.api = new SRIOVApi({silent: true});
         this.ports = [];
         this.view = $(this.template());
+        if (this.embedded) {
+            this.view.addClass("is-embedded");
+        }
         this.view.find("[data-title]").text(I18N.i("sriov"));
         this.view.find("[data-description]").text(I18N.i("sriov description"));
         this.view.find("[data-refresh-label]").text(I18N.i("refresh"));
         this.content = this.view.find("[data-content]");
         this.summary = this.view.find("[data-summary]");
         $(parent).empty().append(this.view);
-        $(document).attr("title", I18N.i("sriov") + " - " + (Container.alias() || "LightStar"));
+        if (!this.embedded) {
+            $(document).attr("title", I18N.i("sriov") + " - " + (Container.alias() || "LightStar"));
+        }
         this.view.find("[data-refresh]").on("click", () => this.refresh());
         this.refresh();
     }
