@@ -83,8 +83,10 @@ a network.
 
 **Device Settings** combines Linux bridges and physical interfaces. The
 physical interface list shows every NIC and exposes SR-IOV as a per-interface
-feature toggle. Enabling it creates VFs, shows the VF table, and allows the VF
-count to be changed when the host permits writes to
+feature toggle. Enabling it asks for the initial VF count and then shows the VF
+table; the count can be changed later. Changing the count of an enabled
+interface releases the existing VFs first, because most drivers reject a direct
+move between two non-zero counts with `-EBUSY` when writing
 `/sys/class/net/<pf>/device/sriov_numvfs`. Interfaces without SR-IOV show the
 toggle disabled.
 

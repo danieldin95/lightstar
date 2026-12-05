@@ -124,13 +124,18 @@ func (s SRIOV) Put(w http.ResponseWriter, r *http.Request) {
 		used := sriovUsage()
 		for _, vf := range port.VFs {
 			if guest, ok := used[vf.PCI]; ok {
-				http.Error(w, fmt.Sprintf("VF %d is used by guest %s", vf.Index, guest.Name),
-					http.StatusConflict)
+				http.Error(w, fmt.Sprintf("VF %d is assigned to guest %s; detach it before changing the VF count",
+					vf.Index, guest.Name), http.StatusConflict)
 				return
 			}
 		}
 	}
 	err = network.SetSRIOVNumVFs(name, request.NumVFs)
+	if errors.Is(err, network.ErrSRIOVBusy) {
+		http.Error(w, "SR-IOV physical function is busy: detach its VFs from guests and try again",
+			http.StatusConflict)
+		return
+	}
 	if errors.Is(err, network.ErrSRIOVNotFound) || errors.Is(err, network.ErrSRIOVCount) ||
 		errors.Is(err, network.ErrLinkName) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
