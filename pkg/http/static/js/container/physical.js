@@ -12,14 +12,26 @@ class PhysicalConfirmWid extends FormModalWid {
         this.message = props.message || "";
         this.action = props.action || I18N.i("apply");
         this.onConfirm = props.onConfirm;
+        this.count = props.count || null;
         this.render();
         this.view.find("[data-confirm-title]").text(this.title);
         this.view.find("[data-confirm-message]").text(this.message);
         this.view.find("[data-confirm-action]").text(this.action);
         this.decorateActions();
         this.container().attr("aria-label", this.title);
+        if (this.count) {
+            this.initCount();
+        }
         this.loading();
-        this.onsubmit(this.onConfirm || function () {});
+        this.onsubmit(() => {
+            if (!this.onConfirm) {
+                return;
+            }
+            if (this.count && !this.countValid()) {
+                return;
+            }
+            this.onConfirm(this.count ? Number(this.countInput.val()) : null);
+        });
     }
 
     template() {
@@ -31,6 +43,12 @@ class PhysicalConfirmWid extends FormModalWid {
             </div>
             <div class="modal-body">
                 <p class="text-center font-weight-normal mb-0" data-confirm-message></p>
+                <div class="form-group mt-3 mb-0 d-none" data-confirm-count>
+                    <label for="sriov-confirm-count" data-confirm-count-label></label>
+                    <input id="sriov-confirm-count" name="count" type="number"
+                           class="form-control form-control-sm" data-confirm-count-input>
+                    <small class="form-text text-muted" data-confirm-count-hint></small>
+                </div>
             </div>
             <div class="modal-footer">
                 <button name="cancel-btn" type="button" class="btn btn-outline-dark btn-sm"></button>
@@ -43,6 +61,34 @@ class PhysicalConfirmWid extends FormModalWid {
     render() {
         super.render();
         this.view.find("[name=cancel-btn]").text(I18N.i("cancel"));
+    }
+
+    initCount() {
+        const block = this.view.find("[data-confirm-count]");
+        block.removeClass("d-none");
+        block.find("[data-confirm-count-label]").text(this.count.label || I18N.i("vf count"));
+        block.find("[data-confirm-count-hint]").text(I18N.i("sriov count range")
+            .replace("{min}", String(this.count.min))
+            .replace("{max}", String(this.count.max)));
+        this.countInput = block.find("[data-confirm-count-input]")
+            .attr({min: this.count.min, max: this.count.max})
+            .val(this.count.value);
+        this.countInput.on("input", () => {
+            this.syncCount();
+            if (this.count.onInput) {
+                this.count.onInput(this.countInput.val());
+            }
+        });
+        this.syncCount();
+    }
+
+    countValid() {
+        const value = Number(this.countInput.val());
+        return Number.isInteger(value) && value >= this.count.min && value <= this.count.max;
+    }
+
+    syncCount() {
+        this.view.find("[name=finish-btn]").prop("disabled", !this.countValid());
     }
 }
 
@@ -247,12 +293,25 @@ export class PhysicalPage {
     }
 
     confirm(item, count, enabled, adjust) {
+        // Enabling an idle PF asks for the VF count instead of always creating
+        // exactly one VF.
+        const editable = enabled && !adjust;
+        const min = 1;
+        const max = Math.max(min, item.totalVfs || 0);
         const title = adjust ? I18N.i("change vf count")
             : I18N.i(enabled ? "enable sriov" : "disable sriov");
-        const message = adjust ? I18N.i("change vf count warning")
-            .replace("{name}", item.name).replace("{from}", String(item.numVfs)).replace("{to}", String(count))
-            : I18N.i(enabled ? "enable sriov warning" : "disable sriov warning")
-                .replace("{name}", item.name).replace("{count}", String(count));
+        const message = (value) => {
+            if (adjust) {
+                return I18N.i("change vf count warning")
+                    .replace("{name}", item.name).replace("{from}", String(item.numVfs))
+                    .replace("{to}", String(value));
+            }
+            if (enabled) {
+                return I18N.i("enable sriov warning")
+                    .replace("{name}", item.name).replace("{count}", String(value));
+            }
+            return I18N.i("disable sriov warning").replace("{name}", item.name);
+        };
         let confirmed = false;
         const modal = $("#sriovConfirmModal");
         modal.off("hidden.bs.modal.sriov").on("hidden.bs.modal.sriov", () => {
@@ -264,11 +323,21 @@ export class PhysicalPage {
         new PhysicalConfirmWid({
             id: "#sriovConfirmModal",
             title,
-            message,
+            message: message(count),
             action: I18N.i("apply"),
-            onConfirm: () => {
+            count: editable ? {
+                value: count,
+                min,
+                max,
+                onInput: (raw) => {
+                    const value = Number(raw);
+                    const shown = (Number.isInteger(value) && value >= min) ? value : min;
+                    modal.find("[data-confirm-message]").text(message(shown));
+                },
+            } : null,
+            onConfirm: (value) => {
                 confirmed = true;
-                this.apply(item, count);
+                this.apply(item, (editable && Number.isInteger(value)) ? value : count);
             },
         });
         modal.modal("show");

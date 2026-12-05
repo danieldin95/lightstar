@@ -1,8 +1,12 @@
 package network
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -111,6 +115,100 @@ func TestSetSRIOVNumVFs(t *testing.T) {
 	}
 	if err := setSRIOVNumVFs(root, "missing", 1); err != ErrSRIOVNotFound {
 		t.Fatalf("expected ErrSRIOVNotFound, got %v", err)
+	}
+}
+
+// prepareSRIOVPF creates an SR-IOV physical function in a temporary sysfs root
+// and returns the root and the path of its sriov_numvfs attribute.
+func prepareSRIOVPF(t *testing.T, numVFs string) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	device := filepath.Join(root, "devices", "0000:00:02.0")
+	if err := os.MkdirAll(device, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(device, "sriov_totalvfs"), "4\n")
+	writeTestFile(t, filepath.Join(device, "sriov_numvfs"), numVFs+"\n")
+	if err := os.MkdirAll(filepath.Join(root, "eth0"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../devices/0000:00:02.0", filepath.Join(root, "eth0", "device")); err != nil {
+		t.Fatal(err)
+	}
+	return root, filepath.Join(device, "sriov_numvfs")
+}
+
+// stubSRIOVWriter records every VF count write and lets a test emulate the
+// driver, which is the only way to exercise the -EBUSY path on plain files.
+func stubSRIOVWriter(t *testing.T, path string, writes *[]string, fail func(count int) error) {
+	t.Helper()
+	original := writeSRIOVNumVFs
+	t.Cleanup(func() { writeSRIOVNumVFs = original })
+	writeSRIOVNumVFs = func(target string, count int) error {
+		*writes = append(*writes, strconv.Itoa(count))
+		if fail != nil {
+			if err := fail(count); err != nil {
+				return err
+			}
+		}
+		return os.WriteFile(target, []byte(strconv.Itoa(count)), 0644)
+	}
+}
+
+func TestSetSRIOVNumVFsResetsEnabledVFs(t *testing.T) {
+	root, path := prepareSRIOVPF(t, "2")
+	writes := make([]string, 0, 2)
+	// Emulate drivers that reject a direct move between two non-zero counts.
+	stubSRIOVWriter(t, path, &writes, func(count int) error {
+		if count != 0 && readSysText(path) != "0" {
+			return fmt.Errorf("%w: device or resource busy", ErrSRIOVBusy)
+		}
+		return nil
+	})
+	if err := setSRIOVNumVFs(root, "eth0", 4); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(writes, ","); got != "0,4" {
+		t.Fatalf("write sequence = %q, want 0,4", got)
+	}
+	if got := readSysText(path); got != "4" {
+		t.Fatalf("sriov_numvfs = %q, want 4", got)
+	}
+}
+
+func TestSetSRIOVNumVFsBusy(t *testing.T) {
+	root, path := prepareSRIOVPF(t, "2")
+	writes := make([]string, 0, 2)
+	stubSRIOVWriter(t, path, &writes, func(int) error {
+		return fmt.Errorf("%w: device or resource busy", ErrSRIOVBusy)
+	})
+	err := setSRIOVNumVFs(root, "eth0", 4)
+	if !errors.Is(err, ErrSRIOVBusy) {
+		t.Fatalf("expected ErrSRIOVBusy, got %v", err)
+	}
+	if got := readSysText(path); got != "2" {
+		t.Fatalf("sriov_numvfs = %q, want previous count 2", got)
+	}
+}
+
+func TestSetSRIOVNumVFsRestoresCountOnFailure(t *testing.T) {
+	root, path := prepareSRIOVPF(t, "2")
+	writes := make([]string, 0, 3)
+	stubSRIOVWriter(t, path, &writes, func(count int) error {
+		if count == 4 {
+			return fmt.Errorf("%w: device or resource busy", ErrSRIOVBusy)
+		}
+		return nil
+	})
+	err := setSRIOVNumVFs(root, "eth0", 4)
+	if !errors.Is(err, ErrSRIOVBusy) {
+		t.Fatalf("expected ErrSRIOVBusy, got %v", err)
+	}
+	if got := strings.Join(writes, ","); got != "0,4,2" {
+		t.Fatalf("write sequence = %q, want 0,4,2", got)
+	}
+	if got := readSysText(path); got != "2" {
+		t.Fatalf("sriov_numvfs = %q, want previous count 2", got)
 	}
 }
 

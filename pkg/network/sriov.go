@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // ErrSRIOVNotFound is returned when a VF cannot be resolved.
@@ -16,6 +17,10 @@ var ErrSRIOVNotFound = errors.New("sriov vf not found")
 
 // ErrSRIOVCount is returned for an invalid virtual function count.
 var ErrSRIOVCount = errors.New("invalid sriov vf count")
+
+// ErrSRIOVBusy is returned when the driver refuses to change the VF count
+// because VFs are still in use.
+var ErrSRIOVBusy = errors.New("sriov device busy")
 
 var sriovChanges sync.Mutex
 
@@ -197,7 +202,35 @@ func setSRIOVNumVFs(root, name string, count int) error {
 		return nil
 	}
 	path := filepath.Join(root, name, "device", "sriov_numvfs")
+	// Most drivers only accept a new VF count from zero: their
+	// sriov_configure callback returns -EBUSY while VFs are already enabled.
+	// Remove the existing VFs first, otherwise changing the count of an
+	// enabled PF always fails with "device or resource busy".
+	if port.NumVFs > 0 {
+		if err := writeSRIOVNumVFs(path, 0); err != nil {
+			return err
+		}
+	}
+	if count == 0 {
+		return nil
+	}
+	if err := writeSRIOVNumVFs(path, count); err != nil {
+		if port.NumVFs > 0 {
+			// Best effort: leave the PF with the VF count it had before.
+			_ = writeSRIOVNumVFs(path, port.NumVFs)
+		}
+		return err
+	}
+	return nil
+}
+
+// writeSRIOVNumVFs writes one VF count to sysfs. It is a variable so tests can
+// emulate the driver behavior.
+var writeSRIOVNumVFs = func(path string, count int) error {
 	if err := os.WriteFile(path, []byte(strconv.Itoa(count)), 0644); err != nil {
+		if errors.Is(err, syscall.EBUSY) {
+			return fmt.Errorf("%w: %v", ErrSRIOVBusy, err)
+		}
 		return fmt.Errorf("set %s to %d: %w", path, count, err)
 	}
 	return nil
