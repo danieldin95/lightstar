@@ -46,6 +46,15 @@ func requireAdmin(w http.ResponseWriter, r *http.Request) (schema.User, bool) {
 	return user, true
 }
 
+// templateWithDefaults keeps templates created before interfaces were stored
+// usable in the UI and by the instantiator.
+func templateWithDefaults(template schema.Template) schema.Template {
+	if len(template.Interfaces) == 0 {
+		template.Interfaces = []schema.Interface{{Source: "virbr0", Model: "virtio"}}
+	}
+	return template
+}
+
 // storePath validates a datastore-relative file and returns its real path.
 func storePath(datastore, file string) (string, error) {
 	file = strings.TrimSpace(file)
@@ -238,15 +247,16 @@ func (Catalog) ImageDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 type templateRequest struct {
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Image       string `json:"image"`
-	OsFamily    string `json:"osFamily"`
-	DefaultUser string `json:"defaultUser"`
-	DefaultCpu  uint   `json:"defaultCpu"`
-	DefaultMem  uint   `json:"defaultMem"`
-	MinDisk     string `json:"minDisk"`
-	Protected   bool   `json:"protected"`
+	Name        string             `json:"name"`
+	Version     string             `json:"version"`
+	Image       string             `json:"image"`
+	OsFamily    string             `json:"osFamily"`
+	DefaultUser string             `json:"defaultUser"`
+	DefaultCpu  uint               `json:"defaultCpu"`
+	DefaultMem  uint               `json:"defaultMem"`
+	MinDisk     string             `json:"minDisk"`
+	Interfaces  []schema.Interface `json:"interfaces"`
+	Protected   bool               `json:"protected"`
 }
 
 // TemplateCreate registers a template on top of an image.
@@ -273,6 +283,24 @@ func (Catalog) TemplateCreate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_image", "image "+req.Image+" does not exist")
 		return
+	}
+	if len(req.Interfaces) > 8 {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_network", "at most 8 network interfaces are supported")
+		return
+	}
+	for i := range req.Interfaces {
+		req.Interfaces[i].Source = strings.TrimSpace(req.Interfaces[i].Source)
+		if req.Interfaces[i].Source == "" {
+			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_network", "network source is required")
+			return
+		}
+		if req.Interfaces[i].Model == "" {
+			req.Interfaces[i].Model = "virtio"
+		}
+	}
+	if len(req.Interfaces) == 0 {
+		// Templates created by older clients still get a usable NIC.
+		req.Interfaces = []schema.Interface{{Source: "virbr0", Model: "virtio"}}
 	}
 	if _, exists := service.SERVICE.Templates.Get(req.Name); exists {
 		ErrorJson(w, http.StatusConflict, "already_exists", "template "+req.Name+" already exists")
@@ -305,6 +333,7 @@ func (Catalog) TemplateCreate(w http.ResponseWriter, r *http.Request) {
 		DefaultCpu:  req.DefaultCpu,
 		DefaultMem:  req.DefaultMem,
 		MinDisk:     req.MinDisk,
+		Interfaces:  req.Interfaces,
 		Protected:   req.Protected,
 		CreatedAt:   time.Now().Format(time.RFC3339),
 	}
@@ -325,6 +354,9 @@ func (Catalog) Templates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := service.SERVICE.Templates.List()
+	for i := range items {
+		items[i] = templateWithDefaults(items[i])
+	}
 	ResponseJson(w, schema.ListTemplate{Items: items, Total: len(items)})
 }
 
@@ -343,7 +375,7 @@ func (Catalog) TemplateGet(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "template not found")
 		return
 	}
-	ResponseJson(w, template)
+	ResponseJson(w, templateWithDefaults(template))
 }
 
 func (Catalog) TemplateDelete(w http.ResponseWriter, r *http.Request) {

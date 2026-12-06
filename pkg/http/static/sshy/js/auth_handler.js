@@ -2,7 +2,9 @@ SSHyClient.auth = function(parceler) {
     this.parceler = parceler; // We shouldn't need anything from the transport handler
     this.authenticated = null;
     this.awaitingAuthentication = false;
-	this.hostname = wsproxyURL ? wsproxyURL.split('/')[2].split(':')[0] : '';
+	this.hostname = (typeof target !== 'undefined' && target)
+		? target.split(':')[0]
+		: (wsproxyURL ? wsproxyURL.split('/')[2].split(':')[0] : '');
 	this.termUsername = '';
 	this.termPassword = undefined;
 	this.failedAttempts = 0;

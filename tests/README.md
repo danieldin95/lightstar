@@ -12,24 +12,120 @@ The checks are split into `tests/scenarios/{access,dashboard,bridge,datastore,ne
 
 ## Automation feature suite
 
-`tests/automation.sh` is a focused suite for the `/api/v1` automation surface.
-It creates and removes uniquely named temporary resources and can run against
-any deployed server:
+`tests/automation.sh` is the entry point for the `/api/v1` automation surface
+described in `docs/product-roadmap.md` (v0.9, M1/M2/M3/M4/M5/M6/M15/M16 plus
+the Dashboard automation UI). It creates uniquely named `lt-*` resources with a
+unique run suffix and deletes them again in reverse dependency order unless
+`--keep` is given. It only ever touches resources it created itself: pre-existing
+catalogue entries and guests are matched read-only and left untouched.
+
+The entry owns option/environment parsing, login, HTTP helpers, the cleanup trap,
+the summary and the report. The checks are split into
+`tests/scenarios/automation/{health,catalog,token,instance,ssh,environment,cli,gaps}.sh`
+and share fixtures through the entry (`IMAGE_NAME`, `TPL_NAME`, `VM_NAME`,
+`VM_UUID`, `ENV_NAME`, ...).
+
+### Run
 
 ```bash
+# Local: the service is on this machine; fixtures point at datastore files and
+# a git repository reachable by the LightStar host.
 export LIGHTSTAR_URL=https://127.0.0.1:10010
-export LIGHTSTAR_PASSWORD=secret
-export LIGHTSTAR_TEST_IMAGE=datastore@01:base.qcow2  # optional, to register
-export LIGHTSTAR_TEST_GIT_URL=file:///lightstar/datastore/01/repo.git  # optional
-make test-automation
+export LIGHTSTAR_PASSWORD=secret            # or set LIGHTSTAR_TOKEN / --token
+export LIGHTSTAR_TEST_IMAGE=datastore@01:ubuntu-24.04-cloudimg-amd64.qcow2
+export LIGHTSTAR_TEST_GIT_URL=file:///srv/git/demo.git
+export LIGHTSTAR_TEST_BRIDGE=virbr0
+tests/automation.sh --report build/automation-report
+
+# 250-style: run from the 250 test host against its local deployment. All
+# credentials and fixture paths come from the environment; none are committed.
+LIGHTSTAR_URL=https://127.0.0.1:10010 \
+LIGHTSTAR_PASSWORD="$LIGHTSTAR_PASSWORD" \
+LIGHTSTAR_TEST_IMAGE="datastore@01:<cloud-image>.qcow2" \
+LIGHTSTAR_TEST_GIT_URL="file:///<path-to-bare-repo>" \
+LIGHTSTAR_TEST_CLOUD_USER=ubuntu \
+LIGHTSTAR_VERIFY_CLONE=1 \
+  tests/automation.sh --report build/automation-250 --verbose
+
+# Boot-free smoke run on a host without a usable cloud image:
+tests/automation.sh --skip-boot --token "$LIGHTSTAR_TOKEN"
 ```
 
-Covered checks: public health; session + bearer tokens (create/use/reject/
-revoke); Dashboard automation assets; image registration/catalog; guest
-template create/list/duplicate; template instantiation via v1; SSH bundle,
-manual SSH address and port mappings; background task list and batch create;
-deploy keys and project environments. Missing catalog/git resources are
-reported as SKIP instead of failures.
+`make test-automation` builds `build/startctl` and runs the suite with the
+environment defaults. Exit status is non-zero only when a check FAILs; absent
+design features are reported as SKIP.
+
+### Options and environment
+
+Flags win over the environment.
+
+| Flag | Environment | Default | Meaning |
+| --- | --- | --- | --- |
+| `--url` | `LIGHTSTAR_URL` | `https://127.0.0.1:10010` | Server base URL |
+| `--user` | `LIGHTSTAR_USER` | `admin` | Login name |
+| `--password` | `LIGHTSTAR_PASSWORD` | unset | Login password (required unless `--token`) |
+| `--token` | `LIGHTSTAR_TOKEN` | unset | Pre-issued bearer token; skips session login. Use an `admin`-scope token for the full suite |
+| `--image` | `LIGHTSTAR_TEST_IMAGE` | unset | `datastore@NN:relative/file` image to register as the fixture |
+| `--git-url` | `LIGHTSTAR_TEST_GIT_URL` | unset | Public/clonable git URL for the environment happy path |
+| `--bridge` | `LIGHTSTAR_TEST_BRIDGE` | `virbr0` | Bridge written into the template `interfaces` |
+| `--timeout` | `LIGHTSTAR_TIMEOUT` | `60` | Per-request and status-poll timeout (seconds) |
+| `--report` | | unset | Write `summary.txt` and `modules.txt` into this directory |
+| `--keep` | | off | Keep created resources and print their names |
+| `--verbose` | | off | Log method/path/status and a short body (tokens, secrets and passwords are redacted) |
+| `--insecure` | `LIGHTSTAR_INSECURE` | `1` | Skip TLS verification |
+| `--no-insecure` | `LIGHTSTAR_INSECURE=0` | | Verify TLS certificates |
+| `--skip-boot` | `LIGHTSTAR_SKIP_BOOT` | `0` | Skip checks that need a booted guest (readiness, SSH, port-map reachability, environment wait/clone); creation errors still FAIL |
+| `--verify-clone` | `LIGHTSTAR_VERIFY_CLONE` | `0` | SSH into the environment guest and verify the project checkout with `git log` |
+| | `LIGHTSTAR_STARTCTL` | `build/startctl` | startctl binary used by the `cli` module |
+| | `LIGHTSTAR_TEST_CLOUD_USER` | `ubuntu` | cloud-init login user (template `defaultUser`) |
+
+Requirements: Bash 4+, `curl`, `python3`; `ssh`/`ssh-keygen` are optional (real
+SSH, port-map TCP and clone checks SKIP without them). The target image must
+ship cloud-init and sshd; the LightStar host needs `genisoimage` (or
+mkisofs/xorriso), `qemu-img` and `git`. Port-map reachability assumes the suite
+runs on the LightStar host (the mapping binds `127.0.0.1` by default).
+
+### Coverage matrix
+
+| Capability | Module(s) | Main checks |
+| --- | --- | --- |
+| M1 API token + v1 contract | `health`, `token`, `gaps` | Public `/api/health`; auth `/api/v1/health`; error envelope; token create/list/revoke, `lst_` prefix, default `instance:rw` scope, `instance:r` cannot create, admin-scope token can manage tokens, invalid scope/expiry, 1s expiry, invalid bearer never falls back to the cookie, `token:<name>` audit identity; designed-but-absent endpoints are probed as SKIP |
+| M2 labels, idempotency, by-name, batch | `instance` | User labels + system label filtering (`?label=k=v,k2`, invalid selector 400), by-name 200/404, `Idempotency-Key` replay + 409 on a different body, batch count bounds 0/51, 202 task, progress/items polling, task list/404, batch guests exist by name |
+| M3 images + templates | `catalog` | Image register/get/list/delete, duplicate 409, missing/absolute file 400, wrong sha256 422 `checksum_mismatch`, correct sha 201; template CRUD, defaults (v1/2 vCPU/2048 MiB), `interfaces` persisted + model default + >8/empty-source 422, protected delete 409/force 200, image in-use 409 |
+| M4 cloud-init + guest agent | `instance` | Create with linked clone, `cloudInit.sshKeys`/hostname/user, real SSH login with the generated key, `guestAgent` reported by status, invalid SSH key 422 |
+| M5 readiness, IP, SSH, port maps, WebSSH | `instance`, `ssh` | Status `state/ready/ip/guestAgent/ssh.port=22/checkedAt`, ready polling, SSH bundle fields, manual address set/validate/clear, port-map 201/9000-9999/list/delete/404/400, real TCP connection through the mapping, WebSSH target |
+| M6 tasks + SSE events | `instance` | `GET /api/v1/events` streams `text/event-stream`, `data:` frames, replay `instance.created`/`: ready`; async batch task polling |
+| M15 project environments | `environment`, `cli` | Environment validation/preflight errors (template+image, unknown/missing template, missing project URL, auth type/secretRef, unreachable URL `project_unreachable`, invalid sshKeys); happy path create/duplicate 409/list/get/ssh/delete with guest cleanup; optional in-guest clone verification |
+| M16 deploy-key secrets | `environment`, `cli` | Secret create (public key only, fingerprint), duplicate 422, list is public-only, unknown 404, secret-in-use 409, delete 200 |
+| Dashboard automation UI | `health` | All `container/automation.js`, `widget/automation/*`, `api/automationapi.js`, `images/automation.svg` and `sshy` assets return 200 |
+| startctl passthrough | `cli` | `version`, `health`, `token create/list/delete`, `image list`, `template create --network`/list/delete, `guest create --template/--label/--ssh-key`, show/list/wait/ssh/portmap add/list/remove, remove --force, `secret create/list/delete`, `environment list/show/ssh` (+create/delete with a git fixture) |
+| Not implemented in v0.9 | `gaps` | TTL renew, janitor/`POST /api/v1/gc`, forensics, `GET /metrics`, `DELETE /api/v1/instance?label=...`, live snapshots: probed once, always reported as SKIP with the observed HTTP status |
+
+### Not implemented in v0.9
+
+The `gaps` module probes these designed features and always reports them as
+SKIP so the coverage gap is explicit in the report:
+
+- TTL / `POST /api/v1/instance/{id}/renew`
+- janitor / `POST /api/v1/gc` (and the `instance.expired` event)
+- failure forensics / `POST /api/v1/instance/{id}/forensics`
+- Prometheus metrics / `GET /metrics`
+- label-driven batch delete / `DELETE /api/v1/instance?label=...`
+- live snapshots (offline snapshots remain on the legacy `/api` surface)
+
+Known implementation boundaries (documented in `docs/product-roadmap.md` §5.10)
+are not treated as failures: idempotency is process-local, token scopes are only
+enforced by the token/instance APIs (template/image scopes are reserved), events
+and tasks are in-process, port mappings do not survive a service restart, and
+unauthenticated `/api/v1` routes can be short-circuited by the HTTP middleware
+with a plain 401 instead of the v1 error envelope (the suite reports the
+envelope check as SKIP in that case).
+
+### Report
+
+`--report DIR` writes `summary.txt` (URL/user/image/git/bridge/template/guest/
+environment, pass/fail/skip counts, per-module counts, skipped design gaps) and
+`modules.txt` (one `module pass=... fail=... skip=...` line each).
 
 ## Run
 

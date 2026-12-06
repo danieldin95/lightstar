@@ -130,7 +130,7 @@ Commands:
                                  register an existing datastore file as an image
   image list                     list registered images
   image delete <name> [--force]  forget an image (the file is kept)
-  template create <name> --image <image> [--version <v>] [--cpu <n>] [--mem <MiB>] [--user <u>] [--protected]
+  template create <name> --image <image> [--network <bridge>] [--version <v>] [--cpu <n>] [--mem <MiB>] [--user <u>] [--protected]
                                  create a guest template on top of an image
   template list                  list templates
   template delete <name> [--force]  delete a template

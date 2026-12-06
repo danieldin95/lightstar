@@ -40,7 +40,7 @@ func TestCatalogTemplateLifecycle(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/template", "admin", password,
-		`{"name":"ubuntu","image":"ubuntu-24.04","protected":true,"defaultMem":4096}`))
+		`{"name":"ubuntu","image":"ubuntu-24.04","protected":true,"defaultMem":4096,"interfaces":[{"source":"virbr0"}]}`))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create template = %d: %s", w.Code, w.Body.String())
 	}
@@ -50,6 +50,9 @@ func TestCatalogTemplateLifecycle(t *testing.T) {
 	}
 	if created.Version != "v1" || created.DefaultUser != "ubuntu" || created.DefaultMem != 4096 {
 		t.Fatalf("template defaults = %+v", created)
+	}
+	if len(created.Interfaces) != 1 || created.Interfaces[0].Source != "virbr0" || created.Interfaces[0].Model != "virtio" {
+		t.Fatalf("template interfaces = %+v", created.Interfaces)
 	}
 
 	w = httptest.NewRecorder()
@@ -185,6 +188,9 @@ func TestApplyTemplate(t *testing.T) {
 	if conf.Labels[TemplateLabel] != "ubuntu" {
 		t.Fatalf("labels = %+v", conf.Labels)
 	}
+	if len(conf.Interfaces) != 1 || conf.Interfaces[0].Source != "virbr0" {
+		t.Fatalf("default interfaces = %+v", conf.Interfaces)
+	}
 
 	// User values win, and full clone is passed through.
 	overridden := &schema.Instance{Name: "ci-2", Template: "ubuntu", MaxCpu: 4, Clone: "full"}
@@ -227,5 +233,24 @@ func TestApplyTemplateNormalizesImageSource(t *testing.T) {
 	}
 	if len(conf.Disks) != 1 || conf.Disks[0].Source != "datastore@01:/ubuntu-24.04.qcow2" {
 		t.Fatalf("disk source = %+v", conf.Disks)
+	}
+}
+
+func TestApplyTemplateCarriesNetwork(t *testing.T) {
+	_ = automationFixture(t)
+	seedImage(t, "ubuntu-24.04")
+	if err := service.SERVICE.Templates.Add(schema.Template{
+		Name: "net-tpl", Version: "v1", Image: "ubuntu-24.04", OsFamily: "ubuntu",
+		DefaultUser: "ubuntu", DefaultCpu: 1, DefaultMem: 1024,
+		Interfaces: []schema.Interface{{Source: "br0", Model: "virtio"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	conf := &schema.Instance{Name: "ci-net", Template: "net-tpl"}
+	if status, code, err := applyTemplate(conf); err != nil || status != 0 || code != "" {
+		t.Fatalf("applyTemplate = %d %q %v", status, code, err)
+	}
+	if len(conf.Interfaces) != 1 || conf.Interfaces[0].Source != "br0" {
+		t.Fatalf("interfaces = %+v", conf.Interfaces)
 	}
 }

@@ -164,6 +164,7 @@ func (c *commands) templateCreate(args []string) int {
 	user := fs.String("user", "", "")
 	osFamily := fs.String("os-family", "", "")
 	minDisk := fs.String("min-disk", "", "")
+	network := fs.String("network", "", "")
 	protected := fs.Bool("protected", false, "")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return 2
@@ -181,6 +182,9 @@ func (c *commands) templateCreate(args []string) int {
 		"osFamily":    *osFamily,
 		"minDisk":     *minDisk,
 		"protected":   *protected,
+	}
+	if *network != "" {
+		body["interfaces"] = []map[string]string{{"source": *network, "model": "virtio"}}
 	}
 	raw, err := c.client.Post("/api/v1/template", body)
 	if err != nil {

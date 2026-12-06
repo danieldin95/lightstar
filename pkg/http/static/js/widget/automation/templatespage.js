@@ -2,6 +2,7 @@ import {AutomationPage} from "./page.js";
 import {I18N} from "../../lib/i18n.js";
 import {Option} from "../option.js";
 import {FormModalWid} from "../form/formmodal.js";
+import {BridgeApi} from "../../api/bridgeapi.js";
 import {TemplateCatalogApi, ImageCatalogApi} from "../../api/automationapi.js";
 import {TemplateInstantiateWid} from "./templateinstantiate.js";
 import {InstanceApi} from "../../api/instanceapi.js";
@@ -10,12 +11,22 @@ class TemplateCreateWid extends FormModalWid {
     constructor(props) {
         super(props);
         this.images = [];
+        this.bridges = [];
         this.render();
         this.loading();
     }
 
-    reset(images) {
+    reset(images, bridges) {
         this.images = Array.isArray(images) ? images : [];
+        this.bridges = Array.isArray(bridges) ? bridges : [];
+        const bridgeSelector = this.view.find("select[name='network']");
+        bridgeSelector.empty();
+        for (const bridge of this.bridges) {
+            bridgeSelector.append(Option(bridge.network ? `${bridge.network} #${bridge.name}` : bridge.name, bridge.name));
+        }
+        if (bridgeSelector.find("option").length === 0) {
+            bridgeSelector.append(Option("virbr0", "virbr0"));
+        }
         const selector = this.view.find("select[name='image']");
         selector.empty();
         for (const image of this.images) {
@@ -35,9 +46,11 @@ class TemplateCreateWid extends FormModalWid {
         this.view.find("form").serializeArray().forEach((item) => {
             values[item.name] = item.value;
         });
+        const network = (values.network || "").trim();
         return {
             name: (values.name || "").trim(),
             image: values.image || "",
+            interfaces: network ? [{source: network, model: "virtio"}] : [],
             version: (values.version || "v1").trim(),
             defaultCpu: parseInt(values.defaultCpu || "2", 10),
             defaultMem: parseInt(values.defaultMem || "2048", 10),
@@ -108,6 +121,10 @@ class TemplateCreateWid extends FormModalWid {
                         <input type="text" class="form-control form-control-sm" id="templateMinDisk"
                                name="minDisk" value="" placeholder="10GiB"/>
                     </div>
+                    <div class="form-group col-12 col-md-4">
+                        <label for="templateNetwork" class="col-form-label-sm">{{'network interface' | i}}</label>
+                        <select class="select-lg" id="templateNetwork" name="network"></select>
+                    </div>
                     <div class="form-group col-12">
                         <label class="d-inline-flex align-items-center mb-0" for="templateProtected">
                             <input type="checkbox" class="mr-2" id="templateProtected" name="protected">
@@ -133,7 +150,7 @@ class TemplateCreateWid extends FormModalWid {
 export class TemplatesPage extends AutomationPage {
     constructor(props) {
         super(props);
-        this.columns = 8;
+        this.columns = 9;
         this.api = new TemplateCatalogApi();
         this.images = [];
         this.items = [];
@@ -154,6 +171,7 @@ export class TemplatesPage extends AutomationPage {
                 <th>${I18N.i("initial user")}</th>
                 <th>${I18N.i("cpu")}</th>
                 <th>${I18N.i("memory")}</th>
+                <th>${I18N.i("network")}</th>
                 <th>${I18N.i("protected")}</th>
                 <th class="text-right">${I18N.i("actions")}</th>`,
             table: {columns: this.columns},
@@ -187,7 +205,10 @@ export class TemplatesPage extends AutomationPage {
         this.renderRows(this.loadingRow(this.columns));
         new ImageCatalogApi().list((resp) => {
             this.images = (resp && resp.items) || [];
-            this.createWid.reset(this.images);
+            new BridgeApi().list((bridges) => {
+                this.bridges = (bridges && bridges.resp) || [];
+                this.createWid.reset(this.images, this.bridges);
+            }, () => this.createWid.reset(this.images, []));
             this.api.list((list) => {
                 this.items = (list && list.items) || [];
                 this.renderTable();
@@ -221,6 +242,7 @@ export class TemplatesPage extends AutomationPage {
                 <td>${item.defaultUser || "-"}</td>
                 <td>${item.defaultCpu || 0}</td>
                 <td>${item.defaultMem || 0} MiB</td>
+                <td>${(item.interfaces && item.interfaces[0] && item.interfaces[0].source) || "-"}</td>
                 <td>${item.protected ? `<span class="badge badge-warning">${I18N.i("protected")}</span>` : "-"}</td>
                 <td class="text-right">
                     <button type="button" class="btn btn-outline-info btn-sm" data-instantiate="${item.name}"

@@ -152,7 +152,7 @@ Dashboard:
 
 | Module | What it does |
 | --- | --- |
-| **Guest Templates** | List guest templates, create one from a registered image (name, version, default CPU/memory, initial user, protected flag), **instantiate** one from the per-row **+** action (dedicated dialog: guest name, linked/full clone, hostname, initial user, SSH keys; image/CPU/memory come from the template), and delete unused templates. |
+| **Guest Templates** | List guest templates, create one from a registered image (name, version, default CPU/memory, initial user, **network interface**, protected flag), **instantiate** one from the per-row **+** action (dedicated dialog: guest name, linked/full clone, hostname, initial user, SSH keys; image/CPU/memory and network come from the template), and delete unused templates. |
 | **Image Library** | Register a qcow2/raw file that already lives in a datastore; the API detects the format, records the size and SHA-256, and refuses to remove an image that a template still uses. |
 | **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory, clone mode and initial user, so those fields are not duplicated; the dialog only asks for the project, deploy key and the user's SSH keys. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. |
 | **Deploy Keys** | Generate read-only SSH deploy keys for private repositories, copy the public key once, see fingerprints, and delete keys that no environment still references. |
@@ -174,7 +174,8 @@ default) to a free host port, then connect with the printed command/URL.
 Mappings default to `127.0.0.1`; set `LIGHTSTAR_PUBLIC_HOST` (or
 `--public:host`) to return an externally reachable address.
 
-Images without cloud-init/guest-agent cannot report an address. The same panel
+WebSSH logs in with the guest's Linux account (password); the prompt shows the
+guest target address. Images without cloud-init/guest-agent cannot report an address. The same panel
 has an **SSH address** editor (IP, port, user): set it once and the ssh command,
 WebSSH and readiness check use that endpoint (`Clear` returns to automatic
 detection). Only the guest owner or an administrator can change it.

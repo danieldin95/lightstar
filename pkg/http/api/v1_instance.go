@@ -403,6 +403,17 @@ func applyTemplate(conf *schema.Instance) (int, string, error) {
 		Bus:    "virtio",
 		Clone:  clone,
 	}}
+	// Network info belongs to the template so instantiated guests are
+	// reachable without repeating the interface in every create dialog.
+	if len(conf.Interfaces) == 0 {
+		if len(template.Interfaces) > 0 {
+			conf.Interfaces = append([]schema.Interface{}, template.Interfaces...)
+		} else {
+			// Backward compatibility for templates created before templates
+			// carried interfaces: use the standard libvirt default bridge.
+			conf.Interfaces = []schema.Interface{{Source: "virbr0", Model: "virtio"}}
+		}
+	}
 	return 0, "", nil
 }
 

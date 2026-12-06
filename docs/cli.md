@@ -466,7 +466,7 @@ startctl image register ubuntu-24.04 --datastore datastore@01 --file ubuntu.qcow
 startctl image list
 
 # 基于镜像创建模板（默认 CPU/内存/初始用户，可加保护）
-startctl template create ubuntu --image ubuntu-24.04 --cpu 2 --mem 2048 --protected
+startctl template create ubuntu --image ubuntu-24.04 --network virbr0 --cpu 2 --mem 2048 --protected
 startctl template list
 
 # 从模板创建实例：linked 走 qcow2 backing，full 复制镜像；可带标签与启动

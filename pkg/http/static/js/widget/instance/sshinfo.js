@@ -20,8 +20,15 @@ export class SshInfoWid extends Widget {
             return;
         }
         this.view = $(this.template());
-        this.view.find("[data-close]").on("click", () => $(this.wid).modal("hide"));
         $(this.wid).html(this.view);
+        // Delegate once per widget instance and use only Bootstrap's hide();
+        // touching modal classes by hand leaves _isShown set and the next open
+        // silently does nothing.
+        $(this.wid).off("click.ssh-close").on("click.ssh-close", "[data-close]", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            $(this.wid).modal("hide");
+        });
         this.rendered = true;
     }
 
@@ -219,7 +226,7 @@ export class SshInfoWid extends Widget {
             </div>
             <div class="modal-body" data-body></div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-outline-dark btn-sm" data-close>
+                <button type="button" data-close class="btn btn-outline-dark btn-sm">
                     <i class="bi bi-x-lg" aria-hidden="true"></i>{{'close' | i}}
                 </button>
             </div>
