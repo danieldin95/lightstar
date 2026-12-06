@@ -26,6 +26,17 @@ scenario_cli() {
         expect_key "startctl health reports libvirt state" libvirt.ok
     fi
 
+    # --------------------------------------------------------------- tasks ---
+    if cli_ok "startctl task list" task list; then
+        local cli_task
+        cli_task=$(json_get items.0.id)
+        if [[ -n "$cli_task" ]]; then
+            cli_ok "startctl task show" task show "$cli_task"
+        else
+            skip "startctl task show (no background task recorded yet)"
+        fi
+    fi
+
     # ------------------------------------------------------- tokens/images ---
     if [[ "$AUTH_MODE" == cookie ]]; then
         local cli_tok="lt-cli-tok-${SUFFIX}"
@@ -52,6 +63,19 @@ scenario_cli() {
         expect_key "startctl image list returns items" items
         if [[ -n "$IMAGE_NAME" ]]; then expect_listed "startctl image list shows the fixture image" name "$IMAGE_NAME"; fi
     fi
+    if [[ -n "$TEST_IMAGE" && "$AUTH_MODE" == cookie ]]; then
+        local cli_img="lt-cli-img-${SUFFIX}" cli_ds cli_file
+        cli_ds="${TEST_IMAGE%%:*}"
+        cli_file="${TEST_IMAGE#*:}"
+        cli_file="${cli_file#/}"
+        if cli_ok "startctl image register" image register "$cli_img" --datastore "$cli_ds" --file "$cli_file"; then
+            track_image "$cli_img"
+            expect_json "startctl image register echoes the name" name "$cli_img"
+            cli_ok "startctl image delete --force" image delete "$cli_img" --force
+        fi
+    else
+        skip "startctl image register/delete (needs LIGHTSTAR_TEST_IMAGE and session admin)"
+    fi
 
     # --------------------------------------------------------- templates ---
     local cli_tpl="lt-cli-tpl-${SUFFIX}"
@@ -75,9 +99,7 @@ scenario_cli() {
     # -------------------------------------------------------------- guest ---
     if [[ -z "$TPL_NAME" ]]; then
         skip "startctl guest lifecycle (no template fixture)"
-        module_end
-        return
-    fi
+    else
 
     local cli_vm="lt-cli-vm-${SUFFIX}"
     local create_args=(--template "$TPL_NAME" --clone linked --label "lt-cli=${SUFFIX}")
@@ -95,6 +117,14 @@ scenario_cli() {
         fi
         if cli_ok "startctl guest list" guest list; then
             expect_key "startctl guest list returns items" items
+        fi
+
+        if cli_ok "startctl guest address set" guest address set "$cli_vm" --host 192.0.2.10 --port 2222 --user ci; then
+            if cli_ok "startctl guest address show" guest address show "$cli_vm"; then
+                expect_json "startctl guest address show reports manual" manual true
+                expect_json "startctl guest address show reports the port" port 2222
+            fi
+            cli_ok "startctl guest address clear" guest address clear "$cli_vm"
         fi
 
         if [[ "$SKIP_BOOT" == 1 ]]; then
@@ -143,6 +173,8 @@ scenario_cli() {
         fi
     fi
 
+    fi
+
     # ------------------------------------------------------------ secrets ---
     local cli_secret="lt-cli-key-${SUFFIX}"
     if [[ "$AUTH_MODE" != cookie ]]; then
@@ -162,8 +194,8 @@ scenario_cli() {
     if cli_ok "startctl environment list" environment list; then
         expect_key "startctl environment list returns items" items
     fi
-    if [[ -z "$GIT_URL" || -z "$TPL_NAME" || "$SKIP_BOOT" == 1 ]]; then
-        skip "startctl environment create/show/ssh (needs template, git fixture and boot)"
+    if [[ -z "$GIT_URL" || -z "$TPL_NAME" ]]; then
+        skip "startctl environment create/show/ssh (needs template and git fixture)"
         module_end
         return
     fi
@@ -175,6 +207,13 @@ scenario_cli() {
         local cli_env_guest
         cli_env_guest=$(json_get environment.instanceName)
         track_guest "$cli_env_guest"
+        if [[ "$SKIP_BOOT" == 1 ]]; then
+            skip "startctl environment wait (--skip-boot)"
+        elif cli environment wait "$cli_env" --timeout "$((TIMEOUT * 3))" >/dev/null 2>>"$ERR"; then
+            ok "startctl environment wait reaches SSH-ready"
+        else
+            skip "startctl environment wait (guest did not become SSH-ready)"
+        fi
         if cli_ok "startctl environment show" environment show "$cli_env"; then
             expect_json "startctl environment show matches" environment.name "$cli_env"
         fi

@@ -31,6 +31,7 @@ TEST_IMAGE="${LIGHTSTAR_TEST_IMAGE:-}"
 GIT_URL="${LIGHTSTAR_TEST_GIT_URL:-}"
 BRIDGE="${LIGHTSTAR_TEST_BRIDGE:-virbr0}"
 CLOUD_USER="${LIGHTSTAR_TEST_CLOUD_USER:-ubuntu}"
+OS_FAMILY="${LIGHTSTAR_TEST_OS_FAMILY:-linux}"
 SKIP_BOOT="${LIGHTSTAR_SKIP_BOOT:-0}"
 VERIFY_CLONE="${LIGHTSTAR_VERIFY_CLONE:-0}"
 REPORT=""
@@ -51,6 +52,7 @@ Options (flags win over the environment):
   --image DS:FILE      datastore image to register    (LIGHTSTAR_TEST_IMAGE)
   --git-url URL        public git repo for env tests  (LIGHTSTAR_TEST_GIT_URL)
   --bridge NAME        template NIC bridge            (LIGHTSTAR_TEST_BRIDGE)
+  --os-family NAME     template guest family          (LIGHTSTAR_TEST_OS_FAMILY)
   --timeout SECONDS    per-request / poll timeout     (LIGHTSTAR_TIMEOUT)
   --report DIR         write summary.txt + modules.txt
   --keep               keep created resources for inspection
@@ -64,6 +66,7 @@ Options (flags win over the environment):
 Environment only:
   LIGHTSTAR_STARTCTL        startctl binary (default build/startctl)
   LIGHTSTAR_TEST_CLOUD_USER cloud-init login user (default ubuntu)
+  LIGHTSTAR_TEST_OS_FAMILY  guest family; "linux" selects virtio NICs (default linux)
   LIGHTSTAR_SKIP_BOOT=1     same as --skip-boot
   LIGHTSTAR_VERIFY_CLONE=1  same as --verify-clone
   LIGHTSTAR_INSECURE=0      same as --no-insecure
@@ -85,6 +88,7 @@ while [[ $# -gt 0 ]]; do
         --image) TEST_IMAGE="${2:?--image needs a value}"; shift 2 ;;
         --git-url) GIT_URL="${2:?--git-url needs a value}"; shift 2 ;;
         --bridge) BRIDGE="${2:?--bridge needs a value}"; shift 2 ;;
+        --os-family) OS_FAMILY="${2:?--os-family needs a value}"; shift 2 ;;
         --timeout) TIMEOUT="${2:?--timeout needs a value}"; shift 2 ;;
         --report) REPORT="${2:?--report needs a value}"; shift 2 ;;
         --keep) KEEP=1; shift ;;
@@ -228,6 +232,7 @@ _http() {
     esac
     [[ -n "$extra" ]] && args+=(-H "$extra")
     [[ -n "$data" ]] && args+=(-H 'Content-Type: application/json' -d "$data")
+    : >"$BODY"
     local out
     if out=$(curl "${args[@]}" "${URL}${path}" 2>"$ERR"); then :; else out="000 "; fi
     HTTP_CODE=${out%% *}
@@ -264,6 +269,7 @@ form() {
     local args=(-sS --max-time "$TIMEOUT" -o "$BODY" -w '%{http_code} %{content_type}' -b "$COOKIE" -c "$COOKIE")
     [[ "$INSECURE" == 1 ]] && args+=(-k)
     for pair in "$@"; do args+=(--data-urlencode "$pair"); done
+    : >"$BODY"
     local out
     if out=$(curl "${args[@]}" "${URL}${path}" 2>"$ERR"); then :; else out="000 "; fi
     HTTP_CODE=${out%% *}
@@ -275,6 +281,19 @@ form() {
 asset_probe() {
     local path=$1 args=(-sS --max-time "$TIMEOUT" -o /dev/null -w '%{http_code} %{size_download}')
     [[ "$INSECURE" == 1 ]] && args+=(-k)
+    local out
+    if out=$(curl "${args[@]}" "${URL}${path}" 2>/dev/null); then :; else out="000 0"; fi
+    ASSET_CODE=${out%% *}
+    ASSET_SIZE=${out##* }
+}
+
+# asset_probe_auth <path> is asset_probe for authenticated static files (the
+# WebSSH assets under /static/sshy require a session or bearer token). It
+# follows redirects, because /index.html redirects to the directory.
+asset_probe_auth() {
+    local path=$1 args=(-sS -L --max-time "$TIMEOUT" -o /dev/null -w '%{http_code} %{size_download}' -b "$COOKIE" -c "$COOKIE")
+    [[ "$INSECURE" == 1 ]] && args+=(-k)
+    [[ "$AUTH_MODE" == bearer && -n "$BEARER" ]] && args+=(-H "Authorization: Bearer $BEARER")
     local out
     if out=$(curl "${args[@]}" "${URL}${path}" 2>/dev/null); then :; else out="000 0"; fi
     ASSET_CODE=${out%% *}
@@ -574,12 +593,14 @@ ssh_at() {
     ssh "${args[@]}" "${login}@${host}" "$cmd"
 }
 
-# ssh_guest <command>: retried SSH against the main test guest.
+# ssh_guest <command>: retried SSH against the main test guest. sshd can accept
+# TCP before cloud-init has written the authorized keys, so retry with a short
+# backoff instead of giving up after the first authentication failure.
 ssh_guest() {
     local cmd=$1 attempt
-    for attempt in 1 2 3; do
+    for attempt in 1 2 3 4 5 6 7 8; do
         if ssh_at "$cmd" "$VM_IP" "$CLOUD_USER" 2>>"$ERR"; then return 0; fi
-        sleep 2
+        sleep 3
     done
     return 1
 }
@@ -669,6 +690,7 @@ write_report() {
         printf 'imageName=%s\n' "${IMAGE_NAME:-}"
         printf 'git=%s\n' "${GIT_URL:-<none>}"
         printf 'bridge=%s\n' "$BRIDGE"
+        printf 'osFamily=%s\n' "$OS_FAMILY"
         printf 'cloudUser=%s\n' "$CLOUD_USER"
         printf 'startctl=%s\n' "$STARTCTL"
         printf 'skipBoot=%s\n' "$SKIP_BOOT"
@@ -700,6 +722,7 @@ say "  user   $USER"
 say "  image  ${TEST_IMAGE:-<first catalog image>}"
 say "  git    ${GIT_URL:-<skipped>}"
 say "  bridge $BRIDGE"
+say "  family $OS_FAMILY"
 
 if [[ "$AUTH_MODE" == bearer ]]; then
     say "  auth   bearer token (session login skipped)"

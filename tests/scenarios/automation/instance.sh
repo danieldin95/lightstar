@@ -125,7 +125,10 @@ PY
         else
             if wait_guest_status "$VM_UUID" $((SECONDS + TIMEOUT * 4)); then
                 ok "guest becomes SSH-ready (ip ${VM_IP:-?})"
-                if [[ "$SSH_KEY_OK" == 1 ]] && ssh_guest "hostname" >"$WORK/hostname" 2>>"$ERR"; then
+                expect_present "status reports the detected guest IP" ip
+                if [[ "$SSH_KEY_OK" != 1 ]] || ! command -v ssh >/dev/null 2>&1; then
+                    skip "SSH login with the cloud-init key (ssh-keygen/ssh is not available)"
+                elif ssh_guest "hostname" >"$WORK/hostname" 2>>"$ERR"; then
                     if [[ "$(tr -d '[:space:]' <"$WORK/hostname")" == "$VM_NAME" ]]; then
                         ok "SSH login with the cloud-init key works (hostname matches)"
                     else
@@ -192,8 +195,8 @@ PY
         if [[ -n "$IMAGE_DS" && -n "$IMAGE_FILE" ]]; then
             local prefix="lt-batch-${SUFFIX}-"
             local batch_body
-            batch_body=$(printf '{"count":2,"namePrefix":"%s","start":false,"template":{"maxCpu":1,"maxMem":524288,"disks":[{"source":"%s:/%s","clone":"linked","format":"%s"}]}}' \
-                "$prefix" "$IMAGE_DS" "${IMAGE_FILE#/}" "${IMAGE_FORMAT:-qcow2}")
+            batch_body=$(printf '{"count":2,"namePrefix":"%s","start":false,"template":{"datastore":"%s","maxCpu":1,"maxMem":524288,"disks":[{"source":"%s:/%s","clone":"linked","format":"%s"}]}}' \
+                "$prefix" "$IMAGE_DS" "$IMAGE_DS" "${IMAGE_FILE#/}" "${IMAGE_FORMAT:-qcow2}")
             api POST /api/v1/instance/batch "$batch_body"
             if [[ "$HTTP_CODE" == 202 ]]; then
                 ok "batch create returns a task"

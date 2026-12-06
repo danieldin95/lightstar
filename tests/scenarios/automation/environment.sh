@@ -79,11 +79,6 @@ scenario_environment() {
         module_end
         return
     fi
-    if [[ "$SKIP_BOOT" == 1 ]]; then
-        skip "environment happy path (--skip-boot)"
-        module_end
-        return
-    fi
 
     ENV_NAME="lt-env-${SUFFIX}"
     local repo_path="/home/${CLOUD_USER}/repo"
@@ -151,12 +146,17 @@ scenario_environment() {
         skip "secret-in-use protection (environment was created without deploy-key auth)"
     fi
 
-    if wait_guest_status "$env_uuid" $((SECONDS + TIMEOUT * 4)); then
+    if [[ "$SKIP_BOOT" == 1 ]]; then
+        skip "environment readiness / clone verification (--skip-boot)"
+    elif wait_guest_status "$env_uuid" $((SECONDS + TIMEOUT * 4)); then
         ok "environment guest is SSH-ready (ip ${VM_IP:-?})"
         if [[ "$VERIFY_CLONE" == 1 && "$SSH_KEY_OK" == 1 ]]; then
-            local attempt cloned=0
-            for attempt in 1 2 3 4 5 6; do
-                if ssh_at "test -d ${repo_path} && git -C ${repo_path} log --oneline -1" "$VM_IP" "$CLOUD_USER" >"$WORK/clone" 2>>"$ERR"; then
+            # cloud-init installs git and clones the project before it reports
+            # done; wait for that (bounded by cloud-init's own timeout) instead
+            # of assuming the clone finished as soon as sshd is reachable.
+            local deadline=$((SECONDS + TIMEOUT)) cloned=0
+            while ((SECONDS < deadline)); do
+                if ssh_at "timeout 120 cloud-init status --wait >/dev/null 2>&1; test -d ${repo_path} && git -C ${repo_path} log --oneline -1" "$VM_IP" "$CLOUD_USER" >"$WORK/clone" 2>>"$ERR"; then
                     cloned=1
                     break
                 fi

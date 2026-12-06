@@ -17,10 +17,11 @@ scenario_catalog() {
         ds="${TEST_IMAGE%%:*}"
         file="${TEST_IMAGE#*:}"
         file="${file#/}"
+        while [[ "$file" == ./* ]]; do file="${file#./}"; done
         IMAGE_DS="$ds"
         IMAGE_FILE="$file"
         IMAGE_NAME="lt-img-${SUFFIX}"
-        api POST /api/v1/image "{\"name\":\"${IMAGE_NAME}\",\"datastore\":\"${ds}\",\"file\":\"${file}\",\"osFamily\":\"ubuntu\",\"defaultUser\":\"${CLOUD_USER}\"}"
+        api POST /api/v1/image "{\"name\":\"${IMAGE_NAME}\",\"datastore\":\"${ds}\",\"file\":\"${file}\",\"osFamily\":\"${OS_FAMILY}\",\"defaultUser\":\"${CLOUD_USER}\"}"
         if [[ "$HTTP_CODE" == 201 ]]; then
             ok "register image ${IMAGE_NAME} from ${ds}:${file}"
             IMAGE_CREATED=1
@@ -89,7 +90,7 @@ scenario_catalog() {
 
     # ------------------------------------------------------------ templates ---
     TPL_NAME="lt-tpl-${SUFFIX}"
-    api POST /api/v1/template "{\"name\":\"${TPL_NAME}\",\"image\":\"${IMAGE_NAME}\",\"defaultCpu\":1,\"defaultMem\":512,\"defaultUser\":\"${CLOUD_USER}\",\"osFamily\":\"ubuntu\",\"minDisk\":\"10GiB\",\"protected\":true,\"interfaces\":[{\"source\":\"${BRIDGE}\",\"model\":\"virtio\"}]}"
+    api POST /api/v1/template "{\"name\":\"${TPL_NAME}\",\"image\":\"${IMAGE_NAME}\",\"defaultCpu\":1,\"defaultMem\":512,\"defaultUser\":\"${CLOUD_USER}\",\"osFamily\":\"${OS_FAMILY}\",\"minDisk\":\"10GiB\",\"protected\":true,\"interfaces\":[{\"source\":\"${BRIDGE}\",\"model\":\"virtio\"}]}"
     if [[ "$HTTP_CODE" != 201 ]]; then
         bad "create guest template ${TPL_NAME}" "HTTP $HTTP_CODE $(head -c 300 "$BODY")"
         TPL_NAME=""
@@ -102,7 +103,7 @@ scenario_catalog() {
     expect_json "template keeps defaultCpu" defaultCpu 1
     expect_json "template keeps defaultMem" defaultMem 512
     expect_json "template keeps defaultUser" defaultUser "$CLOUD_USER"
-    expect_json "template keeps osFamily" osFamily ubuntu
+    expect_json "template keeps osFamily" osFamily "$OS_FAMILY"
     expect_json "template keeps minDisk" minDisk 10GiB
     expect_json "template is protected" protected true
     expect_json "template persists interface source" interfaces.0.source "$BRIDGE"

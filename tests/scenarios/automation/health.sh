@@ -49,10 +49,6 @@ scenario_health() {
         /static/js/widget/automation/templateinstantiate.js
         /static/js/api/automationapi.js
         /static/images/automation.svg
-        /static/sshy/index.html
-        /static/sshy/js/auth_handler.js
-        /static/sshy/js/SSHyClient.js
-        /static/sshy/css/xterm.css
     )
     local path
     for path in "${assets[@]}"; do
@@ -63,6 +59,31 @@ scenario_health() {
             bad "static asset ${path}" "HTTP ${ASSET_CODE} size ${ASSET_SIZE:-0}"
         fi
     done
+
+    # WebSSH assets live under /static/sshy, which the HTTP layer keeps behind
+    # authentication; the terminal page may therefore only be opened by a
+    # signed-in user. Probe them with the ambient session/token (index.html
+    # redirects to the directory, so follow the redirect).
+    local sshy_assets=(
+        /static/sshy/index.html
+        /static/sshy/js/auth_handler.js
+        /static/sshy/js/SSHyClient.js
+        /static/sshy/css/xterm.css
+    )
+    for path in "${sshy_assets[@]}"; do
+        asset_probe_auth "$path"
+        if [[ "$ASSET_CODE" == 200 && "${ASSET_SIZE:-0}" -gt 0 ]]; then
+            ok "authenticated WebSSH asset ${path} is served"
+        else
+            bad "authenticated WebSSH asset ${path}" "HTTP ${ASSET_CODE} size ${ASSET_SIZE:-0}"
+        fi
+    done
+    asset_probe /static/sshy/index.html
+    if [[ "$ASSET_CODE" == 401 ]]; then
+        ok "anonymous WebSSH page is rejected (401)"
+    else
+        bad "anonymous WebSSH page is rejected" "HTTP ${ASSET_CODE}, wanted 401"
+    fi
 
     module_end
 }

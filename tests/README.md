@@ -25,14 +25,28 @@ the summary and the report. The checks are split into
 and share fixtures through the entry (`IMAGE_NAME`, `TPL_NAME`, `VM_NAME`,
 `VM_UUID`, `ENV_NAME`, ...).
 
+| Module | Responsibility |
+| --- | --- |
+| `health.sh` | Public/auth health, v1 error envelope, Dashboard + SSH static assets |
+| `token.sh` | Token lifecycle, scopes, expiry, revocation, `token:<name>` audit identity |
+| `catalog.sh` | Image register/get/list/delete/checksum and template CRUD/protection/`interfaces` |
+| `instance.sh` | Template instantiation, cloud-init, labels, by-name, idempotency, validation, status/ready, SSE, batch tasks; creates the main VM |
+| `ssh.sh` | SSH bundle, manual address, port mappings and real TCP reachability, WebSSH fields |
+| `environment.sh` | Deploy-key secrets, environment validation/preflight and the environment happy path |
+| `cli.sh` | startctl passthrough for tokens, images, templates, guests, port maps, secrets and environments |
+| `gaps.sh` | Probes designed-but-unimplemented endpoints and reports them as SKIP |
+
 ### Run
 
 ```bash
 # Local: the service is on this machine; fixtures point at datastore files and
-# a git repository reachable by the LightStar host.
+# a git repository. The URL must be readable by the LightStar host (preflight)
+# and, when clone verification is enabled, by the guest (the clone runs there).
 export LIGHTSTAR_URL=https://127.0.0.1:10010
 export LIGHTSTAR_PASSWORD=secret            # or set LIGHTSTAR_TOKEN / --token
 export LIGHTSTAR_TEST_IMAGE=datastore@01:ubuntu-24.04-cloudimg-amd64.qcow2
+# file:// works for the preflight only; use a guest-reachable URL (git://, https)
+# with LIGHTSTAR_VERIFY_CLONE=1.
 export LIGHTSTAR_TEST_GIT_URL=file:///srv/git/demo.git
 export LIGHTSTAR_TEST_BRIDGE=virbr0
 tests/automation.sh --report build/automation-report
@@ -41,9 +55,10 @@ tests/automation.sh --report build/automation-report
 # credentials and fixture paths come from the environment; none are committed.
 LIGHTSTAR_URL=https://127.0.0.1:10010 \
 LIGHTSTAR_PASSWORD="$LIGHTSTAR_PASSWORD" \
-LIGHTSTAR_TEST_IMAGE="datastore@01:<cloud-image>.qcow2" \
-LIGHTSTAR_TEST_GIT_URL="file:///<path-to-bare-repo>" \
-LIGHTSTAR_TEST_CLOUD_USER=ubuntu \
+LIGHTSTAR_TEST_IMAGE="datastore@01:images/<cloud-image>.qcow2" \
+LIGHTSTAR_TEST_GIT_URL="git://192.168.240.1/lightstar-repo.git" \
+LIGHTSTAR_TEST_BRIDGE=virbr3 \
+LIGHTSTAR_TEST_CLOUD_USER=debian \
 LIGHTSTAR_VERIFY_CLONE=1 \
   tests/automation.sh --report build/automation-250 --verbose
 
@@ -68,6 +83,7 @@ Flags win over the environment.
 | `--image` | `LIGHTSTAR_TEST_IMAGE` | unset | `datastore@NN:relative/file` image to register as the fixture |
 | `--git-url` | `LIGHTSTAR_TEST_GIT_URL` | unset | Public/clonable git URL for the environment happy path |
 | `--bridge` | `LIGHTSTAR_TEST_BRIDGE` | `virbr0` | Bridge written into the template `interfaces` |
+| `--os-family` | `LIGHTSTAR_TEST_OS_FAMILY` | `linux` | Template `osFamily`; `linux` selects the virtio NIC model (the default branch forces rtl8139) |
 | `--timeout` | `LIGHTSTAR_TIMEOUT` | `60` | Per-request and status-poll timeout (seconds) |
 | `--report` | | unset | Write `summary.txt` and `modules.txt` into this directory |
 | `--keep` | | off | Keep created resources and print their names |
@@ -78,12 +94,18 @@ Flags win over the environment.
 | `--verify-clone` | `LIGHTSTAR_VERIFY_CLONE` | `0` | SSH into the environment guest and verify the project checkout with `git log` |
 | | `LIGHTSTAR_STARTCTL` | `build/startctl` | startctl binary used by the `cli` module |
 | | `LIGHTSTAR_TEST_CLOUD_USER` | `ubuntu` | cloud-init login user (template `defaultUser`) |
+| | `LIGHTSTAR_TEST_OS_FAMILY` | `linux` | Guest family used by the fixture template |
 
-Requirements: Bash 4+, `curl`, `python3`; `ssh`/`ssh-keygen` are optional (real
-SSH, port-map TCP and clone checks SKIP without them). The target image must
-ship cloud-init and sshd; the LightStar host needs `genisoimage` (or
-mkisofs/xorriso), `qemu-img` and `git`. Port-map reachability assumes the suite
-runs on the LightStar host (the mapping binds `127.0.0.1` by default).
+Requirements: Bash 4+, `curl`, `python3`. `ssh`/`ssh-keygen` are optional: the
+real-SSH login, in-guest clone and any check that needs the generated key are
+reported as SKIP when the client tools are missing (the port-map TCP check only
+needs `python3` and a SSH-ready guest). The target image must ship cloud-init
+and sshd; the LightStar host needs `genisoimage` (or mkisofs/xorriso), `qemu-img`
+and `git`. Use `LIGHTSTAR_TEST_OS_FAMILY=linux` for Linux cloud images: the
+domain builder forces the rtl8139 NIC model for other families and many cloud
+kernels have no driver for it (readiness then never happens). Port-map
+reachability assumes the suite runs on the LightStar host (the mapping binds
+`127.0.0.1` by default).
 
 ### Coverage matrix
 
@@ -97,8 +119,8 @@ runs on the LightStar host (the mapping binds `127.0.0.1` by default).
 | M6 tasks + SSE events | `instance` | `GET /api/v1/events` streams `text/event-stream`, `data:` frames, replay `instance.created`/`: ready`; async batch task polling |
 | M15 project environments | `environment`, `cli` | Environment validation/preflight errors (template+image, unknown/missing template, missing project URL, auth type/secretRef, unreachable URL `project_unreachable`, invalid sshKeys); happy path create/duplicate 409/list/get/ssh/delete with guest cleanup; optional in-guest clone verification |
 | M16 deploy-key secrets | `environment`, `cli` | Secret create (public key only, fingerprint), duplicate 422, list is public-only, unknown 404, secret-in-use 409, delete 200 |
-| Dashboard automation UI | `health` | All `container/automation.js`, `widget/automation/*`, `api/automationapi.js`, `images/automation.svg` and `sshy` assets return 200 |
-| startctl passthrough | `cli` | `version`, `health`, `token create/list/delete`, `image list`, `template create --network`/list/delete, `guest create --template/--label/--ssh-key`, show/list/wait/ssh/portmap add/list/remove, remove --force, `secret create/list/delete`, `environment list/show/ssh` (+create/delete with a git fixture) |
+| Dashboard automation UI | `health` | `container/automation.js`, `widget/automation/*`, `api/automationapi.js`, `images/automation.svg` are public 200; the WebSSH assets under `/static/sshy` are served 200 with a session/token and the anonymous WebSSH page is rejected with 401 |
+| startctl passthrough | `cli` | `version`, `health`, `token create/list/delete`, `image register/list/delete`, `template create --network`/list/delete, `guest create --template/--label/--ssh-key`, show/list/wait/ssh/address set+show+clear/portmap add/list/remove, remove --force, `task list`, `secret create/list/delete`, `environment list/show/ssh/wait` (+create/delete with a git fixture) |
 | Not implemented in v0.9 | `gaps` | TTL renew, janitor/`POST /api/v1/gc`, forensics, `GET /metrics`, `DELETE /api/v1/instance?label=...`, live snapshots: probed once, always reported as SKIP with the observed HTTP status |
 
 ### Not implemented in v0.9

@@ -20,7 +20,7 @@ gap_probe() {
             ;;
     esac
     skip "$reason"
-    GAP_LIST="${GAP_LIST:+${GAP_LIST},}${label}"
+    GAP_LIST="${GAP_LIST:+${GAP_LIST},}${label} [HTTP ${HTTP_CODE}]"
 }
 
 scenario_gaps() {

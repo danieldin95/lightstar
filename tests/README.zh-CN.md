@@ -23,13 +23,26 @@ libvirt 支撑的运行中 LightStar 服务器。它检查命令结果，并通�
 中，并通过入口共享测试夹具（`IMAGE_NAME`、`TPL_NAME`、`VM_NAME`、`VM_UUID`、
 `ENV_NAME` 等）。
 
+| 模块 | 职责 |
+| --- | --- |
+| `health.sh` | 公有/认证健康检查、v1 错误信封、Dashboard 与 SSH 静态资源 |
+| `token.sh` | Token 生命周期、scope、过期、吊销、`token:<name>` 审计身份 |
+| `catalog.sh` | 镜像注册/详情/列表/删除/校验和，模板 CRUD/保护/`interfaces` |
+| `instance.sh` | 模板实例化、cloud-init、标签、按名、幂等、校验、状态/就绪、SSE、批量任务；创建主测试机 |
+| `ssh.sh` | SSH bundle、手动地址、端口映射与真实 TCP 连通性、WebSSH 字段 |
+| `environment.sh` | Deploy Key Secret、环境校验/预检与环境 happy path |
+| `cli.sh` | startctl 透传：token、镜像、模板、客户机、端口映射、Secret、环境 |
+| `gaps.sh` | 探测设计但未实现的接口并记为 SKIP |
+
 ### 运行
 
 ```bash
-# 本机运行：服务在本机，夹具指向数据存储文件和服务端可访问的 git 仓库。
+# 本机运行：服务在本机，夹具指向数据存储文件和 git 仓库。该地址必须能被
+# LightStar 宿主机读取（预检），启用克隆校验时还必须能被客户机访问（克隆在客户机内执行）。
 export LIGHTSTAR_URL=https://127.0.0.1:10010
 export LIGHTSTAR_PASSWORD=secret            # 也可以使用 LIGHTSTAR_TOKEN / --token
 export LIGHTSTAR_TEST_IMAGE=datastore@01:ubuntu-24.04-cloudimg-amd64.qcow2
+# file:// 只适合预检；要与 LIGHTSTAR_VERIFY_CLONE=1 一起用，请改成客户机可达的地址（git://、https）。
 export LIGHTSTAR_TEST_GIT_URL=file:///srv/git/demo.git
 export LIGHTSTAR_TEST_BRIDGE=virbr0
 tests/automation.sh --report build/automation-report
@@ -38,9 +51,10 @@ tests/automation.sh --report build/automation-report
 # 仓库中不保存任何 250 的凭据或固定路径。
 LIGHTSTAR_URL=https://127.0.0.1:10010 \
 LIGHTSTAR_PASSWORD="$LIGHTSTAR_PASSWORD" \
-LIGHTSTAR_TEST_IMAGE="datastore@01:<cloud-image>.qcow2" \
-LIGHTSTAR_TEST_GIT_URL="file:///<path-to-bare-repo>" \
-LIGHTSTAR_TEST_CLOUD_USER=ubuntu \
+LIGHTSTAR_TEST_IMAGE="datastore@01:images/<cloud-image>.qcow2" \
+LIGHTSTAR_TEST_GIT_URL="git://192.168.240.1/lightstar-repo.git" \
+LIGHTSTAR_TEST_BRIDGE=virbr3 \
+LIGHTSTAR_TEST_CLOUD_USER=debian \
 LIGHTSTAR_VERIFY_CLONE=1 \
   tests/automation.sh --report build/automation-250 --verbose
 
@@ -64,6 +78,7 @@ tests/automation.sh --skip-boot --token "$LIGHTSTAR_TOKEN"
 | `--image` | `LIGHTSTAR_TEST_IMAGE` | 无 | 注册为夹具的镜像，格式 `datastore@NN:相对路径` |
 | `--git-url` | `LIGHTSTAR_TEST_GIT_URL` | 无 | 环境 happy path 使用的可克隆 git 地址 |
 | `--bridge` | `LIGHTSTAR_TEST_BRIDGE` | `virbr0` | 写入模板 `interfaces` 的网桥 |
+| `--os-family` | `LIGHTSTAR_TEST_OS_FAMILY` | `linux` | 模板 `osFamily`；`linux` 才会使用 virtio 网卡（其它分支会强制 rtl8139） |
 | `--timeout` | `LIGHTSTAR_TIMEOUT` | `60` | 单请求与状态轮询超时（秒） |
 | `--report` | | 无 | 写入 `summary.txt` 与 `modules.txt` 的目录 |
 | `--keep` | | 关 | 保留创建的资源并打印名称 |
@@ -74,11 +89,15 @@ tests/automation.sh --skip-boot --token "$LIGHTSTAR_TOKEN"
 | `--verify-clone` | `LIGHTSTAR_VERIFY_CLONE` | `0` | SSH 进入环境客户机，用 `git log` 验证项目已克隆 |
 | | `LIGHTSTAR_STARTCTL` | `build/startctl` | `cli` 模块使用的 startctl 二进制 |
 | | `LIGHTSTAR_TEST_CLOUD_USER` | `ubuntu` | cloud-init 登录用户（模板 `defaultUser`） |
+| | `LIGHTSTAR_TEST_OS_FAMILY` | `linux` | 夹具模板使用的客户机 family |
 
-依赖：Bash 4+、`curl`、`python3`；`ssh`/`ssh-keygen` 可选（缺少时真实 SSH、端口
-映射 TCP 与克隆校验记为 SKIP）。目标镜像需内置 cloud-init 与 sshd；LightStar
-宿主机需要 `genisoimage`（或 mkisofs/xorriso）、`qemu-img` 和 `git`。端口映射
-连通性检查假设套件运行在 LightStar 宿主机上（默认只绑定 `127.0.0.1`）。
+依赖：Bash 4+、`curl`、`python3`。`ssh`/`ssh-keygen` 可选：缺少时真实 SSH 登录、
+客户机内克隆等依赖生成密钥的检查记为 SKIP（端口映射 TCP 检查只需要 `python3`
+和已就绪的客户机）。目标镜像需内置 cloud-init 与 sshd；LightStar 宿主机需要
+`genisoimage`（或 mkisofs/xorriso）、`qemu-img` 和 `git`。Linux cloud 镜像请设置
+`LIGHTSTAR_TEST_OS_FAMILY=linux`：其它 family 会强制 rtl8139 网卡，很多 cloud
+内核没有该驱动，导致客户机永远不就绪。端口映射连通性检查假设套件运行在
+LightStar 宿主机上（默认只绑定 `127.0.0.1`）。
 
 ### 覆盖矩阵
 
@@ -92,7 +111,7 @@ tests/automation.sh --skip-boot --token "$LIGHTSTAR_TOKEN"
 | M6 任务与 SSE 事件 | `instance` | `GET /api/v1/events` 返回 `text/event-stream`、`data:` 帧、回放 `instance.created`/`: ready`；异步批量任务轮询 |
 | M15 项目环境 | `environment`、`cli` | 环境校验/预检错误（template+image、未知/缺失模板、缺少 project.url、认证类型/secretRef、不可达仓库 `project_unreachable`、非法 sshKeys）；happy path 创建/重复 409/列表/详情/ssh/删除并回收客户机；可选客户机内克隆校验 |
 | M16 Deploy Key Secret | `environment`、`cli` | Secret 创建（只返回公钥、fingerprint）、重复 422、列表只含公开信息、未知 404、被环境引用 409、删除 200 |
-| Dashboard 自动化界面 | `health` | `container/automation.js`、`widget/automation/*`、`api/automationapi.js`、`images/automation.svg` 与 `sshy` 资源均返回 200 |
+| Dashboard 自动化界面 | `health` | `container/automation.js`、`widget/automation/*`、`api/automationapi.js`、`images/automation.svg` 为公开 200；`/static/sshy` 下的 WebSSH 资源需会话/Token 才返回 200，匿名访问 WebSSH 页面返回 401 |
 | startctl 透传 | `cli` | `version`、`health`、`token create/list/delete`、`image list`、`template create --network`/list/delete、`guest create --template/--label/--ssh-key`、show/list/wait/ssh/portmap add/list/remove、remove --force、`secret create/list/delete`、`environment list/show/ssh`（有 git 夹具时含 create/delete） |
 | v0.9 未实现能力 | `gaps` | TTL 续期、janitor/`POST /api/v1/gc`、forensics、`GET /metrics`、`DELETE /api/v1/instance?label=...`、在线快照：各探测一次并始终记 SKIP，附实际 HTTP 状态 |
 
