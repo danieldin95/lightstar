@@ -1,0 +1,50 @@
+> 本文档仅有简体中文版本（中文文档索引）。
+
+# LightStar 文档索引
+
+本页汇总仓库中由项目维护的文档，并列出各文档的简体中文版与英文版。提供中英文
+对照的文档会在顶部显示 English 与简体中文之间的语言切换链接；CLI 指南、产品
+路线图和本索引本身仅有简体中文版本。
+
+## 项目文档
+
+| 文档 | 简体中文 | English |
+| --- | --- | --- |
+| 项目总览 | [README.zh-CN.md](../README.zh-CN.md) | [README.md](../README.md) |
+| Dashboard 指南 | [docs/dashboard.zh-CN.md](dashboard.zh-CN.md) | [docs/dashboard.md](dashboard.md) |
+| startctl CLI 指南 | [docs/cli.md](cli.md) | 无英文版本（仅有中文） |
+| 产品路线图 | [docs/product-roadmap.md](product-roadmap.md) | 无英文版本（仅有中文） |
+| 容器与迁移指南 | [docker/README.zh-CN.md](../docker/README.zh-CN.md) | [docker/README.md](../docker/README.md) |
+| 二进制安装指南 | [dist/README.zh-CN.md](../dist/README.zh-CN.md) | [dist/README.md](../dist/README.md) |
+| 端到端测试场景 | [tests/README.zh-CN.md](../tests/README.zh-CN.md) | [tests/README.md](../tests/README.md) |
+| Kubernetes 部署 | [deploy/k8s/README.zh-CN.md](../deploy/k8s/README.zh-CN.md) | [deploy/k8s/README.md](../deploy/k8s/README.md) |
+| KVM 示例 | [misc/example/README.zh-CN.md](../misc/example/README.zh-CN.md) | [misc/example/README.md](../misc/example/README.md) |
+| NFS 示例 | [misc/example/nfs/setup.zh-CN.md](../misc/example/nfs/setup.zh-CN.md) | [misc/example/nfs/setup.md](../misc/example/nfs/setup.md) |
+| 嵌套虚拟化示例 | [misc/example/vmonvm.zh-CN.md](../misc/example/vmonvm.zh-CN.md) | [misc/example/vmonvm.md](../misc/example/vmonvm.md) |
+| Ansible playbook | [misc/playbook/readme.zh-CN.md](../misc/playbook/readme.zh-CN.md) | [misc/playbook/readme.md](../misc/playbook/readme.md) |
+| hoster 包说明 | [pkg/hoster/README.zh-CN.md](../pkg/hoster/README.zh-CN.md) | [pkg/hoster/README.md](../pkg/hoster/README.md) |
+
+`docs/cli.md` 和 `docs/product-roadmap.md` 目前只有简体中文版本，没有对应的
+英文文件。
+
+## 未翻译的第三方上游文档
+
+以下文档来自第三方上游项目，保持其上游语言，不提供中文翻译：
+
+- noVNC 控制台资源：`pkg/http/static/console/README.md` 及其 vendor 目录中的
+  上游 README（如 `pkg/http/static/console/vendor/browser-es-module-loader/README.md`、
+  `pkg/http/static/console/vendor/pako/README.md`）。
+- SSHy WebSSH 客户端：`pkg/http/static/sshy/README.md`。
+- spice-html5 学习资料：`misc/learn/spice-html5/src/thirdparty/browser-es-module-loader/README.md`。
+- Go 依赖 vendor 目录中的 README：`vendor/github.com/beevik/etree`、
+  `vendor/github.com/gorilla/mux`、`vendor/github.com/satori/go.uuid`、
+  `vendor/gopkg.in/yaml.v2` 等。
+
+`pkg/compute/README.md` 是空文件，无需翻译。
+
+## 翻译约定
+
+- 命令、代码围栏、URL、路径、API 名称、镜像链接和表格保持原样，不翻译。
+- 正文使用简体中文技术表述，术语在各文档间保持一致。
+- 中文文档中的站内链接优先指向对应的中文文档；外部链接和图片链接保持不变。
+- 英文文档保留原文，仅增加语言切换链接，不替换或删除英文内容。

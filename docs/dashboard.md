@@ -1,3 +1,5 @@
+[English](dashboard.md) | [简体中文](dashboard.zh-CN.md)
+
 # LightStar Dashboard guide
 
 LightStar's web Dashboard is the primary management interface for libvirt hosts.
@@ -27,10 +29,11 @@ Local datastores
 
 The Dashboard supports guest lifecycle and devices, snapshots, virtual
 networks, storage, an audit log, and Linux Bridge management. Audit records live
-in the left navigation rail, with search, paging, CSV export, and click-through
-details. The rail shows counts for guests, datastores, networks,
-and Linux bridges. Instance, datastore, and network lists have filters;
-bulk selection only includes the rows currently visible.
+in the left navigation rail with click-through details; administrators can open
+the full audit log for search, filters, paging and CSV export. The rail shows
+counts for guests, datastores, networks, and Linux bridges. Instance, datastore,
+and network lists have filters; bulk selection only includes the rows currently
+visible.
 
 ## Zones and remote nodes
 
@@ -41,6 +44,9 @@ other LightStar instances configured in the manager's `zone.json`.
 Administrators can manage remote nodes from the zone selector's **Manage
 nodes** action (page `#/zones`): add a node with a name, URL and login
 credentials, edit its URL and credentials, test the connection, or remove it.
+The list shows a Local or Remote badge, the machine hostname fetched from the
+node's `/api/hyper`, and its username; the URL is kept as secondary information.
+New node URLs default to `https://host:10010` when the scheme or port is omitted.
 The local node is built in and cannot be edited or removed. Zone credentials are
 stored owner-readable in `zone.json` (mode `0600`) and are never returned by the
 API. A remote node named `default` becomes the node the Dashboard opens by
@@ -82,11 +88,10 @@ immediately.
 ## Audit log
 
 Audit is part of the navigation rail: everyone sees their own recent records
-there, and administrators can open the full audit log from the rail's expand
-button. The rail provides search, paging, a detail dialog and CSV export; the
-full view adds text search plus filters for user, action, node, method, status
-class and a date/time range, with server-side paging and CSV export of the
-filtered result.
+there with click-through details, and administrators can open the full audit log
+from the rail's expand button. The full view provides text search plus filters
+for user, action, node, method, status class and a date/time range, with
+server-side paging and CSV export of the filtered result.
 
 The log records authentication events (successful and failed logins, logouts),
 console sessions, and API writes such as guest lifecycle, user management,

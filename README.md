@@ -1,19 +1,25 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 # LightStar
 
 LightStar is a lightweight virtualization management platform for libvirt hosts.
 It manages virtual machines, virtual networks, storage, and Linux bridges through
 a web Dashboard, REST API, and the `startctl` command line client.
 
+All project documentation and their Chinese versions are listed in the
+[documentation index](docs/README.md) (简体中文).
+
 Version **1.0.0** manages local datastores and guest images as files and
 directories. Libvirt continues to manage virtual machines, snapshots, and
 virtual networks. Existing numbered directory pools are imported in place,
 retaining their UUIDs and disk paths. See the
-[container and migration guide](docker/README.md).
+[container and migration guide](docker/README.md) ([中文](docker/README.zh-CN.md)).
 
 ## Screenshots
 
 Screenshots of guest instances, virtual networks, Linux bridges, and local
-datastores are shown in the [Dashboard guide](docs/dashboard.md).
+datastores are shown in the [Dashboard guide](docs/dashboard.md)
+([中文](docs/dashboard.zh-CN.md)).
 
 ## Run with Docker Compose
 
@@ -39,7 +45,8 @@ also contains the client image. Access depends on its GitHub visibility and
 permissions.
 
 For a native Linux installation, build the self-extracting package with
-`make bin` and follow the [binary installation guide](dist/README.md).
+`make bin` and follow the [binary installation guide](dist/README.md)
+([中文](dist/README.zh-CN.md)).
 
 ### Upgrade
 
@@ -76,7 +83,8 @@ LIGHTSTAR_URL=https://127.0.0.1:10010 \
 LIGHTSTAR_PASSWORD=<password> make test-e2e
 ```
 
-See [scenario setup and coverage](tests/README.md). The scenario scripts are
+See [scenario setup and coverage](tests/README.md)
+([中文](tests/README.zh-CN.md)). The scenario scripts are
 under `tests/scenarios/`, with `tests/scenario.sh` as the entry point.
 
 LightStar is licensed under [GPL-3.0](LICENSE).

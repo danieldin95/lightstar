@@ -1,3 +1,5 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 # LightStar end-to-end scenario
 
 The scenario checks HTTP authentication and static assets with `curl`, then uses
@@ -32,9 +34,9 @@ names and pass, fail, and skip counts.
 | `--store` | `LIGHTSTAR_STORE` | `datastore@01`, fallback guest datastore |
 | `--timeout` | | 60 seconds per request and state check |
 | `--report` | | no summary file |
-| `--keep` | | remove the test guest, network, and datastore |
+| `--keep` | | keep the test guest, network, and datastore |
 | `--verbose` | | show HTTP authentication and asset requests |
-| `--no-insecure` | `LIGHTSTAR_INSECURE=0` | skip TLS verification |
+| `--no-insecure` | `LIGHTSTAR_INSECURE=0` | verify TLS certificates |
 | | `LIGHTSTAR_STARTCTL` | `build/startctl` |
 | | `LIGHTSTAR_TEST_HOST` | optional configured zone for proxy checks. It must point to the same test server |
 | | `LIGHTSTAR_TEST_LIBVIRT_CONTAINER` | optional container with `virsh` connected to the tested hypervisor, for verifying that new directory datastores and guests have no libvirt pools |

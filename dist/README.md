@@ -1,3 +1,5 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 # Install LightStar 1.0.0 from a binary package
 
 The binary package contains the LightStar server, `startctl`, static web

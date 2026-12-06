@@ -24,6 +24,7 @@ type Client struct {
 	Base     string
 	User     string
 	Password string
+	Token    string // Bearer token; when set no session login is performed
 	Insecure bool
 	Timeout  time.Duration
 	http     *http.Client
@@ -85,7 +86,7 @@ func (c *Client) call(method, path string, body interface{}) ([]byte, error) {
 }
 
 func (c *Client) request(method, path string, body io.Reader, contentType string, output io.Writer) error {
-	if !c.logged {
+	if c.Token == "" && !c.logged {
 		if err := c.Login(); err != nil {
 			return fmt.Errorf("login: %w", err)
 		}
@@ -100,6 +101,9 @@ func (c *Client) request(method, path string, body io.Reader, contentType string
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -191,6 +195,7 @@ type hyperInfo struct {
 	Hyper struct {
 		Name      string `json:"name"`
 		Host      string `json:"host"`
+		Hostname  string `json:"hostname"`
 		CpuNum    uint   `json:"cpuNum"`
 		CpuVendor string `json:"cpuVendor"`
 		MemTotal  uint64 `json:"memTotal"`

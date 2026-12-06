@@ -1,3 +1,5 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 # Containerising LightStar
 
 LightStar is a single static Go binary that renders the SPA, exposes the REST

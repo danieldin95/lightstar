@@ -23,6 +23,7 @@ Options:
   --user <name>        login name (LIGHTSTAR_USER, default admin)
   --password <pass>    login password (LIGHTSTAR_PASSWORD)
   --auth-file <path>   read login from auth.json (LIGHTSTAR_AUTH_FILE)
+  --token <token>      API token from "startctl token create" (LIGHTSTAR_TOKEN)
   --insecure           skip TLS verification (default true, use --verify to check)
   --timeout <seconds>  request timeout (default 30)
   --json               print the raw JSON answer
@@ -101,12 +102,22 @@ Commands:
   network show|xml|start|stop|undefine|ports <id|name>
   network autostart <id|name> <true|false>
   network leases [id|name]       list DHCP leases for one or all networks
+
+  token create <name> [--scope <scope>] [--expires <duration>]
+                                 create an API token; the secret is printed once
+  token list                     list API tokens
+  token delete <id>              revoke an API token
+
+  health                         authenticated dependency health (API v1)
+  task show <id>                 show one background task (API v1)
+  task list                      list recent background tasks (API v1)
 `
 
 type options struct {
 	url      string
 	user     string
 	password string
+	token    string
 	insecure bool
 	timeout  int
 	json     bool
@@ -130,6 +141,7 @@ func run(args []string) int {
 	fs.StringVar(&opts.url, "url", env("LIGHTSTAR_URL", "https://127.0.0.1:10010"), "")
 	fs.StringVar(&opts.user, "user", env("LIGHTSTAR_USER", "admin"), "")
 	fs.StringVar(&opts.password, "password", env("LIGHTSTAR_PASSWORD", ""), "")
+	fs.StringVar(&opts.token, "token", env("LIGHTSTAR_TOKEN", ""), "")
 	authFile := fs.String("auth-file", os.Getenv("LIGHTSTAR_AUTH_FILE"), "")
 	fs.BoolVar(&opts.insecure, "insecure", true, "")
 	fs.BoolVar(&opts.json, "json", false, "")
@@ -150,7 +162,7 @@ func run(args []string) int {
 	if *verify {
 		opts.insecure = false
 	}
-	if opts.password == "" {
+	if opts.token == "" && opts.password == "" {
 		password, err := filePassword(opts.url, opts.user, *authFile, os.Getenv("LIGHTSTAR_CONF"))
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "startctl: %v\n", err)
@@ -160,6 +172,7 @@ func run(args []string) int {
 	}
 
 	c := NewClient(opts.url, opts.user, opts.password, opts.insecure, time.Duration(opts.timeout)*time.Second)
+	c.Token = opts.token
 	c.host = *host
 	cmd := &commands{client: c, json: opts.json}
 	rest := fs.Args()
@@ -185,6 +198,12 @@ func run(args []string) int {
 		return cmd.datastore(rest[1:])
 	case "network":
 		return cmd.network(rest[1:])
+	case "token":
+		return cmd.token(rest[1:])
+	case "health":
+		return cmd.health()
+	case "task":
+		return cmd.task(rest[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "startctl: unknown command %q\n\n%s", rest[0], usage)
 		return 2
@@ -247,7 +266,12 @@ func (c *commands) hyper() int {
 		fmt.Println(string(raw))
 		return 0
 	}
+	hostname := info.Hyper.Hostname
+	if hostname == "" {
+		hostname = "-"
+	}
 	fmt.Printf("address  %s\n", info.Hyper.Name)
+	fmt.Printf("hostname %s\n", hostname)
 	fmt.Printf("host     %s\n", info.Hyper.Host)
 	fmt.Printf("cpu      %d\n", info.Hyper.CpuNum)
 	fmt.Printf("memory   %s\n", humanBytes(info.Hyper.MemTotal))

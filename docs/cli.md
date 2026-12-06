@@ -115,13 +115,13 @@ unset LIGHTSTAR_NEW_PASSWORD
 
 ### 角色与实例归属
 
-LightStar 只有 `admin` 和 `guest` 两种角色。`admin` 可以访问全部主机和实例；`guest` 只能看到并操作分配给自己的实例，或旧版按 `<用户名>.*` 名称规则归属于自己、且尚未改为显式分配列表的实例。CLI 受同样的限制：即使直接指定实例 UUID，越权查看详情、启动、关机、改标题、删除、下载 XML 或连接控制台都会被服务端拒绝。新建用户、调整角色、重置密码和分配实例请在 Dashboard 的「用户」页面完成，该接口仅管理员可用；修改角色、分配或密码后，该用户现有会话立即失效。Dashboard 的图形界面说明见 [Dashboard guide](dashboard.md)。
+LightStar 只有 `admin` 和 `guest` 两种角色。`admin` 可以访问全部主机和实例；`guest` 只能看到并操作分配给自己的实例，或旧版按 `<用户名>.*` 名称规则归属于自己、且尚未改为显式分配列表的实例。CLI 受同样的限制：即使直接指定实例 UUID，越权查看详情、启动、关机、改标题、删除、下载 XML 或连接控制台都会被服务端拒绝。新建用户、调整角色、重置密码和分配实例请在 Dashboard 的「用户」页面完成，该接口仅管理员可用；修改角色、分配或密码后，该用户现有会话立即失效。Dashboard 的图形界面说明见 [Dashboard 指南](dashboard.zh-CN.md)。
 
 ## 3. 查询资源与选择主机
 
 ```bash
 startctl version
-startctl hyper
+startctl hyper          # address, hostname, hypervisor host, CPU and memory
 startctl hyper stats
 startctl zone
 startctl guest list
@@ -431,9 +431,46 @@ startctl --json guest show demo-vm | jq -r '.state'
 | `1` | HTTP、连接、资源解析、文件处理或其他执行错误 |
 | `2` | 参数、命令或认证配置错误，包括无法从服务端哈希文件读取密码 |
 
-错误写入 stderr，数据写入 stdout。上传或下载大文件可增加 `--timeout`；超时不代表服务端操作已回滚，重试创建或删除前先查询资源状态。CLI 没有批量操作或等待任务完成的专用子命令。
+错误写入 stderr，数据写入 stdout。上传或下载大文件可增加 `--timeout`；超时不代表服务端操作已回滚，重试创建或删除前先查询资源状态。批量创建通过 REST API `/api/v1/instance/batch` 完成，CLI 可用 `task show/list` 查看任务进度。
 
-## 10. 常见问题
+## 10. API Token、健康检查与任务
+
+面向 CI 与自动化的 v1 接口；原有命令保持兼容，新增命令如下。
+
+### 创建与使用 Token
+
+```bash
+startctl token create ci --scope instance:rw --expires 24h
+# 输出中的 token 只显示一次，请立即保存
+export LIGHTSTAR_TOKEN=lst_...
+startctl --token "$LIGHTSTAR_TOKEN" health
+```
+
+- 也可以使用全局参数 `--token`；设置后不再需要密码或会话。
+- scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`admin`。token 管理要求管理员且具备 `admin` scope。
+- `token list` 只显示元信息（不含明文与哈希）；`token delete <id>` 立即吊销，吊销后携带该 token 的请求返回 401。
+
+### 健康检查
+
+```bash
+curl https://127.0.0.1:10010/api/health   # 免认证，仅表示进程存活
+startctl health                            # 认证，包含 libvirt 可达性与 token 数量
+```
+
+### 标签、幂等与批量（REST v1）
+
+- 创建实例时可在 JSON 中携带 `labels`；列表用 `?label=ci-run=123,stage=test` 过滤；按名查询 `GET /api/v1/instance/by-name/<name>`。
+- 写接口支持 `Idempotency-Key` 请求头：同 key 同 body 返回首次结果，同 key 不同 body 返回 409。
+- 批量创建：`POST /api/v1/instance/batch` 返回 202 与 `taskId`，用 `startctl task show <taskId>` 查看进度、失败原因与已创建实例。
+
+```bash
+startctl task list
+startctl task show <taskId>
+```
+
+注意：任务与事件保存在进程内，重启后不会恢复；实例的最终状态始终以 `guest show` 或 REST API 查询为准。
+
+## 11. 常见问题
 
 | 现象 | 检查方式 |
 | --- | --- |
@@ -450,4 +487,4 @@ startctl --json guest show demo-vm | jq -r '.state'
 | 开机后资源未启动 | 查看服务日志及网络/存储状态；依赖失败会阻止后续启动阶段 |
 | `expected ...` 或选项未生效 | 检查全局选项是否位于命令前、创建选项是否位于资源名称后 |
 
-安装与部署参见 [项目 README](../README.md)、[容器部署指南](../docker/README.md) 和 [原生安装指南](../dist/README.md)。
+安装与部署参见 [项目 README](../README.zh-CN.md)、[容器部署指南](../docker/README.zh-CN.md) 和 [原生安装指南](../dist/README.zh-CN.md)。

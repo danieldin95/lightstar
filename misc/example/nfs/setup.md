@@ -1,3 +1,5 @@
+[English](setup.md) | [简体中文](setup.zh-CN.md)
+
 # NFS on linux
 
 ## Open port on firewall
