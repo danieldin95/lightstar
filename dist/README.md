@@ -1,10 +1,10 @@
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-# Install LightStar 1.0.0 from a binary package
+# Install or upgrade LightStar from a binary package
 
 The binary package contains the LightStar server, `startctl`, static web
-assets, example configuration, and a systemd unit. It requires a Linux host
-with libvirt, QEMU, and `qemu-img`.
+assets, example configuration, the systemd unit and a version marker. It needs
+a Linux host with libvirt, QEMU and `qemu-img`.
 
 Build the self-extracting installer on a Linux build host:
 
@@ -13,7 +13,11 @@ make bin
 sudo ./build/lightstar-<distribution>-1.0.0.bin
 ```
 
-To use a tarball or stage the files into another root:
+The `dist/resource/cert` submodule only supplies the default self-signed
+certificate for fresh installs; the package builds without it (the server then
+serves plain HTTP until you drop a `crt`/`key` pair into `/var/lightstar/cert`).
+
+To use a tarball, or to stage the files into another root:
 
 ```bash
 sudo ./dist/install.sh --tar build/lightstar-<distribution>-1.0.0.tar.gz
@@ -21,13 +25,36 @@ sudo ./dist/install.sh --tar build/lightstar-<distribution>-1.0.0.tar.gz
   --target /path/to/rootfs
 ```
 
-`--target` copies files and seeds missing configuration without installing
-host dependencies or enabling a service. `--nodeps` skips dependency
-installation when installing on the live host. Existing `auth.json`,
-`permission.json`, and `zone.json` are preserved.
+## Upgrading
 
-On a live host, check `/etc/lightstar/auth.json`, change the default admin
-password, and start the service:
+Run the newer `.bin` (or `dist/install.sh --tar ...`) over the existing
+installation. The installer detects the existing deployment and upgrades it in
+place:
+
+- `/etc/lightstar/auth.json`, `permission.json` and `zone.json` are kept;
+- the TLS certificate in `/var/lightstar/cert` is kept, only missing files are
+  seeded from the package;
+- `/etc/sysconfig/lightstar.cfg` is kept when present, so custom `OPTIONS` are
+  not lost;
+- the binaries are copied next to the target and renamed into place, so an
+  upgrade does not fail with "Text file busy" while the daemon runs;
+- the systemd unit and web assets are replaced, and a running `lightstar`
+  service is stopped, updated and started again.
+
+Useful flags:
+
+```bash
+sudo ./lightstar-<distribution>-1.0.0.bin --dry-run    # show the actions only
+sudo ./lightstar-<distribution>-1.0.0.bin --no-restart # update files, keep the service stopped
+sudo ./lightstar-<distribution>-1.0.0.bin --nodeps     # skip libvirt/qemu dependency installation
+sudo ./lightstar-<distribution>-1.0.0.bin --version    # print the packaged version
+```
+
+`--target <dir>` installs into a staging rootfs: it copies files, seeds missing
+configuration, never installs dependencies and never touches system services.
+
+On a live host a first install enables the unit; check `/etc/lightstar/auth.json`
+and change the default admin password, then start the service:
 
 ```bash
 sudo systemctl start lightstar

@@ -249,6 +249,19 @@ func (w WsProxy) Handle(ws *websocket.Conn) {
 		libstar.Error("WsProxy.Handle target notFound.")
 		return
 	}
+	// WebSSH and other browsers reach this endpoint with a session cookie.
+	// Only guest addresses the user can access may be tunnelled, otherwise an
+	// authenticated user could proxy to arbitrary hosts.
+	user, ok := api.GetUser(ws.Request())
+	if !ok {
+		libstar.Warn("WsProxy.Handle unauthenticated target %s", target)
+		return
+	}
+	host, _, err := net.SplitHostPort(target)
+	if err != nil || !api.AuthorizeSSHHost(user, host) {
+		libstar.Warn("WsProxy.Handle denied %s for %s", target, user.Name)
+		return
+	}
 	conn, err := net.Dial("tcp", target)
 	if err != nil {
 		libstar.Error("WsProxy.Handle %s", err)

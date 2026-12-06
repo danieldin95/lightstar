@@ -317,4 +317,5 @@ type ChannelTargetXML struct {
 type ChannelSourceXML struct {
 	XMLName xml.Name `xml:"source" json:"-"`
 	Channel string   `xml:"channel,attr" json:"channel"`
+	Mode    string   `xml:"mode,attr,omitempty" json:"mode,omitempty"`
 }

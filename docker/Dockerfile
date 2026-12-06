@@ -41,6 +41,9 @@ RUN set -eu; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
         libvirt-clients \
+        genisoimage \
+        git \
+        openssh-client \
         iproute2 \
         bridge-utils \
         qemu-utils \

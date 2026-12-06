@@ -1,0 +1,288 @@
+package api
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/portmap"
+	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
+)
+
+func withGuestAddress(t *testing.T, fn func(*compute.Domain) (string, bool, error)) {
+	t.Helper()
+	old := guestAddress
+	guestAddress = fn
+	t.Cleanup(func() { guestAddress = old })
+}
+
+func echoTCP(t *testing.T) (int, func()) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_, _ = io.Copy(c, c)
+			}(conn)
+		}
+	}()
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, _ := strconv.Atoi(port)
+	return value, func() { _ = listener.Close() }
+}
+
+func TestV1SSHInfo(t *testing.T) {
+	password := automationFixture(t)
+	router := v1Router()
+	fakeV1Lookup(t, map[string]*compute.Domain{
+		"uuid-1": {Name: "ci-1", UUID: "uuid-1"},
+	})
+	withGuestAddress(t, func(*compute.Domain) (string, bool, error) {
+		return "10.0.0.12", true, nil
+	})
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("GET", "http://lightstar/api/v1/instance/uuid-1/ssh", "admin", password, ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("ssh info = %d: %s", w.Code, w.Body.String())
+	}
+	var info struct {
+		User          string `json:"user"`
+		IP            string `json:"ip"`
+		Command       string `json:"command"`
+		DirectCommand string `json:"directCommand"`
+		WebSSH        string `json:"webssh"`
+		Port          int    `json:"port"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.User != "ubuntu" || info.IP != "10.0.0.12" || info.Port != 22 {
+		t.Fatalf("info = %+v", info)
+	}
+	if info.Command != "ssh ubuntu@10.0.0.12" || info.DirectCommand != info.Command {
+		t.Fatalf("command = %q direct = %q", info.Command, info.DirectCommand)
+	}
+	if !strings.Contains(info.WebSSH, "target=10.0.0.12%3A22") {
+		t.Fatalf("webssh = %q", info.WebSSH)
+	}
+}
+
+func TestV1PortMapLifecycle(t *testing.T) {
+	password := automationFixture(t)
+	portmap.MGR.Close()
+	t.Cleanup(portmap.MGR.Close)
+	router := v1Router()
+	fakeV1Lookup(t, map[string]*compute.Domain{
+		"uuid-1": {Name: "ci-1", UUID: "uuid-1"},
+	})
+	withGuestAddress(t, func(*compute.Domain) (string, bool, error) {
+		return "127.0.0.1", true, nil
+	})
+	guestPort, stopEcho := echoTCP(t)
+	defer stopEcho()
+
+	body := `{"guestPort":` + strconv.Itoa(guestPort) + `,"protocol":"tcp"}`
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/instance/uuid-1/portmap", "admin", password, body))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("add portmap = %d: %s", w.Code, w.Body.String())
+	}
+	var mapping struct {
+		Id          string `json:"id"`
+		HostPort    int    `json:"hostPort"`
+		ConnectHost string `json:"connectHost"`
+		GuestPort   int    `json:"guestPort"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &mapping); err != nil {
+		t.Fatal(err)
+	}
+	if mapping.Id == "" || mapping.HostPort == 0 || mapping.ConnectHost != "127.0.0.1" {
+		t.Fatalf("mapping = %+v", mapping)
+	}
+
+	// The forward actually carries bytes.
+	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(mapping.HostPort)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write([]byte("ssh")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 3)
+	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "ssh" {
+		t.Fatalf("forward = %q, %v", buf, err)
+	}
+	_ = conn.Close()
+
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("GET", "http://lightstar/api/v1/instance/uuid-1/portmap", "admin", password, ""))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), mapping.Id) {
+		t.Fatalf("list portmap = %d: %s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("DELETE", "http://lightstar/api/v1/instance/uuid-1/portmap/"+mapping.Id, "admin", password, ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete portmap = %d: %s", w.Code, w.Body.String())
+	}
+	if _, ok := portmap.MGR.Get(mapping.Id); ok {
+		t.Fatal("mapping still registered")
+	}
+}
+
+func TestV1PortMapNeedsIP(t *testing.T) {
+	password := automationFixture(t)
+	router := v1Router()
+	fakeV1Lookup(t, map[string]*compute.Domain{
+		"uuid-1": {Name: "ci-1", UUID: "uuid-1"},
+	})
+	withGuestAddress(t, func(*compute.Domain) (string, bool, error) {
+		return "", false, io.EOF
+	})
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/instance/uuid-1/portmap", "admin", password, `{"guestPort":22}`))
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("no-IP add = %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestAuthorizeSSHHost(t *testing.T) {
+	oldList := listAccessibleDomains
+	defer func() { listAccessibleDomains = oldList }()
+	listAccessibleDomains = func(*schema.User) []compute.Domain {
+		return []compute.Domain{{Name: "ci-1", UUID: "uuid-1"}}
+	}
+	oldAddr := guestAddress
+	defer func() { guestAddress = oldAddr }()
+	guestAddress = func(*compute.Domain) (string, bool, error) {
+		return "10.0.0.12", true, nil
+	}
+
+	admin := schema.User{Type: "admin", Name: "admin"}
+	if !AuthorizeSSHHost(admin, "10.0.0.12") {
+		t.Fatal("guest address rejected")
+	}
+	if AuthorizeSSHHost(admin, "10.0.0.13") {
+		t.Fatal("unknown host accepted")
+	}
+	if AuthorizeSSHHost(admin, "") {
+		t.Fatal("empty host accepted")
+	}
+	guest := schema.User{Type: "guest", Name: "bob"}
+	if AuthorizeSSHHost(guest, "10.0.0.12") {
+		t.Fatal("unassigned guest accepted")
+	}
+}
+
+func TestManualSSHAddress(t *testing.T) {
+	password := automationFixture(t)
+	router := v1Router()
+	fakeV1Lookup(t, map[string]*compute.Domain{
+		"uuid-1": {Name: "ci-1", UUID: "uuid-1"},
+	})
+	if err := service.SERVICE.Meta.Set(service.InstanceMeta{Name: "ci-1", Owner: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("PUT", "http://lightstar/api/v1/instance/uuid-1/ssh/address",
+		"admin", password, `{"host":"192.168.50.10","port":2222,"user":"dev"}`))
+	if w.Code != http.StatusOK {
+		t.Fatalf("set address = %d: %s", w.Code, w.Body.String())
+	}
+	var info struct {
+		Manual  bool   `json:"manual"`
+		IP      string `json:"ip"`
+		Port    int    `json:"port"`
+		User    string `json:"user"`
+		Command string `json:"command"`
+		WebSSH  string `json:"webssh"`
+		Address *struct {
+			Host string `json:"host"`
+			Port int    `json:"port"`
+			User string `json:"user"`
+		} `json:"address"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if !info.Manual || info.IP != "192.168.50.10" || info.Port != 2222 || info.User != "dev" {
+		t.Fatalf("info = %+v", info)
+	}
+	if info.Command != "ssh -p 2222 dev@192.168.50.10" {
+		t.Fatalf("command = %q", info.Command)
+	}
+	if !strings.Contains(info.WebSSH, "192.168.50.10%3A2222") {
+		t.Fatalf("webssh = %q", info.WebSSH)
+	}
+	if info.Address == nil || info.Address.Host != "192.168.50.10" || info.Address.Port != 2222 {
+		t.Fatalf("address = %+v", info.Address)
+	}
+
+	// Non-IP hosts are rejected to keep the WS tunnel target explicit.
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("PUT", "http://lightstar/api/v1/instance/uuid-1/ssh/address",
+		"admin", password, `{"host":"example.com","port":22}`))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid host = %d: %s", w.Code, w.Body.String())
+	}
+
+	// Clearing falls back to automatic detection.
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("DELETE", "http://lightstar/api/v1/instance/uuid-1/ssh/address", "admin", password, ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("clear address = %d: %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("GET", "http://lightstar/api/v1/instance/uuid-1/ssh", "admin", password, ""))
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"manual":true`) {
+		t.Fatalf("ssh after clear = %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestManualSSHAddressAllowedForWebSocket(t *testing.T) {
+	password := automationFixture(t)
+	_ = password
+	oldList := listAccessibleDomains
+	defer func() { listAccessibleDomains = oldList }()
+	listAccessibleDomains = func(*schema.User) []compute.Domain {
+		return []compute.Domain{{Name: "ci-1", UUID: "uuid-1"}}
+	}
+	oldAddr := guestAddress
+	defer func() { guestAddress = oldAddr }()
+	guestAddress = func(*compute.Domain) (string, bool, error) {
+		return "10.0.0.12", true, nil
+	}
+	if err := service.SERVICE.Meta.Set(service.InstanceMeta{
+		Name:       "ci-1",
+		Owner:      "admin",
+		SSHAddress: &schema.SSHAddress{Host: "192.168.50.10", Port: 2222},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	admin := schema.User{Type: "admin", Name: "admin"}
+	if !AuthorizeSSHHost(admin, "192.168.50.10") {
+		t.Fatal("manual address rejected by WS authorization")
+	}
+	if AuthorizeSSHHost(admin, "192.168.50.11") {
+		t.Fatal("unknown address accepted by WS authorization")
+	}
+}

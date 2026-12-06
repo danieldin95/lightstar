@@ -1,0 +1,103 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestTokenClientSendsBearerWithoutLogin(t *testing.T) {
+	var gotAuth string
+	var loginCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ui/login" {
+			loginCalls++
+		}
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "admin", "", true, 2*time.Second)
+	c.Token = "lst_test"
+	if _, err := c.Get("/api/v1/health"); err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "Bearer lst_test" {
+		t.Fatalf("authorization header = %q", gotAuth)
+	}
+	if loginCalls != 0 {
+		t.Fatalf("token client performed %d logins", loginCalls)
+	}
+}
+
+func TestRunTokenListWithToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer lst_test" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[{"id":"t1","name":"ci","scopes":["instance:rw"]}],"total":1}`))
+	}))
+	defer srv.Close()
+
+	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "--json", "token", "list"}); code != 0 {
+		t.Fatalf("token list exit = %d", code)
+	}
+	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "task", "show"}); code != 2 {
+		t.Fatalf("task show without id exit = %d", code)
+	}
+}
+
+func TestRunCatalogListWithToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer lst_test" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/image":
+			_, _ = w.Write([]byte(`{"items":[{"name":"ubuntu-24.04","format":"qcow2","size":1024}],"total":1}`))
+		case "/api/v1/template":
+			_, _ = w.Write([]byte(`{"items":[{"name":"ubuntu","image":"ubuntu-24.04","defaultCpu":2}],"total":1}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	for _, args := range [][]string{
+		{"--url", srv.URL, "--token", "lst_test", "--json", "image", "list"},
+		{"--url", srv.URL, "--token", "lst_test", "--json", "template", "list"},
+	} {
+		if code := run(args); code != 0 {
+			t.Fatalf("%v exit = %d", args, code)
+		}
+	}
+}
+
+func TestRunGuestWait(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer lst_test" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path != "/api/v1/instance/ci-1/status" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"state":"running","ready":true,"ip":"10.0.0.5","guestAgent":"ok","ssh":{"port":22,"reachable":true}}`))
+	}))
+	defer srv.Close()
+
+	code := run([]string{"--url", srv.URL, "--token", "lst_test", "--json",
+		"guest", "wait", "ci-1", "--timeout", "5", "--interval", "1"})
+	if code != 0 {
+		t.Fatalf("guest wait exit = %d", code)
+	}
+}

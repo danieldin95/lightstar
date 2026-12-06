@@ -9,6 +9,11 @@ type User struct {
 	Language     string   `json:"language,omitempty"`
 	Instances    []string `json:"instances"`
 	Session      string   `json:"session,omitempty"`
+
+	// Token/Scopes are transient authentication details of a Bearer token
+	// request. They never come from or go to disk.
+	Token  string   `json:"-"`
+	Scopes []string `json:"-"`
 }
 
 type ListUser struct {

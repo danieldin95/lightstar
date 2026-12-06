@@ -14,17 +14,19 @@ import (
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/storage"
+	"github.com/danieldin95/lightstar/pkg/task"
 )
 
 type StarConfig struct {
-	StaticDir string `json:"dir.static"`
-	CrtDir    string `json:"dir.crt"`
-	ConfDir   string `json:"-"`
-	Hyper     string `json:"hyper"`
-	Verbose   int    `json:"log.level"`
-	LogFile   string `json:"log.file"`
-	Listen    string `json:"listen"`
-	Console   string `json:"console"`
+	StaticDir  string `json:"dir.static"`
+	CrtDir     string `json:"dir.crt"`
+	ConfDir    string `json:"-"`
+	Hyper      string `json:"hyper"`
+	Verbose    int    `json:"log.level"`
+	LogFile    string `json:"log.file"`
+	Listen     string `json:"listen"`
+	Console    string `json:"console"`
+	PublicHost string `json:"publicHost"`
 }
 
 var cfg = StarConfig{
@@ -51,6 +53,13 @@ func pprof(file string) {
 	p.Start()
 }
 
+func env(key, def string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return ""
+}
+
 func main() {
 	fmt.Printf("%s %s %s\n", libstar.Version, libstar.Date, libstar.Commit)
 	flag.StringVar(&cfg.Listen, "listen", cfg.Listen, "the address http listen.")
@@ -60,6 +69,7 @@ func main() {
 	flag.StringVar(&cfg.StaticDir, "static:dir", cfg.StaticDir, "the directory to serve files from.")
 	flag.StringVar(&cfg.ConfDir, "conf", cfg.ConfDir, "the directory configuration on")
 	flag.StringVar(&cfg.Console, "console:host", cfg.Console, "the address the console proxy dials, default to the hypervisor address.")
+	flag.StringVar(&cfg.PublicHost, "public:host", env("LIGHTSTAR_PUBLIC_HOST", ""), "external host name returned for SSH and port mappings.")
 	flag.Parse()
 
 	libstar.PreNotify()
@@ -76,6 +86,7 @@ func main() {
 		os.Exit(1)
 	}
 	go service.SERVICE.Loop()
+	task.Init(cfg.ConfDir+"/tasks.json", 1000)
 	// Initialize hyper
 	_, _ = compute.SetHyper(cfg.Hyper)
 	_, _ = storage.SetHyper(cfg.Hyper)
@@ -94,6 +105,9 @@ func main() {
 	// Configure cert and auth.
 	if cfg.Console != "" {
 		http.SetConsoleHost(cfg.Console)
+	}
+	if cfg.PublicHost != "" {
+		http.SetPublicHost(cfg.PublicHost)
 	}
 	authFile := cfg.ConfDir + "/auth.json"
 	h := http.NewServer(cfg.Listen, cfg.StaticDir, authFile)

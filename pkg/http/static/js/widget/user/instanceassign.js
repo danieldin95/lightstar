@@ -226,9 +226,12 @@ export class InstanceAssignWid {
     }
 
     row(option) {
+        // The row is a custom flex label, not a Bootstrap .form-check: the
+        // form-check-input class would absolutely position the box, which
+        // breaks the row layout and lets it escape the list's overflow clip.
         let input = $("<input>")
             .attr("type", "checkbox")
-            .addClass("js-instance-check form-check-input")
+            .addClass("js-instance-check")
             .attr("value", option.value)
             .prop("checked", this.selected.has(option.value));
         let label = $("<span>")

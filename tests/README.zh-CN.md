@@ -9,6 +9,20 @@ libvirt 支撑的运行中 LightStar 服务器。它检查命令结果，并通�
 `tests/scenario.sh` 是入口，负责准备、清理和汇总。各项检查拆分在
 `tests/scenarios/{access,dashboard,bridge,datastore,network,guest}.sh` 中。
 
+## 自动化功能测试
+
+`tests/automation.sh` 聚焦 `/api/v1` 自动化接口，会创建唯一命名的临时资源并在结束时清理，可对任意已部署服务运行：
+
+```bash
+export LIGHTSTAR_URL=https://127.0.0.1:10010
+export LIGHTSTAR_PASSWORD=secret
+export LIGHTSTAR_TEST_IMAGE=datastore@01:base.qcow2      # 可选：用于注册镜像
+export LIGHTSTAR_TEST_GIT_URL=file:///lightstar/datastore/01/repo.git  # 可选
+make test-automation
+```
+
+覆盖：健康检查；会话 + Bearer 令牌（创建/使用/拒绝/吊销）；Dashboard 自动化静态资源；镜像注册与目录；Guest Template 创建/列表/重复；通过 v1 实例化模板；SSH 接入、手动 SSH 地址、端口映射；后台任务与批量创建；Deploy Key 与项目环境。缺少镜像或 git 资源时记为 SKIP。
+
 ## 运行
 
 ```bash

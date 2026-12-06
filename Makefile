@@ -39,7 +39,7 @@ env:
 	gofmt -w -s ./pkg ./cmd
 
 ## light star
-.PHONY: lightstar startctl image test test-e2e scenario test-all
+.PHONY: lightstar startctl image test test-e2e test-automation scenario test-all
 
 lightstar: env
 	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/lightstar ./cmd/lightstar
@@ -59,9 +59,13 @@ tar: env lightstar startctl ## build tar packages
 	@echo OPTIONS="-static:dir /var/lightstar/static -crt:dir /var/lightstar/cert -conf /etc/lightstar" > $(LIN_DIR)/etc/sysconfig/lightstar.cfg
 
 	@mkdir -p $(LIN_DIR)/var/lightstar/cert
-	@cp -R $(SRC_DIR)/dist/resource/cert/lightstar/ca/ca.crt $(LIN_DIR)/var/lightstar/cert
-	@cp -R $(SRC_DIR)/dist/resource/cert/lightstar/cert/crt $(LIN_DIR)/var/lightstar/cert
-	@cp -R $(SRC_DIR)/dist/resource/cert/lightstar/cert/key $(LIN_DIR)/var/lightstar/cert
+	@if [ -f $(SRC_DIR)/dist/resource/cert/lightstar/ca/ca.crt ]; then \
+		cp -R $(SRC_DIR)/dist/resource/cert/lightstar/ca/ca.crt $(LIN_DIR)/var/lightstar/cert; \
+		cp -R $(SRC_DIR)/dist/resource/cert/lightstar/cert/crt $(LIN_DIR)/var/lightstar/cert; \
+		cp -R $(SRC_DIR)/dist/resource/cert/lightstar/cert/key $(LIN_DIR)/var/lightstar/cert; \
+	else \
+		echo "dist/resource/cert submodule is not checked out; packaging without a default certificate"; \
+	fi
 
 	@cp -R $(SRC_DIR)/pkg/http/static $(LIN_DIR)/var/lightstar
 
@@ -71,6 +75,9 @@ tar: env lightstar startctl ## build tar packages
 
 	@mkdir -p $(LIN_DIR)/usr/lib/systemd/system
 	@cp $(SRC_DIR)/dist/resource/lightstar.service $(LIN_DIR)/usr/lib/systemd/system
+
+	@mkdir -p $(LIN_DIR)/usr/share/lightstar
+	@echo $(VER) > $(LIN_DIR)/usr/share/lightstar/version
 
 	tar -czf ./$(LIN_DIR).tar.gz $(LIN_DIR) > /dev/null
 	@rm -rf $(LIN_DIR)
@@ -95,6 +102,9 @@ test: ## execute the unit test
 
 test-e2e: startctl ## run the CLI scenario against LIGHTSTAR_URL (see tests/README.md)
 	tests/scenario.sh
+
+test-automation: startctl ## automation API feature tests (see tests/README.md)
+	tests/automation.sh
 
 scenario: test-e2e ## alias of test-e2e
 

@@ -151,6 +151,9 @@ export class InstanceCreateWid extends FormModalWid {
                             <li class="nav-item">
                                 <a id="head3" class="nav-link" data-target="#pane-custom">{{'custom setting' | i}}</a>
                             </li>
+                            <li class="nav-item">
+                                <a id="head4" class="nav-link" data-target="#pane-automation">{{'cloud init' | i}}</a>
+                            </li>
                         </ul>
                     </div>
                 </div>
@@ -244,6 +247,25 @@ export class InstanceCreateWid extends FormModalWid {
                         </div>
                     </div>
                     </div>
+                <div id="pane-automation" class="d-none">
+                    <div class="form-row">
+                        <div class="form-group col-12 col-md-6">
+                            <label for="hostname" class="col-form-label-sm">{{'hostname' | i}}</label>
+                            <input type="text" class="form-control form-control-sm" id="hostname"
+                                   name="hostname" value="" placeholder="{{'hostname hint' | i}}"/>
+                        </div>
+                        <div class="form-group col-12 col-md-6">
+                            <label for="cloudUser" class="col-form-label-sm">{{'initial user' | i}}</label>
+                            <input type="text" class="form-control form-control-sm" id="cloudUser"
+                                   name="cloudUser" value="" placeholder="{{'cloud user hint' | i}}"/>
+                        </div>
+                        <div class="form-group col-12">
+                            <label for="sshKeys" class="col-form-label-sm">{{'ssh public keys' | i}}</label>
+                            <textarea class="form-control form-control-sm" id="sshKeys" name="sshKeys"
+                                      rows="3" placeholder="{{'ssh public keys hint' | i}}"></textarea>
+                        </div>
+                    </div>
+                    <p class="small text-muted mb-0">{{'cloud init hint' | i}}</p>
                 </div>
                 </form>
                 </div>

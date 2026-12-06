@@ -2,9 +2,11 @@ package api
 
 import (
 	"fmt"
+	"github.com/danieldin95/lightstar/pkg/cloudinit"
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/network"
+	"github.com/danieldin95/lightstar/pkg/portmap"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/storage"
@@ -20,6 +22,9 @@ import (
 
 type Instance struct {
 }
+
+// writeCloudInitSeed renders the NoCloud seed; tests substitute it.
+var writeCloudInitSeed = cloudinit.WriteSeed
 
 func (ins Instance) Router(router *mux.Router) {
 	router.HandleFunc("/api/instance", ins.Get).Methods("GET")
@@ -129,15 +134,28 @@ func NewDiskXML(format, file, bus string, seq *diskSeq) compute.DiskXML {
 }
 
 func NewFileXML(disk *schema.Disk, dir, family string, seq *diskSeq, created *[]string) (compute.DiskXML, error) {
-	var backing string
+	name := compute.DISK.Slot2Name(seq.VdId)
+	var file string
+	var err error
 	if disk.Source != "" {
-		var err error
-		backing, err = datastoreImage(disk.Source)
+		backing, err := datastoreImage(disk.Source)
 		if err != nil {
 			return compute.DiskXML{}, err
 		}
+		switch disk.Clone {
+		case "", "linked":
+			file, err = storage.CreateClone(dir, name, backing, disk.Format)
+		case "full":
+			file = filepath.Join(dir, name)
+			if err = storage.CopyImage(backing, file); err != nil {
+				file = ""
+			}
+		default:
+			return compute.DiskXML{}, fmt.Errorf("invalid clone mode %q", disk.Clone)
+		}
+	} else {
+		file, err = storage.CreateImage(dir, name, libstar.ToBytes(disk.Size, disk.SizeUnit), "")
 	}
-	file, err := storage.CreateImage(dir, compute.DISK.Slot2Name(seq.VdId), libstar.ToBytes(disk.Size, disk.SizeUnit), backing)
 	if err != nil {
 		return compute.DiskXML{}, err
 	}
@@ -267,6 +285,40 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 		dom.Devices.Disks = append(dom.Devices.Disks, obj)
 	}
 
+	// cloud-init NoCloud seed (SSH keys and first-boot configuration).
+	if conf.CloudInit != nil {
+		initCfg := cloudinit.Config{
+			Hostname: conf.CloudInit.Hostname,
+			User:     conf.CloudInit.User,
+			SSHKeys:  conf.CloudInit.SSHKeys,
+			UserData: conf.CloudInit.UserData,
+		}
+		if initCfg.Hostname == "" {
+			initCfg.Hostname = conf.Name
+		}
+		var seedPath string
+		var err error
+		if conf.CloudInit.SeedIso != "" {
+			seedPath, err = datastoreImage(conf.CloudInit.SeedIso)
+		} else {
+			seedPath, err = writeCloudInitSeed(initCfg, guestDir)
+		}
+		if err != nil {
+			return dom, err
+		}
+		if conf.CloudInit.SeedIso == "" {
+			*created = append(*created, seedPath)
+		}
+		seq.HdId++
+		dom.Devices.Disks = append(dom.Devices.Disks, compute.DiskXML{
+			Type:   "file",
+			Device: "cdrom",
+			Driver: compute.DiskDriverXML{Name: "qemu", Type: "raw"},
+			Source: compute.DiskSourceXML{File: seedPath},
+			Target: compute.DiskTargetXML{Bus: "ide", Dev: compute.DISK.Slot2Dev("ide", seq.HdId)},
+		})
+	}
+
 	// interfaces
 	for i, inf := range conf.Interfaces {
 		seq := fmt.Sprintf("0x%x", i+1)
@@ -320,6 +372,15 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 		Target: compute.ChannelTargetXML{
 			Type: "virtio",
 			Name: "org.spice-space.webdav.0",
+		},
+	})
+	// qemu-guest-agent powers IP discovery and graceful shutdown.
+	dom.Devices.Channels = append(dom.Devices.Channels, compute.ChannelDeviceXML{
+		Type:   "unix",
+		Source: compute.ChannelSourceXML{Mode: "bind"},
+		Target: compute.ChannelTargetXML{
+			Type: "virtio",
+			Name: "org.qemu.guest_agent.0",
 		},
 	})
 	return dom, nil
@@ -455,78 +516,18 @@ func (ins Instance) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ins Instance) Post(w http.ResponseWriter, r *http.Request) {
-	storageChanges.Lock()
-	defer storageChanges.Unlock()
-	hyper, err := compute.GetHyper()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
 	conf := &schema.Instance{}
 	if err := GetData(r, conf); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// An empty name collapses the per-guest pool path to the datastore itself,
-	// which libvirt rejects with "Storage source conflict with pool", so check
-	// it here where the message can be useful.
-	conf.Name = strings.TrimSpace(conf.Name)
-	if !storage.ValidFileName(conf.Name) {
-		http.Error(w, "a valid guest name is required", http.StatusBadRequest)
-		return
-	}
-	if dom, _ := hyper.LookupDomainByName(conf.Name); dom != nil {
-		http.Error(w, conf.Name+" already existed", http.StatusConflict)
-		return
-	}
-	pool, err := datastoreForGuest(conf.DataStore)
+	dom, xmlObj, status, err := createInstance(conf)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	guestDir, err := pool.GuestDirectory(conf.Name, true)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	var created []string
-	defined := false
-	defer func() {
-		if !defined {
-			for _, file := range created {
-				_ = os.Remove(file)
-			}
-			_ = os.Remove(guestDir)
-		}
-	}()
-	xmlObj, err := Instance2XML(conf, guestDir, &created)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	libstar.Info("Instance.Post %s: %s", xmlObj.Name, xmlObj.UUID)
-	xmlData := libstar.XML.Encode(xmlObj)
-	if xmlData == "" {
-		http.Error(w, "DomainXML.Encode has error.", http.StatusInternalServerError)
-		return
-	}
-	dom, err := hyper.DomainDefineXML(xmlData)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, err.Error(), status)
 		return
 	}
 	defer dom.Free()
-	defined = true
-	file := filepath.Join(storage.PATH.RootXML(), conf.Name+".xml")
-	_ = libstar.XML.MarshalSave(xmlObj, file, true)
-	if conf.Start == "true" {
-		if err := dom.Create(); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	}
-	domXML := compute.NewDomainXMLFromDom(dom, true)
-	if domXML != nil {
+	if domXML := compute.NewDomainXMLFromDom(dom, true); domXML != nil {
 		ResponseJson(w, domXML)
 	} else {
 		ResponseJson(w, xmlObj)
@@ -681,48 +682,55 @@ func (ins Instance) Title(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ins Instance) Delete(w http.ResponseWriter, r *http.Request) {
-	storageChanges.Lock()
-	defer storageChanges.Unlock()
 	uuid, _ := GetArg(r, "id")
-
 	dom := AccessInstance(w, r, uuid)
 	if dom == nil {
 		return
 	}
 	defer dom.Free()
+	if status, err := deleteInstance(dom); err != nil {
+		http.Error(w, err.Error(), status)
+		return
+	}
+	ResponseMsg(w, 0, "success")
+}
 
+// deleteInstance removes an inactive guest and its owned disks. It returns an
+// HTTP status for the error (0 on success) so both the HTTP handler and the
+// environment API can reuse it.
+func deleteInstance(dom *compute.Domain) (int, error) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
 	active, err := dom.IsActive()
 	if err != nil || active {
-		http.Error(w, "guest must be inactive before removal", http.StatusConflict)
-		return
+		return http.StatusConflict, libstar.NewErr("guest must be inactive before removal")
 	}
 	xml := compute.NewDomainXMLFromDom(dom, false)
 	if xml == nil {
-		http.Error(w, "cannot read guest disk paths", http.StatusInternalServerError)
-		return
+		return http.StatusInternalServerError, libstar.NewErr("cannot read guest disk paths")
 	}
 	var owned []string
 	for _, disk := range xml.Devices.Disks {
 		if ownedDisk(xml.Name, disk) {
 			if err := ensureUnusedImage(disk.Source.File, xml.UUID, ""); err != nil {
-				http.Error(w, err.Error(), http.StatusConflict)
-				return
+				return http.StatusConflict, err
 			}
 			owned = append(owned, disk.Source.File)
 		}
 	}
 	if err := dom.Undefine(); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return http.StatusInternalServerError, err
 	}
 	if err := schema.AUTOSTART.Remove(schema.AutostartGuest, dom.Name); err != nil {
 		libstar.Warn("Instance.Delete: autostart %s", err)
 	}
 	for _, file := range owned {
 		if err := deleteImage(file); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+			return http.StatusInternalServerError, err
 		}
+	}
+	if portmap.MGR.DropInstance(xml.UUID) > 0 || portmap.MGR.DropInstance(xml.Name) > 0 {
+		libstar.Info("Instance.Delete: dropped port mappings for %s", xml.Name)
 	}
 	pools, _ := storage.ListPools()
 	for _, pool := range pools {
@@ -730,5 +738,5 @@ func (ins Instance) Delete(w http.ResponseWriter, r *http.Request) {
 			_ = os.Remove(dir)
 		}
 	}
-	ResponseMsg(w, 0, "success")
+	return 0, nil
 }

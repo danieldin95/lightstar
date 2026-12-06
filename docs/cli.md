@@ -457,6 +457,92 @@ curl https://127.0.0.1:10010/api/health   # 免认证，仅表示进程存活
 startctl health                            # 认证，包含 libvirt 可达性与 token 数量
 ```
 
+### 镜像与模板
+
+```bash
+# 注册数据存储里已有的镜像文件（qcow2 或 raw，自动校验格式与 sha256）
+startctl image register ubuntu-24.04 --datastore datastore@01 --file ubuntu.qcow2 \
+  --os-family ubuntu --user ubuntu
+startctl image list
+
+# 基于镜像创建模板（默认 CPU/内存/初始用户，可加保护）
+startctl template create ubuntu --image ubuntu-24.04 --cpu 2 --mem 2048 --protected
+startctl template list
+
+# 从模板创建实例：linked 走 qcow2 backing，full 复制镜像；可带标签与启动
+startctl guest create ci-123-1 --template ubuntu --clone linked --start --label ci-run=123
+
+# 注入 SSH 公钥并等待 SSH 就绪（cloud-init → 可 ssh）
+startctl guest create ci-123-2 --template ubuntu --start \
+  --ssh-key ~/.ssh/id_ed25519.pub --cloud-user ubuntu --wait --timeout 180
+
+# 单独等待/查询就绪状态
+startctl guest wait ci-123-2 --timeout 180
+curl -H "Authorization: Bearer $LIGHTSTAR_TOKEN" \
+  https://127.0.0.1:10010/api/v1/instance/ci-123-2/status
+```
+
+cloud-init 参数：`--ssh-key` 可重复（路径或公钥字符串），`--cloud-user` 指定登录用户，`--hostname` 指定主机名，`--user-data <file>` 追加/覆盖 cloud-config。目标镜像需内置 cloud-init 与 sshd；宿主机需安装 `genisoimage` 生成 seed ISO（Docker 镜像已包含）。`guest wait` 依据 `state + IP + 22 端口可达` 判定就绪。
+
+注意：从模板创建时不能再指定 `--disk`/`--disk-source`；额外磁盘用 `guest disk add` 追加。`template delete` 对 `protected` 模板或被实例引用的模板需要 `--force`。
+
+### SSH 接入与端口映射
+
+```bash
+# 查看 SSH 接入信息：状态、IP、建议用户、ssh 命令、WebSSH 链接、现有映射
+startctl guest ssh ci-123-1
+
+# 把实例的 22 端口映射到宿主 9000+ 的可用端口（默认只绑 127.0.0.1）
+startctl guest portmap list ci-123-1
+startctl guest portmap add ci-123-1 --guest-port 22
+startctl guest portmap remove ci-123-1 <mapping-id>
+```
+
+- `guest ssh` 的 `webssh` 地址可直接在浏览器打开，使用 sshy 在浏览器内完成端到端加密的 SSH 登录（需要知道实例内的用户名/密码）。
+- **镜像没有 cloud-init 时**：guest agent / DHCP 都拿不到地址，可手工录入 SSH 地址（仅 IP，可选端口与用户），之后 `guest ssh` / WebSSH / 端口映射都会用它：
+  ```bash
+  startctl guest address set app-dev --host 192.168.50.10 --port 2222 --user ubuntu
+  startctl guest address show app-dev
+  startctl guest address clear app-dev
+  ```
+  只有实例 owner 或管理员可以设置；WS 隧道授权也会把该手动地址视为合法目标。
+- 配置 `--public:host` 或 `LIGHTSTAR_PUBLIC_HOST` 后，端口映射与 ssh 命令会返回该外部地址；否则只返回 `127.0.0.1`，避免误暴露。
+- 端口映射由服务进程内的用户态代理转发；服务重启或实例重启导致 IP 变化后需要重新创建（旧映射会自动清理）。实例删除时会清理其全部映射。
+- 管理接口为 `/api/v1/instance/{id}/ssh` 与 `/api/v1/instance/{id}/portmap`，权限遵循实例归属（owner/admin）。
+
+### 项目环境（Secret + Environment）
+
+```bash
+# 1) 生成 deploy key；把输出的 public key 加到 git 仓库的 Deploy Keys
+startctl secret create gh-deploy
+startctl secret list
+
+# 2) 创建项目环境：预检仓库 → 建客户机 → cloud-init 注入 key 并克隆 → 等待 SSH
+startctl environment create app-dev --template ubuntu \
+  --project-url git@github.com:acme/app.git --ref main \
+  --secret gh-deploy --ssh-key ~/.ssh/id_ed25519.pub \
+  --path /home/ubuntu/app --post-create "make setup" --wait
+
+# 3) 查看与访问
+startctl environment list
+startctl environment show app-dev
+startctl environment ssh app-dev
+startctl environment wait app-dev --timeout 300
+startctl environment delete app-dev
+```
+
+说明：
+
+- **实例模板是唯一来源**：镜像、CPU、内存、clone 模式、初始用户都取自 `--template`，环境只补充项目与用户 SSH 公钥，避免和 Create Guest 重复配置。
+- 创建前会在宿主机执行 `git ls-remote` 预检 URL 与凭据，失败直接返回 422，不创建客户机。
+- 兼容旧调用：仍可用 `--image/--cpu/--mem`，但新用法应使用 `--template`（两者不能同时传）。
+- deploy key 由服务端生成并以 AES-GCM 加密保存在 `secrets.json`（主密钥为 `secret.key`）；API 只返回公钥，私钥不外泄。
+- cloud-init 在首次启动时写入 deployment key、`known_hosts` 并克隆仓库，随后删除私钥；`--post-create` 在仓库目录内执行。
+- `environment ... --wait` / `environment wait` 以 SSH 可达为就绪标准；克隆完成与否不在 ready 中体现，必要时通过 SSH 进入客户机检查。
+- 服务端需要 `git`、`ssh-keygen`（openssh-client）与 `genisoimage`（或 `mkisofs`/`xorriso`）；客户机镜像需要 cloud-init 与 sshd，bootstrap 会尝试用 cloud-init 安装 `git`。
+- 目前只支持 SSH deploy key 认证；公开仓库可不带 `--secret`。PAT/用户自带私钥留到后续阶段。
+- 安全提示：cloud-init seed ISO 会随实例保留到删除，其中包含一次性 deploy key；请使用只读、可轮换的 Deploy Key，并在环境销毁后确认清理。
+
 ### 标签、幂等与批量（REST v1）
 
 - 创建实例时可在 JSON 中携带 `labels`；列表用 `?label=ci-run=123,stage=test` 过滤；按名查询 `GET /api/v1/instance/by-name/<name>`。

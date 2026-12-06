@@ -133,6 +133,13 @@ func (h *Server) LoadRouter() {
 	api.User{}.Router(router)
 	api.Snapshot{}.Router(router)
 	api.Audit{}.Router(router)
+	// versioned automation API; existing /api routes stay unchanged
+	api.V1{}.Router(router)
+}
+
+// SetPublicHost configures the address returned for port mappings and SSH.
+func SetPublicHost(host string) {
+	api.SetPublicHost(host)
 }
 
 func (h *Server) SetCert(keyFile, crtFile string) {
@@ -162,7 +169,7 @@ func (h *Server) Filter(r *http.Request) bool {
 	if strings.HasPrefix(path, "/static/sshy") {
 		return false
 	}
-	if path == "/" || strings.HasPrefix(path, "/static") ||
+	if path == "/" || path == "/api/health" || strings.HasPrefix(path, "/static") ||
 		strings.HasPrefix(path, "/favicon.ico") ||
 		strings.HasPrefix(path, "/ui/login") ||
 		strings.HasPrefix(path, "/ui/console") ||
@@ -231,8 +238,12 @@ func (h *Server) History(user schema.User, r *http.Request, status int, body str
 			}
 		}
 		node, action, target := auditRequest(method, r.URL.Path)
+		auditUser := user.Name
+		if user.Token != "" {
+			auditUser = "token:" + user.Token
+		}
 		his := &schema.History{
-			User:   user.Name,
+			User:   auditUser,
 			Date:   time.Now().Format(time.RFC3339),
 			Method: method,
 			Url:    path,

@@ -153,3 +153,11 @@ func TestZoneListIsNotCached(t *testing.T) {
 		t.Fatalf("non-cacheable Serve called the handler %d times", got)
 	}
 }
+
+func TestCachePolicySkipsV1(t *testing.T) {
+	for _, path := range []string{"/api/v1/events", "/api/v1/instance", "/api/v1/token"} {
+		if _, _, ok := cachePolicy(path); ok {
+			t.Fatalf("%s must not be cached", path)
+		}
+	}
+}

@@ -148,7 +148,8 @@ function startSSHy() {
 		} else {
 			// Since no terminal exists we need to initialse one before being able to write the error
             termInit();
-            term.write('WebSocket connection failed: Error in connection establishment: code ' + e.code);
+            term.write('WebSocket connection failed: ' +
+                (window.SSHyError || ('Error in connection establishment: code ' + e.code)));
 		}
     };
 	// Just a little abstraction from ws.send

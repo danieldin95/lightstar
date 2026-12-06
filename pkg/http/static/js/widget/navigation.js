@@ -14,6 +14,7 @@ import {PreferencesWid} from "./user/preferences.js";
 import {AuditRailWid} from "./index/auditrail.js";
 import {AuditFullWid} from "./index/auditfull.js";
 import {Role} from "../lib/role.js";
+import {ImageCatalogApi, TemplateCatalogApi} from "../api/automationapi.js";
 
 
 
@@ -62,7 +63,12 @@ export class NavigationWid extends Widget {
                     $(e).removeClass("active");
                     return;
                 }
-                if (cur && cur === this.page(href)) {
+                // Links with a query (e.g. the automation tabs) only match
+                // when the whole hash matches, so sibling tabs stay inactive.
+                const curFull = "#" + (window.location.hash ? window.location.hash.slice(1) : "");
+                const matches = cur && cur === this.page(href) &&
+                    (href.indexOf("?") < 0 || href === curFull);
+                if (matches) {
                     $(e).addClass("active");
                 } else {
                     $(e).removeClass("active");
@@ -201,6 +207,24 @@ export class NavigationWid extends Widget {
             () => update("datastores", "—"));
         new NetworkApi({silent: true}).list(this, ({resp}) => update("networks", total(resp)),
             () => update("networks", "—"));
+        let automation = {done: 0, count: 0};
+        const bump = (value) => {
+            automation.done++;
+            automation.count += Number(value) || 0;
+            if (automation.done === 2) {
+                update("automation", automation.count);
+            }
+        };
+        const countOf = (resp) => {
+            if (resp && Number.isFinite(resp.total)) {
+                return resp.total;
+            }
+            return resp && Array.isArray(resp.items) ? resp.items.length : 0;
+        };
+        new ImageCatalogApi({silent: true}).list((resp) => bump(countOf(resp)),
+            () => update("automation", "—"));
+        new TemplateCatalogApi({silent: true}).list((resp) => bump(countOf(resp)),
+            () => update("automation", "—"));
     }
 
     nodeName(host, view) {
@@ -352,6 +376,13 @@ export class NavigationWid extends Widget {
                         <i class="bi bi-cpu" aria-hidden="true"></i>
                         <span>{{'devices' | i}}</span>
                         <span class="nav-count" data-nav-count="devices">2</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a id="automation" class="nav-link" href="${this.url('#/automation')}">
+                        <img class="nav-logo" src="/static/images/automation.svg" alt="">
+                        <span>{{'automation' | i}}</span>
+                        <span class="nav-count" data-nav-count="automation">0</span>
                     </a>
                 </li>
                 {{/if}}

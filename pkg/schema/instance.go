@@ -54,6 +54,17 @@ type Instance struct {
 	Controllers []Controller `json:"controllers,omitempty"`
 	Graphics    []Graphics   `json:"graphics,omitempty"`
 	Channels    []Channel    `json:"channels,omitempty"`
+
+	// Automation metadata stored in instances.json, not in the domain XML.
+	Labels    map[string]string `json:"labels,omitempty"`
+	Owner     string            `json:"owner,omitempty"`
+	CreatedAt string            `json:"createdAt,omitempty"`
+
+	// Creation hints used by the v1 API; they are not desired state.
+	Template string `json:"template,omitempty"`
+	Clone    string `json:"clone,omitempty"` // linked | full
+	// CloudInit is consumed at creation time to build the seed ISO.
+	CloudInit *CloudInit `json:"cloudInit,omitempty"`
 }
 
 type ListInstance struct {
@@ -71,6 +82,7 @@ type Disk struct {
 	SizeUnit   string   `json:"sizeUnit,omitempty"`  //configure
 	Format     string   `json:"format"`
 	Source     string   `json:"source"`
+	Clone      string   `json:"clone,omitempty"` // linked | full when Source is an image
 	Device     string   `json:"device"`
 	Bus        string   `json:"bus"`      //configre
 	AddrType   string   `json:"addrType"` // pci, and drive
@@ -152,4 +164,13 @@ type Snapshot struct {
 type ListSnapshot struct {
 	List
 	Items []Snapshot `json:"items"`
+}
+
+// SSHAddress is a manually recorded SSH endpoint for a guest. It is used when
+// cloud-init/guest-agent cannot report the address (images without cloud-init)
+// or when the guest is reachable through a different address/port.
+type SSHAddress struct {
+	Host string `json:"host"`
+	Port int    `json:"port,omitempty"`
+	User string `json:"user,omitempty"`
 }

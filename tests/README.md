@@ -10,6 +10,27 @@ administrator access to the test server.
 `tests/scenario.sh` is the entry point and owns setup, cleanup, and the summary.
 The checks are split into `tests/scenarios/{access,dashboard,bridge,datastore,network,guest}.sh`.
 
+## Automation feature suite
+
+`tests/automation.sh` is a focused suite for the `/api/v1` automation surface.
+It creates and removes uniquely named temporary resources and can run against
+any deployed server:
+
+```bash
+export LIGHTSTAR_URL=https://127.0.0.1:10010
+export LIGHTSTAR_PASSWORD=secret
+export LIGHTSTAR_TEST_IMAGE=datastore@01:base.qcow2  # optional, to register
+export LIGHTSTAR_TEST_GIT_URL=file:///lightstar/datastore/01/repo.git  # optional
+make test-automation
+```
+
+Covered checks: public health; session + bearer tokens (create/use/reject/
+revoke); Dashboard automation assets; image registration/catalog; guest
+template create/list/duplicate; template instantiation via v1; SSH bundle,
+manual SSH address and port mappings; background task list and batch create;
+deploy keys and project environments. Missing catalog/git resources are
+reported as SKIP instead of failures.
+
 ## Run
 
 ```bash

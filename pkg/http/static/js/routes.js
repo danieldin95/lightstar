@@ -9,6 +9,7 @@ import {Networks} from "./container/networks.js";
 import {DataStores} from "./container/datastores.js";
 import {Users} from "./container/users.js";
 import {Zones} from "./container/zones.js";
+import {Automation} from "./container/automation.js";
 import {Api} from "./api/api.js";
 import {Role} from "./lib/role.js";
 
@@ -99,6 +100,13 @@ export class Routes {
                         parent: props.container,
                         name: props.hyper.attr('name'),
                     });
+                },
+            },
+            {
+                prefix: "/automation",
+                admin: true,
+                function: () => {
+                    new Automation({parent: props.container});
                 },
             },
             {

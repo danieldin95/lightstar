@@ -356,11 +356,10 @@ func BasicAuth(username, password string) string {
 }
 
 func Wait() {
-	x := make(chan os.Signal)
-	signal.Notify(x, os.Interrupt, syscall.SIGTERM)
-	signal.Notify(x, os.Interrupt, syscall.SIGKILL)
-	signal.Notify(x, os.Interrupt, syscall.SIGQUIT) //CTL+/
-	signal.Notify(x, os.Interrupt, syscall.SIGINT)  //CTL+C
+	// Buffered so a signal arriving before we block on the channel is not
+	// dropped. SIGKILL cannot be caught and is intentionally not registered.
+	x := make(chan os.Signal, 1)
+	signal.Notify(x, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT) // Ctrl-C, TERM, Ctrl-\
 	<-x
 	fmt.Println("done")
 }

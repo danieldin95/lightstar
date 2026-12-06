@@ -12,9 +12,12 @@ $(function() {
     let alias = hyper.attr('alias');
     let host = Location.query('node');
     if (!host) {
-        // if host is null, using default.
+        // If host is null, using default. Keep any other query parameters
+        // (for example the automation tab) instead of replacing the query.
         host = hyper.attr('default');
-        Location.query('node', host);
+        const query = Location.query();
+        Location.href(Location.url() + "#" + Location.get() + "?" +
+            (query ? query + "&" : "") + "node=" + encodeURIComponent(host));
     }
 
     Api.host(host);

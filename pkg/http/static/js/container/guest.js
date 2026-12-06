@@ -11,6 +11,7 @@ import {InstanceSetWid} from "../widget/instance/instanceset.js";
 import {InstanceRemoveWid} from "../widget/instance/instanceremove.js";
 import {GraphicsCreateWid} from "../widget/graphics/graphicscreate.js";
 import {TitleSetWid} from "../widget/instance/titleset.js";
+import {SshInfoWid} from "../widget/instance/sshinfo.js";
 import {SnapshotCreateWid} from "../widget/snapshot/snapshotcreate.js";
 import {DiskRemoveWid} from "../widget/disk/diskremove.js";
 import {DiskApi} from "../api/diskapi.js";
@@ -79,6 +80,8 @@ export class Guest extends Container {
             .onsubmit((e) => {
                 ctl.title(Utils.toJSON(e.form));
             });
+        const sshWid = new SshInfoWid({id: this.id('#sshModal'), uuid: this.uuid, name: data.name});
+        $(this.id('#sshModal')).off('show.bs.modal.ssh').on('show.bs.modal.ssh', () => sshWid.refresh());
         if (isAdmin) {
             new InstanceRemoveWid({id: this.id('#removeModal'), name: this.name, uuid: this.uuid })
                 .onsubmit((e) => {
@@ -230,6 +233,10 @@ export class Guest extends Container {
                                 </a>
                             </div>
                         </div>
+                        <button id="ssh" type="button" class="btn btn-outline-dark btn-sm"
+                                data-toggle="modal" data-target="#sshModal">
+                            <i class="bi bi-terminal" aria-hidden="true"></i>{{'ssh access' | i}}
+                        </button>
                         <div id="power-btns" class="btn-group btn-group-sm" role="group">
                             <button id="start" type="button" class="btn btn-outline-dark btn-sm">
                                 <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
@@ -498,6 +505,7 @@ export class Guest extends Container {
                 </div>
             </div>
             <!-- Remove confirm -->
+            <div id="sshModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="removeModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="confirmActionModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <!-- Setting instance modal -->

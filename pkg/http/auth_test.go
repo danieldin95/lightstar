@@ -22,9 +22,11 @@ import (
 func authFixture(t *testing.T) {
 	t.Helper()
 	oldUsers, oldSessions, oldHistory := service.SERVICE.Users, service.SERVICE.Session, service.SERVICE.History
+	oldTokens := service.SERVICE.Tokens
 	oldStatic := api.GetStatic()
 	t.Cleanup(func() {
 		service.SERVICE.Users, service.SERVICE.Session, service.SERVICE.History = oldUsers, oldSessions, oldHistory
+		service.SERVICE.Tokens = oldTokens
 		api.SetStatic(oldStatic)
 		readCache.Clear()
 	})
@@ -35,6 +37,10 @@ func authFixture(t *testing.T) {
 	}
 	service.SERVICE.Users = &service.Users{}
 	if err := service.SERVICE.Users.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	service.SERVICE.Tokens = &service.Tokens{}
+	if err := service.SERVICE.Tokens.Load(filepath.Join(dir, "tokens.json")); err != nil {
 		t.Fatal(err)
 	}
 	service.SERVICE.Session = &service.Session{}

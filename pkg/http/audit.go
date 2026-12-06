@@ -50,6 +50,11 @@ func auditRequest(method, rawPath string) (node, action, target string) {
 		return node, "", ""
 	}
 	parts := strings.Split(strings.TrimPrefix(path, "/api/"), "/")
+	// Versioned routes (/api/v1/...) keep the same audit vocabulary.
+	if len(parts) > 1 && strings.HasPrefix(parts[0], "v") && parts[0][1:] != "" &&
+		strings.Trim(parts[0][1:], "0123456789") == "" {
+		parts = parts[1:]
+	}
 	if len(parts) == 0 || parts[0] == "" {
 		return node, "", ""
 	}

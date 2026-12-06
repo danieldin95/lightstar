@@ -127,6 +127,11 @@ func (c *Client) Put(path string) ([]byte, error) {
 	return c.call(http.MethodPut, path, nil)
 }
 
+// PutJSON sends a JSON body with PUT.
+func (c *Client) PutJSON(path string, body interface{}) ([]byte, error) {
+	return c.call(http.MethodPut, path, body)
+}
+
 func (c *Client) Post(path string, body interface{}) ([]byte, error) {
 	return c.call(http.MethodPost, path, body)
 }
@@ -225,4 +230,8 @@ type guestCreate struct {
 	Start      string             `json:"start"`
 	Disks      []guestDisk        `json:"disks,omitempty"`
 	Interfaces []schema.Interface `json:"interfaces,omitempty"`
+	Template   string             `json:"template,omitempty"`
+	Clone      string             `json:"clone,omitempty"`
+	Labels     map[string]string  `json:"labels,omitempty"`
+	CloudInit  *schema.CloudInit  `json:"cloudInit,omitempty"`
 }

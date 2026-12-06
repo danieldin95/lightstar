@@ -1,6 +1,10 @@
 import {Api} from "./api.js";
 import {Alert} from "../lib/alert.js";
 import {Utils} from "../lib/utils.js";
+import {Toast} from "../lib/toast.js";
+import {I18N} from "../lib/i18n.js";
+import {V1Api} from "./v1api.js";
+import {InstanceStatusApi} from "./automationapi.js";
 
 
 export class InstanceApi extends Api {
@@ -163,35 +167,104 @@ export class InstanceApi extends Api {
     }
 
     create (data) {
-        let schema = {};
-        schema.name = data.name;
-        schema.family = data.family;
-        schema.datastore = data.datastore;
-        schema.boots = 'hd,cdrom,network';
-        schema.maxCpu = parseInt(data.cpu);
-        schema.cpuMode = data.cpuMode || '';
-        schema.maxMem = Utils.toKiB(data.memSize, data.memUnit);
-        schema.disks = [
-            {
-                source: data.disk0File,
-            },
-            {
-                size: data.disk1Size,
-                sizeUnit: data.disk1Unit || 'MiB',
-                source: data.disk1File || '',
-            },
-         ];
-        schema.interfaces = [
-            {
-                source: data.interface0Source,
-                Modal: data.interface0Model || 'virtio',
-            },
-        ];
+        const keys = String(data.sshKeys || "").split(/\r?\n/).map((key) => key.trim()).filter(Boolean);
+        const automation = Boolean(data.template) || keys.length > 0 || Boolean(data.cloudUser) || Boolean(data.hostname);
+        if (!automation) {
+            this.createLegacy(this.schema(data));
+            return;
+        }
+        const body = {name: data.name};
+        if (data.template) {
+            body.template = data.template;
+            body.clone = data.clone || "linked";
+        } else {
+            const schema = this.schema(data);
+            delete schema.boots;
+            Object.assign(body, schema);
+        }
+        if (keys.length > 0 || data.cloudUser || data.hostname) {
+            body.cloudInit = {sshKeys: keys};
+            if (data.cloudUser) {
+                body.cloudInit.user = data.cloudUser;
+            }
+            if (data.hostname) {
+                body.cloudInit.hostname = data.hostname;
+            }
+        }
+        $.ajax({
+            url: this.v1url("/instance"),
+            type: "POST",
+            contentType: "application/json",
+            dataType: "json",
+            data: JSON.stringify(body),
+        }).done((resp) => {
+            Alert.success(this.tasks, I18N.i("guest created") + ": " + resp.name);
+            this.waitReady(resp.uuid);
+        }).fail((e) => {
+            Alert.danger(this.tasks, V1Api.reason(e));
+        });
+    }
+
+    schema (data) {
+        return {
+            name: data.name,
+            family: data.family,
+            datastore: data.datastore,
+            boots: 'hd,cdrom,network',
+            maxCpu: parseInt(data.cpu),
+            cpuMode: data.cpuMode || '',
+            maxMem: Utils.toKiB(data.memSize, data.memUnit),
+            disks: [
+                {source: data.disk0File},
+                {size: data.disk1Size, sizeUnit: data.disk1Unit || 'MiB', source: data.disk1File || ''},
+            ],
+            interfaces: [
+                {source: data.interface0Source, Modal: data.interface0Model || 'virtio'},
+            ],
+        };
+    }
+
+    createLegacy (schema) {
         $.POST(this.url(), JSON.stringify(schema), (resp, status) => {
             Alert.success(this.tasks, `create ${resp.name} success`);
         }).fail((e) => {
             Alert.danger(this.tasks,`POST ${this.url()}: ${e.responseText}`);
         });
+    }
+
+    v1url (suffix) {
+        suffix = suffix || "";
+        if (this._host !== "") {
+            return `/host/${this._host}/api/v1${suffix}`;
+        }
+        return `/api/v1${suffix}`;
+    }
+
+    // Poll the v1 status endpoint after a template/cloud-init create so the
+    // operator sees the SSH endpoint without opening the guest page.
+    waitReady (uuid) {
+        if (!uuid) {
+            return;
+        }
+        let left = 45;
+        const tick = () => {
+            new InstanceStatusApi().get(uuid, (status) => {
+                if (status && status.ready) {
+                    Toast.show("success", `${I18N.i("guest is ready")}: ssh ${status.ip}`, {timeout: 15000});
+                    return;
+                }
+                if (--left <= 0) {
+                    Toast.show("info", I18N.i("guest not ready yet"));
+                    return;
+                }
+                window.setTimeout(tick, 2000);
+            }, () => {
+                if (--left > 0) {
+                    window.setTimeout(tick, 2000);
+                }
+            });
+        };
+        window.setTimeout(tick, 2000);
     }
 
     stats(data, func, fail) {

@@ -1,0 +1,421 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/event"
+	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
+	"github.com/danieldin95/lightstar/pkg/storage"
+	"github.com/danieldin95/lightstar/pkg/task"
+	"github.com/gorilla/mux"
+)
+
+// InstanceV1 is the automation-oriented instance API. It delegates the actual
+// libvirt work to the same createInstance used by /api/instance, and adds
+// labels, idempotency and batch creation on top.
+type InstanceV1 struct{}
+
+func (InstanceV1) Router(router *mux.Router) {
+	router.HandleFunc("/api/v1/instance", InstanceV1{}.List).Methods("GET")
+	router.HandleFunc("/api/v1/instance", InstanceV1{}.Create).Methods("POST")
+	router.HandleFunc("/api/v1/instance/by-name/{name}", InstanceV1{}.GetByName).Methods("GET")
+	router.HandleFunc("/api/v1/instance/batch", InstanceV1{}.Batch).Methods("POST")
+}
+
+// automationUser is the audit identity for tokens.
+func automationUser(user schema.User) string {
+	if user.Token != "" {
+		return "token:" + user.Token
+	}
+	return user.Name
+}
+
+func writeRaw(w http.ResponseWriter, status int, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v interface{}) []byte {
+	payload, err := json.Marshal(v)
+	if err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "encode", err.Error())
+		return nil
+	}
+	writeRaw(w, status, payload)
+	return payload
+}
+
+// loadInstanceMeta attaches the instances.json metadata to a guest.
+func loadInstanceMeta(inst *schema.Instance) {
+	if service.SERVICE.Meta == nil || inst == nil {
+		return
+	}
+	if meta, ok := service.SERVICE.Meta.Get(inst.Name); ok {
+		meta.Apply(inst)
+	}
+}
+
+// saveInstanceMeta persists labels and ownership for a new guest.
+func saveInstanceMeta(inst *schema.Instance, owner string, labels map[string]string) {
+	if service.SERVICE.Meta == nil || inst == nil {
+		return
+	}
+	_ = service.SERVICE.Meta.Set(service.InstanceMeta{
+		Name:   inst.Name,
+		Labels: labels,
+		Owner:  owner,
+	})
+	if meta, ok := service.SERVICE.Meta.Get(inst.Name); ok {
+		meta.Apply(inst)
+	}
+}
+
+func publishInstanceEvent(typ, user string, inst schema.Instance) {
+	event.Publish(event.Event{
+		Type: typ,
+		User: user,
+		Node: "localhost",
+		Data: map[string]interface{}{
+			"name":   inst.Name,
+			"uuid":   inst.UUID,
+			"state":  inst.State,
+			"labels": inst.Labels,
+		},
+	})
+}
+
+// List returns guests, optionally filtered by ?label=k=v,k2.
+func (InstanceV1) List(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	matchers, err := ParseLabelQuery(GetQueryOne(r, "label"))
+	if err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_label", err.Error())
+		return
+	}
+	all := schema.ListInstance{Items: make([]schema.Instance, 0, 32)}
+	Instance{}.GetByUser(&user, "", &all)
+	items := make([]schema.Instance, 0, len(all.Items))
+	for _, inst := range all.Items {
+		loadInstanceMeta(&inst)
+		if MatchLabels(inst.Labels, matchers) {
+			items = append(items, inst)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	list := schema.ListInstance{Items: items}
+	list.Metadata.Size = len(items)
+	list.Metadata.Total = len(items)
+	ResponseJson(w, list)
+}
+
+// GetByName looks a guest up by its name instead of its UUID.
+func (InstanceV1) GetByName(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	name, ok := GetArg(r, "name")
+	if !ok || name == "" {
+		ErrorJson(w, http.StatusBadRequest, "invalid_name", "guest name is required")
+		return
+	}
+	dom, err := lookupGuest(name)
+	if err != nil {
+		ErrorJson(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	defer dom.Free()
+	if !CanAccessInstance(&user, "", dom.UUID, dom.Name) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "guest belongs to another user")
+		return
+	}
+	inst := compute.NewInstance(*dom)
+	loadInstanceMeta(&inst)
+	ResponseJson(w, inst)
+}
+
+// Create creates one guest. It accepts labels and an Idempotency-Key header.
+func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if !HasScope(user, service.ScopeInstanceRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	_ = r.Body.Close()
+	if err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	conf := &schema.Instance{}
+	if err := json.Unmarshal(body, conf); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	if err := ValidateLabels(conf.Labels); err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_labels", err.Error())
+		return
+	}
+	if conf.Template != "" {
+		if status, code, err := applyTemplate(conf); err != nil {
+			ErrorJson(w, status, code, err.Error())
+			return
+		}
+	}
+	if conf.CloudInit != nil {
+		for _, key := range conf.CloudInit.SSHKeys {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			if !validSSHPublicKey(key) {
+				ErrorJson(w, http.StatusUnprocessableEntity, "invalid_ssh_key", "invalid SSH public key")
+				return
+			}
+		}
+	}
+	if !storage.ValidFileName(strings.TrimSpace(conf.Name)) {
+		ErrorJson(w, http.StatusBadRequest, "invalid_name", "a valid guest name is required")
+		return
+	}
+
+	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	requestHash := hashBody(body)
+	if idemKey != "" {
+		status, cached, replay, conflict := idem.Lookup(user.Name, idemKey, requestHash)
+		if conflict {
+			ErrorJson(w, http.StatusConflict, "idempotency_conflict", "Idempotency-Key was used with a different request body")
+			return
+		}
+		if replay {
+			writeRaw(w, status, cached)
+			return
+		}
+	}
+
+	dom, _, status, err := createInstance(conf)
+	if err != nil {
+		code := "create_failed"
+		if status == http.StatusBadRequest {
+			code = "invalid_request"
+		} else if status == http.StatusConflict {
+			code = "already_exists"
+		}
+		ErrorJson(w, status, code, err.Error())
+		return
+	}
+	defer dom.Free()
+	inst := compute.NewInstance(*dom)
+	saveInstanceMeta(&inst, user.Name, conf.Labels)
+	publishInstanceEvent("instance.created", automationUser(user), inst)
+	payload := writeJSON(w, http.StatusCreated, inst)
+	if idemKey != "" && payload != nil {
+		idem.Store(user.Name, idemKey, requestHash, http.StatusCreated, payload)
+	}
+}
+
+type batchRequest struct {
+	Count      int               `json:"count"`
+	NamePrefix string            `json:"namePrefix"`
+	Template   schema.Instance   `json:"template"`
+	Labels     map[string]string `json:"labels"`
+	Start      bool              `json:"start"`
+}
+
+// Batch creates count guests from one template in the background.
+func (InstanceV1) Batch(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if !HasScope(user, service.ScopeInstanceRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+		return
+	}
+	req := batchRequest{}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	if req.Count < 1 || req.Count > 50 {
+		ErrorJson(w, http.StatusBadRequest, "invalid_count", "count must be between 1 and 50")
+		return
+	}
+	req.NamePrefix = strings.TrimSpace(req.NamePrefix)
+	if req.NamePrefix == "" || !storage.ValidFileName(fmt.Sprintf("%s%d", req.NamePrefix, req.Count)) {
+		ErrorJson(w, http.StatusBadRequest, "invalid_name_prefix", "a valid namePrefix is required")
+		return
+	}
+	if err := ValidateLabels(req.Labels); err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_labels", err.Error())
+		return
+	}
+	names := make([]string, 0, req.Count)
+	for i := 0; i < req.Count; i++ {
+		names = append(names, fmt.Sprintf("%s%d", req.NamePrefix, i+1))
+	}
+	created := task.Create("instance.batch", user.Name)
+	task.Update(created.Id, func(t *task.Task) {
+		t.State = task.StateRunning
+		t.StartedAt = time.Now().Format(time.RFC3339)
+	})
+	go runBatch(created.Id, automationUser(user), user.Name, req, names)
+	writeJSON(w, http.StatusAccepted, map[string]interface{}{
+		"taskId": created.Id,
+		"count":  req.Count,
+		"names":  names,
+	})
+}
+
+func runBatch(id, auditUser, owner string, req batchRequest, names []string) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			task.Update(id, func(t *task.Task) {
+				t.State = task.StateFailed
+				t.Error = fmt.Sprintf("panic: %v", rec)
+			})
+		}
+	}()
+	for i, name := range names {
+		conf := req.Template
+		conf.Name = name
+		conf.Labels = req.Labels
+		conf.Start = "false"
+		if req.Start {
+			conf.Start = "true"
+		}
+		dom, _, status, err := createInstance(&conf)
+		if err != nil {
+			msg := fmt.Sprintf("create %s: %s", name, err.Error())
+			task.Update(id, func(t *task.Task) {
+				t.State = task.StateFailed
+				t.Error = msg
+				t.Progress = i * 100 / len(names)
+			})
+			event.Publish(event.Event{
+				Type: "instance.failed", User: auditUser, Node: "localhost",
+				Data: map[string]interface{}{"name": name, "error": err.Error(), "status": status},
+			})
+			return
+		}
+		inst := compute.NewInstance(*dom)
+		dom.Free()
+		saveInstanceMeta(&inst, owner, req.Labels)
+		publishInstanceEvent("instance.created", auditUser, inst)
+		task.Update(id, func(t *task.Task) {
+			t.Items = append(t.Items, inst.Name)
+			t.Progress = (i + 1) * 100 / len(names)
+		})
+	}
+	task.Update(id, func(t *task.Task) {
+		t.State = task.StateDone
+		t.Progress = 100
+	})
+	event.Publish(event.Event{Type: "task.finished", User: auditUser, Node: "localhost",
+		Data: map[string]interface{}{"taskId": id, "op": "instance.batch", "state": task.StateDone}})
+}
+
+// applyTemplate expands a template into the fields and backing disk that
+// createInstance expects. User supplied values win over template defaults.
+// imageSource renders the libvirt-facing disk source. Registered images keep a
+// datastore-relative file, while StorePath.Unix expects the alias form
+// "datastore@01:/file", so normalise the separator here.
+func imageSource(image schema.Image) string {
+	file := image.File
+	if !strings.HasPrefix(file, "/") {
+		file = "/" + file
+	}
+	return image.Datastore + ":" + file
+}
+
+func applyTemplate(conf *schema.Instance) (int, string, error) {
+	if service.SERVICE.Templates == nil || service.SERVICE.Images == nil {
+		return http.StatusNotFound, "template_not_found", fmt.Errorf("template %q not found", conf.Template)
+	}
+	template, ok := service.SERVICE.Templates.Get(conf.Template)
+	if !ok {
+		return http.StatusNotFound, "template_not_found", fmt.Errorf("template %q not found", conf.Template)
+	}
+	image, ok := service.SERVICE.Images.Get(template.Image)
+	if !ok {
+		return http.StatusInternalServerError, "template_image_missing",
+			fmt.Errorf("template %q references missing image %q", template.Name, template.Image)
+	}
+	if len(conf.Disks) > 0 {
+		return http.StatusUnprocessableEntity, "template_conflict",
+			fmt.Errorf("template and disks cannot be combined")
+	}
+	clone := strings.TrimSpace(conf.Clone)
+	if clone == "" {
+		clone = "linked"
+	}
+	if clone != "linked" && clone != "full" {
+		return http.StatusUnprocessableEntity, "invalid_clone", fmt.Errorf("clone must be linked or full")
+	}
+	if conf.DataStore == "" {
+		conf.DataStore = image.Datastore
+	}
+	if conf.Family == "" {
+		conf.Family = template.OsFamily
+	}
+	if conf.MaxCpu == 0 {
+		conf.MaxCpu = template.DefaultCpu
+	}
+	if conf.MaxCpu == 0 {
+		conf.MaxCpu = 2
+	}
+	if conf.MaxMem == 0 {
+		conf.MaxMem = uint64(template.DefaultMem) * 1024
+	}
+	if conf.MaxMem == 0 {
+		conf.MaxMem = 2 * 1024 * 1024
+	}
+	if conf.CloudInit != nil && conf.CloudInit.User == "" {
+		conf.CloudInit.User = template.DefaultUser
+	}
+	if conf.Labels == nil {
+		conf.Labels = make(map[string]string, 2)
+	}
+	// The system label is added after user label validation on purpose.
+	conf.Labels[TemplateLabel] = template.Name
+	conf.Disks = []schema.Disk{{
+		Source: imageSource(image),
+		Format: image.Format,
+		Bus:    "virtio",
+		Clone:  clone,
+	}}
+	return 0, "", nil
+}
+
+// validSSHPublicKey accepts the common OpenSSH public key prefixes.
+func validSSHPublicKey(key string) bool {
+	fields := strings.Fields(key)
+	if len(fields) < 2 {
+		return false
+	}
+	for _, prefix := range []string{"ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-"} {
+		if strings.HasPrefix(fields[0], prefix) {
+			return true
+		}
+	}
+	return false
+}

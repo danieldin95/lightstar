@@ -1,20 +1,21 @@
 # LightStar 产品路线图：自动化测试优先
 
-> 状态：草案 v0.1（2026-12-06）
+> 状态：草案 v0.9（2026-12-06）
 > 性质：产品方向与能力规划，不含实现代码
-> 前置阅读：[Dashboard 指南](dashboard.md)、[startctl CLI 指南](cli.md)、[E2E 场景](../tests/README.md)、[容器与迁移指南](../docker/README.md)
-> 说明：API 路径、字段与代码标识保持英文；正文为中文。
+> 前置阅读：[Dashboard 指南](dashboard.zh-CN.md)、[startctl CLI 指南](cli.md)、[E2E 场景](../tests/README.zh-CN.md)、[容器与迁移指南](../docker/README.zh-CN.md)
+> 语言：本文档仅有简体中文版本；API 路径、字段与代码标识保持英文，正文为中文。
 
 ---
 
 ## TL;DR（一页纸）
 
 - **定位**：单机/小集群的 libvirt 管理面，以"强自动化接口 + 开发体验"为核心差异；不做 OpenStack / KubeVirt 替代。
-- **首要场景**：CI/CD 按需创建一次性 VM 与测试拓扑，注入初始化配置，跑完自动回收，失败可留现场。
+- **首要场景**：CI/CD 按需创建一次性 VM 与测试拓扑，注入初始化配置，跑完自动回收，失败可留现场；以及"给定项目（git）+ 镜像 → 可远程 SSH 的开发/测试环境"（§5.9）。
 - **Phase 1 MVP 的目标**：让一个 CI 流水线能用 **一条命令 + 一份模板** 在 60 秒内拿到可 SSH 的测试机，失败可诊断、资源不泄漏。
-- **Phase 1 包含 9 个能力**：API Token 与 v1 契约、标签/幂等/批量、模板与 linked clone、cloud-init 与 guest agent、就绪检测与 IP 发现、异步任务与事件、TTL 与清理、端口映射与 WebSSH、每 VM 指标。
+- **Phase 1 包含 9 个基础能力 + 2 个需求驱动能力**：基础能力为 API Token 与 v1 契约、标签/幂等/批量、模板与 linked clone、cloud-init 与 guest agent、就绪检测与 IP 发现、异步任务与事件、TTL 与清理、端口映射与 WebSSH、每 VM 指标；需求驱动能力为**项目引导（git 认证）**与**凭据存储**，见 §5.9。
+- **Phase 1 边界（v0.3 决策）**：镜像必须带 cloud-init（SSH key 注入的唯一路径）；项目凭据只支持服务端自动生成的 deploy key；非 cloud-init 镜像与 PAT/自带私钥留到后续阶段。
 - **不重写内核**：复用现有 VM/快照/网络/存储/zone/审计能力，核心新增是"任务与事件层"，以及把已有的 `pkg/proxy`、`sshy` 半成品接线。
-- **预计规模**：约 30–40 人日；单人 7–8 周，2–3 人并行 4 周左右。
+- **预计规模**：约 36–49 人日；单人 8–10 周，2–3 人并行 5–6 周左右。
 
 ---
 
@@ -29,9 +30,10 @@
 | 优先级 | 用户 | 场景 | 关键诉求 | 成功标准 |
 | --- | --- | --- | --- | --- |
 | P1 | CI 工程师 / 测试开发 | 每次流水线创建 N 台一次性 VM，跑测试后销毁 | API 驱动、无人值守、可诊断、零残留 | 创建到 SSH 可达 ≤ 60s；失败留现场；TTL 自动回收 |
-| P2 | 平台/运维 | 多团队共享一台或几台宿主机 | 配额、项目隔离、审计 | 超额创建被拒；资源账单可追溯 |
-| P3 | 开发者 | 浏览器进入远程开发机，持久化 + 快照回滚 | 控制台、端口转发、GPU/嵌套虚拟化 | 一键进入桌面；关机不丢状态 |
-| P4 | 自动化框架作者 | 用 Python/pytest/Terraform 驱动 LightStar | SDK、OpenAPI、稳定契约 | 框架接入无需读源码 |
+| P2 | 开发者 / 测试开发 | 给定项目（git SSH/token）+ 镜像，创建可远程 SSH 的开发/测试环境 | 无人值守初始化、项目代码就位、凭据安全、接入方式明确 | 创建到 SSH 可登录 ≤ 60s；代码已在；凭据不外泄 |
+| P3 | 平台/运维 | 多团队共享一台或几台宿主机 | 配额、项目隔离、审计 | 超额创建被拒；资源账单可追溯 |
+| P4 | 开发者 | 浏览器进入远程开发机，持久化 + 快照回滚 | 控制台、端口转发、GPU/嵌套虚拟化 | 一键进入桌面；关机不丢状态 |
+| P5 | 自动化框架作者 | 用 Python/pytest/Terraform 驱动 LightStar | SDK、OpenAPI、稳定契约 | 框架接入无需读源码 |
 
 ### 1.3 产品原则
 
@@ -127,6 +129,10 @@
 | M12 快照增强 | live/内存快照、自动打点、快照链清理 | Phase 2 |
 | M13 测试编排 | Sandbox API（网络 + N 台 VM + 等待就绪，一次调用） | Phase 2 |
 | M14 工作站 | GPU/PCI/vGPU、nested、USB/音频/共享文件夹、定时/空闲策略、备份导出、迁移 | Phase 3 |
+| M15 项目引导 | 项目（git）来源建模、凭据注入、clone/setup 引导、SSH 接入信息（ssh 命令/known_hosts/WebSSH） | Phase 1 |
+| M16 凭据存储 | Secret 资源：服务端自动生成 deploy key 的加密存储、引用与清理（不落日志、不可回读） | Phase 1 |
+
+> 实现进度（v0.9）：M1–M5 与 M15/M16 已完成（含 task/event 骨架），M6 部分完成；其余未开始。详见 §5.10。
 
 ---
 
@@ -148,12 +154,14 @@
 8. 浏览器可打开 WebSSH 终端（复用 `sshy` + `pkg/proxy`）。
 9. `GET /metrics` 输出 per-VM CPU/内存/状态等 Prometheus 指标。
 10. `startctl` 覆盖上述能力；E2E 场景新增覆盖；文档更新。
+11. 给定镜像 + 项目（git SSH/token/无认证）+ 用户 SSH 公钥，能创建环境并返回可用的 ssh 命令；SSH 登录成功（见 §5.9）。
+12. 项目凭据只在 guest 内临时使用，clone 后清理；不出现在日志/审计/事件中。
 
 ### 5.2 范围（In / Out）
 
-**In（Phase 1 交付）**：M1–M8；`/api/v1` 新前缀；`startctl` 新子命令；E2E 场景 5 个新场景；OpenAPI 摘要。
+**In（Phase 1 交付）**：M1–M8 + M15–M16；`/api/v1` 新前缀；`startctl` 新子命令；E2E 场景 5 个新场景；OpenAPI 摘要。
 
-**Out（Phase 1 不做）**：项目/配额/SSO、静态 IP/DNS、在线快照、Sandbox 编排、GPU/PCI、Windows sysprep、live migration、跨节点事件同步。
+**Out（Phase 1 不做）**：多租户项目/命名空间与配额/SSO、静态 IP/DNS、在线快照、多 VM Sandbox 编排、GPU/PCI、Windows sysprep、live migration、跨节点事件同步、非 cloud-init 镜像、PAT/自带私钥等其它 git 认证方式。
 
 ### 5.3 能力详设
 
@@ -196,8 +204,9 @@
 ```
 
 - 服务端生成 **NoCloud v2** ISO（`user-data` + `meta-data`，`instance-id`/`local-hostname`），作为临时 cdrom 挂载；实例删除时清理 ISO。优先用纯 Go ISO9660 生成（避免依赖 `genisoimage`），失败回退外部工具。
-- 默认用户取模板 `defaultUser`；`sshKeys` 也可作为顶层快捷字段。
-- **guest agent 通道**：默认实例增加 `org.qemu.guest_agent.0` channel（现有 `ChannelDeviceXML` 结构可直接构造），供 IP 发现与优雅关机使用。
+- **镜像前置条件（v0.3 决策）**：镜像必须带 cloud-init（`init: cloud-init`）；SSH 公钥只通过 cloud-init 首启注入，**不实现启动后运行期注入（qemu-ga）**。非 cloud-init 镜像在创建前直接 422，并提示使用 cloud 镜像或自制带 cloud-init 的镜像。
+- 默认用户取模板 `defaultUser`；`sshKeys` 也可作为顶层快捷字段；注入结果在 ready 校验中体现。
+- **guest agent 通道**：默认实例仍增加 `org.qemu.guest_agent.0` channel（现有 `ChannelDeviceXML` 结构可直接构造），但只用于 IP 发现与优雅关机，**不承担 SSH key 注入职责**。
 - 安全：`userData`/`sshKeys` 只写入 ISO，**不写入审计、不写进 App 日志**；需要时在 VM 目录以 `0600` 保留一份原件供排查。
 
 #### 5.3.5 就绪检测与 IP 发现（M5）
@@ -268,8 +277,11 @@
 | GET | `/api/v1/task/{id}` | 任务状态 | 认证 |
 | GET | `/api/v1/events` | SSE 事件流 | 认证 |
 | GET | `/metrics` | Prometheus | 可配置 |
+| POST/GET/DELETE | `/api/v1/secret[/{id}]` | 凭据创建/列出/删除（内容不可回读） | admin/owner |
+| POST/GET/DELETE | `/api/v1/environment[/{id}]` | 项目环境创建/查询/删除（异步） | owner/admin |
+| GET | `/api/v1/environment/{id}/ssh` | ssh 命令、config 片段、known_hosts、WebSSH 链接 | owner/admin |
 
-> 现有 `/api/*` 保持兼容；`/api/v1` 只增不改。`startctl` 同步扩展：`guest wait`、`guest ssh`、`guest portmap`、`template`、`image`、`guest batch`、`guest renew`、`guest forensics`、`token`。
+> 现有 `/api/*` 保持兼容；`/api/v1` 只增不改。`startctl` 同步扩展：`guest wait`、`guest ssh`、`guest portmap`、`template`、`image`、`guest batch`、`guest renew`、`guest forensics`、`token`、`secret`、`environment`。
 
 ### 5.5 数据模型变更
 
@@ -285,9 +297,9 @@ Source    string            // api | startctl | web | batch
 IP        string            // 最近一次已知 IP（缓存）
 ```
 
-**新增 schema**：`Token`、`Image`、`Template`、`PortMap`、`Task`、`Event`。
+**新增 schema**：`Token`、`Image`、`Template`、`PortMap`、`Task`、`Event`、`Secret`、`Environment`。
 
-**新增配置文件**：`tokens.json`、`images.json`、`templates.json`、`portmaps.json`、`webhooks.json`、`tasks.json`（均 `0600`，与现有 `auth.json`/`session.json` 风格一致）。
+**新增配置文件**：`tokens.json`、`images.json`、`templates.json`、`portmaps.json`、`webhooks.json`、`tasks.json`、`environments.json`，以及内容加密的 `secrets.json`（均 `0600`，与现有 `auth.json`/`session.json` 风格一致）。
 
 ### 5.6 代码落点（实现时按此拆任务）
 
@@ -296,18 +308,20 @@ IP        string            // 最近一次已知 IP（缓存）
 | Token/Bearer/权限 | `pkg/service/credentials.go`、`pkg/http/api/utils.go`（GetUser）、`pkg/http/server.go`（中间件）、新 `pkg/schema/token.go`、新 `pkg/http/api/token.go` |
 | labels/幂等/批量/v1 路由 | `pkg/schema/instance.go`、`pkg/http/api/instance.go`、新 `pkg/http/api/batch.go`、新 `pkg/http/idempotency.go`、`pkg/http/server.go` |
 | 模板/镜像/克隆 | 新 `pkg/http/api/template.go`、`pkg/storage/files.go`（复用 `CreateImage`）、`pkg/http/api/instance.go`（`Instance2XML`/`NewFileXML`） |
-| cloud-init/guest agent | 新 `pkg/cloudinit/`、`pkg/http/api/instance.go`、`pkg/compute/instanceXML.go`（channel） |
+| cloud-init 注入 | 新 `pkg/cloudinit/`、`pkg/http/api/instance.go`、`pkg/compute/instanceXML.go`（guest agent channel 仅用于 IP/关机） |
 | 就绪/IP | `pkg/compute/domain.go`（`domifaddr`）、新 `pkg/http/api/status.go`、`pkg/http/api/interface.go` |
 | 任务/事件 | 新 `pkg/task/`、新 `pkg/event/`、`pkg/http/api/task.go`、`pkg/http/api/events.go`、`pkg/http/server.go`（SSE） |
 | TTL/janitor/留现场 | 新 `pkg/janitor/`、`cmd/lightstar/main.go`（启动 goroutine）、`pkg/http/api/instance.go`、`pkg/http/api/snapshot.go` |
 | 端口映射/WebSSH | `pkg/proxy/`（接线）、`pkg/http/api/proxy.go`、`pkg/http/ui.go`、`pkg/http/ext.go`、`pkg/service/permis.go`（规则） |
 | 指标 | `pkg/metrics/`、新 `pkg/http/api/metrics.go`、`pkg/compute/domain.go`（`domstats`） |
-| startctl | `cmd/startctl/*`（新子命令与 `--wait`、`--ttl`、`--label`） |
+| 项目引导/凭据 | 新 `pkg/bootstrap/`（git `ls-remote` 预检、bootstrap 脚本渲染）、新 `pkg/service/secret.go`、新 `pkg/http/api/secret.go`、新 `pkg/http/api/environment.go` |
+| SSH 接入与公网地址 | `pkg/http/api/environment.go`、`pkg/http/api/proxy.go`、`pkg/proxy`（接线）、`cmd/lightstar/main.go`（`--public:host`） |
+| startctl | `cmd/startctl/*`（新子命令与 `--wait`、`--ttl`、`--label`，以及 `secret`/`environment` 子命令） |
 | 测试 | `tests/scenarios/{template,cloudinit,ttl,portmap,metrics,webssh}.sh`、`tests/README.md` |
 
 ### 5.7 实施计划（里程碑）
 
-> 里程碑按"实施批次"划分，编号与第 4 节的能力模块 M1–M8 **不是一一对应**；一个批次可能覆盖多个能力。
+> 里程碑按"实施批次"划分，编号与第 4 节的能力模块（M1–M16）**不是一一对应**；一个批次可能覆盖多个能力。
 
 | 里程碑 | 内容 | 依赖 | 预估 | 验收 |
 | --- | --- | --- | --- | --- |
@@ -317,9 +331,10 @@ IP        string            // 最近一次已知 IP（缓存）
 | M4 初始化与就绪 | cloud-init ISO、guest agent、status/IP、`instance.ready` | M3 | 6–8 人日 | SSH 60s 可达；status 返回 ip/ready |
 | M5 生命周期 | TTL、janitor、forensics | M2 | 3–4 人日 | `--ttl 30s` 60s 内回收；forensics 产物齐全 |
 | M6 访问与指标 | 端口映射、WebSSH、per-VM 指标、`/metrics` | M4 | 5–6 人日 | 端口映射可 curl；浏览器 SSH 可登录；指标可抓取 |
-| M7 收尾 | E2E 新场景、startctl 补齐、文档与示例 | M1–M6 | 3–4 人日 | 全部验收用例通过 |
+| M8 项目引导与 SSH 接入 | Environment/Secret API、git 凭据注入、clone/setup 引导、ssh 命令/config/WebSSH 输出 | M3、M4、M6 | 6–8 人日 | 给定镜像+项目+pubkey 后返回可用 ssh 命令并登录成功 |
+| M7 收尾 | E2E 新场景、startctl 补齐、文档与示例 | M1–M6、M8 | 3–4 人日 | 全部验收用例通过 |
 
-**总计约 30–40 人日**；建议 2–3 人并行（M1→M2 串行，M3/M4 可并行，M5 与 M6 可由另一人推进）。
+**总计约 36–49 人日**；建议 2–3 人并行（M1→M2 串行，M3/M4/M8 可并行，M5 与 M6 可由另一人推进）。M1–M5、M15/M16 已完成（v0.9），M6 起未开始。
 
 ### 5.8 风险与开放问题
 
@@ -333,6 +348,10 @@ IP        string            // 最近一次已知 IP（缓存）
 | SSE/webhook 仅进程内 | 多节点/重启丢事件 | 事件定位为"通知"；关键状态以 API 查询为准；Phase 2 再做 zone 转发 |
 | userspace proxy 性能 | 大流量场景不适用 | 明确适用边界；后续 nftables 直连模式 |
 | 现有权限规则需扩展 | 新接口默认拒绝 | 在 `pkg/service/permis.go` 为新路径补规则并加测试 |
+| git 凭据泄露 | 仓库权限/密钥安全 | Secret 加密存储；guest 内 clone 后清理；审计只记 secretRef；日志统一脱敏 |
+| 镜像缺 cloud-init | 无法注入 SSH key | Phase 1 仅支持 cloud-init 镜像；缺少时创建前 422 并给出指引 |
+| 公网 SSH 暴露 | 安全风险 | 默认只经 WebSSH/端口映射绑 `127.0.0.1`；显式配置 `LIGHTSTAR_PUBLIC_HOST` 才对外 |
+| git 凭据预检失败 | 启动后才报错、浪费资源 | 创建前在宿主机用 `git ls-remote` 预检（临时凭据，不落盘、不落日志） |
 
 **开放问题（实现前需确认）**：
 1. OpenAPI 采用"手写 + 校验脚本"还是"注解生成"（建议前者，避免与 handler 漂移）。
@@ -340,6 +359,259 @@ IP        string            // 最近一次已知 IP（缓存）
 3. Python SDK/pytest 插件是否进 Phase 1（建议 Phase 2，Phase 1 先保证 curl/startctl 足够）。
 4. cloud-init 是否只支持 NoCloud（建议 Phase 1 只有 NoCloud，ConfigDrive 视 Windows 节奏再定）。
 5. 端口映射默认监听地址（建议 `127.0.0.1`，可配置）。
+6. clone 完成后是否保留只读 deploy key 以支持后续 `git pull`（建议默认删除；需要时用短期 key）。
+7. PAT / 用户自带私钥等认证方式是否进 Phase 2（v0.3 决策：Phase 1 不做）。
+
+---
+
+### 5.9 需求走查：项目 + 镜像 + SSH pub-key → 远程 SSH
+
+> 本节回应一个新需求：**用户给定一个项目（git SSH 或其他认证）、指定系统镜像，启动完成后注入 SSH 公钥，并提供远程 SSH 接入**。结论：现有 Phase 1 设计覆盖约 80%（镜像、创建、就绪、端口映射、TTL），**主要缺口两块**：项目/凭据建模、SSH 接入信息产品化；另有一条镜像前置条件（仅支持 cloud-init）。新增 M15/M16 补齐。
+
+#### 5.9.1 需求拆解
+
+| 编号 | 需求 | 产品语义 |
+| --- | --- | --- |
+| R1 | 给定项目（git SSH/其他认证） | 环境需要"项目来源 + 认证方式 + 可选初始化脚本"三要素；Phase 1 覆盖 git SSH（自动 deploy key），其它认证为后续 |
+| R2 | 指定系统镜像 | 镜像需带 cloud-init 或 qemu-guest-agent，才能无人值守初始化 |
+| R3 | 启动完成后注入 SSH pub-key | cloud-init 首启注入（唯一路径）；非 cloud-init 镜像创建前拒绝 |
+| R4 | 提供远程 SSH 接入 | 返回 ssh 命令/配置片段/known_hosts；NAT 走端口映射，bridge 走直连 IP，浏览器走 WebSSH |
+
+#### 5.9.2 现有设计覆盖度
+
+| 需求步骤 | 对应能力 | 覆盖度 | 结论 |
+| --- | --- | --- | --- |
+| 镜像/模板 | M3 | 80% | 已有镜像与 linked clone；补"镜像初始化能力"元数据 |
+| 创建 + 启动 | M3/M6 | 90% | 已覆盖；异步/批量可用 |
+| 注入 pub-key | M4 | 80% | cloud-init 已规划；补镜像能力校验（非 cloud-init 镜像创建前拒绝） |
+| 就绪/SSH 可达 | M5 | 70% | status/端口映射/WebSSH 已规划；缺"连接信息"与公网地址 |
+| 项目 clone/setup | 无 | 0% | **新增 M15/M16** |
+| 回收/留现场 | M7 | 100% | 已覆盖 |
+| 凭据安全 | M1（仅 API Token） | 20% | Token 只用于 API；git 凭据需要 Secret 资源 |
+
+#### 5.9.3 设计决策
+
+1. **cloud-init 首启注入（唯一路径，v0.3 决策）**：只支持带 cloud-init 的镜像；"启动完成后注入"通过首启 cloud-init 达成（sshd 启动时公钥已在），不实现运行期 qemu-ga 注入。
+   - 镜像元数据新增 `init: cloud-init`（M3 模板字段）；缺少该能力的镜像在创建前 422 并给出指引。
+   - `cloud-init`：顶层 `ssh_authorized_keys` + 禁密码登录；项目 deploy key 与 clone 脚本经 `write_files`/`runcmd` 注入，首启完成 clone。
+   - qemu-guest-agent 仅用于 IP 发现与优雅关机，不承担注入职责。
+2. **项目凭据：只做服务端自动生成的 deploy key**（v0.3 决策，覆盖 git SSH）：
+   - `ssh_deploy_key`：服务端生成 ed25519 keypair，返回公钥让用户加到 git 服务；私钥存 Secret，注入 guest 临时使用，clone 后删除。
+   - Phase 1 不支持 PAT / 用户自带私钥（列为 Phase 2 候选）；公开仓库可不建 Secret。
+3. **SSH 接入信息产品化**：不只返回状态，返回可直接粘贴的 ssh 命令 + `~/.ssh/config` 片段 + `known_hosts` 行 + WebSSH 链接。
+4. **对外地址配置**：新增 `LIGHTSTAR_PUBLIC_HOST`（或 zone 字段 `publicHost`）；未配置时只返回 WebSSH 链接与 `127.0.0.1` 端口，避免误暴露。
+5. **创建前预检**：在宿主机用 `git ls-remote` 验证项目 URL/凭据，失败立即 422，不启动 VM；临时凭据通过 `GIT_SSH_COMMAND` 传入，不落盘、不落日志。
+6. **Environment 是 Phase 2 Sandbox 的单机前置**：Phase 1 只做单 VM 项目环境；Phase 2 的 `sandbox` 复用同一模型扩展多 VM 拓扑。
+
+#### 5.9.4 新增能力与 API
+
+**Secret 资源**（凭据不可回读）：
+
+```
+POST /api/v1/secret
+  {"name":"gh-deploy","type":"ssh_deploy_key"}
+  -> 201 {"id","publicKey":"ssh-ed25519 AAAA...","createdAt":"..."}   # 生成型，返回公钥供用户登记
+GET  /api/v1/secret           # 只列 id/name/type/createdAt/refs
+DELETE /api/v1/secret/{id}    # 被环境引用时需 force
+# Phase 1 仅 ssh_deploy_key（服务端生成）；PAT/自带私钥为 Phase 2 候选
+```
+
+**Environment 资源**（异步）：
+
+```
+POST /api/v1/environment
+{
+  "name": "myapp-dev",
+  "image": "ubuntu-24.04",
+  "resources": {"cpu": 2, "mem": "2GiB", "disk": "10GiB"},
+  "project": {
+    "url": "git@github.com:org/repo.git",
+    "ref": "main",
+    "path": "/home/ubuntu/repo",
+    "auth": {"type": "ssh_deploy_key", "secretRef": "gh-deploy"},
+    "postCreate": "make setup"
+  },
+  "sshKeys": ["ssh-ed25519 AAAA... user@laptop"],
+  "ttl": "8h",
+  "labels": {"project": "myapp"}
+}
+-> 202 {"taskId","environmentId"}
+
+GET    /api/v1/environment/{id}       # spec + status（复用 §5.3.5 的 ready/ip/guestAgent）
+GET    /api/v1/environment/{id}/ssh   # {user,host,port,command,configSnippet,knownHosts,webssh}
+DELETE /api/v1/environment/{id}       # 删除实例 + 端口映射 + 临时 ISO + 凭据临时拷贝
+```
+
+**startctl**：
+
+```bash
+startctl secret create gh-deploy --type ssh_deploy_key --json
+startctl environment create myapp-dev --image ubuntu-24.04 \
+  --project git@github.com:org/repo.git --ref main --auth ssh_deploy_key:gh-deploy \
+  --ssh-key ~/.ssh/id_ed25519.pub --ttl 8h --wait ready --json
+startctl environment ssh myapp-dev        # 打印 ssh 命令与 config
+```
+
+#### 5.9.5 数据模型
+
+```go
+type Secret struct {
+    Name      string
+    Type      string // Phase 1 仅 ssh_deploy_key（服务端生成）
+    CreatedAt string
+    Encrypted []byte // AES-GCM（主密钥 conf/secret.key，0600；Phase 2 可换 age）
+    RefCount  int
+}
+
+type Environment struct {
+    Name      string
+    Image     string
+    Resources struct{ Cpu uint; Mem, Disk string }
+    Project   struct {
+        Url, Ref, Path, PostCreate string
+        Auth struct{ Type, SecretRef string }
+    }
+    SSHKeys   []string
+    Instance  string // 关联实例 UUID/名称
+    TTL       string
+    CreatedAt string
+    ExpiresAt string
+    Labels    map[string]string
+}
+```
+
+文件：`environments.json`、`secrets.json`（内容加密，`0600`）；实例侧沿用 §5.5 的 labels/ttl 字段。
+
+#### 5.9.6 端到端流程
+
+1. 注册镜像（M3），声明 `init` 能力。
+2. 创建 Secret（生成型返回公钥，用户加到 git 仓库 Deploy Keys）。
+3. `POST /environment` → 宿主机 `git ls-remote` 预检（失败 422）→ 异步任务。
+4. 任务：linked clone 实例 → 生成 cloud-init（用户 pub-key + 项目凭据 + clone/`postCreate` 脚本）→ 启动。
+5. 等待就绪（state + SSH 端口 + 注入校验）→ 发 `environment.ready`。
+6. `GET /environment/{id}/ssh` 返回连接信息；用户 `ssh` 进入，项目已在 `project.path`。
+7. TTL 回收或手动删除；失败时 `forensics` + `environment.failed`，错误信息包含 git/clone 失败原因。
+
+#### 5.9.7 代码落点
+
+| 能力 | 文件 |
+| --- | --- |
+| Secret 加密存储 | 新 `pkg/service/secret.go`、新 `pkg/schema/secret.go`、新 `pkg/http/api/secret.go` |
+| 项目模型/预检/脚本 | 新 `pkg/bootstrap/`（`ls-remote` 预检、脚本渲染）、新 `pkg/schema/environment.go`、新 `pkg/http/api/environment.go` |
+| 注入路径 | `pkg/cloudinit/`（用户 SSH key、deploy key、clone 脚本）、`pkg/http/api/environment.go` |
+| SSH 接入 | `pkg/http/api/environment.go`、`pkg/http/api/proxy.go`、`pkg/proxy`（接线）、`cmd/lightstar/main.go`（`--public:host`） |
+| startctl | `cmd/startctl/`（`secret`/`environment` 子命令） |
+
+#### 5.9.8 验收（本需求）
+
+| 场景 | 期望 |
+| --- | --- |
+| cloud-init 镜像 + 公开仓库 + 用户公钥 | 创建后 ≤ 60s 返回 ssh 命令；登录成功；项目在指定路径；`git log` 正常 |
+| cloud-init 镜像 + 私有仓库 + deploy key | 同上；`git fetch` 成功；日志/审计/事件中无密钥内容 |
+| 非 cloud-init 镜像（含仅 qemu-guest-agent） | 创建前 422，错误信息指出需使用带 cloud-init 的镜像 |
+| 删除环境 | 实例、端口映射、临时 ISO、凭据临时拷贝全部清理；TTL 到期同样生效 |
+
+#### 5.9.9 风险与安全
+
+| 风险 | 缓解 |
+| --- | --- |
+| 凭据泄露 | Secret 加密存储；API 不可回读；guest 内 clone 后删除；审计只记 secretRef |
+| deploy key 进入日志 | 日志、审计、事件、forensics 包统一脱敏 |
+| 公网 SSH 暴露 | 默认仅本地端口映射/WebSSH；`LIGHTSTAR_PUBLIC_HOST` 显式开启 |
+| git 预检绕过 | 预检与真实 clone 使用同一凭据解析逻辑 |
+| 镜像无初始化能力 | 镜像元数据声明 + 创建前校验 + 明确错误 |
+| 长时间 clone 阻塞 | 引导在 guest 内异步执行；任务进度通过 guest-exec 轮询/SSH 探测推进 |
+
+### 5.10 实现状态（v0.9）
+
+> 本轮已落地 M1 与 M2，并额外完成 task/event 骨架（M6 的一部分）与 `startctl` 透传。实现遵循"现有 `/api` 保持不变，新能力只在 `/api/v1`"的约定。
+
+| 能力 | 状态 | 入口/文件 | 验证方式 |
+| --- | --- | --- | --- |
+| API Token | ✅ | `pkg/service/tokens.go`、`pkg/http/api/token.go` | Bearer 认证、scope、撤销立即生效；落盘只存 sha256；审计记为 `token:<name>` |
+| `/api/health`、`/api/v1/health` | ✅ | `pkg/http/api/health.go` | 公有 liveness 免认证；v1 返回 libvirt 可达性与 token 数 |
+| v1 错误码 | ✅ | `pkg/http/api/utils.go`（`ErrorJson`） | 400/401/403/404/409/422 统一 `{"error":{"code","message"}}` |
+| labels | ✅ | `pkg/service/instancemeta.go`、`pkg/http/api/labels.go` | `instances.json` 持久化；`?label=k=v,k2` 过滤；保留前缀拒绝 |
+| 按名查询 | ✅ | `GET /api/v1/instance/by-name/{name}` | 命中 200；不存在 404；越权 403 |
+| 幂等 | ✅ | `pkg/http/api/idempotency.go` | `Idempotency-Key` 重放；同 key 不同 body → 409；进程内 24h、仅缓存 2xx |
+| 批量 + task | ✅ | `POST /api/v1/instance/batch`、`pkg/task`、`GET /api/v1/task[/{id}]` | 202 + `taskId`；进度、items、失败原因；上限 50 台 |
+| 事件骨架 | ✅ | `pkg/event`、`GET /api/v1/events`（SSE） | 回放最近 10 条 + 实时推送；事件是"通知"，状态仍以 API 为准 |
+| 镜像库 | ✅ | `pkg/storage/image.go`、`pkg/service/catalog.go`、`/api/v1/image` | 注册时校验格式（qcow2/raw）与 sha256；列表/详情/删除；被模板引用时拒绝 |
+| 模板 | ✅ | `/api/v1/template`、`pkg/schema/template.go` | 默认 CPU/内存/初始用户；`protected` 与"被实例引用"双重保护 |
+| 克隆 | ✅ | `/api/v1/instance` 的 `template`/`clone` 字段、`create.go` | `linked` 复用 qcow2 backing；`full` 走 `qemu-img convert`；与显式 disks 互斥 |
+| cloud-init 注入 | ✅ | `pkg/cloudinit/`、`Instance2XML` | NoCloud seed ISO（`genisoimage`/`mkisofs`/`xorriso`）；`sshKeys`/`hostname`/`userData` 合并；seed 作为 cdrom 并在删除时清理 |
+| guest agent | ✅ | `pkg/compute/agent.go`、`Instance2XML` | 默认 `org.qemu.guest_agent.0` 通道；`domifaddr --source agent` 取 IP |
+| 就绪状态 | ✅ | `GET /api/v1/instance/{id}/status`、`startctl guest wait` | agent IP → DHCP lease 回退；SSH 22 探测；首次 ready 发 `instance.ready` |
+| Dashboard 自动化菜单 | ✅ | `static/js/container/automation.js`、`static/js/widget/automation/*` | 统一 **Automation** 菜单 + 子菜单：Templates / Images / API Tokens / Tasks；支持深链接 |
+| Dashboard 创建集成 | ✅ | `static/js/widget/instance/instancecreate.js`、`static/js/api/instanceapi.js` | 创建实例时可选模板、传 SSH 公钥/用户/hostname；创建后轮询就绪并提示 SSH 地址 |
+| SSH 接入信息 | ✅ | `GET /api/v1/instance/{id}/ssh`、`startctl guest ssh` | 返回 user/ip/port、ssh 命令、config 片段、WebSSH 链接；登录用户从模板推断 |
+| 端口映射 | ✅ | `pkg/portmap`、`/api/v1/instance/{id}/portmap` | 用户态 TCP 转发（127.0.0.1:9000-9999）；实例删除/重启换 IP 自动清理；默认只绑回环 |
+| WebSSH | ✅ | `/static/sshy`、`/ext/ws/proxy` 授权 | 浏览器内 E2E SSH；ws 目标限制为当前用户可访问实例的地址 |
+| Dashboard SSH 面板 | ✅ | `static/js/widget/instance/sshinfo.js` | 就绪状态、命令复制、WebSSH、端口映射增删 |
+| Deploy key 凭据 | ✅ | `pkg/service/secret.go`、`/api/v1/secret` | ed25519 OpenSSH 私钥（纯 Go 生成，ssh-keygen 可读）；AES-GCM 落盘；API 只返回公钥 |
+| 项目预检 | ✅ | `pkg/bootstrap/bootstrap.go` | 建机前 `git ls-remote` 校验 URL/凭据并采集 known_hosts；失败即 422 |
+| 项目环境 | ✅ | `/api/v1/environment`、`pkg/service/environment.go` | 镜像 → linked clone → cloud-init 写入 deploy key/known_hosts 并 clone + postCreate → 返回 SSH bundle；删除环境回收客户机 |
+| CLI 环境命令 | ✅ | `cmd/startctl/environment.go` | `secret create/list/delete`、`environment create/list/show/ssh/wait/delete` |
+| startctl 透传 | ✅ | `cmd/startctl/automation.go` | `token create/list/delete`、`health`、`task show/list`、`--token`/`LIGHTSTAR_TOKEN` |
+| 兼容性 | ✅ | 现有 `/api`、既有 `startctl` 命令 | `go build`、`go vet`、`go test ./...`、`-race`（新包）全绿 |
+
+**实现边界（与设计的差异，后续阶段收敛）**：
+
+- 幂等缓存是进程内的，重启后丢失；资源级去重仍由 name 唯一性兜底。
+- Token 目前只有管理员可创建；scope 校验已覆盖实例写接口，模板/镜像 scope 预留给 M3。
+- 实例 metadata 使用 `instances.json` 侧车文件，尚未同步 libvirt `<metadata>`（避免改动 libvirt XML 语义，M7/M9 再评估）。
+- 事件不持久化、不跨 zone；批量任务串行执行（队列并发度在 M6 调整）。
+- `startctl` 尚未新增 `guest wait`/`forensics` 等命令，属于 M4/M7。
+- 镜像注册只引用数据存储内已有文件；删除镜像只注销记录，文件保留，避免误删共享镜像。
+- `full` 克隆依赖宿主机 `qemu-img`（容器镜像与二进制安装已包含）。
+- 从模板创建时不能同时指定 disks；额外磁盘后续用 `guest disk add` 追加。
+- cloud-init seed 依赖宿主机 `genisoimage`（Docker 镜像已安装；二进制安装需自行安装）；也可用 `cloudInit.seedIso` 指定预生成的 seed。
+- 目标镜像需内置 cloud-init 与 sshd；guest agent 可选，缺失时 IP 回退到 NAT DHCP lease。
+- 端口映射是进程内状态，服务重启后需要重建；实例重启换 IP 时会清掉旧映射。
+- WebSSH 目前仅支持本地节点；远程 zone 的 ws 代理需要后续阶段扩展。
+- `/ext/ws/proxy` 只允许连接到当前用户可访问实例的 IP，管理员同样受限，避免 SSRF。
+- 项目环境创建依赖宿主机 `git`/`openssh-client`/`genisoimage`；客户机镜像需 cloud-init + sshd，bootstrap 会尝试安装 `git`。
+- deploy key 在首次 clone 后删除，环境内后续 `git pull` 需要重新配置；仓库克隆完成与否不进入 ready（ready 仅表示 SSH 可达）。
+- 目前仅支持 SSH deploy key 认证；PAT/用户自带私钥与 TTL 回收留到后续阶段。
+- cloud-init seed ISO 在实例生命周期内保留且包含一次性 deploy key；应使用只读可轮换的 Deploy Key，环境删除后确认清理。
+- `/api/v1` 不参与 GET 响应缓存（自动化语义与 SSE 需要实时）；v1 目前以管理员/CI token 为主，guest 角色的 v1 权限规则留到 M10。
+
+**快速试用**：
+
+```bash
+# 1) 创建 token（Basic 管理员；token 明文只返回一次）
+startctl token create ci --scope instance:rw --expires 24h
+export LIGHTSTAR_TOKEN=lst_...
+
+# 2) 健康检查
+curl https://lightstar/api/health
+startctl health
+
+# 3) 标签过滤与按名查询
+startctl --json guest list | jq '.items[] | select(.labels["ci-run"]=="123")'
+curl -H "Authorization: Bearer $LIGHTSTAR_TOKEN" \
+  'https://lightstar/api/v1/instance?label=ci-run=123'
+curl -H "Authorization: Bearer $LIGHTSTAR_TOKEN" \
+  https://lightstar/api/v1/instance/by-name/ci-123-1
+
+# 4) 镜像与模板
+startctl image register ubuntu-24.04 --datastore datastore@01 --file ubuntu.qcow2 \
+  --os-family ubuntu --user ubuntu
+startctl template create ubuntu --image ubuntu-24.04 --protected
+startctl guest create ci-123-1 --template ubuntu --start --wait \
+  --ssh-key ~/.ssh/id_ed25519.pub --label ci-run=123
+
+# 5) 批量创建（异步任务；模板字段与 POST /api/instance 相同）
+curl -H "Authorization: Bearer $LIGHTSTAR_TOKEN" -H 'Content-Type: application/json' \
+  -X POST https://lightstar/api/v1/instance/batch \
+  -d '{"count":3,"namePrefix":"ci-123-","labels":{"ci-run":"123"},"start":false,
+       "template":{"maxCpu":2,"maxMem":2097152}}'
+startctl task list
+startctl task show <taskId>
+
+# 6) 事件流（SSE）
+curl -N -H "Authorization: Bearer $LIGHTSTAR_TOKEN" https://lightstar/api/v1/events
+```
 
 ---
 
@@ -392,6 +664,28 @@ startctl guest remove --label ci-run=123 --confirm
 
 **预期**：创建到 `ready` ≤ 60s（KVM + cloud 镜像）；SSH 可达；端口可访问；删除后无残留；`/metrics` 中实例状态归零。
 
+#### A.2 项目开发环境
+
+```bash
+# 1) 生成 deploy key：把返回的 publicKey 加到 git 仓库的 Deploy Keys
+startctl secret create gh-deploy --type ssh_deploy_key --json
+
+# 2) 创建项目环境：镜像 + 项目 + 用户公钥 + TTL
+startctl environment create myapp-dev \
+  --image ubuntu-24.04 \
+  --project git@github.com:org/repo.git --ref main \
+  --auth ssh_deploy_key:gh-deploy \
+  --ssh-key ~/.ssh/id_ed25519.pub --ttl 8h \
+  --wait ready --json
+
+# 3) 取 SSH 接入方式（命令 / config 片段 / WebSSH 链接）
+startctl environment ssh myapp-dev
+# ssh -p 9000 ubuntu@lightstar.example.com
+# 或者：ssh -F <(startctl environment ssh-config myapp-dev) myapp-dev
+```
+
+**预期**：创建后 ≤ 60s 返回可用的 ssh 命令；登录后项目已在 `~/repo`；私有仓库 `git fetch` 成功；删除环境后实例、端口映射、临时 ISO、凭据临时拷贝全部清理；日志与审计中不含密钥内容。
+
 ### B. 任务与事件 schema
 
 ```json
@@ -436,3 +730,11 @@ startctl guest remove --label ci-run=123 --confirm
 | 版本 | 日期 | 变更 |
 | --- | --- | --- |
 | v0.1 | 2026-12-06 | 首版：定位、现状盘点、缺口、Phase 1 MVP 详设、Phase 2/3 预览 |
+| v0.2 | 2026-12-06 | 新增 §5.9：项目（git 认证）+ 镜像 + SSH pub-key → 远程 SSH 的需求走查；新增 M15 项目引导、M16 凭据存储与 M8 里程碑 |
+| v0.3 | 2026-12-06 | 按决策收敛：仅支持 cloud-init 镜像（不做运行期注入）、凭据仅自动生成 deploy key；更新 M4/§5.9 与验收、风险、范围 |
+| v0.4 | 2026-12-06 | M1、M2 已实现：API Token/health/v1 契约、labels/按名/幂等/批量/task/事件骨架；新增 §5.10 实现状态 |
+| v0.5 | 2026-12-06 | M3 已实现：镜像库、模板、linked/full clone；更新 §5.10 与 CLI 示例 |
+| v0.6 | 2026-12-06 | M4 已实现：cloud-init NoCloud 注入 SSH 公钥、guest agent、status/就绪、`guest wait`；更新 §5.10 |
+| v0.7 | 2026-12-06 | 新增 Dashboard Automation 统一菜单与子模块（模板/镜像/令牌/任务），创建实例支持模板与 cloud-init SSH 公钥；更新 Dashboard 指南 |
+| v0.8 | 2026-12-06 | M5 已实现：SSH 接入信息、端口映射（用户态转发）、WebSSH（sshy + ws 授权）、`--public:host`、Dashboard SSH 面板与 startctl 命令 |
+| v0.9 | 2026-12-06 | M15/M16 已实现：deploy key、git 预检、项目环境（cloud-init clone/postCreate）、CLI environment/secret 子命令；README 与 CLI 文档更新 |

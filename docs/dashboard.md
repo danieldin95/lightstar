@@ -142,6 +142,69 @@ still has member interfaces or is used by a virtual network. Bridge changes
 take effect immediately. LightStar restores bridges it created from `host.json`;
 externally managed bridges remain under the host network manager.
 
+## Automation Center
+
+Administrators get one **Automation Center** entry in the navigation rail,
+marked with the LightStar automation logo. Like **Device Settings**, it is a
+single entry whose page carries a sub-navigation bar with six modules, so the
+CI-facing features live in one place instead of being scattered across the
+Dashboard:
+
+| Module | What it does |
+| --- | --- |
+| **Guest Templates** | List guest templates, create one from a registered image (name, version, default CPU/memory, initial user, protected flag), **instantiate** one from the per-row **+** action (dedicated dialog: guest name, linked/full clone, hostname, initial user, SSH keys; image/CPU/memory come from the template), and delete unused templates. |
+| **Image Library** | Register a qcow2/raw file that already lives in a datastore; the API detects the format, records the size and SHA-256, and refuses to remove an image that a template still uses. |
+| **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory, clone mode and initial user, so those fields are not duplicated; the dialog only asks for the project, deploy key and the user's SSH keys. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. |
+| **Deploy Keys** | Generate read-only SSH deploy keys for private repositories, copy the public key once, see fingerprints, and delete keys that no environment still references. |
+| **Access Tokens** | Create scoped tokens for CI (`instance:rw`, `template:r`, `admin`, ...), see when each token expires, and revoke it immediately. The secret is shown only once, with a copy button. |
+| **Task Center** | Inspect background operations such as batch guest creation, including state, progress, failure reason and the created instances. |
+
+The submenu is deep-linkable: each tab has its own URL
+(`#/automation?tab=templates`, `?tab=images`, `?tab=environments`,
+`?tab=secrets`, `?tab=tokens`, `?tab=tasks`), the
+zone selector is preserved across tabs, and the rail count shows the combined
+number of registered images and templates.
+
+The guest detail page has an **SSH access** button. It shows readiness, the
+suggested login user, the `ssh` command and `~/.ssh/config` snippet, an
+**Open WebSSH** link (shyy runs a full SSH client in the browser and the server
+only tunnels the encrypted stream, restricted to guest addresses the user can
+access), and a user-space port mapping table: forward a guest TCP port (22 by
+default) to a free host port, then connect with the printed command/URL.
+Mappings default to `127.0.0.1`; set `LIGHTSTAR_PUBLIC_HOST` (or
+`--public:host`) to return an externally reachable address.
+
+Images without cloud-init/guest-agent cannot report an address. The same panel
+has an **SSH address** editor (IP, port, user): set it once and the ssh command,
+WebSSH and readiness check use that endpoint (`Clear` returns to automatic
+detection). Only the guest owner or an administrator can change it.
+
+WebSSH logs in with a password typed in the browser (the SSH session is
+negotiated end-to-end in the browser, the server only forwards the encrypted
+stream). The bundled client negotiates RSA host keys with `rsa-sha2-256`
+(RFC 8332) and legacy `ssh-rsa`, so it also works with modern OpenSSH servers
+that disabled SHA-1 `ssh-rsa` (OpenSSH 8.8+). Servers that only publish ECDSA or
+Ed25519 host keys are not supported yet; add an RSA host key when WebSSH must be
+used. Note that OpenSSH 9.8+ enables `PerSourcePenalties` by default, so after
+repeated failed or aborted attempts the guest may briefly refuse the LightStar
+host with a `Not allowed at this time` banner until the penalty expires.
+
+`GET /api/v1/instance/{id}/ssh` returns the whole bundle, and
+`/api/v1/instance/{id}/portmap` manages the forwards.
+
+**Create guest** and **template instantiation** are two different dialogs:
+
+- **Create guest** (Guest instances / Dashboard) builds a guest from a disk or
+  ISO. Its last wizard step is **Cloud-init** (hostname, initial user, OpenSSH
+  public keys); template and clone fields are not shown.
+- **Instantiate Template** (Automation Center → Guest Templates → row **+**)
+  takes the image, CPU, memory, clone-mode defaults and initial user from the
+  template, and only asks for the guest name, clone mode, hostname, initial
+  user and SSH keys.
+
+Both call the v1 API, wait for SSH readiness and report the address without
+leaving the browser.
+
 ## Related documentation
 
 - [startctl CLI guide (中文)](cli.md)

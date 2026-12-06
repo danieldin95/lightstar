@@ -8,7 +8,10 @@ SSHyClient.Transport = function(ws, settings) {
 
     // Our supported Algorithms
     this.preferred_algorithms = ['diffie-hellman-group-exchange-sha256,diffie-hellman-group-exchange-sha1,diffie-hellman-group14-sha256,diffie-hellman-group14-sha1,diffie-hellman-group1-sha256,diffie-hellman-group1-sha1',
-        'ssh-rsa',
+        // OpenSSH 8.8+ disables the SHA-1 based "ssh-rsa" host key algorithm by
+        // default, so modern servers only offer the RSA-SHA2 signatures from
+        // RFC 8332. Prefer rsa-sha2-256 and keep ssh-rsa for older servers.
+        'rsa-sha2-256,ssh-rsa',
         'aes128-ctr',
         'hmac-sha2-256,hmac-sha1',
         'none',
@@ -301,7 +304,11 @@ SSHyClient.Transport.prototype = {
                 missing += "MAC Algorithm";
             }
 
-            //term.write("Incompatable SSH server (no compatable - " + missing + " )");
+            // The terminal does not exist yet, so remember the reason and let
+            // the WebSocket close handler show it once startxtermjs() ran.
+            window.SSHyError = 'Incompatible SSH server: no compatible ' +
+                (!kex ? 'key exchange' : !keys ? 'host key' : !cipher ? 'encryption cipher' : 'MAC') +
+                ' algorithm.';
             throw "Chosen Algs = kex=" + kex + ", keys=" + keys + ", cipher=" + cipher + ", mac=" + mac;
         }
         // Set those preferred Algs

@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 )
@@ -33,52 +32,7 @@ func InspectImage(path string, format string) (ImageInfo, error) {
 }
 
 func CreateImage(root, name string, size uint64, backing string) (string, error) {
-	if !ValidFileName(name) {
-		return "", fmt.Errorf("invalid disk name")
-	}
-	root, err := directoryPath(root)
-	if err != nil {
-		return "", err
-	}
-	// Build the image under a temporary name and publish it without replacing
-	// any pre-existing file, even if another request chose the same name.
-	temp, err := os.CreateTemp(root, ".disk-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.Remove(temp.Name())
-	if err := temp.Close(); err != nil {
-		return "", err
-	}
-	args := []string{"create", "-f", "qcow2"}
-	if backing != "" {
-		info, err := InspectImage(backing, "")
-		if err != nil {
-			return "", err
-		}
-		switch info.Format {
-		case "raw", "qcow", "qcow2":
-		default:
-			return "", fmt.Errorf("unsupported backing image format %q", info.Format)
-		}
-		args = append(args, "-b", backing, "-F", info.Format, temp.Name())
-	} else {
-		if size == 0 {
-			return "", fmt.Errorf("disk size must be positive")
-		}
-		args = append(args, temp.Name(), strconv.FormatUint(size, 10))
-	}
-	if output, err := exec.Command("qemu-img", args...).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("create disk: %w: %s", err, strings.TrimSpace(string(output)))
-	}
-	if err := os.Chmod(temp.Name(), 0660); err != nil {
-		return "", err
-	}
-	path := filepath.Join(root, name)
-	if err := os.Link(temp.Name(), path); err != nil {
-		return "", err
-	}
-	return path, nil
+	return createImageFile(root, name, size, backing, "")
 }
 
 func FileVolumeInfo(path, format string) (VolumeInfo, error) {

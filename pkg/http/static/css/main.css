@@ -3920,6 +3920,7 @@ select {
 
 /* Device management page with Linux bridges / SR-IOV sub-navigation */
 .devices-subnav {
+    flex-wrap: wrap;
     display: flex;
     gap: .2rem;
     padding: 0 1rem;
@@ -4203,9 +4204,14 @@ select {
     background: #1a2a42;
 }
 
+/* Keep the checkbox in the row flow. Bootstrap's .form-check-input is
+   absolutely positioned against .modal-body, so it would be laid out on top
+   of the label and, worse, escape the scroll list's overflow clipping and
+   paint over the warning text below the list. */
 .instance-assign-row input {
-    margin: 0;
+    position: static;
     flex: none;
+    margin: 0;
 }
 
 .instance-assign-label {
@@ -4687,4 +4693,21 @@ select {
     .audit-filters {
         padding: .55rem .55rem .15rem;
     }
+}
+
+
+/* Automation Center: logo-led navigation entry (same shape as Device Settings).
+   Match the Bootstrap icon box exactly so the label lines up with the other
+   rail entries; the parent .nav-link already provides the gap. */
+#navigation #navs .nav-main .nav-logo {
+    flex: 0 0 auto;
+    width: 1.15em;
+    height: 1.15em;
+    font-size: .95em;
+}
+
+.page-mark .page-mark-logo {
+    display: block;
+    width: 1.35rem;
+    height: 1.35rem;
 }

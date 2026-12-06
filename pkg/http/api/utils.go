@@ -105,8 +105,76 @@ func ParseFiles(w http.ResponseWriter, name string, data interface{}) error {
 	return nil
 }
 
-// GetUser authenticates either an opaque session or HTTP Basic credentials.
+// ErrorJson writes the v1 error envelope: {"error":{"code","message"}}.
+func ErrorJson(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}{Error: struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}{Code: code, Message: message}})
+}
+
+// BearerToken returns the plaintext token from the Authorization header.
+func BearerToken(req *http.Request) (string, bool) {
+	header := strings.TrimSpace(req.Header.Get("Authorization"))
+	if len(header) < len("Bearer ") || !strings.EqualFold(header[:len("Bearer ")], "Bearer ") {
+		return "", false
+	}
+	value := strings.TrimSpace(header[len("Bearer "):])
+	return value, value != ""
+}
+
+// HasScope reports whether the authenticated identity may use a v1 scope.
+// Non-token identities (session or Basic) keep their existing role-based
+// permissions, so they are not scope limited here.
+func HasScope(user schema.User, scope string) bool {
+	if user.Token == "" {
+		return true
+	}
+	for _, granted := range user.Scopes {
+		if granted == service.ScopeAdmin || granted == scope {
+			return true
+		}
+	}
+	return false
+}
+
+// IsAdmin reports whether the identity is an administrator.
+func IsAdmin(user schema.User) bool {
+	return user.Type == "admin"
+}
+
+// AuthenticateToken resolves a Bearer token to its owner user.
+func AuthenticateToken(plain string) (schema.User, bool) {
+	if service.SERVICE.Tokens == nil {
+		return schema.User{}, false
+	}
+	token, ok := service.SERVICE.Tokens.Get(plain)
+	if !ok {
+		return schema.User{}, false
+	}
+	user, ok := service.SERVICE.Users.Get(token.User)
+	if !ok {
+		return schema.User{}, false
+	}
+	user.Password, user.PasswordHash = "", ""
+	user.Token, user.Scopes = token.Name, append([]string{}, token.Scopes...)
+	return user, true
+}
+
+// GetUser authenticates a Bearer token, an opaque session or HTTP Basic.
 func GetUser(req *http.Request) (schema.User, bool) {
+	if plain, ok := BearerToken(req); ok {
+		// A malformed or revoked Bearer token must not fall through to
+		// cookie/Basic authentication: the caller asked for token auth.
+		return AuthenticateToken(plain)
+	}
 	if token, err := req.Cookie("token"); err == nil {
 		sess := service.SERVICE.Session.Get(token.Value)
 		if sess == nil || sess.Value != "" || sess.User == "" || sess.AuthVersion == "" {

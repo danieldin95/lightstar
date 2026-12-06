@@ -57,6 +57,16 @@ Commands:
         --iso <store:/file>      attach installation media
         --disk-source <path>     use a backing image instead of a blank disk
         --bridge <name>          attach an interface at creation
+        --template <name>        create from a registered template (API v1)
+        --clone <linked|full>    clone mode with --template (default linked)
+        --label <k=v>            instance label (repeatable, API v1)
+        --ssh-key <path|key>     inject an SSH public key via cloud-init (repeatable)
+        --cloud-user <name>      cloud-init login user (default from template/image)
+        --hostname <name>        cloud-init hostname (default: guest name)
+        --user-data <file>       extra cloud-config document merged on top
+        --wait                   wait until the guest is SSH-ready after create
+  guest wait <id|name> [--timeout <s>]
+                                 wait until the guest is SSH-ready (API v1)
   guest start <id|name>          start a guest
   guest stop <id|name>           force stop a guest
   guest destroy <id|name>        alias of stop
@@ -79,6 +89,14 @@ Commands:
   guest graphics add <guest> <vnc|spice>
   guest snapshot list <guest>
   guest snapshot show|create|revert|remove <guest> <name>
+  guest ssh <id|name>            show SSH access (command, WebSSH, port mappings)
+  guest address set <id|name> --host <ip> [--port 22] [--user <user>]
+                                 record a manual SSH address (image without cloud-init)
+  guest address show <id|name>   show the effective SSH address
+  guest address clear <id|name>  clear the manual SSH address
+  guest portmap list <id|name>   list host-port forwards
+  guest portmap add <id|name> [--guest-port 22] [--protocol tcp]
+  guest portmap remove <id|name> <mapping-id>
 
   datastore list                 list datastores
   datastore create <alias> [--type dir|netfs] [--host <host> --path <export>]
@@ -107,6 +125,28 @@ Commands:
                                  create an API token; the secret is printed once
   token list                     list API tokens
   token delete <id>              revoke an API token
+
+  image register <name> --datastore <ds> --file <file> [--os-family <f>] [--user <u>]
+                                 register an existing datastore file as an image
+  image list                     list registered images
+  image delete <name> [--force]  forget an image (the file is kept)
+  template create <name> --image <image> [--version <v>] [--cpu <n>] [--mem <MiB>] [--user <u>] [--protected]
+                                 create a guest template on top of an image
+  template list                  list templates
+  template delete <name> [--force]  delete a template
+  secret create <name>           generate an SSH deploy key for git projects
+  secret list                    list deploy keys
+  secret delete <name> [--force] delete a deploy key
+  environment create <name> --template <template> --project-url <url>
+        [--ref <ref>] [--secret <deploy-key>] [--ssh-key <path|key>]
+        [--path <guest-path>] [--post-create <cmd>] [--wait]
+        (legacy: --image/--cpu/--mem instead of --template)
+                                 create a project environment (guest + clone)
+  environment list               list project environments
+  environment show <name>        show environment and guest state
+  environment ssh <name>         show SSH access for the environment guest
+  environment wait <name> [--timeout <s>]  wait until the environment is SSH-ready
+  environment delete <name>      remove the environment guest
 
   health                         authenticated dependency health (API v1)
   task show <id>                 show one background task (API v1)
@@ -200,10 +240,18 @@ func run(args []string) int {
 		return cmd.network(rest[1:])
 	case "token":
 		return cmd.token(rest[1:])
+	case "image":
+		return cmd.image(rest[1:])
+	case "template":
+		return cmd.template(rest[1:])
 	case "health":
 		return cmd.health()
 	case "task":
 		return cmd.task(rest[1:])
+	case "secret":
+		return cmd.secret(rest[1:])
+	case "environment":
+		return cmd.environment(rest[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "startctl: unknown command %q\n\n%s", rest[0], usage)
 		return 2
@@ -317,6 +365,8 @@ func (c *commands) guest(args []string) int {
 		return c.guestShow(args[1])
 	case "create":
 		return c.guestCreate(args[1:])
+	case "wait":
+		return c.guestWait(args[1:])
 	case "start", "stop", "destroy", "remove", "shutdown", "reset", "suspend", "resume":
 		if len(args) < 2 {
 			return c.missing("guest " + args[0] + " <id|name>")
@@ -328,6 +378,12 @@ func (c *commands) guest(args []string) int {
 		return c.guestDetail(args)
 	case "disk", "interface", "graphics", "snapshot":
 		return c.guestDevice(args[0], args[1:])
+	case "ssh":
+		return c.guestSSH(args[1:])
+	case "portmap":
+		return c.guestPortMap(args[1:])
+	case "address":
+		return c.guestAddress(args[1:])
 	default:
 		return c.missing("a guest command from startctl --help")
 	}
@@ -390,6 +446,30 @@ func (c *commands) guestCreate(args []string) int {
 	iso := fs.String("iso", "", "")
 	diskSource := fs.String("disk-source", "", "")
 	bridge := fs.String("bridge", "", "")
+	template := fs.String("template", "", "")
+	clone := fs.String("clone", "linked", "")
+	wait := fs.Bool("wait", false, "")
+	cloudUser := fs.String("cloud-user", "", "")
+	hostname := fs.String("hostname", "", "")
+	userDataFile := fs.String("user-data", "", "")
+	sshKeys := make([]string, 0, 2)
+	fs.Func("ssh-key", "SSH public key or key file (repeatable)", func(value string) error {
+		key := value
+		if data, err := os.ReadFile(value); err == nil {
+			key = strings.TrimSpace(string(data))
+		}
+		sshKeys = append(sshKeys, key)
+		return nil
+	})
+	labels := map[string]string{}
+	fs.Func("label", "instance label key=value", func(value string) error {
+		key, val, ok := strings.Cut(value, "=")
+		if !ok || key == "" {
+			return fmt.Errorf("label must be key=value")
+		}
+		labels[key] = val
+		return nil
+	})
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return 2
 	}
@@ -410,22 +490,57 @@ func (c *commands) guestCreate(args []string) int {
 	if *boot {
 		body.Start = "true"
 	}
-	if *iso != "" {
-		body.Disks = append(body.Disks, guestDisk{Source: *iso})
+	apiPath := "/api/instance"
+	if len(sshKeys) > 0 || *cloudUser != "" || *hostname != "" || *userDataFile != "" {
+		initCfg := &schema.CloudInit{User: *cloudUser, Hostname: *hostname, SSHKeys: sshKeys}
+		if *userDataFile != "" {
+			data, err := os.ReadFile(*userDataFile)
+			if err != nil {
+				return c.fail(err)
+			}
+			initCfg.UserData = string(data)
+		}
+		body.CloudInit = initCfg
 	}
-	if *diskSource != "" {
-		body.Disks = append(body.Disks, guestDisk{Source: *diskSource})
-	} else if diskSize != "0" {
-		body.Disks = append(body.Disks, guestDisk{Size: diskSize, SizeUnit: diskUnit})
+	if *template != "" {
+		// Template creation and labels live on the v1 automation API, which
+		// also keeps the legacy response contract for everything else.
+		body.Template = *template
+		body.Clone = *clone
+		body.Labels = labels
+		body.Disks = nil
+		body.Interfaces = nil
+		apiPath = "/api/v1/instance"
+	} else {
+		if *iso != "" {
+			body.Disks = append(body.Disks, guestDisk{Source: *iso})
+		}
+		if *diskSource != "" {
+			body.Disks = append(body.Disks, guestDisk{Source: *diskSource})
+		} else if diskSize != "0" {
+			body.Disks = append(body.Disks, guestDisk{Size: diskSize, SizeUnit: diskUnit})
+		}
+		if *bridge != "" {
+			body.Interfaces = []schema.Interface{{Source: *bridge}}
+		}
+		if len(labels) > 0 {
+			body.Labels = labels
+			apiPath = "/api/v1/instance"
+		}
 	}
-	if *bridge != "" {
-		body.Interfaces = []schema.Interface{{Source: *bridge}}
-	}
-	raw, err := c.client.Post("/api/instance", body)
+	raw, err := c.client.Post(apiPath, body)
 	if err != nil {
 		return c.fail(err)
 	}
 	g := Item{}
+	if *wait {
+		if err := json.Unmarshal(raw, &g); err != nil {
+			return c.fail(err)
+		}
+		if code := c.guestWait([]string{g.UUID, "--timeout", "180"}); code != 0 {
+			return code
+		}
+	}
 	return c.print(raw, &g, func() {
 		fmt.Printf("created  %s (%s)\n", g.Name, g.UUID)
 	})
