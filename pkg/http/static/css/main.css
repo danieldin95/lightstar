@@ -22,32 +22,6 @@
     }
 }
 
-html,
-div {
-    /* Firefox has no ::-webkit-scrollbar, ask for the thin variant there. */
-    scrollbar-width: thin;
-}
-
-html::-webkit-scrollbar,
-div::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-}
-
-html::-webkit-scrollbar-thumb,
-div::-webkit-scrollbar-thumb {
-    border-radius: 3px;
-    -webkit-box-shadow: inset 0 0 5px rgba(0,0,0,0.2);
-    background: rgba(148,163,184,0.32);
-}
-
-html::-webkit-scrollbar-track,
-div::-webkit-scrollbar-track {
-    -webkit-box-shadow: inset 0 0 5px rgba(0,0,0,0.2);
-    border-radius: 3px;
-    background: rgba(30,41,59,0.35);
-}
-
 .card-body-hdl,
 .card-header-btn {
     margin-bottom: 10px;
@@ -549,6 +523,29 @@ select {
     font-size: .62rem;
 }
 
+/* Admin-only expand button that opens the full history/audit browser. */
+#navigation #navs .nav-history-open {
+    flex: 0 0 auto;
+    padding: .1rem .3rem;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: #8ea1ba;
+    line-height: 1;
+}
+
+#navigation #navs .nav-history-open:hover,
+#navigation #navs .nav-history-open:focus {
+    background-color: rgba(148, 163, 184, .12);
+    color: #e2e8f0;
+    box-shadow: none;
+    outline: none;
+}
+
+#navigation #navs .nav-history-open > .bi {
+    font-size: .72rem;
+}
+
 #navigation #navs .nav-history-search {
     position: relative;
     margin: 0 .25rem .4rem;
@@ -641,6 +638,24 @@ select {
     font-variant-numeric: tabular-nums;
 }
 
+#navigation #navs .nav-history-status {
+    flex: 0 0 auto;
+    color: #7c8fa8;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .58rem;
+    font-variant-numeric: tabular-nums;
+}
+
+#navigation #navs .nav-history-user {
+    flex: 0 1 auto;
+    max-width: 5rem;
+    overflow: hidden;
+    color: #7c8fa8;
+    font-size: .58rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .nav-history-method {
     flex: 0 0 auto;
     padding: 0 .22rem;
@@ -651,24 +666,6 @@ select {
     font-weight: 600;
     letter-spacing: .04em;
     line-height: 1.4;
-}
-
-.nav-history-method.is-post {
-    border-color: rgba(16, 185, 129, .4);
-    background: rgba(6, 78, 59, .3);
-    color: #6ee7b7;
-}
-
-.nav-history-method.is-put {
-    border-color: rgba(56, 189, 248, .4);
-    background: rgba(12, 74, 110, .3);
-    color: #7dd3fc;
-}
-
-.nav-history-method.is-delete {
-    border-color: rgba(248, 113, 113, .4);
-    background: rgba(127, 29, 29, .25);
-    color: #fca5a5;
 }
 
 #navigation #navs .nav-history-text {
@@ -858,12 +855,21 @@ select {
 /* The rail is a full-height column: links at the top, history filling the
    middle and the account menu pinned to the bottom. */
 @media (min-width: 992px) {
+    /* Pin the rail to the visible viewport. dvh follows the browser's
+       dynamic toolbars; vh is the fallback for older engines. */
+    #navigation {
+        height: 100vh;
+        height: 100dvh;
+    }
+
     #navigation #navs.sidebar-nav {
         display: flex;
         flex-wrap: nowrap;
         flex-direction: column;
         align-items: stretch;
         justify-content: flex-start;
+        height: 100%;
+        min-height: 0;
     }
 
     #navigation #navs .navbar-collapse {
@@ -4040,4 +4046,645 @@ select {
 .devices-tab.is-active .devices-tab-count {
     background: rgba(56, 189, 248, .16);
     color: #bae6fd;
+}
+
+/* Role label in the account menu ----------------------------------------- */
+.nav-user-role {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    padding-top: 0;
+    text-transform: none;
+}
+
+.nav-role-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: .08rem .45rem;
+    border: 1px solid #2a3a52;
+    border-radius: 999px;
+    font-size: .62rem;
+    font-weight: 600;
+    letter-spacing: .04em;
+    line-height: 1.4;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.nav-role-badge.is-admin {
+    border-color: rgba(248, 113, 113, .5);
+    background: rgba(248, 113, 113, .14);
+    color: #fca5a5;
+}
+
+.nav-role-badge.is-guest {
+    border-color: rgba(148, 163, 184, .45);
+    background: rgba(148, 163, 184, .12);
+    color: #cbd5e1;
+}
+
+/* Users page ------------------------------------------------------------- */
+#users .card-body-tbl .table {
+    min-width: 760px;
+}
+
+.cell-user-name {
+    color: #e8eef8;
+    font-weight: 600;
+}
+
+.user-you-badge {
+    margin-left: .3rem;
+    padding: .05rem .35rem;
+    border: 1px solid rgba(56, 189, 248, .45);
+    border-radius: 999px;
+    background: rgba(56, 189, 248, .12);
+    color: #bae6fd;
+    font-size: .6rem;
+    font-weight: 600;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+}
+
+.user-role-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: .08rem .45rem;
+    border: 1px solid #2a3a52;
+    border-radius: 999px;
+    font-size: .64rem;
+    font-weight: 600;
+    letter-spacing: .03em;
+    line-height: 1.4;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.user-role-badge.is-admin {
+    border-color: rgba(248, 113, 113, .5);
+    background: rgba(248, 113, 113, .14);
+    color: #fca5a5;
+}
+
+.user-role-badge.is-guest {
+    border-color: rgba(148, 163, 184, .45);
+    background: rgba(148, 163, 184, .12);
+    color: #cbd5e1;
+}
+
+.user-instance-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.35rem;
+    padding: 0 .35rem;
+    border: 1px solid #2a3a52;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, .12);
+    color: #cbd8ea;
+    font-size: .66rem;
+    font-weight: 600;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+}
+
+.user-instance-preview {
+    display: inline-block;
+    max-width: 15rem;
+    margin-left: .4rem;
+    overflow: hidden;
+    color: #8ea1ba;
+    font-size: .7rem;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+/* Rows that cannot be modified (own account / local node) expose a disabled
+   selection checkbox instead of per-row actions. */
+.card-body-tbl .table input[id="on-one"]:disabled {
+    cursor: not-allowed;
+    opacity: .4;
+}
+
+/* Shared instance-assignment picker (user create/edit dialogs) ----------- */
+.instance-assign-filter {
+    width: 100%;
+    margin-bottom: .45rem;
+}
+
+.instance-assign-list {
+    display: flex;
+    flex-direction: column;
+    gap: .1rem;
+    max-height: 220px;
+    padding: .35rem;
+    overflow-y: auto;
+    border: 1px solid #2a3854;
+    border-radius: 8px;
+    background: rgba(9, 14, 25, .38);
+}
+
+.instance-assign-row {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin: 0;
+    padding: .28rem .4rem;
+    border-radius: 6px;
+    color: #cbd5e1;
+    font-size: .76rem;
+    font-weight: 400;
+    cursor: pointer;
+}
+
+.instance-assign-row:hover {
+    background: #1a2a42;
+}
+
+.instance-assign-row input {
+    margin: 0;
+    flex: none;
+}
+
+.instance-assign-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.instance-assign-legacy {
+    flex: none;
+    margin-left: auto;
+    padding: .02rem .3rem;
+    border: 1px solid rgba(251, 191, 36, .4);
+    border-radius: 999px;
+    color: #fde68a;
+    font-size: .6rem;
+}
+
+.instance-assign-empty {
+    padding: .6rem .4rem;
+    color: #7f96b3;
+    font-size: .74rem;
+    text-align: center;
+}
+
+.instance-assign-warning {
+    margin-top: .35rem;
+    color: #fbbf24;
+    font-size: .7rem;
+}
+
+/* Zone (node) management ------------------------------------------------- */
+#node .dropdown-item {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+}
+
+#node .dropdown-item.js-manage-nodes {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+#node .dropdown-item.js-manage-nodes i {
+    width: 1rem;
+    color: #7f96b3;
+    font-size: .85rem;
+    text-align: center;
+}
+
+.node-zone-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.node-zone-badge {
+    flex: 0 0 auto;
+    margin-left: auto;
+    padding: .02rem .32rem;
+    border: 1px solid #2a3a52;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, .1);
+    color: #8ea1ba;
+    font-size: .55rem;
+    font-weight: 600;
+    letter-spacing: .04em;
+    line-height: 1.5;
+    text-transform: uppercase;
+}
+
+.node-zone-badge.is-local {
+    border-color: rgba(52, 211, 153, .35);
+    background: rgba(52, 211, 153, .1);
+    color: #a7f3d0;
+}
+
+.node-zone-badge.is-remote {
+    border-color: rgba(56, 189, 248, .35);
+    background: rgba(56, 189, 248, .1);
+    color: #bae6fd;
+}
+
+#zones .card-body-tbl .table {
+    min-width: 860px;
+}
+
+.cell-zone-name {
+    color: #e8eef8;
+    font-weight: 600;
+}
+
+.zone-name {
+    margin-right: .4rem;
+}
+
+.zone-role-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: .05rem .35rem;
+    border: 1px solid rgba(148, 163, 184, .45);
+    border-radius: 999px;
+    background: rgba(148, 163, 184, .12);
+    color: #cbd5e1;
+    font-size: .6rem;
+    font-weight: 600;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+}
+
+.zone-role-badge.is-local {
+    border-color: rgba(52, 211, 153, .45);
+    background: rgba(52, 211, 153, .12);
+    color: #a7f3d0;
+}
+
+.zone-role-badge.is-remote {
+    border-color: rgba(56, 189, 248, .45);
+    background: rgba(56, 189, 248, .12);
+    color: #bae6fd;
+}
+
+.zone-hostname {
+    display: block;
+    max-width: 22rem;
+    overflow: hidden;
+    color: #e8eef8;
+    font-size: .8rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.zone-url {
+    display: block;
+    max-width: 24rem;
+    margin-top: .1rem;
+    overflow: hidden;
+    color: #93a4b8;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .68rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cell-zone-username {
+    color: #cbd8ea;
+}
+
+.zone-empty-hint td {
+    color: #8ea1ba;
+    font-size: .76rem;
+    text-align: center;
+    white-space: normal;
+}
+
+.zone-empty-hint i {
+    margin-right: .35rem;
+    color: #7f96b3;
+}
+
+/* Dashboard user-management card ----------------------------------------- */
+.dash-users-body {
+    gap: .7rem;
+}
+
+.dash-users-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .55rem;
+}
+
+.dash-users-stat {
+    display: flex;
+    flex-direction: column;
+    gap: .1rem;
+    min-width: 0;
+    padding: .5rem .65rem;
+    border: 1px solid #2a3854;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, .35);
+}
+
+.dash-users-value {
+    color: #e8eef8;
+    font-size: 1.15rem;
+    font-weight: 600;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+
+.dash-users-stat.is-admin .dash-users-value {
+    color: #fca5a5;
+}
+
+.dash-users-stat.is-guest .dash-users-value {
+    color: #cbd5e1;
+}
+
+.dash-users-label {
+    overflow: hidden;
+    color: #8ea1ba;
+    font-size: .68rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dash-users-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+}
+
+.dash-users-actions .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+}
+
+#dash-users-status.is-error {
+    color: #fca5a5;
+    white-space: normal;
+}
+
+@media (max-width: 1100px) {
+    .dash-users-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+/* User/zone pages grow with their tables instead of being clipped by the
+   global .card-body max-height (the tables scroll horizontally only). */
+.users-page .card-body,
+.zones-page .card-body {
+    max-height: none;
+    overflow: visible;
+}
+
+/* Full history/audit browser --------------------------------------------- */
+/* The compact rail history stays as is; this admin-only modal adds the full
+   filterable/paged audit table. */
+.audit-full-modal {
+    z-index: 1055;
+}
+
+.audit-full-modal .modal-dialog {
+    width: calc(100vw - 1.5rem);
+    max-width: 1180px;
+    margin: .75rem auto;
+}
+
+.audit-full-modal .modal-content {
+    height: calc(100vh - 1.5rem);
+    height: calc(100dvh - 1.5rem);
+}
+
+.audit-full-modal .modal-header {
+    flex: 0 0 auto;
+}
+
+.audit-full-modal .modal-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: .6rem;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.audit-full-heading {
+    display: flex;
+    flex-direction: column;
+    gap: .1rem;
+    min-width: 0;
+}
+
+.audit-full-modal .audit-full-filters,
+.audit-full-modal .audit-full-toolbar,
+.audit-full-modal .audit-full-pager {
+    flex: 0 0 auto;
+    margin-bottom: 0;
+}
+
+.audit-full-table {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+}
+
+.audit-full-table .table {
+    min-width: 1180px;
+}
+
+.audit-full-detail-modal {
+    z-index: 1070;
+}
+
+/* Full history table filters and cells ----------------------------------- */
+.audit-filters {
+    padding: .65rem .75rem .25rem;
+    border: 1px solid #2a3854;
+    border-radius: 10px;
+    background: rgba(9, 14, 25, .32);
+}
+
+.audit-filter-label {
+    margin-bottom: .2rem;
+    color: #8ea1ba;
+    font-size: .68rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+}
+
+.audit-filters .form-group {
+    margin-bottom: .6rem;
+}
+
+.audit-advanced {
+    display: none;
+}
+
+.audit-advanced.is-open {
+    display: block;
+}
+
+.audit-search {
+    width: 100%;
+}
+
+.audit-search .bi {
+    top: 50%;
+}
+
+.audit-filter-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .4rem;
+}
+
+.audit-toolbar {
+    align-items: center;
+}
+
+.audit-total {
+    color: #8ea1ba;
+    font-size: .74rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.cell-audit-time {
+    color: #8ea1ba;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .7rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.cell-audit-user {
+    color: #e8eef8;
+}
+
+.cell-audit-action {
+    color: #bae6fd;
+    font-size: .74rem;
+}
+
+.cell-audit-node {
+    color: #cbd8ea;
+    font-size: .74rem;
+}
+
+.cell-audit-target {
+    max-width: 24rem;
+}
+
+.audit-target {
+    display: inline-block;
+    max-width: 11rem;
+    overflow: hidden;
+    color: #dbe6f5;
+    font-size: .74rem;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+.audit-url {
+    display: inline-block;
+    max-width: 12rem;
+    margin-left: .4rem;
+    overflow: hidden;
+    color: #7f93ad;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .68rem;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+.cell-audit-result {
+    max-width: 20rem;
+    overflow: hidden;
+    color: #a7b5c8;
+    font-size: .74rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cell-audit-client {
+    color: #8ea1ba;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .68rem;
+}
+
+.audit-status {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 .28rem;
+    border: 1px solid #334155;
+    border-radius: 3px;
+    color: #94a3b8;
+    font-size: .62rem;
+    font-weight: 600;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+}
+
+.audit-status.is-2xx {
+    border-color: rgba(16, 185, 129, .4);
+    background: rgba(6, 78, 59, .3);
+    color: #6ee7b7;
+}
+
+.audit-status.is-3xx {
+    border-color: rgba(56, 189, 248, .4);
+    background: rgba(12, 74, 110, .3);
+    color: #7dd3fc;
+}
+
+.audit-status.is-4xx {
+    border-color: rgba(251, 191, 36, .4);
+    background: rgba(120, 53, 15, .3);
+    color: #fde68a;
+}
+
+.audit-status.is-5xx {
+    border-color: rgba(248, 113, 113, .4);
+    background: rgba(127, 29, 29, .25);
+    color: #fca5a5;
+}
+
+.js-audit-row {
+    cursor: pointer;
+}
+
+.js-audit-row:focus {
+    outline: 1px solid #56b4f8;
+    outline-offset: -1px;
+}
+
+.audit-pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .6rem;
+    padding-top: .7rem;
+}
+
+.audit-page-info {
+    min-width: 5.5rem;
+    color: #8ea1ba;
+    font-size: .74rem;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 767.98px) {
+    .audit-filters {
+        padding: .55rem .55rem .15rem;
+    }
 }

@@ -35,7 +35,7 @@ func (ui UI) Home(w http.ResponseWriter, r *http.Request) {
 		index.Default = "default"
 	}
 	index.User, _ = api.GetUser(r)
-	libstar.Debug("UI.Home %v", index.User)
+	index.User = service.PublicUser(index.User)
 	index.Version = schema.NewVersion()
 	index.Hyper = compute.NewHyper()
 	file := api.GetFile("ui/index.html")
@@ -96,8 +96,17 @@ func (l Login) Login(w http.ResponseWriter, r *http.Request) {
 		name := r.FormValue("name")
 		pass := r.FormValue("password")
 		next := r.FormValue("next")
-		user, ok := service.SERVICE.Users.Get(name)
-		if ok && user.Password == pass {
+		user, ok := service.SERVICE.Users.Authenticate(name, pass)
+		if ok {
+			token, err := service.NewToken()
+			if err != nil {
+				http.Error(w, "cannot create session", http.StatusInternalServerError)
+				return
+			}
+			if err := api.ClearSession(w, r); err != nil {
+				http.Error(w, "cannot revoke session", http.StatusInternalServerError)
+				return
+			}
 			his := &schema.History{
 				User:   user.Name,
 				Date:   time.Now().Format(time.RFC3339),
@@ -105,18 +114,59 @@ func (l Login) Login(w http.ResponseWriter, r *http.Request) {
 				Url:    r.URL.Path,
 				Client: r.RemoteAddr,
 				Result: "success",
+				Status: http.StatusOK,
+				Action: "auth.login",
+				Target: user.Name,
 			}
 			service.SERVICE.History.Add(his)
 			sess := &schema.Session{
-				Uuid: libstar.GenToken(64),
+				Uuid:        token,
+				User:        user.Name,
+				AuthVersion: user.AuthVersion,
+				Expires:     time.Now().Add(8 * time.Hour).Format(time.RFC3339),
 			}
 			user.Session = sess.Uuid // using newer session
 			service.SERVICE.Session.Add(sess)
+			if err := service.SERVICE.Session.Save(); err != nil {
+				service.SERVICE.Session.Del(sess.Uuid)
+				http.Error(w, "cannot save session", http.StatusInternalServerError)
+				return
+			}
 			api.UpdateCookie(w, r, user)
 			http.Redirect(w, r, "/ui#"+next, http.StatusMovedPermanently)
 			return
 		} else {
 			data.Error = "Invalid username or password."
+			service.SERVICE.History.Add(&schema.History{
+				User:   name,
+				Date:   time.Now().Format(time.RFC3339),
+				Method: r.Method,
+				Url:    r.URL.Path,
+				Client: r.RemoteAddr,
+				Result: "invalid credentials",
+				Status: http.StatusUnauthorized,
+				Action: "auth.login",
+				Target: name,
+			})
+		}
+	}
+	if r.Method == http.MethodGet {
+		if user, ok := api.GetUser(r); ok {
+			service.SERVICE.History.Add(&schema.History{
+				User:   user.Name,
+				Date:   time.Now().Format(time.RFC3339),
+				Method: r.Method,
+				Url:    r.URL.Path,
+				Client: r.RemoteAddr,
+				Result: "success",
+				Status: http.StatusOK,
+				Action: "auth.logout",
+				Target: user.Name,
+			})
+		}
+		if err := api.ClearSession(w, r); err != nil {
+			http.Error(w, "cannot revoke session", http.StatusInternalServerError)
+			return
 		}
 	}
 	file := api.GetFile("ui/login.html")

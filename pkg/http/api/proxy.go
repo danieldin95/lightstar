@@ -69,7 +69,7 @@ func (pro ProxyTcp) Local(user *schema.User) []schema.Target {
 	list := schema.ListInstance{
 		Items: make([]schema.Instance, 0, 32),
 	}
-	Instance{}.GetByUser(user, &list)
+	Instance{}.GetByUser(user, "", &list)
 	dst := make([]schema.Target, 0, 32)
 	for _, item := range list.Items {
 		dst = append(dst, pro.GetTarget("", &item, leases)...)
@@ -79,7 +79,6 @@ func (pro ProxyTcp) Local(user *schema.User) []schema.Target {
 
 func (pro ProxyTcp) Remote(user *schema.User) []schema.Target {
 	dst := make([]schema.Target, 0, 32)
-	insApi := Instance{}
 	for zone := range service.SERVICE.Zone.List() {
 		if zone == nil {
 			break
@@ -108,7 +107,7 @@ func (pro ProxyTcp) Remote(user *schema.User) []schema.Target {
 			continue
 		}
 		for _, inst := range list.Items {
-			if !insApi.HasPermission(user, inst.Name) {
+			if !CanAccessInstance(user, zone.Name, inst.UUID, inst.Name) {
 				continue
 			}
 			dst = append(dst, pro.GetTarget(zone.Name, &inst, leases)...)

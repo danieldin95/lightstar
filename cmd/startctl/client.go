@@ -90,7 +90,8 @@ func (c *Client) request(method, path string, body io.Reader, contentType string
 			return fmt.Errorf("login: %w", err)
 		}
 	}
-	if c.host != "" && strings.HasPrefix(path, "/api/") && path != "/api/zone" {
+	if c.host != "" && strings.HasPrefix(path, "/api/") &&
+		path != "/api/zone" && !strings.HasPrefix(path, "/api/audit") {
 		path = "/host/" + url.PathEscape(c.host) + path
 	}
 	req, err := http.NewRequest(method, c.Base+path, body)

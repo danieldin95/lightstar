@@ -6,6 +6,7 @@ import (
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/network"
 	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/storage"
 	"github.com/gorilla/mux"
 	"net/http"
@@ -324,25 +325,42 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 	return dom, nil
 }
 
-func (ins Instance) HasPermission(user *schema.User, instance string) bool {
-	has := false
-	if user.Type == "admin" {
-		return true
+// lookupGuest resolves a guest by UUID or name for ownership checks. It is a
+// variable so ownership tests can run without libvirt.
+var lookupGuest = compute.LookupDomainByUUIDName
+
+// AccessInstance resolves the target guest by UUID or name and verifies that
+// the signed-in user owns it. It writes the HTTP error and returns nil when the
+// request must not continue; callers own the returned domain and must free it.
+func AccessInstance(w http.ResponseWriter, r *http.Request, id string) *compute.Domain {
+	user, ok := GetUser(r)
+	if !ok {
+		http.Error(w, "Authorization Required", http.StatusUnauthorized)
+		return nil
 	}
-	if strings.HasPrefix(instance, user.Name+".") {
-		has = true
-	} else {
-		for _, name := range user.Instances {
-			if instance == name {
-				has = true
-				break
-			}
-		}
+	dom, err := lookupGuest(id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return nil
 	}
-	return has
+	if !service.CanAccessInstance(user, "", dom.UUID, dom.Name) {
+		_ = dom.Free()
+		http.Error(w, "access to instance denied", http.StatusForbidden)
+		return nil
+	}
+	return dom
 }
 
-func (ins Instance) GetByUser(user *schema.User, list *schema.ListInstance) {
+// CanAccessInstance is the ownership predicate shared by list filters; host is
+// the zone name for a remote node and empty for the local hypervisor.
+func CanAccessInstance(user *schema.User, host, uuid, name string) bool {
+	if user == nil {
+		return false
+	}
+	return service.CanAccessInstance(*user, host, uuid, name)
+}
+
+func (ins Instance) GetByUser(user *schema.User, host string, list *schema.ListInstance) {
 	domains, err := compute.ListDomains()
 	if err != nil {
 		return
@@ -363,7 +381,7 @@ func (ins Instance) GetByUser(user *schema.User, list *schema.ListInstance) {
 	}
 	wg.Wait()
 	for _, inst := range items {
-		if user == nil || ins.HasPermission(user, inst.Name) {
+		if CanAccessInstance(user, host, inst.UUID, inst.Name) {
 			list.Items = append(list.Items, inst)
 		}
 	}
@@ -375,7 +393,7 @@ func (ins Instance) Stats(w http.ResponseWriter, r *http.Request) {
 	list := schema.ListInstance{
 		Items: make([]schema.Instance, 0, 32),
 	}
-	ins.GetByUser(&user, &list)
+	ins.GetByUser(&user, "", &list)
 
 	// calculator stats.
 	stats := schema.InstancesStats{}
@@ -408,7 +426,7 @@ func (ins Instance) Get(w http.ResponseWriter, r *http.Request) {
 			Items: make([]schema.Instance, 0, 32),
 		}
 		// list all instances.
-		ins.GetByUser(&user, &list)
+		ins.GetByUser(&user, "", &list)
 		sort.SliceStable(list.Items, func(i, j int) bool {
 			return list.Items[i].Name < list.Items[j].Name
 		})
@@ -418,9 +436,8 @@ func (ins Instance) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
@@ -516,17 +533,11 @@ func (ins Instance) Post(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (ins Instance) Execute(w http.ResponseWriter, uuid, action string) {
+func (ins Instance) Execute(w http.ResponseWriter, r *http.Request, uuid, action string) {
 	storageChanges.Lock()
 	defer storageChanges.Unlock()
-	hyper, err := compute.GetHyper()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	dom, err := hyper.LookupDomainByUUIDName(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
@@ -588,51 +599,45 @@ func (ins Instance) Execute(w http.ResponseWriter, uuid, action string) {
 
 func (ins Instance) Shutdown(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
-	ins.Execute(w, uuid, "shutdown")
+	ins.Execute(w, r, uuid, "shutdown")
 }
 
 func (ins Instance) Start(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
-	ins.Execute(w, uuid, "start")
+	ins.Execute(w, r, uuid, "start")
 }
 
 func (ins Instance) Suspend(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
-	ins.Execute(w, uuid, "suspend")
+	ins.Execute(w, r, uuid, "suspend")
 }
 
 func (ins Instance) Resume(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
-	ins.Execute(w, uuid, "resume")
+	ins.Execute(w, r, uuid, "resume")
 }
 
 func (ins Instance) Destroy(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
-	ins.Execute(w, uuid, "destroy")
+	ins.Execute(w, r, uuid, "destroy")
 }
 
 func (ins Instance) Reset(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
-	ins.Execute(w, uuid, "reset")
+	ins.Execute(w, r, uuid, "reset")
 }
 
 func (ins Instance) Undefine(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
-	ins.Execute(w, uuid, "undefine")
+	ins.Execute(w, r, uuid, "undefine")
 }
 
 func (ins Instance) Autostart(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
 	enable := GetQueryOne(r, "enable")
 	on := !(enable == "false" || enable == "0" || enable == "no" || enable == "off")
-	hyper, err := compute.GetHyper()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	dom, err := hyper.LookupDomainByUUIDName(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
@@ -662,14 +667,8 @@ func (ins Instance) Title(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	hyper, err := compute.GetHyper()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	dom, err := hyper.LookupDomainByUUIDName(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
@@ -686,14 +685,8 @@ func (ins Instance) Delete(w http.ResponseWriter, r *http.Request) {
 	defer storageChanges.Unlock()
 	uuid, _ := GetArg(r, "id")
 
-	hyper, err := compute.GetHyper()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	dom, err := hyper.LookupDomainByUUIDName(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()

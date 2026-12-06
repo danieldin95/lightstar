@@ -7,7 +7,7 @@ dist: xenial
 sudo: enabled
 
 go:
-  - 1.12.9
+  - "1.23"
 
 env:
   - GO111MODULE="on" LIBVIRT=4.10.0  EXT=xz TEST_ARGS="-tags integration"

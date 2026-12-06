@@ -29,9 +29,8 @@ func (disk Disk) Get(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
 	dev, ok := GetArg(r, "dev")
 	if !ok {
-		dom, err := compute.LookupDomainByUUIDString(uuid)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
+		dom := AccessInstance(w, r, uuid)
+		if dom == nil {
 			return
 		}
 		defer dom.Free()
@@ -141,6 +140,7 @@ func Disk2XML(conf *schema.Disk, dom *compute.Domain) (*compute.DiskXML, error) 
 }
 
 func (disk Disk) Post(w http.ResponseWriter, r *http.Request) {
+	uuid, _ := GetArg(r, "id")
 	storageChanges.Lock()
 	defer storageChanges.Unlock()
 	conf := &schema.Disk{}
@@ -149,19 +149,18 @@ func (disk Disk) Post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	uuid, _ := GetArg(r, "id")
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
 
-	conf.Name, err = dom.GetName()
+	name, err := dom.GetName()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	conf.Name = name
 	xmlObj, err := Disk2XML(conf, dom)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -199,12 +198,11 @@ func (disk Disk) FindByDev(devices *compute.DevicesXML, dev string) *compute.Dis
 }
 
 func (disk Disk) Delete(w http.ResponseWriter, r *http.Request) {
+	uuid, _ := GetArg(r, "id")
 	storageChanges.Lock()
 	defer storageChanges.Unlock()
-	uuid, _ := GetArg(r, "id")
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()

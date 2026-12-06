@@ -1,0 +1,453 @@
+# startctl CLI 使用指南
+
+`startctl` 通过 LightStar 的 HTTP API 管理虚拟机、数据存储、虚拟网络和宿主机 Linux Bridge。命令可以在管理工作站运行，也可以在 LightStar 容器内运行；执行权限与登录账号在 Dashboard 中的权限一致。
+
+本文对应当前仓库的命令实现。示例中的主机名、网卡、数据存储和文件名需要替换为实际值。
+
+## 1. 安装与首次连接
+
+从源码构建需要 Go 1.23 或更新版本。在仓库根目录执行：
+
+```bash
+make startctl
+./build/startctl --help
+export PATH="$PWD/build:$PATH"
+```
+
+原生安装包将客户端安装到 `/usr/bin/startctl`；容器镜像也内置该命令。客户端通过 API 访问服务，不需要在管理工作站安装 libvirt。
+
+设置连接信息并检查服务：
+
+```bash
+export LIGHTSTAR_URL='https://lightstar.example.com:10010'
+export LIGHTSTAR_USER='admin'
+export LIGHTSTAR_PASSWORD='<当前密码>'
+
+startctl --verify version
+startctl --verify hyper
+startctl --verify hyper stats
+```
+
+`--verify` 使用客户端系统的可信 CA 校验证书。当前 CLI 默认跳过证书校验；连接已配置可信证书的服务时应显式使用 `--verify`。如果服务器没有启用 TLS，将 URL 改成实际的 `http://...` 地址。
+
+在正在运行的容器中执行：
+
+```bash
+export LIGHTSTAR_PASSWORD='<当前密码>'
+docker exec -e LIGHTSTAR_PASSWORD lightstar startctl \
+  --url https://127.0.0.1:10010 version
+```
+
+`docker exec -e` 将本机环境变量传给容器中的客户端。这里的回环地址指容器所处网络环境中的服务地址。使用 `--verify` 时，URL 主机名必须与证书匹配。
+
+## 2. 参数位置与认证
+
+命令格式：
+
+```text
+startctl [全局参数] <命令> [子命令] [位置参数] [该子命令的选项]
+```
+
+**全局参数必须放在命令前；创建资源的选项放在资源名称后。** 例如：
+
+```bash
+startctl --json guest list
+startctl --timeout 120 guest create demo-vm --cpu 2 --mem 2048 --disk 20GiB
+startctl --host node-a network list
+```
+
+### 全局参数
+
+| 参数 | 环境变量 | 默认值与含义 |
+| --- | --- | --- |
+| `--url <url>` | `LIGHTSTAR_URL` | `https://127.0.0.1:10010`，LightStar API 地址 |
+| `--user <name>` | `LIGHTSTAR_USER` | `admin` |
+| `--password <password>` | `LIGHTSTAR_PASSWORD` | 登录密码 |
+| `--auth-file <path>` | `LIGHTSTAR_AUTH_FILE` | 客户端凭据 JSON 文件 |
+| `--verify` | 无 | 开启 TLS 证书校验，优先于 `--insecure` |
+| `--insecure=false` | 无 | 同样开启证书校验；`--insecure` 默认是 `true` |
+| `--timeout <seconds>` | 无 | 每次 HTTP 请求的超时，默认 30 秒 |
+| `--json` | 无 | 输出服务端原始 JSON，适合脚本处理 |
+| `--host <name>` | 无 | 选择 Dashboard 中已配置的主机入口 |
+| `--help` | 无 | 显示完整命令帮助，不需要认证 |
+
+命令行参数覆盖对应环境变量。密码非空时直接使用；没有提供密码时，才读取凭据文件。客户端每次执行都会登录，当前没有独立的 `login` 命令或跨命令保存的登录凭据。
+
+服务器启动时会把旧 `auth.json` 中的明文密码迁移成哈希。**迁移后的服务端 `auth.json` 不能作为 CLI 密码来源，哈希也不能当作密码传入。** 优先使用 `LIGHTSTAR_PASSWORD`；使用 `--password` 时，密码可能进入 shell 历史和进程参数。
+
+如果需要文件方式，可以单独维护客户端凭据文件，例如 `client-auth.json`：
+
+```json
+{
+  "admin": {
+    "password": "<当前密码>"
+  }
+}
+```
+
+```bash
+chmod 600 ./client-auth.json
+unset LIGHTSTAR_PASSWORD
+startctl --auth-file ./client-auth.json --user admin version
+```
+
+该文件保存的是明文客户端凭据，应限制访问，不要与服务端配置文件混用。只有连接 `localhost` 或回环 IP 时，CLI 才会自动寻找旧明文配置：先使用 `LIGHTSTAR_CONF/auth.json`（设置了 `LIGHTSTAR_CONF` 时），否则依次检查 `/etc/lightstar/auth.json`、`/opt/lightstar/conf/auth.json`。远程连接必须提供密码或显式凭据文件。
+
+### 修改密码
+
+```bash
+export LIGHTSTAR_NEW_PASSWORD='<新密码>'
+startctl passwd
+# 上一条命令成功后，更新后续命令使用的密码。
+export LIGHTSTAR_PASSWORD="$LIGHTSTAR_NEW_PASSWORD"
+unset LIGHTSTAR_NEW_PASSWORD
+```
+
+密码最长 72 字节，修改成功后旧会话失效。`passwd` 修改 `--url` 指向的服务器上的当前账号，不能与 `--host` 一起使用；要修改另一台服务器的账号，应直接指定其 `--url`。非管理员账号还需服务器权限规则允许调用改密接口。
+
+### 会话与凭据安全
+
+服务器启动时会把旧 `auth.json` 中的明文密码原子迁移为 bcrypt 哈希，并把文件权限收紧为仅属主可读写；迁移或凭据文件错误会阻止启动，而不是以部分加载的凭据继续服务。旧会话随之失效，使用原密码重新登录即可。
+
+新会话只保存用户标识和凭据版本，不保存密码。修改密码、角色或实例分配会立即吊销该用户已有会话。会话 Cookie 为 HttpOnly、SameSite=Lax，并在服务器直接处理 HTTPS 时带 Secure 标记。由反向代理终止 TLS 时，代理也必须自行保证 Secure Cookie；LightStar 不会自动信任转发头。
+
+如果需要通过配置文件重置凭据：停止服务，删除该用户的 `passwordHash` 和 `authVersion`，设置新的 `password` 后重启，由启动迁移重新生成哈希。哈希格式的配置文件不兼容旧版 LightStar 二进制。
+
+### 角色与实例归属
+
+LightStar 只有 `admin` 和 `guest` 两种角色。`admin` 可以访问全部主机和实例；`guest` 只能看到并操作分配给自己的实例，或旧版按 `<用户名>.*` 名称规则归属于自己、且尚未改为显式分配列表的实例。CLI 受同样的限制：即使直接指定实例 UUID，越权查看详情、启动、关机、改标题、删除、下载 XML 或连接控制台都会被服务端拒绝。新建用户、调整角色、重置密码和分配实例请在 Dashboard 的「用户」页面完成，该接口仅管理员可用；修改角色、分配或密码后，该用户现有会话立即失效。Dashboard 的图形界面说明见 [Dashboard guide](dashboard.md)。
+
+## 3. 查询资源与选择主机
+
+```bash
+startctl version
+startctl hyper
+startctl hyper stats
+startctl zone
+startctl guest list
+startctl datastore list
+startctl network list
+startctl bridge list
+```
+
+虚拟机、数据存储和虚拟网络通常可用名称或 UUID 指定；脚本可从列表结果中取得 UUID。数据存储建议使用列表显示的完整别名，例如 `datastore@01`。Linux Bridge 使用接口名称，例如 `br-lab`。
+
+`--url` 选择接收请求的 LightStar 服务；`--host` 选择该服务的 `zone.json` 中已配置的主机：
+
+```bash
+startctl --url https://manager.example.com:10010 --verify zone
+startctl --url https://manager.example.com:10010 --verify --host node-a guest list
+startctl --host node-a --json hyper
+```
+
+`node-a` 是 `zone` 返回的名称，不是临时指定的 IP。`zone` 始终查询入口服务；其他 API 请求通常会代理到指定主机。当前 CLI 只提供 `zone` 查询；添加、编辑或删除远端节点请使用 Dashboard 的 Zone 页面，或直接维护入口服务的 `zone.json`。
+
+## 4. 虚拟机
+
+### 创建与检查
+
+先用 `datastore list`、`network list` 确认数据存储和网桥。以下示例使用已有的 `datastore@01` 和 `ltbrlab`：
+
+```bash
+startctl guest create demo-vm \
+  --datastore datastore@01 \
+  --cpu 2 --mem 2048 --disk 20GiB \
+  --family linux --cpu-mode host-model \
+  --bridge ltbrlab
+startctl guest show demo-vm
+startctl guest xml demo-vm > demo-vm.xml
+startctl guest start demo-vm
+```
+
+不带 `--start` 时只创建虚拟机；添加 `--start` 可在创建后立即启动。
+
+| 创建选项 | 含义 |
+| --- | --- |
+| `--cpu <n>` | vCPU 数量，默认 1 |
+| `--mem <MiB>` | 内存，默认 512 MiB |
+| `--disk <size>` | 默认 1 GiB；整数可带 `MiB`、`GiB`、`TiB`，无单位按 GiB；`0` 表示不新建空白磁盘 |
+| `--datastore <alias>` | 默认读取 `LIGHTSTAR_STORE`，未设置时为 `datastore@01` |
+| `--family <name>` | `linux`、`windows` 或 `other`，默认 `linux` |
+| `--cpu-mode <mode>` | `host-passthrough` 或 `host-model`，默认前者 |
+| `--iso <store:/file>` | 使用服务端数据存储中的安装 ISO |
+| `--disk-source <store:/file>` | 使用已有镜像作为 backing image，代替新建空白磁盘 |
+| `--bridge <name>` | 创建时连接到宿主机上的网桥名称 |
+| `--start` | 创建后立即启动 |
+
+安装 ISO 和模板镜像必须先上传到数据存储。`--iso`、`--disk-source` 接收服务端路径，不是客户端本地路径：
+
+```bash
+startctl --timeout 600 datastore upload datastore@01 ./installer.iso
+startctl guest create install-vm --disk 20GiB --mem 2048 \
+  --iso datastore@01:/installer.iso --bridge ltbrlab --start
+
+startctl --timeout 600 datastore upload datastore@01 ./template.qcow2
+startctl guest create clone-vm --disk-source datastore@01:/template.qcow2
+```
+
+模板仍会被新虚拟机磁盘引用，不能在引用存在时删除。创建参数只设置虚拟硬件，不会自动完成客户机操作系统安装。
+
+### 电源、配置与删除
+
+| 命令 | 行为 |
+| --- | --- |
+| `guest start <guest>` | 启动 |
+| `guest shutdown <guest>` | 请求客户机通过 ACPI 关机，不等待关机完成 |
+| `guest stop <guest>` / `guest destroy <guest>` | 强制停止，相当于断电 |
+| `guest reset <guest>` | 重置虚拟机 |
+| `guest suspend <guest>` / `guest resume <guest>` | 暂停 / 恢复运行 |
+| `guest title <guest> <title>` | 修改显示标题 |
+| `guest cpu <guest> <count> [mode]` | 修改 vCPU 数量和模式，省略模式时使用 `host-passthrough` |
+| `guest memory <guest> <MiB>` | 修改内存配置 |
+| `guest stats` | 查询虚拟机统计信息 |
+| `guest remove <guest>` | 删除已停止的虚拟机及其自有磁盘 |
+| `guest remove <guest> --force` | 先尝试强制停止，再删除 |
+
+涉及 CPU、内存、设备或快照时，是否允许在线操作及何时生效取决于对应 API 和 libvirt；可以先在关机状态下配置，再启动验证。`remove` 会删除虚拟机自有磁盘，不只是移除列表记录。
+
+```bash
+startctl guest title demo-vm '开发测试机'
+startctl guest cpu demo-vm 4 host-model
+startctl guest memory demo-vm 4096
+startctl guest shutdown demo-vm
+startctl guest show demo-vm
+# 确认状态为 shutoff，且确实要删除时执行：
+startctl guest remove demo-vm
+```
+
+### 磁盘与网卡
+
+```bash
+startctl guest disk list demo-vm
+startctl guest disk add demo-vm 10GiB 2 virtio
+startctl guest disk iso demo-vm datastore@01:/installer.iso 3
+startctl guest interface list demo-vm
+startctl guest interface add demo-vm ltbrlab 1 virtio
+```
+
+磁盘槽位范围是 1–26，选择尚未使用的槽位；网卡的槽位用于 PCI 地址，也应避免冲突。磁盘总线可选 `virtio`（默认）、`ide`、`scsi`。普通网卡默认型号是 `virtio`。
+
+移除设备时，磁盘使用列表中的 `device`，网卡使用 MAC 地址：
+
+```bash
+startctl guest disk remove demo-vm vdb
+startctl guest interface remove demo-vm 52:54:00:12:34:56
+```
+
+### SR-IOV VF 直通
+
+先在 Dashboard 的物理接口页面启用 PF 的 VF，确认 IOMMU/VFIO 已准备好，并选择空闲 VF。当前 CLI 可通过通用网卡命令附加已有 VF：
+
+```bash
+startctl guest interface add demo-vm 0000:3b:02.1 0 virtio hostdev
+startctl guest interface list demo-vm
+```
+
+这里的 `0000:3b:02.1` 是 VF 的 PCI 地址，也可使用 VF 的网卡名称。`0` 和 `virtio` 用于填充通用命令的位置参数；`hostdev` 模式实际使用服务器解析出的 VF PCI 地址，不用这两个参数生成普通 virtio 网卡。解绑仍使用 `guest interface remove <guest> <MAC>`。
+
+CLI 暂无 PF 列表、启用 SR-IOV、调整 VF 数量的专用命令，也不能指定 VF 的 MAC/VLAN；这些操作使用 Dashboard 或 REST API。VF 已被占用时会拒绝分配，无法读取占用信息时返回错误，不会按空闲设备处理。
+
+### 快照与控制台
+
+下面的快照示例适用于已关机的虚拟机；实际支持情况由磁盘格式和 libvirt 决定：
+
+```bash
+startctl guest snapshot create demo-vm before-upgrade
+startctl guest snapshot list demo-vm
+startctl guest snapshot show demo-vm before-upgrade
+startctl guest snapshot revert demo-vm before-upgrade
+startctl guest snapshot remove demo-vm before-upgrade
+```
+
+```bash
+startctl guest graphics list demo-vm
+startctl guest graphics add demo-vm vnc
+startctl guest graphics add demo-vm spice
+startctl guest console demo-vm
+startctl guest viewer demo-vm > demo-vm.vv
+```
+
+只在需要新增显示设备时执行 `graphics add`。`console` 输出 VNC 网页控制台 URL，不会自动打开浏览器；`viewer` 输出供 virt-viewer 使用的配置。URL 或 `.vv` 文件可能包含显示连接密码，应按凭据保存。
+
+## 5. 数据存储与文件
+
+```bash
+startctl datastore list
+startctl datastore create datastore@04 --type dir
+startctl datastore show datastore@04
+startctl datastore xml datastore@04
+startctl datastore refresh datastore@04
+```
+
+别名采用 `datastore@NN` 形式；先确认编号未使用。创建命令也接受 `04`，但后续查询建议使用完整别名或 UUID。`dir` 使用服务端配置的数据目录，不能通过 `--path` 指定任意本地目录。
+
+创建 NFS 数据存储：
+
+```bash
+startctl datastore create datastore@05 --type netfs \
+  --host 192.0.2.20 --path /exports/lightstar
+```
+
+这里名称后面的 `--host` 是 NFS 服务器；命令前面的全局 `--host` 才是 Zone 主机选择。NFS 导出和宿主机挂载条件需要事先准备好。
+
+```bash
+startctl datastore stop datastore@04
+startctl datastore start datastore@04
+startctl --timeout 600 datastore upload datastore@04 ./installer.iso
+startctl datastore volume list datastore@04
+startctl datastore iso datastore@04
+startctl --timeout 600 datastore volume download datastore@04 installer.iso > downloaded.iso
+startctl datastore volume remove datastore@04 installer.iso
+```
+
+上传的路径相对于执行 CLI 的机器；在容器内执行时，文件也必须在该容器内可读。下载直接将文件字节写到 stdout，应重定向到文件；`--json` 不会把文件内容转换为 JSON。
+
+删除操作要区分存储类型：
+
+| 命令 | 目录型数据存储 | libvirt 管理的非目录池 |
+| --- | --- | --- |
+| `datastore remove <store>` / `datastore undefine <store>` | 取消注册，保留目录和文件 | 调用池停止、删除、取消定义；具体效果取决于存储后端 |
+| `datastore clean <store>` | 仅允许清理空目录，并取消注册 | 会尝试删除池中的卷，再删除池；具有破坏性 |
+| `datastore volume remove <store> <file>` | 删除指定文件，检查虚拟机及 backing image 引用 | 通过对应存储逻辑删除卷 |
+
+不要将 `clean` 当作刷新列表；刷新用 `refresh`。
+
+## 6. 虚拟网络
+
+创建 NAT 网络并配置 DHCP，地址段应与现有网络不冲突：
+
+```bash
+startctl network create lab-net --bridge ltbrlab --mode nat \
+  --address 10.77.0.1 --prefix 24 \
+  --dhcp-range 10.77.0.10,10.77.0.100
+startctl network show lab-net
+startctl network leases lab-net
+startctl network ports lab-net
+startctl network xml lab-net
+```
+
+网络创建会立即启动，并设置自动启动。`--dhcp-range` 可重复指定，使用它时必须提供 `--address`。省略 `--bridge` 时名称为 `ltbr` 加网络名最后最多 6 个字符；显式指定便于避免重名。
+
+隔离网络不指定 `--mode`：
+
+```bash
+startctl network create isolated-net --bridge ltbriso \
+  --address 10.78.0.1 --prefix 24
+```
+
+桥接网络使用事先创建、尚未绑定其他虚拟网络的 Linux Bridge：
+
+```bash
+startctl bridge create br-uplink
+startctl network create uplink-net --mode bridge --bridge br-uplink
+```
+
+`guest create --bridge` 和 `guest interface add` 使用的是网桥名（如 `ltbrlab`），不是虚拟网络名（如 `lab-net`）。当前不支持 Open vSwitch 虚拟网络。
+
+```bash
+startctl network leases
+startctl network stop lab-net
+startctl network start lab-net
+startctl network remove lab-net
+```
+
+停止或删除网络会影响连接到它的虚拟机。CLI 还提供 `network undefine <network>`，同样会尝试停止并取消网络定义，不应视为只改元数据。
+
+## 7. Linux Bridge、VLAN 与 VXLAN
+
+桥接写操作需要管理员权限，目标服务还需要宿主机网络管理权限。以下使用专门的无地址测试接口 `eth-test`；不要替换成正在承载管理连接的接口。
+
+```bash
+startctl bridge list
+startctl bridge create br-lab
+startctl bridge show br-lab
+startctl bridge stp br-lab on
+startctl bridge add-member br-lab eth-test
+startctl bridge remove-member br-lab eth-test
+startctl bridge add-vlan br-lab eth-test 100
+startctl bridge show br-lab
+```
+
+`add-member` 加入已有接口；`add-vlan ... 0` 加入整个父接口，`1–4094` 创建并加入 `<parent>.<vlan>` 子接口。相关接口不能配置 IP 地址；创建 VLAN 时会按需要将父接口置为 UP。
+
+VXLAN 参数顺序为网桥、VXLAN 接口名、VNI、远端 IP、可选本地 IP、可选 UDP 端口：
+
+```bash
+startctl bridge add-vxlan br-lab vxlan100 100 192.0.2.11 192.0.2.10 4789
+# 用 - 让服务端生成接口名；默认 UDP 端口为 4789。
+startctl bridge add-vxlan br-lab - 200 192.0.2.12
+```
+
+要跳过本地 IP 并指定端口，可以传空字符串：`bridge add-vxlan br-lab vxlan300 300 192.0.2.13 '' 4789`。
+
+`bridge show` 可查看成员、可用接口及转发表等信息。删除网桥前需移除其成员，并解除虚拟网络对网桥的占用：
+
+```bash
+startctl bridge remove-member br-lab eth-test.100
+# 其余成员和虚拟网络占用都已解除后：
+startctl bridge remove br-lab
+```
+
+LightStar 会记录并恢复自己创建的桥；外部网络管理器创建的桥仍由其管理。不要把“从桥移除成员”理解为一定删除对应 VLAN/VXLAN 接口。
+
+## 8. 自动启动与恢复
+
+```bash
+startctl datastore autostart datastore@01 true
+startctl network autostart lab-net true
+startctl guest autostart demo-vm true
+startctl --json guest show demo-vm
+# 禁用时使用 false。
+startctl guest autostart demo-vm false
+```
+
+自动启动设置由 LightStar 管理，libvirt 自身的 autostart 标志会关闭。启用标志不会立即启动已关机的虚拟机；需要立即启动时执行 `guest start`。
+
+主机重启时，服务依次恢复宿主机网络、数据存储、虚拟网络、虚拟机。失败不会标记本轮启动完成，后续阶段会等待，恢复流程会重试。成功资源的进度会持久化，同一主机启动周期内不会因服务重启或其他资源重试而把它们再次拉起。首次导入旧自动启动配置时记录当前启动周期，从下一次主机启动开始应用。
+
+CLI 暂无恢复队列查询或手动重试命令。排查可结合各资源的 `show`、服务日志以及配置目录中的 `autostart.json`、`autostart-progress.json`、`host.json`；目录型存储的自动启动配置在 `datastores.json` 中。
+
+## 9. 脚本、导出与退出码
+
+```bash
+startctl --json guest list > guests.json
+startctl --json datastore list > datastores.json
+startctl audit
+startctl audit --csv > audit.csv
+```
+
+默认列表通常是表格，详情和设备命令通常是格式化 JSON。`--json` 输出原始 JSON；XML、virt-viewer 配置、文件下载等命令仍输出对应格式。`--json` 不能与 `audit --csv` 同时使用。
+
+装有 `jq` 时，可以按字段读取结果：
+
+```bash
+startctl --json guest list | jq -r '.items[] | [.uuid, .name, .state] | @tsv'
+startctl --json guest show demo-vm | jq -r '.state'
+```
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | CLI 命令成功；对关机等异步请求，还需查询状态确认最终结果 |
+| `1` | HTTP、连接、资源解析、文件处理或其他执行错误 |
+| `2` | 参数、命令或认证配置错误，包括无法从服务端哈希文件读取密码 |
+
+错误写入 stderr，数据写入 stdout。上传或下载大文件可增加 `--timeout`；超时不代表服务端操作已回滚，重试创建或删除前先查询资源状态。CLI 没有批量操作或等待任务完成的专用子命令。
+
+## 10. 常见问题
+
+| 现象 | 检查方式 |
+| --- | --- |
+| `server passwords are hashed` | 提供真实密码或独立客户端凭据文件，不要使用服务端哈希作为密码 |
+| `Authorization Required` / HTTP 401 | 核对账号密码；升级或改密后更新客户端凭据 |
+| `Request not allowed` / HTTP 403 | 核对账号类型及服务器权限规则；桥接管理需要管理员 |
+| 证书校验失败 | 核对 URL 主机名、证书有效期及客户端信任的 CA；确认使用的是 HTTPS 地址 |
+| 连接被拒绝或 HTTP/HTTPS 不匹配 | 核对 `--url`、监听地址、10010 端口以及服务是否启用了证书 |
+| `<name>: not found` | 在相同 `--url`、`--host` 下执行对应 `list`；使用返回的名称或 UUID |
+| `host not found` | 执行 `zone`，核对全局 `--host` 是否为已配置入口名 |
+| `guest must be inactive before removal` | 请求关机后查询状态；`--force` 会先强制停止再删除 |
+| 桥无法删除或成员无法加入 | 查看 `bridge show`，检查成员、IP 地址和虚拟网络占用 |
+| VF 已占用或无法确认占用 | 先解除原虚拟机绑定；查询失败时检查 libvirt 和虚拟机 XML，恢复后再试 |
+| 开机后资源未启动 | 查看服务日志及网络/存储状态；依赖失败会阻止后续启动阶段 |
+| `expected ...` 或选项未生效 | 检查全局选项是否位于命令前、创建选项是否位于资源名称后 |
+
+安装与部署参见 [项目 README](../README.md)、[容器部署指南](../docker/README.md) 和 [原生安装指南](../dist/README.md)。

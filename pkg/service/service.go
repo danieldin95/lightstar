@@ -38,12 +38,12 @@ var SERVICE = Service{
 	Ticker: time.NewTicker(2 * time.Second),
 }
 
-func (s *Service) Load(path string) {
+func (s *Service) Load(path string) error {
 	if err := s.Zone.Load(path + "/zone.json"); err != nil {
 		libstar.Error("Service.Load.Zone %s", err)
 	}
 	if err := s.Users.Load(path + "/auth.json"); err != nil {
-		libstar.Error("Service.Load.Users %s", err)
+		return err
 	}
 	if err := s.Permission.Load(path + "/permission.json"); err != nil {
 		libstar.Error("Service.Load.Permission %s", err)
@@ -52,9 +52,9 @@ func (s *Service) Load(path string) {
 		libstar.Error("Service.Load.History %s", err)
 	}
 	if err := s.Session.Load(path + "/session.json"); err != nil {
-		libstar.Error("Service.Load.Session %s", err)
+		return err
 	}
-	libstar.Debug("Service.Load %v", s)
+	return nil
 }
 
 func (s *Service) Flush() {

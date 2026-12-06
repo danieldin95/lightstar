@@ -82,7 +82,7 @@ func (pri *ProxyUrl) Handler(w http.ResponseWriter, req *http.Request) {
 		}
 		Print("ProxyUrl.Handler %s: %s", key, value)
 	}
-	Debug("ProxyUrl.Handler %s", pri.Auth)
+
 	if pri.Auth.Type == "basic" {
 		outReq.SetBasicAuth(pri.Auth.Username, pri.Auth.Password)
 	}

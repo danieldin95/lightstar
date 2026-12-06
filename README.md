@@ -12,21 +12,8 @@ retaining their UUIDs and disk paths. See the
 
 ## Screenshots
 
-Guest instances
-
-![Guest instances](misc/images/guest-instances.png)
-
-Virtual networks
-
-![Virtual networks](misc/images/networks.png)
-
-Linux bridges
-
-![Linux bridges](misc/images/linux-bridge.png)
-
-Local datastores
-
-![Local datastores](misc/images/datastores.png)
+Screenshots of guest instances, virtual networks, Linux bridges, and local
+datastores are shown in the [Dashboard guide](docs/dashboard.md).
 
 ## Run with Docker Compose
 
@@ -69,72 +56,19 @@ When using the published image, run `docker compose pull lightstar` before the
 
 ## Dashboard and CLI
 
-The Dashboard supports guest lifecycle and devices, snapshots, virtual
-networks, storage, operation history, and Linux Bridge management. Operation
-history lives in the left navigation rail, with search, paging, CSV export, and
-click-through details. The rail shows counts for guests, datastores, networks,
-and Linux bridges. Instance, datastore, and network lists have filters;
-bulk selection only includes the rows currently visible.
+The web Dashboard manages guest lifecycle and devices, snapshots, storage,
+virtual networks, Linux bridges, an audit log, user accounts, and remote node
+zones, with administrator and guest roles and per-guest instance assignments. See the
+[Dashboard guide](docs/dashboard.md) for features, roles, permissions, and
+screenshots.
 
-Virtual networks support NAT, isolated, and Linux bridge modes. Open vSwitch
-virtual networks are not supported. A Linux bridge network is backed by a
-host-only Linux bridge selected from the bridges that are not already bound to
-a network.
-
-**Device Settings** combines Linux bridges and physical interfaces. The
-physical interface list shows every NIC and exposes SR-IOV as a per-interface
-feature toggle. Enabling it asks for the initial VF count and then shows the VF
-table; the count can be changed later. Changing the count of an enabled
-interface releases the existing VFs first, because most drivers reject a direct
-move between two non-zero counts with `-EBUSY` when writing
-`/sys/class/net/<pf>/device/sriov_numvfs`. Interfaces without SR-IOV show the
-toggle disabled.
-
-SR-IOV virtual functions can be attached to a guest from the interface dialog.
-VFs must be enabled on the physical NIC first; LightStar lists free VFs, passes
-the selected VF through with libvirt hostdev, and accepts an optional MAC and
-VLAN. This requires IOMMU and VFIO on the host.
-
-Linux bridges use a list and detail view: create or delete a bridge, attach and
-detach host interfaces, click a member to inspect its type, state, MAC, MTU,
-parent/VLAN/VXLAN fields and addresses, filter the forwarding database (port
-number, interface, MAC, local flag, and ageing timer), and see which virtual
-network owns a bridge. Adding a
-member takes an optional VLAN: 0 attaches the whole interface, while 1-4094
-creates <interface>.<vlan> and attaches that. A down parent is brought up
-automatically for a VLAN subinterface. VXLAN interfaces can be created from the
-bridge detail and attached directly, and STP can be enabled or disabled per
-bridge. The member list shows each interface with its type, STP state, MAC,
-link and admin state; when STP is enabled the state is forwarding, listening,
-learning, or blocking. Both interfaces and subinterfaces must be free of
-addresses. A bridge cannot be deleted
-while it still has member interfaces or is used by a virtual network. Bridge
-changes take effect immediately; configure settings that must survive a reboot
-through the host's network configuration.
-
-`startctl` uses the same API as the Dashboard. Build it locally with
-`make startctl`, or run it inside the LightStar container:
-
-```bash
-docker exec lightstar startctl version
-docker exec lightstar startctl guest list
-docker exec lightstar startctl datastore list
-docker exec lightstar startctl bridge list
-docker exec lightstar startctl bridge create br-test
-docker exec lightstar startctl bridge add-member br-test eth-test
-# VLAN 0 would attach eth-test itself; 100 creates eth-test.100.
-docker exec lightstar startctl bridge add-vlan br-test eth-test 100
-docker exec lightstar startctl bridge add-vxlan br-test vxlan100 100 192.0.2.1
-```
-
-Run `startctl --help` for guest, network, datastore, bridge, console, and
-history commands. For a local URL, the CLI reads the selected user's password
-from the LightStar auth file. Set `LIGHTSTAR_PASSWORD`, pass `--password`, or
-select a file with `--auth-file` when connecting remotely.
+`startctl` provides the same management functions from a shell and is included
+in the container image. See the [startctl CLI guide (中文)](docs/cli.md) for
+authentication, commands, scripting, and troubleshooting.
 
 ## Test
 
-Run Go tests with `go test ./...`. The end-to-end scenario uses a running test
+Build and test with Go 1.23 or newer. Run Go tests with `go test ./...`. The end-to-end scenario uses a running test
 server and creates temporary guests, networks, and storage resources:
 
 ```bash

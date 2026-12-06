@@ -105,30 +105,31 @@ func ParseFiles(w http.ResponseWriter, name string, data interface{}) error {
 	return nil
 }
 
-func GetAuth(req *http.Request) (name, pass string, ok bool) {
-	if t, err := req.Cookie("token"); err == nil {
-		if sess := service.SERVICE.Session.Get(t.Value); sess != nil {
-			now := time.Now()
-			expired, _ := libstar.GetLocalTime(time.RFC3339, sess.Expires)
-			if now.Before(expired) {
-				name, pass, ok = ParseBasicAuth(sess.Value)
-			}
-		}
-	} else {
-		name, pass, ok = req.BasicAuth()
-	}
-	return name, pass, ok
-}
-
+// GetUser authenticates either an opaque session or HTTP Basic credentials.
 func GetUser(req *http.Request) (schema.User, bool) {
-	name, _, _ := GetAuth(req)
-	libstar.Debug("GetUser %s", name)
-	user, ok := service.SERVICE.Users.Get(name)
-	if ok {
-		if obj, err := req.Cookie("token"); err == nil {
-			user.Session = obj.Value
+	if token, err := req.Cookie("token"); err == nil {
+		sess := service.SERVICE.Session.Get(token.Value)
+		if sess == nil || sess.Value != "" || sess.User == "" || sess.AuthVersion == "" {
+			return schema.User{}, false
 		}
+		expires, err := time.Parse(time.RFC3339, sess.Expires)
+		if err != nil || !time.Now().Before(expires) {
+			return schema.User{}, false
+		}
+		user, ok := service.SERVICE.Users.Get(sess.User)
+		if !ok || user.AuthVersion != sess.AuthVersion {
+			return schema.User{}, false
+		}
+		user.Password, user.PasswordHash = "", ""
+		user.Session = token.Value
+		return user, true
 	}
+	name, pass, ok := req.BasicAuth()
+	if !ok {
+		return schema.User{}, false
+	}
+	user, ok := service.SERVICE.Users.Authenticate(name, pass)
+	user.Password, user.PasswordHash = "", ""
 	return user, ok
 }
 
@@ -155,27 +156,48 @@ func Base64Encode(value string) string {
 
 func UpdateCookie(w http.ResponseWriter, req *http.Request, user schema.User) {
 	if user.Session == "" {
-		libstar.Info("UpdateCookie session is empty for %s", req.URL)
 		return
 	}
 	expired := time.Now().Add(time.Minute * 480)
 	sess := &schema.Session{
-		Uuid:    user.Session,
-		Client:  req.RemoteAddr,
-		Value:   Base64Encode(user.Name + ":" + user.Password),
-		Expires: expired.Format(time.RFC3339),
+		Uuid:        user.Session,
+		Client:      req.RemoteAddr,
+		User:        user.Name,
+		AuthVersion: user.AuthVersion,
+		Expires:     expired.Format(time.RFC3339),
 	}
 	service.SERVICE.Session.Mod(sess)
 	http.SetCookie(w, &http.Cookie{
-		Name:    "token",
-		Value:   sess.Uuid,
-		Path:    "/",
-		Expires: expired,
+		Name:     "token",
+		Value:    sess.Uuid,
+		Path:     "/",
+		Expires:  expired,
+		Secure:   req.TLS != nil,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
 	})
 	http.SetCookie(w, &http.Cookie{
-		Name:    "user",
-		Value:   user.Name,
-		Path:    "/",
-		Expires: expired,
+		Name:     "user",
+		Value:    user.Name,
+		Path:     "/",
+		Expires:  expired,
+		Secure:   req.TLS != nil,
+		SameSite: http.SameSiteLaxMode,
 	})
+}
+
+// ClearSession is used by the login page as server-side logout. JavaScript
+// cannot remove the HttpOnly token cookie.
+func ClearSession(w http.ResponseWriter, req *http.Request) error {
+	if token, err := req.Cookie("token"); err == nil {
+		service.SERVICE.Session.Del(token.Value)
+		if err := service.SERVICE.Session.Save(); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{"token", "user"} {
+		http.SetCookie(w, &http.Cookie{Name: name, Path: "/", MaxAge: -1,
+			Expires: time.Unix(1, 0), HttpOnly: name == "token", Secure: req.TLS != nil, SameSite: http.SameSiteLaxMode})
+	}
+	return nil
 }

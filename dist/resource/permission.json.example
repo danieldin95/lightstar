@@ -1,81 +1,225 @@
 {
   "guest": [
     {
-      "path": "/",
+      "path": "/ui",
+      "type": "path",
       "method": "get",
-      "type": "prefix",
       "action": "permit"
     },
     {
-      "path": "/ui/login",
-      "method": "post",
-      "type": "prefix",
+      "path": "/ui/index",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/ui/console",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/ui/lite",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/api/hyper",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/api/hyper/statics",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/api/zone",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/api/audit",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/api/me",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/ext/ws/graphics",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/api/user/{name}/password",
+      "type": "path",
+      "method": "put",
+      "action": "permit"
+    },
+    {
+      "path": "/api/instance",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/api/instance/stats",
+      "type": "path",
+      "method": "get",
       "action": "permit"
     },
     {
       "path": "/api/instance/{id}",
-      "method": "put",
       "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/api/instance/{id}/{device}",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/api/instance/{id}/snapshot/{name}",
+      "type": "path",
+      "method": "get",
       "action": "permit"
     },
     {
       "path": "/api/instance/{id}/title",
-      "method": "put",
       "type": "path",
-      "action": "permit"
-    },
-    {
-      "path": "/api/instance/{id}/shutdown",
       "method": "put",
-      "type": "path",
       "action": "permit"
     },
     {
       "path": "/api/instance/{id}/start",
-      "method": "put",
       "type": "path",
+      "method": "put",
+      "action": "permit"
+    },
+    {
+      "path": "/api/instance/{id}/shutdown",
+      "type": "path",
+      "method": "put",
       "action": "permit"
     },
     {
       "path": "/api/instance/{id}/reset",
-      "method": "put",
       "type": "path",
+      "method": "put",
       "action": "permit"
     },
     {
       "path": "/api/instance/{id}/destroy",
-      "method": "put",
       "type": "path",
+      "method": "put",
+      "action": "permit"
+    },
+    {
+      "path": "/api/instance/{id}/suspend",
+      "type": "path",
+      "method": "put",
+      "action": "permit"
+    },
+    {
+      "path": "/api/instance/{id}/resume",
+      "type": "path",
+      "method": "put",
+      "action": "permit"
+    },
+    {
+      "path": "/host/{host}/api/hyper",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/host/{host}/api/hyper/statics",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/host/{host}/api/instance",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/host/{host}/api/instance/stats",
+      "type": "path",
+      "method": "get",
       "action": "permit"
     },
     {
       "path": "/host/{host}/api/instance/{id}",
-      "method": "put",
       "type": "path",
+      "method": "get",
       "action": "permit"
     },
     {
-      "path": "/host/{host}/api/instance/{id}/shutdown",
-      "method": "put",
+      "path": "/host/{host}/api/instance/{id}/{device}",
       "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/host/{host}/api/instance/{id}/snapshot/{name}",
+      "type": "path",
+      "method": "get",
+      "action": "permit"
+    },
+    {
+      "path": "/host/{host}/api/instance/{id}/title",
+      "type": "path",
+      "method": "put",
       "action": "permit"
     },
     {
       "path": "/host/{host}/api/instance/{id}/start",
-      "method": "put",
       "type": "path",
+      "method": "put",
+      "action": "permit"
+    },
+    {
+      "path": "/host/{host}/api/instance/{id}/shutdown",
+      "type": "path",
+      "method": "put",
       "action": "permit"
     },
     {
       "path": "/host/{host}/api/instance/{id}/reset",
-      "method": "put",
       "type": "path",
+      "method": "put",
       "action": "permit"
     },
     {
       "path": "/host/{host}/api/instance/{id}/destroy",
-      "method": "put",
       "type": "path",
+      "method": "put",
+      "action": "permit"
+    },
+    {
+      "path": "/host/{host}/api/instance/{id}/suspend",
+      "type": "path",
+      "method": "put",
+      "action": "permit"
+    },
+    {
+      "path": "/host/{host}/api/instance/{id}/resume",
+      "type": "path",
+      "method": "put",
       "action": "permit"
     }
   ]

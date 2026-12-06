@@ -25,7 +25,11 @@ func (s SRIOV) List(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	used := sriovUsage()
+	used, err := sriovUsage()
+	if err != nil {
+		http.Error(w, "cannot determine VF usage: "+err.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	for i := range ports {
 		for j := range ports[i].VFs {
 			if guest, ok := used[ports[i].VFs[j].PCI]; ok {
@@ -43,16 +47,16 @@ type sriovGuest struct {
 }
 
 // sriovUsage maps a VF PCI address to the domain that owns it.
-func sriovUsage() map[string]sriovGuest {
+func sriovUsage() (map[string]sriovGuest, error) {
 	used := make(map[string]sriovGuest)
 	domains, err := compute.ListDomains()
 	if err != nil {
-		return used
+		return nil, err
 	}
 	for _, dom := range domains {
 		xmlObj := compute.NewDomainXMLFromDom(&dom, true)
 		if xmlObj == nil {
-			continue
+			return nil, fmt.Errorf("cannot read devices for guest %s", dom.Name)
 		}
 		for _, iface := range xmlObj.Devices.Interfaces {
 			if iface.Type != "hostdev" || iface.Source.Address == nil {
@@ -75,7 +79,7 @@ func sriovUsage() map[string]sriovGuest {
 			used[pci] = sriovGuest{Name: dom.Name, UUID: dom.UUID}
 		}
 	}
-	return used
+	return used, nil
 }
 
 func formatPCI(addr *compute.AddressXML) string {
@@ -121,7 +125,11 @@ func (s SRIOV) Put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if request.NumVFs != port.NumVFs {
-		used := sriovUsage()
+		used, err := sriovUsage()
+		if err != nil {
+			http.Error(w, "cannot determine VF usage: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		for _, vf := range port.VFs {
 			if guest, ok := used[vf.PCI]; ok {
 				http.Error(w, fmt.Sprintf("VF %d is assigned to guest %s; detach it before changing the VF count",
@@ -164,7 +172,11 @@ func (p Physical) List(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	used := sriovUsage()
+	used, err := sriovUsage()
+	if err != nil {
+		http.Error(w, "cannot determine VF usage: "+err.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	for i := range items {
 		for j := range items[i].VFs {
 			if guest, ok := used[items[i].VFs[j].PCI]; ok {

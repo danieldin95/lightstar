@@ -1,6 +1,10 @@
 package network
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestHostState(t *testing.T) {
 	dir := t.TempDir()
@@ -79,5 +83,50 @@ func TestHostState(t *testing.T) {
 	}
 	if final.Manages("br-lt") {
 		t.Fatal("br-lt still recorded after removal")
+	}
+}
+
+func TestHostApplyReportsMissingPF(t *testing.T) {
+	original := sysClassNet
+	sysClassNet = t.TempDir()
+	t.Cleanup(func() { sysClassNet = original })
+	state := &HostState{SRIOV: map[string]int{"missing-pf": 4}}
+	if err := state.Apply(); err == nil {
+		t.Fatal("missing PF must block dependent resource startup")
+	}
+}
+
+func TestSeedSRIOVRetriesFailedPersistence(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "pf0", "device")
+	if err := os.MkdirAll(device, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"sriov_totalvfs": "8", "sriov_numvfs": "4"} {
+		if err := os.WriteFile(filepath.Join(device, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original := sysClassNet
+	sysClassNet = root
+	t.Cleanup(func() { sysClassNet = original })
+	dir := t.TempDir()
+	state := &HostState{path: filepath.Join(dir, "missing", "host.json")}
+	if err := state.SeedSRIOV(); err == nil {
+		t.Fatal("missing persistence error")
+	}
+	if len(state.SRIOV) != 0 {
+		t.Fatal("failed seed prevents retry")
+	}
+	state.path = filepath.Join(dir, "host.json")
+	if err := state.SeedSRIOV(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := &HostState{}
+	if err := reloaded.Load(dir); err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.SRIOV["pf0"] != 4 {
+		t.Fatal("retry failed to persist VF count")
 	}
 }

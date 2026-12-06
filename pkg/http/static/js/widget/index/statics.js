@@ -1,6 +1,7 @@
 import {Widget} from "../widget.js";
 import {HyperApi} from "../../api/hyperapi.js";
 import {I18N} from "../../lib/i18n.js";
+import {Role} from "../../lib/role.js";
 
 // Resource counters shown on the dashboard, one card each.
 const CARDS = [
@@ -67,13 +68,21 @@ export class StaticsWid extends Widget {
     }
 
     viewModel(resp) {
-        let cards = CARDS.map((card) => {
+        // Datastores and virtual networks are host-wide admin data; guests
+        // only get their own instance and port counters.
+        let isAdmin = Role.isAdmin();
+        let visible = isAdmin
+            ? CARDS
+            : CARDS.filter((card) => card.key === "instance" || card.key === "ports");
+        let cards = visible.map((card) => {
             let info = resp[card.key] || {};
             let total = Number(info.total) || 0;
             let active = Number(info.active) || 0;
             let inactive = Number(info.inactive) || 0;
             let unknown = Number(info.unknown) || 0;
             let pct = total > 0 ? Math.round(active / total * 100) : 0;
+            // The network page is admin-only; send guests to their instances.
+            let href = (!isAdmin && card.key === "ports") ? "#/instances" : card.href;
             return {
                 key: card.key,
                 label: card.label,
@@ -81,7 +90,7 @@ export class StaticsWid extends Widget {
                 tone: card.tone,
                 upLabel: card.upLabel,
                 downLabel: card.downLabel,
-                href: this.url(card.href),
+                href: this.url(href),
                 total: total,
                 active: active,
                 inactive: inactive,

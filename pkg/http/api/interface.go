@@ -33,7 +33,7 @@ func (in Interface) List(w http.ResponseWriter, r *http.Request) {
 		Items: make([]schema.Instance, 0, 32),
 	}
 	// domains all instances.
-	Instance{}.GetByUser(&user, &domains)
+	Instance{}.GetByUser(&user, "", &domains)
 	for _, dom := range domains.Items {
 		for _, port := range dom.Interfaces {
 			if port.Source != uuid {
@@ -69,9 +69,8 @@ func (in Interface) Get(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
 	dev, ok := GetArg(r, "dev")
 	if !ok {
-		dom, err := compute.LookupDomainByUUIDString(uuid)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
+		dom := AccessInstance(w, r, uuid)
+		if dom == nil {
 			return
 		}
 		defer dom.Free()
@@ -94,16 +93,15 @@ func (in Interface) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (in Interface) Post(w http.ResponseWriter, r *http.Request) {
+	uuid, _ := GetArg(r, "id")
 	conf := &schema.Interface{}
 	if err := GetData(r, conf); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	uuid, _ := GetArg(r, "id")
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
@@ -115,7 +113,12 @@ func (in Interface) Post(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "SR-IOV VF not found: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		if guest, ok := sriovUsage()[vf.PCI]; ok {
+		used, err := sriovUsage()
+		if err != nil {
+			http.Error(w, "cannot determine VF usage: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		if guest, ok := used[vf.PCI]; ok {
 			http.Error(w, fmt.Sprintf("VF is already used by guest %s", guest.Name), http.StatusConflict)
 			return
 		}
@@ -150,9 +153,8 @@ func (in Interface) Put(w http.ResponseWriter, r *http.Request) {
 
 func (in Interface) Delete(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()

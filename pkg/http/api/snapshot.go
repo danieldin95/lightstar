@@ -23,9 +23,8 @@ func (in Snapshot) Router(router *mux.Router) {
 
 func (in Snapshot) Get(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
@@ -73,6 +72,7 @@ func (in Snapshot) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (in Snapshot) Post(w http.ResponseWriter, r *http.Request) {
+	uuid, _ := GetArg(r, "id")
 	storageChanges.Lock()
 	defer storageChanges.Unlock()
 	conf := &schema.Snapshot{}
@@ -81,10 +81,8 @@ func (in Snapshot) Post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	uuid, _ := GetArg(r, "id")
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
@@ -102,12 +100,11 @@ func (in Snapshot) Post(w http.ResponseWriter, r *http.Request) {
 }
 
 func (in Snapshot) Revert(w http.ResponseWriter, r *http.Request) {
+	uuid, _ := GetArg(r, "id")
 	storageChanges.Lock()
 	defer storageChanges.Unlock()
-	uuid, _ := GetArg(r, "id")
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
@@ -130,12 +127,11 @@ func (in Snapshot) Revert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (in Snapshot) Delete(w http.ResponseWriter, r *http.Request) {
+	uuid, _ := GetArg(r, "id")
 	storageChanges.Lock()
 	defer storageChanges.Unlock()
-	uuid, _ := GetArg(r, "id")
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
