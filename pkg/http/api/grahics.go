@@ -20,9 +20,8 @@ func (gra Graphics) Router(router *mux.Router) {
 
 func (gra Graphics) Get(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
@@ -91,15 +90,14 @@ func (gra Graphics) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (gra Graphics) Post(w http.ResponseWriter, r *http.Request) {
+	uuid, _ := GetArg(r, "id")
 	conf := &schema.Graphics{}
 	if err := GetData(r, conf); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	uuid, _ := GetArg(r, "id")
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()

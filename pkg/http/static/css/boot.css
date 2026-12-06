@@ -6,6 +6,10 @@ body {
 }
 
 :root {
+    /* Ask the platform for dark native widgets (scrollbars, selects, popups). */
+    color-scheme: dark;
+    accent-color: #38bdf8;
+
     --border-dark: #334155;
     --border-dark-soft: #475569;
     --nav-rail-width: 200px;
@@ -18,6 +22,91 @@ body {
     --card-head-bg: rgba(9, 14, 26, .55);
     --card-shadow: 0 18px 36px -18px rgba(2, 6, 23, .95), 0 8px 20px rgba(2, 6, 23, .3);
     --card-inset: inset 0 1px 0 rgba(148, 163, 184, .1);
+
+    /* Native browser UI: scrollbars, selection and checked controls. */
+    --scrollbar-track: #0b1220;
+    --scrollbar-thumb: #334155;
+    --scrollbar-thumb-hover: #475569;
+    --scrollbar-thumb-active: #64748b;
+    --selection-bg: rgba(56, 189, 248, .30);
+    --selection-fg: #f8fafc;
+    --selected-bg: #1e3a5f;
+    --selected-border: #38bdf8;
+}
+
+/* Keep the platform scrollbars from turning into light strips inside the
+   dark cards, lists and dialogs. Blink/WebKit use the ::-webkit-scrollbar
+   pseudo elements; Firefox only supports the standard properties, which
+   Chrome would use to suppress the custom pseudo-element scrollbar. */
+@supports (-moz-appearance: none) {
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }
+}
+
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+    background: var(--scrollbar-track);
+}
+
+::-webkit-scrollbar-thumb {
+    min-height: 24px;
+    border: 2px solid var(--scrollbar-track);
+    border-radius: 999px;
+    background: var(--scrollbar-thumb);
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+}
+
+::-webkit-scrollbar-thumb:active {
+    background: var(--scrollbar-thumb-active);
+}
+
+/* Text selection follows the dark palette instead of the default light blue. */
+::selection {
+    background: var(--selection-bg);
+    color: var(--selection-fg);
+}
+
+::-moz-selection {
+    background: var(--selection-bg);
+    color: var(--selection-fg);
+}
+
+/* Dropdown and option highlights from the OS/Bootstrap are light by default. */
+select option {
+    background-color: #0f172a;
+    color: #dbe4f0;
+}
+
+select option:checked,
+select option:hover {
+    background-color: var(--selected-bg);
+    color: #ffffff;
+}
+
+.dropdown-item.active,
+.dropdown-item:active,
+.list-group-item.active,
+.page-item.active .page-link {
+    background-color: var(--selected-bg);
+    border-color: var(--selected-border);
+    color: #f8fafc;
+}
+
+.table-active,
+.table .table-active > th,
+.table .table-active > td {
+    background-color: rgba(56, 189, 248, .12);
+    color: #f8fafc;
 }
 
 th, td {
@@ -410,18 +499,18 @@ input[type="checkbox"] {
 }
 
 input[type="checkbox"]:hover {
-    border-color: #60a5fa;
+    border-color: var(--selected-border);
 }
 
 input[type="checkbox"]:focus {
     outline: none;
-    border-color: #60a5fa;
-    box-shadow: 0 0 0 .15rem rgba(96, 165, 250, .18);
+    border-color: var(--selected-border);
+    box-shadow: 0 0 0 .15rem rgba(56, 189, 248, .22);
 }
 
 input[type="checkbox"]:checked {
-    border-color: #60a5fa;
-    background-color: #2563eb;
+    border-color: var(--selected-border);
+    background-color: var(--selected-bg);
     background-image: linear-gradient(135deg, transparent 42%, #fff 42%, #fff 58%, transparent 58%),
         linear-gradient(45deg, transparent 48%, #fff 48%, #fff 62%, transparent 62%);
     background-position: .09rem .42rem, .36rem .19rem;
@@ -664,6 +753,72 @@ ol, ul, dl {
     color: #dbe4f0;
     border-color: #60a5fa;
     box-shadow: 0 0 0 0.2rem rgba(96, 165, 250, 0.2);
+}
+
+/* New node/user/audit form controls must stay dark in every browser state.
+   Chrome/Edge otherwise paint autofilled (or occasionally unfocused) fields
+   with their light UA background, which shows up as white "Node name" and
+   similar inputs. */
+input,
+select,
+textarea {
+    color-scheme: dark;
+}
+
+.modal .form-control,
+.zones-page .form-control,
+.users-page .form-control,
+.audit-filters .form-control {
+    background-color: #1f2937 !important;
+    color: #dbe4f0 !important;
+}
+
+.form-control:disabled,
+.form-control[readonly],
+.custom-select:disabled {
+    background-color: #182235;
+    color: #8ea1ba;
+    opacity: 1;
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active,
+select:-webkit-autofill,
+textarea:-webkit-autofill {
+    -webkit-box-shadow: 0 0 0 1000px #1f2937 inset !important;
+    box-shadow: 0 0 0 1000px #1f2937 inset !important;
+    -webkit-text-fill-color: #dbe4f0 !important;
+    caret-color: #dbe4f0;
+    transition: background-color 999999s ease-in-out 0s;
+}
+
+input:autofill,
+select:autofill,
+textarea:autofill {
+    background-color: #1f2937 !important;
+    box-shadow: 0 0 0 1000px #1f2937 inset !important;
+    color: #dbe4f0 !important;
+}
+
+select option,
+select optgroup {
+    background-color: #0f172a !important;
+    color: #dbe4f0 !important;
+}
+
+input[type="search"] {
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator,
+input[type="search"]::-webkit-search-cancel-button {
+    filter: invert(.8);
+    opacity: .8;
 }
 
 .btn,

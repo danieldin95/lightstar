@@ -2,6 +2,7 @@ import {Widget} from "../widget.js";
 import {InterfaceApi} from "../../api/interfaceapi.js";
 import {NetworkApi} from "../../api/networkapi.js";
 import {Location} from "../../lib/location.js";
+import {Role} from "../../lib/role.js";
 
 
 export class InterfaceTableWid extends Widget {
@@ -58,7 +59,8 @@ export class InterfaceTableWid extends Widget {
                 let sourceText = v.source == "" ? (v.network == "" ? v.hostDev : v.network) : v.source;
                 return Object.assign({}, v, {
                     sourceText: sourceText || "-",
-                    sourceBridge: (v.type === "bridge" || v.type === "network") ? sourceText : "",
+                    // Virtual network pages are admin-only; guests get plain text.
+                    sourceBridge: Role.isAdmin() && (v.type === "bridge" || v.type === "network") ? sourceText : "",
                 });
             }),
         });

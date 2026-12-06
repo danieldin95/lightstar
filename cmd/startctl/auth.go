@@ -43,10 +43,14 @@ func readPassword(path, user string) (string, error) {
 		return "", err
 	}
 	var users map[string]struct {
-		Password string `json:"password"`
+		Password     string `json:"password"`
+		PasswordHash string `json:"passwordHash"`
 	}
 	if err := json.Unmarshal(data, &users); err != nil {
 		return "", fmt.Errorf("%s: invalid auth.json", path)
+	}
+	if users[user].PasswordHash != "" {
+		return "", fmt.Errorf("%s: server passwords are hashed; provide --password or LIGHTSTAR_PASSWORD", path)
 	}
 	if password := users[user].Password; password != "" {
 		return password, nil

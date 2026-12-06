@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"time"
 )
 
 type Download struct {
@@ -51,31 +52,20 @@ func (w WsGraphics) Router(router *mux.Router) {
 	router.Handle("/ext/ws/graphics", websocket.Handler(w.Handle))
 }
 
-func (w WsGraphics) GetRemote(id, name, typ string) string {
+func (w WsGraphics) GetRemote(user schema.User, name, id, typ string) string {
 	libstar.Debug("WsGraphics.GetRemote %s://%s@%s", typ, id, name)
 	node := service.SERVICE.Zone.Get(name)
 	if node == nil {
 		libstar.Error("WsGraphics.GetRemote %s", name)
 		return ""
 	}
-	host := node.Hostname
-	client := libstar.HttpClient{
-		Url: node.Url + "/api/instance/" + id + "?format=schema",
-		Auth: libstar.Auth{
-			Type:     "basic",
-			Password: node.Password,
-			Username: node.Username,
-		},
-	}
-	resp, err := client.Do()
+	inst, err := remoteInstance(node, id)
 	if err != nil {
 		libstar.Error("WsGraphics.GetRemote %s", err)
 		return ""
 	}
-	defer client.Close()
-	inst := schema.Instance{}
-	if err := libstar.GetJSON(resp.Body, &inst); err != nil {
-		libstar.Error("WsGraphics.GetRemote %s", name)
+	if !api.CanAccessInstance(&user, name, inst.UUID, inst.Name) {
+		libstar.Warn("WsGraphics.GetRemote %s/%s denied for %s", name, id, user.Name)
 		return ""
 	}
 	port := ""
@@ -87,7 +77,7 @@ func (w WsGraphics) GetRemote(id, name, typ string) string {
 	if port == "" || port == "-1" {
 		return ""
 	}
-	return host + ":" + port
+	return node.Hostname + ":" + port
 }
 
 // consoleHost overrides the address the console proxy dials. The hypervisor
@@ -100,18 +90,22 @@ func SetConsoleHost(host string) {
 	consoleHost = host
 }
 
-func (w WsGraphics) GetLocal(id, typ string) string {
+func (w WsGraphics) GetLocal(user schema.User, id, typ string) string {
 	libstar.Debug("WsGraphics.GetLocal %s://%s", typ, id)
 	hyper, err := compute.GetHyper()
 	if err != nil {
 		libstar.Error("WsGraphics.GetLocal %s", err)
 		return ""
 	}
-	dom, err := hyper.LookupDomainByUUIDString(id)
+	dom, err := hyper.LookupDomainByUUIDName(id)
 	if err != nil {
 		return ""
 	}
 	defer dom.Free()
+	if !api.CanAccessInstance(&user, "", dom.UUID, dom.Name) {
+		libstar.Warn("WsGraphics.GetLocal %s denied for %s", id, user.Name)
+		return ""
+	}
 	instXml := compute.NewDomainXMLFromDom(dom, true)
 	if instXml == nil {
 		return ""
@@ -128,6 +122,10 @@ func (w WsGraphics) GetLocal(id, typ string) string {
 }
 
 func (w WsGraphics) GetTarget(r *http.Request) string {
+	user, ok := api.GetUser(r)
+	if !ok {
+		return ""
+	}
 	id := api.GetQueryOne(r, "id")
 	if id == "" {
 		return ""
@@ -138,9 +136,26 @@ func (w WsGraphics) GetTarget(r *http.Request) string {
 	}
 	name := api.GetQueryOne(r, "node")
 	if name == "" {
-		return w.GetLocal(id, format)
+		return w.GetLocal(user, id, format)
 	}
-	return w.GetRemote(id, name, format)
+	return w.GetRemote(user, name, id, format)
+}
+
+// audit records one console session attempt in the audit log.
+func (w WsGraphics) audit(req *http.Request, result string, status int) {
+	user, _ := api.GetUser(req)
+	service.SERVICE.History.Add(&schema.History{
+		User:   user.Name,
+		Date:   time.Now().Format(time.RFC3339),
+		Method: req.Method,
+		Url:    req.URL.Path,
+		Client: req.RemoteAddr,
+		Result: auditResult(result),
+		Status: status,
+		Node:   api.GetQueryOne(req, "node"),
+		Action: "console.open",
+		Target: api.GetQueryOne(req, "id"),
+	})
 }
 
 func (w WsGraphics) Handle(ws *websocket.Conn) {
@@ -149,14 +164,17 @@ func (w WsGraphics) Handle(ws *websocket.Conn) {
 	target := w.GetTarget(ws.Request())
 	if target == "" {
 		libstar.Debug("WsGraphics.Handle target not found.")
+		w.audit(ws.Request(), "console access denied", http.StatusForbidden)
 		return
 	}
 	conn, err := net.Dial("tcp", target)
 	if err != nil {
 		libstar.Error("WsGraphics.Handle %s", err)
+		w.audit(ws.Request(), err.Error(), http.StatusBadGateway)
 		return
 	}
 	defer conn.Close()
+	w.audit(ws.Request(), "success", http.StatusOK)
 	proxy(ws, conn)
 }
 

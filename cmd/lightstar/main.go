@@ -71,7 +71,10 @@ func main() {
 	libstar.Init(cfg.LogFile, cfg.Verbose)
 	metrics.Start()
 	// Initialize storage
-	service.SERVICE.Load(cfg.ConfDir)
+	if err := service.SERVICE.Load(cfg.ConfDir); err != nil {
+		libstar.Error("load credentials: %v", err)
+		os.Exit(1)
+	}
 	go service.SERVICE.Loop()
 	// Initialize hyper
 	_, _ = compute.SetHyper(cfg.Hyper)
@@ -80,10 +83,12 @@ func main() {
 		libstar.Error("initialize directory datastores: %v", err)
 	}
 	if err := schema.AUTOSTART.Load(cfg.ConfDir); err != nil {
-		libstar.Warn("autostart: load registry: %v", err)
+		libstar.Error("autostart: load registry: %v", err)
+		os.Exit(1)
 	}
 	if err := network.HOST.Load(cfg.ConfDir); err != nil {
-		libstar.Warn("autostart: load host state: %v", err)
+		libstar.Error("autostart: load host state: %v", err)
+		os.Exit(1)
 	}
 	_, _ = network.SetHyper(cfg.Hyper)
 	// Configure cert and auth.

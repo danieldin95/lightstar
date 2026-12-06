@@ -1,8 +1,10 @@
 package service
 
 import (
+	"encoding/json"
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/schema"
+	"os"
 	"sync"
 	"time"
 )
@@ -14,44 +16,61 @@ type Session struct {
 }
 
 func (s *Session) Save() error {
-	s.Lock.RLock()
-	sess := make(map[string]*schema.Session, 32)
+	s.Lock.Lock()
+	defer s.Lock.Unlock()
+	s.pruneLocked()
+	return savePrivateJSON(s.File, s.Session)
+}
+
+func (s *Session) pruneLocked() {
 	for key, obj := range s.Session {
-		now := time.Now()
-		expired, _ := libstar.GetLocalTime(time.RFC3339, obj.Expires)
-		if now.After(expired) {
+		if obj == nil {
+			delete(s.Session, key)
 			continue
 		}
-		sess[key] = obj
+		expires, err := time.Parse(time.RFC3339, obj.Expires)
+		if obj.Value != "" || obj.User == "" || obj.AuthVersion == "" || err != nil || !time.Now().Before(expires) {
+			delete(s.Session, key)
+		}
 	}
-	s.Lock.RUnlock()
-	if err := libstar.JSON.MarshalSave(&sess, s.File, false); err != nil {
-		return err
-	}
-	return nil
 }
 
 func (s *Session) Load(file string) error {
 	s.Lock.Lock()
 	defer s.Lock.Unlock()
 	s.File = file
-	if err := libstar.JSON.UnmarshalLoad(&s.Session, file); err != nil {
+	s.Session = make(map[string]*schema.Session)
+	data, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return nil
+	if err := json.Unmarshal(data, &s.Session); err != nil {
+		s.Session = make(map[string]*schema.Session)
+		return err
+	}
+	if s.Session == nil {
+		s.Session = make(map[string]*schema.Session)
+	}
+	s.pruneLocked()
+	return savePrivateJSON(file, s.Session)
 }
 
 func (s *Session) Add(obj *schema.Session) {
 	s.Lock.Lock()
 	defer s.Lock.Unlock()
-	s.Session[obj.Uuid] = obj
+	copy := *obj
+	s.Session[obj.Uuid] = &copy
 }
 
 func (s *Session) Mod(obj *schema.Session) {
 	s.Lock.Lock()
 	defer s.Lock.Unlock()
 	if _, ok := s.Session[obj.Uuid]; ok {
-		s.Session[obj.Uuid] = obj
+		copy := *obj
+		s.Session[obj.Uuid] = &copy
 	}
 }
 
@@ -66,7 +85,12 @@ func (s *Session) Del(key string) {
 func (s *Session) Get(key string) *schema.Session {
 	s.Lock.RLock()
 	defer s.Lock.RUnlock()
-	return s.Session[key]
+	obj := s.Session[key]
+	if obj == nil {
+		return nil
+	}
+	copy := *obj
+	return &copy
 }
 
 func (s *Session) AddAndSave(obj *schema.Session) {

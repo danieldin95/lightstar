@@ -5,6 +5,7 @@ import {InstancesCtl as InstancesController} from '../controller/instancesctl.js
 import {InstanceCreateWid} from '../widget/instance/instancecreate.js';
 import {I18N} from "../lib/i18n.js";
 import {InstanceApi} from "../api/instanceapi.js";
+import {Role} from "../lib/role.js";
 
 export class Instances extends Container {
     // {
@@ -31,13 +32,16 @@ export class Instances extends Container {
                 });
             },
         });
-        new InstanceCreateWid({id: '#createGuestModal'})
-            .onsubmit((e) => {
-                new InstanceApi().create(Utils.toJSON(e.form));
-            });
+        if (Role.isAdmin()) {
+            new InstanceCreateWid({id: '#createGuestModal'})
+                .onsubmit((e) => {
+                    new InstanceApi().create(Utils.toJSON(e.form));
+                });
+        }
     }
 
     template(v) {
+        let createHidden = Role.isAdmin() ? '' : ' d-none';
         return this.compile(`
         <div id="index">
         
@@ -56,7 +60,7 @@ export class Instances extends Container {
                 <!-- InstancesCtl buttons -->
                 <div class="row card-body-hdl">
                     <div class="col-auto mr-auto">
-                        <button id="create" type="button" class="btn btn-outline-info btn-sm"
+                        <button id="create" type="button" class="btn btn-outline-info btn-sm${createHidden}"
                                 data-toggle="modal" data-target="#createGuestModal">
                             <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'create new instance' | i}}
                         </button>

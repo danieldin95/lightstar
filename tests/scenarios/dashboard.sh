@@ -2,7 +2,7 @@
 # Sourced by tests/scenario.sh.
 
 scenario_dashboard() {
-    say "dashboard: resource counts, topology and history"
+    say "dashboard: resource counts, topology and audit"
     if cli_check "hypervisor details" hyper; then
         [[ -n "$(get hyper.name)" ]] && ok "hypervisor has an address" || bad "hypervisor address missing"
     fi
@@ -18,10 +18,10 @@ scenario_dashboard() {
     fi
     cli_check "host bridges" bridge list
     cli_check "all DHCP leases" network leases
-    cli_check "operation history" history
-    if cli history --csv >"$WORK/history.csv" && head -n 1 "$WORK/history.csv" | grep -qx 'User,Date,Client,Message,URL'; then
-        ok "history CSV header"
+    cli_check "audit log" audit
+    if cli audit --csv >"$WORK/audit.csv" && head -n 1 "$WORK/audit.csv" | grep -qx 'User,Date,Client,Action,Node,Method,URL,Target,Status,Message'; then
+        ok "audit CSV header"
     else
-        bad "history CSV export"
+        bad "audit CSV export"
     fi
 }

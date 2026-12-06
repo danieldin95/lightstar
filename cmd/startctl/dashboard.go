@@ -452,26 +452,53 @@ func (c *commands) changePassword(args []string) int {
 		map[string]string{"old": c.client.Password, "new": newPassword})
 }
 
-func (c *commands) history(args []string) int {
+// fetchAudit walks the paged audit endpoint so the CLI can print or export
+// every record the current account is allowed to see.
+func (c *commands) fetchAudit() ([]schema.History, error) {
+	const pageSize = 500
+	records := make([]schema.History, 0, 128)
+	for offset := 0; ; {
+		raw, err := c.client.Get(fmt.Sprintf("/api/audit?limit=%d&offset=%d", pageSize, offset))
+		if err != nil {
+			return nil, err
+		}
+		var page schema.ListHistory
+		if err := json.Unmarshal(raw, &page); err != nil {
+			return nil, err
+		}
+		records = append(records, page.Items...)
+		if len(page.Items) == 0 || len(records) >= page.Metadata.Total {
+			break
+		}
+		offset += len(page.Items)
+	}
+	sort.SliceStable(records, func(i, j int) bool { return records[i].Date > records[j].Date })
+	return records, nil
+}
+
+func (c *commands) audit(args []string) int {
 	if len(args) == 0 {
-		return c.get("/api/history")
+		return c.get("/api/audit?limit=500")
 	}
 	if len(args) != 1 || args[0] != "--csv" || c.json {
-		return c.missing("history [--csv] (CSV and --json are mutually exclusive)")
+		return c.missing("audit [--csv] (CSV and --json are mutually exclusive)")
 	}
-	raw, err := c.client.Get("/api/history")
+	records, err := c.fetchAudit()
 	if err != nil {
 		return c.fail(err)
 	}
-	var history schema.ListHistory
-	if err := json.Unmarshal(raw, &history); err != nil {
-		return c.fail(err)
-	}
-	sort.SliceStable(history.Items, func(i, j int) bool { return history.Items[i].Date > history.Items[j].Date })
 	writer := csv.NewWriter(os.Stdout)
-	_ = writer.Write([]string{"User", "Date", "Client", "Message", "URL"})
-	for _, item := range history.Items {
-		_ = writer.Write([]string{item.User, item.Date, item.Client, item.Result, strings.TrimSpace(item.Method + " " + item.Url)})
+	_ = writer.Write([]string{"User", "Date", "Client", "Action", "Node", "Method", "URL", "Target", "Status", "Message"})
+	for _, item := range records {
+		node := item.Node
+		if node == "" {
+			node = "localhost"
+		}
+		_ = writer.Write([]string{
+			item.User, item.Date, item.Client, item.Action, node,
+			item.Method, item.Url, item.Target,
+			strconv.Itoa(item.Status), item.Result,
+		})
 	}
 	writer.Flush()
 	if err := writer.Error(); err != nil {

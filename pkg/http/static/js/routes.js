@@ -7,7 +7,10 @@ import {Pool} from "./container/pool.js";
 import {Instances} from "./container/instances.js"
 import {Networks} from "./container/networks.js";
 import {DataStores} from "./container/datastores.js";
+import {Users} from "./container/users.js";
+import {Zones} from "./container/zones.js";
 import {Api} from "./api/api.js";
+import {Role} from "./lib/role.js";
 
 export class Routes {
     // {
@@ -30,6 +33,7 @@ export class Routes {
             },
             {
                 prefix: "/datastore/",
+                admin: true,
                 function: (p) => {
                     let uuid = p.split('/', 3)[2];
                     new Pool({
@@ -40,6 +44,7 @@ export class Routes {
             },
             {
                 prefix: "/network/",
+                admin: true,
                 function: (p) => {
                     let uuid = p.split('/', 3)[2];
                     new Network({
@@ -59,6 +64,7 @@ export class Routes {
             },
             {
                 prefix: "/datastores",
+                admin: true,
                 function: (p) => {
                     new DataStores({
                         parent: props.container,
@@ -68,24 +74,48 @@ export class Routes {
             },
             {
                 prefix: "/devices",
+                admin: true,
                 function: () => new Devices({parent: props.container}),
             },
             {
                 prefix: "/bridges",
+                admin: true,
                 function: () => {
                     window.location.hash = "#/devices?tab=bridges";
                 },
             },
             {
                 prefix: "/sriov",
+                admin: true,
                 function: () => {
                     window.location.hash = "#/devices?tab=physical";
                 },
             },
             {
                 prefix: "/networks",
+                admin: true,
                 function: (p) => {
                     new Networks({
+                        parent: props.container,
+                        name: props.hyper.attr('name'),
+                    });
+                },
+            },
+            {
+                prefix: "/users",
+                admin: true,
+                function: () => {
+                    new Users({
+                        parent: props.container,
+                        name: props.hyper.attr('name'),
+                    });
+                },
+            },
+            {
+                prefix: "/zones",
+                admin: true,
+                function: () => {
+                    new Zones({
                         parent: props.container,
                         name: props.hyper.attr('name'),
                     });
@@ -115,10 +145,16 @@ export class Routes {
     render() {
         let cur = Location.get();
         for (let rte of this.routes) {
-            if (cur.startsWith(rte.prefix)) {
-                rte.function(cur);
-                break;
+            if (!cur.startsWith(rte.prefix)) {
+                continue;
             }
+            if (rte.admin && !Role.isAdmin()) {
+                // Guests have no access to admin sections; send them home.
+                Location.set("/");
+                return;
+            }
+            rte.function(cur);
+            break;
         }
     }
 }

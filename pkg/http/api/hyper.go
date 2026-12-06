@@ -5,6 +5,7 @@ import (
 	"github.com/danieldin95/lightstar/pkg/metrics"
 	"github.com/danieldin95/lightstar/pkg/network"
 	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/storage"
 	"github.com/gorilla/mux"
 	"net/http"
@@ -35,7 +36,7 @@ func (h Hyper) Get(w http.ResponseWriter, r *http.Request) {
 	index.Version = schema.NewVersion()
 	index.Hyper = compute.NewHyper()
 	index.User, _ = GetUser(r)
-	index.User.Password = ""
+	index.User = service.PublicUser(index.User)
 	ResponseJson(w, index)
 }
 
@@ -44,7 +45,8 @@ func (h Hyper) Statics(w http.ResponseWriter, r *http.Request) {
 	list := schema.ListInstance{
 		Items: make([]schema.Instance, 0, 32),
 	}
-	Instance{}.GetByUser(nil, &list)
+	user, _ := GetUser(r)
+	Instance{}.GetByUser(&user, "", &list)
 	for _, obj := range list.Items {
 		switch obj.State {
 		case "running":
@@ -64,6 +66,13 @@ func (h Hyper) Statics(w http.ResponseWriter, r *http.Request) {
 		sts.Ports.Total += len(obj.Interfaces)
 	}
 	sts.Instance.Total = len(list.Items)
+	if user.Type == "admin" {
+		h.countHostResources(&sts)
+	}
+	ResponseJson(w, sts)
+}
+
+func (h Hyper) countHostResources(sts *schema.Statics) {
 	if objs, err := network.ListNetworks(); err == nil {
 		for _, obj := range objs {
 			if ok, err := obj.IsActive(); err == nil {
@@ -88,5 +97,4 @@ func (h Hyper) Statics(w http.ResponseWriter, r *http.Request) {
 		}
 		sts.DataStore.Total = len(objs)
 	}
-	ResponseJson(w, sts)
 }

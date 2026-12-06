@@ -2,6 +2,7 @@ import {Widget} from "../widget.js";
 import {DiskApi} from "../../api/diskapi.js";
 import {DataStoreApi} from "../../api/datastoresapi.js";
 import {Location} from "../../lib/location.js";
+import {Role} from "../../lib/role.js";
 
 
 export class DiskTableWid extends Widget {
@@ -71,10 +72,11 @@ export class DiskTableWid extends Widget {
                 let m = src.match(/^\/lightstar\/datastore\/(\d{1,2})(\/.*)?$/);
                 return Object.assign({}, v, {
                     sourceDisplay: this.formatSource(v.source),
-                    sourceStore: m
+                    // Datastore pages are admin-only; guests get plain text.
+                    sourceStore: (m && Role.isAdmin())
                         ? `datastore@${m[1].padStart(2, "0")}`
                         : "",
-                    sourceSuffix: m ? (m[2] || "/") : "",
+                    sourceSuffix: (m && Role.isAdmin()) ? (m[2] || "/") : "",
                 });
             }),
         });

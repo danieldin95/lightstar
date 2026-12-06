@@ -2,6 +2,8 @@ package compute
 
 import (
 	"fmt"
+	"os"
+
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/schema"
 )
@@ -10,6 +12,7 @@ func NewHyper() (hs schema.Hyper) {
 	hyper, _ := GetHyper()
 	hs.Name = hyper.Url
 	hs.Host = hyper.Host
+	hs.Hostname, _ = os.Hostname()
 	hs.CpuNum, hs.CpuVendor, hs.CpuUtils = hyper.GetCPU()
 	hs.MemTotal, hs.MemFree, hs.MemCached = hyper.GetMem()
 	hs.UpTime = hyper.UpTime()

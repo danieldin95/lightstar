@@ -33,7 +33,7 @@ Commands:
   hyper                          hypervisor address and capacity
   hyper stats                    Dashboard capacity and resource counts
   zone                           configured zones
-  history [--csv]                 operation history
+  audit [--csv]                   audit log with CSV export
   bridge list                    list node bridges and libvirt bridges
   bridge show <name>             show members and available interfaces
   bridge create|remove <name>    create or remove a Linux bridge
@@ -171,8 +171,8 @@ func run(args []string) int {
 			return cmd.get("/api/hyper/statics")
 		}
 		return cmd.hyper()
-	case "history":
-		return cmd.history(rest[1:])
+	case "audit":
+		return cmd.audit(rest[1:])
 	case "bridge":
 		return cmd.bridge(rest[1:])
 	case "passwd":

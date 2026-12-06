@@ -37,3 +37,13 @@ func TestFilePassword(t *testing.T) {
 		})
 	}
 }
+
+func TestHashedServerPasswordRequiresExplicitCredential(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(path, []byte(`{"admin":{"passwordHash":"$2a$10$hash","password":"stale"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if password, err := readPassword(path, "admin"); err == nil || password != "" {
+		t.Fatal("server hash or stale plaintext used as CLI credential")
+	}
+}

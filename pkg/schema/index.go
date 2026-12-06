@@ -28,6 +28,7 @@ func shortCommit(commit string) string {
 type Hyper struct {
 	Name       string  `json:"name"`
 	Host       string  `json:"host"`
+	Hostname   string  `json:"hostname"`
 	CpuNum     uint    `json:"cpuNum"`
 	CpuVendor  string  `json:"cpuVendor"`
 	CpuUtils   uint64  `json:"cpuUtils"`

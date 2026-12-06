@@ -11,7 +11,9 @@ import {Utils} from "../lib/utils.js";
 import {Widget} from "./widget.js";
 import {I18N} from "../lib/i18n.js";
 import {PreferencesWid} from "./user/preferences.js";
-import {HistoryWid} from "./index/history.js";
+import {AuditRailWid} from "./index/auditrail.js";
+import {AuditFullWid} from "./index/auditfull.js";
+import {Role} from "../lib/role.js";
 
 
 
@@ -25,9 +27,17 @@ export class NavigationWid extends Widget {
         this.parent = props.parent;
         this.user = props.hyper.attr('user');
         this.home = props.hyper.attr('name');
+        this.role = Role.get();
+        this.isAdmin = this.role === "admin";
         this.active = "";
-        this.history = null;
+        this.auditRail = null;
+        // The full audit modal is created on first use and reused, so the
+        // navigation refreshes do not stack event handlers or modals.
+        this.auditFull = null;
         this.countSeq = 0;
+        // The node management page asks for a refresh after every mutation.
+        $(window).off("lightstar:zones-changed.navigation")
+            .on("lightstar:zones-changed.navigation", () => this.node());
         this.refresh();
     }
 
@@ -61,11 +71,22 @@ export class NavigationWid extends Widget {
         };
 
         new HyperApi().get(this, (e) => {
-            this.view = $(this.render(e.resp));
+            let resp = e.resp || {};
+            let user = resp.user || {};
+            // The API is the source of truth; keep the shell attribute in sync
+            // so the other widgets can gate on the same value.
+            let role = (user.type === "admin" || user.type === "guest") ? user.type : Role.get();
+            this.role = Role.set(role);
+            this.isAdmin = this.role === "admin";
+            this.view = $(this.render(Object.assign({}, resp, {
+                isAdmin: this.isAdmin,
+                role: this.role,
+            })));
             forceActive(this.active);
             this.node();
             $(this.parent).html(this.view);
-            this.historyPanel();
+            this.auditPanel();
+            this.bindAuditOpen();
             this.refreshCounts();
             // Move account modals to body to avoid sidebar stacking-context overlay issues.
             let prefsModal = this.view.find('#preferencesModal');
@@ -82,7 +103,7 @@ export class NavigationWid extends Widget {
                 this.fullscreen();
             });
             // register change password and PreferencesWid.
-            let user = e.resp.user.name;
+            let userName = user.name || this.user;
             this.view.find('[data-target="#preferencesModal"], [data-target="#changePasswdModal"]').on('click', function () {
                 let menu = $(this).closest('.dropdown-menu');
                 menu.removeClass('show');
@@ -91,7 +112,7 @@ export class NavigationWid extends Widget {
             });
             new ChangePasswordWid({id: '#changePasswdModal'})
                 .onsubmit((e) => {
-                    new PasswordApi({uuids: user}).set(Utils.toJSON(e.form));
+                    new PasswordApi({uuids: userName}).set(Utils.toJSON(e.form));
                 });
             new PreferencesWid({id: '#preferencesModal'})
                 .onsubmit((e) => {
@@ -99,45 +120,60 @@ export class NavigationWid extends Widget {
                     $.cookie('lang', data.lang);
                 });
         }, (e) => {
+            this.role = Role.get();
+            this.isAdmin = this.role === "admin";
             this.view = $(this.render({
                 user: { name: this.user },
                 hyper: { host: 'default' },
+                isAdmin: this.isAdmin,
+                role: this.role,
             }));
             this.node();
             $(this.parent).html(this.view);
-            this.historyPanel();
+            this.auditPanel();
+            this.bindAuditOpen();
             this.refreshCounts();
         });
     }
 
-    // Operation history lives in the rail. The navigation is rebuilt on each
-    // route change, so keep one HistoryWid and rebind it to the new nodes
+    // The audit rail expand button opens the full audit browser. It is only
+    // rendered for admins; the modal widget is created once and reused so
+    // navigation refreshes cannot stack handlers.
+    bindAuditOpen() {
+        this.view.find('#nav-history-open')
+            .off('click.auditfull')
+            .on('click.auditfull', (e) => {
+                e.preventDefault();
+                this.openAudit();
+            });
+    }
+
+    openAudit() {
+        if (!this.isAdmin) {
+            return;
+        }
+        if (!this.auditFull) {
+            this.auditFull = new AuditFullWid({});
+        }
+        this.auditFull.open();
+    }
+
+    // The audit log lives in the rail. The navigation is rebuilt on each
+    // route change, so keep one AuditRailWid and rebind it to the new nodes
     // instead of creating (and leaking) a widget per navigation refresh.
-    historyPanel() {
+    auditPanel() {
         if (this.view.find("#nav-history-list").length === 0) {
             return;
         }
-        if (!this.history) {
-            this.history = new HistoryWid({
+        if (!this.auditRail) {
+            this.auditRail = new AuditRailWid({
                 id: "#nav-history-list",
-                pageSize: 12,
-                pager: {
-                    prev: "#nav-history-prev",
-                    next: "#nav-history-next",
-                    info: "#nav-history-page",
-                },
                 count: "#nav-history-count",
             });
         } else {
-            this.history.bind();
+            this.auditRail.bind();
         }
-        const search = this.view.find("#nav-history-search");
-        search.val(this.history.search).off("input").on("input", (e) => {
-            this.history.setSearch($(e.currentTarget).val() || "");
-        });
-        this.view.find("#nav-history-refresh").off("click").on("click", () => this.history.refresh());
-        this.view.find("#nav-history-download").off("click").on("click", () => this.history.downloadCSV());
-        this.history.refresh();
+        this.auditRail.refresh();
     }
 
     refreshCounts() {
@@ -157,6 +193,10 @@ export class NavigationWid extends Widget {
         };
         new InstanceApi({silent: true}).list(this, ({resp}) => update("instances", total(resp)),
             () => update("instances", "—"));
+        if (!this.isAdmin) {
+            // Guests cannot read host-wide datastore/network data.
+            return;
+        }
         new DataStoreApi({silent: true}).list(this, ({resp}) => update("datastores", total(resp)),
             () => update("datastores", "—"));
         new NetworkApi({silent: true}).list(this, ({resp}) => update("networks", total(resp)),
@@ -178,32 +218,57 @@ export class NavigationWid extends Widget {
 
         this.nodeName(host);
         new ZoneApi().list(this, (data) => {
-            view.find("#node").empty();
-            data.resp.forEach((v, i) => {
-                let name = v['name'];
-                let value = v['name'];
-                if (v['url'] === '') {
-                    value = '';
+            let menu = view.find("#node");
+            if (menu.length === 0) {
+                return;
+            }
+            let zones = Array.isArray(data.resp) ? data.resp : ((data.resp && data.resp.items) || []);
+            menu.empty();
+            menu.append($("<div>").addClass("dropdown-header").text(I18N.i("zone")));
+            for (let zone of zones) {
+                let name = zone && zone.name ? String(zone.name) : "";
+                if (!name) {
+                    continue;
                 }
-                let elem = $(`<a class="dropdown-item" data="${value}">${name}</a>`);
-                if (i === 0) {
-                    elem = $(`<a class="dropdown-item" data="${value}">${name}</a>`);
-                }
-                view.find("#node").append(elem);
-            });
-            view.find("#node").prepend(`<div class="dropdown-header">${I18N.i("zone")}</div>`);
-            view.find("#node a").each(function () {
+                // The local node is addressed by an empty node query value.
+                let local = zone.url === '';
+                let value = local ? '' : name;
+                let item = $("<a>")
+                    .addClass("dropdown-item js-node-switch")
+                    .attr("data", value);
+                item.append($("<span>").addClass("node-zone-name").text(name));
+                item.append(
+                    $("<span>")
+                        .addClass("node-zone-badge " + (local ? "is-local" : "is-remote"))
+                        .text(I18N.i(local ? "local" : "remote"))
+                );
+                menu.append(item);
+            }
+            menu.find("a.js-node-switch").each(function () {
                 let value = $(this).attr("data") || "";
                 $(this).toggleClass("active", value === (host || ""));
             });
-            view.find("#node a").on('click', this, function (e) {
-                let host = $(this).attr("data");
+            menu.find("a.js-node-switch").on('click', function (e) {
+                let value = $(this).attr("data");
                 // reset host.
-                Location.query('node', host);
-                Api.host(host);
-                // fore to instances
+                Location.query('node', value);
+                Api.host(value);
+                // force to instances
                 Location.set("/instances");
             });
+            if (this.isAdmin) {
+                menu.append($("<div>").addClass("dropdown-divider"));
+                let manage = $("<a>")
+                    .addClass("dropdown-item js-manage-nodes")
+                    .attr("href", "javascript:void(0)")
+                    .append($("<i>").addClass("bi bi-hdd-network").attr("aria-hidden", "true"))
+                    .append($("<span>").text(I18N.i("manage nodes")));
+                manage.on('click', (e) => {
+                    e.preventDefault();
+                    Location.set("/zones");
+                });
+                menu.append(manage);
+            }
         });
     }
 
@@ -267,6 +332,7 @@ export class NavigationWid extends Widget {
                         <span class="nav-count" data-nav-count="instances">0</span>
                     </a>
                 </li>
+                {{if isAdmin}}
                 <li class="nav-item">
                     <a id="datastore" class="nav-link" href="${this.url('#/datastores')}">
                         <i class="bi bi-hdd-stack" aria-hidden="true"></i>
@@ -288,42 +354,24 @@ export class NavigationWid extends Widget {
                         <span class="nav-count" data-nav-count="devices">2</span>
                     </a>
                 </li>
+                {{/if}}
             </ul>
-            <!-- Operation history -->
+            <!-- Audit log -->
             <div id="nav-history" class="nav-history">
                 <div class="nav-history-head">
-                    <i class="bi bi-clock-history" aria-hidden="true"></i>
-                    <span class="nav-history-title">{{'history' | i}}</span>
+                    <i class="bi bi-shield-check" aria-hidden="true"></i>
+                    <span class="nav-history-title">{{'audit' | i}}</span>
                     <span id="nav-history-count" class="history-count"
-                          title="{{'records' | i}}">0</span>
+                          title="{{'audit records' | i}}">0</span>
+                    {{if isAdmin}}
+                    <button id="nav-history-open" type="button" class="nav-history-open"
+                            title="{{'open audit' | i}}" aria-label="{{'open audit' | i}}">
+                        <i class="bi bi-arrows-angle-expand" aria-hidden="true"></i>
+                    </button>
+                    {{/if}}
                 </div>
-                <div class="nav-history-search">
-                    <i class="bi bi-search" aria-hidden="true"></i>
-                    <input id="nav-history-search" type="search" class="form-control form-control-sm"
-                           autocomplete="off" placeholder="{{'search' | i}}"
-                           aria-label="{{'search' | i}}">
-                </div>
-                <div id="nav-history-list" class="nav-history-list" aria-live="polite"></div>
-                <div class="nav-history-foot">
-                    <button id="nav-history-prev" type="button" class="btn btn-sm"
-                            title="{{'previous' | i}}" aria-label="{{'previous' | i}}">
-                        <i class="bi bi-chevron-left" aria-hidden="true"></i>
-                    </button>
-                    <span id="nav-history-page" class="nav-history-page">1/1</span>
-                    <button id="nav-history-next" type="button" class="btn btn-sm"
-                            title="{{'next' | i}}" aria-label="{{'next' | i}}">
-                        <i class="bi bi-chevron-right" aria-hidden="true"></i>
-                    </button>
-                    <span class="nav-history-spacer"></span>
-                    <button id="nav-history-refresh" type="button" class="btn btn-sm"
-                            title="{{'refresh' | i}}" aria-label="{{'refresh' | i}}">
-                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-                    </button>
-                    <button id="nav-history-download" type="button" class="btn btn-sm"
-                            title="{{'download' | i}}" aria-label="{{'download' | i}}">
-                        <i class="bi bi-download" aria-hidden="true"></i>
-                    </button>
-                </div>
+                <div id="nav-history-list" class="nav-history-list" aria-live="polite"
+                     aria-label="{{'audit' | i}}"></div>
             </div>
             <!-- User -->      
             <ul class="navbar-nav nav-user">
@@ -338,8 +386,17 @@ export class NavigationWid extends Widget {
                             <span>{{'signed in as' | i}}</span>
                             <b>${this.user}</b>
                         </div>
+                        <div class="dropdown-header nav-user-head nav-user-role">
+                            <span>{{'role' | i}}</span>
+                            <span class="nav-role-badge{{if isAdmin}} is-admin{{else}} is-guest{{/if}}">{{if isAdmin}}{{'administrator' | i}}{{else}}{{'guest role' | i}}{{/if}}</span>
+                        </div>
                         <div class="dropdown-divider"></div>
                         <a id="fullscreen" class="dropdown-item"><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>{{'full screen' | i}}</a>
+                        {{if isAdmin}}
+                        <a class="dropdown-item nav-user-users" href="${this.url('#/users')}">
+                            <i class="bi bi-people" aria-hidden="true"></i>{{'user management' | i}}
+                        </a>
+                        {{/if}}
                         <div class="dropdown-divider"></div>
                         <a class="dropdown-item" href="javascript:void(0)" data-toggle="modal" 
                             data-target="#preferencesModal"><i class="bi bi-sliders" aria-hidden="true"></i>{{'preferences' | i}}</a>

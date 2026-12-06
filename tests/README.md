@@ -53,7 +53,7 @@ LIGHTSTAR_TEST_LIBVIRT_CONTAINER=lightstar-libvirtd \
 ## Coverage
 
 - Sign-in, access without a session, hypervisor and guest statistics, bridges,
-  zone discovery, and history with CSV export.
+  zone discovery, and audit with CSV export.
 - Directory datastore creation, autostart, stop/start, refresh, XML, and cleanup.
   Uploads a small ISO fixture, compares downloaded bytes, and verifies removal.
 - NAT and DHCP configuration, autostart, stop/start, XML, leases, and virtual ports.

@@ -13,7 +13,6 @@ import (
 	"github.com/gorilla/mux"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -133,7 +132,7 @@ func (h *Server) LoadRouter() {
 	api.Volume{}.Router(router)
 	api.User{}.Router(router)
 	api.Snapshot{}.Router(router)
-	api.History{}.Router(router)
+	api.Audit{}.Router(router)
 }
 
 func (h *Server) SetCert(keyFile, crtFile string) {
@@ -160,7 +159,6 @@ func (h *Server) Initialize() {
 
 func (h *Server) Filter(r *http.Request) bool {
 	path := r.URL.Path
-	libstar.Debug("Server.Filter %v", r.Header)
 	if strings.HasPrefix(path, "/static/sshy") {
 		return false
 	}
@@ -179,21 +177,13 @@ func (h *Server) IsAuth(w http.ResponseWriter, r *http.Request) bool {
 	if h.Filter(r) {
 		return true
 	}
-	name, pass, _ := api.GetAuth(r)
-	libstar.Print("Server.IsAuth %s:%s", name, pass)
-	// auth by password and name
-	user, ok := service.SERVICE.Users.Get(name)
-	if !ok || user.Password != pass {
-		return false
-	}
-	return true
+	_, ok := api.GetUser(r)
+	return ok
 }
 
 func (h *Server) LogRequest(r *http.Request) {
 	path := r.URL.Path
-	if q, _ := url.QueryUnescape(r.URL.RawQuery); q != "" {
-		path += "?" + q
-	}
+	// Query strings can contain console passwords or session tokens.
 	if strings.HasPrefix(r.URL.Path, "/static") ||
 		strings.HasSuffix(r.URL.Path, ".ico") ||
 		strings.HasSuffix(r.URL.Path, ".png") ||
@@ -240,13 +230,18 @@ func (h *Server) History(user schema.User, r *http.Request, status int, body str
 				result = http.StatusText(status)
 			}
 		}
+		node, action, target := auditRequest(method, r.URL.Path)
 		his := &schema.History{
 			User:   user.Name,
 			Date:   time.Now().Format(time.RFC3339),
 			Method: method,
 			Url:    path,
 			Client: r.RemoteAddr,
-			Result: result,
+			Result: auditResult(result),
+			Status: status,
+			Node:   node,
+			Action: action,
+			Target: target,
 		}
 		service.SERVICE.History.Add(his)
 	}
@@ -257,7 +252,8 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 		h.LogRequest(r)
 		if h.IsAuth(w, r) {
 			user, _ := api.GetUser(r)
-			if user.Type == "admin" || service.SERVICE.Permission.Has(r) {
+			public := h.Filter(r)
+			if user.Type == "admin" || public || service.SERVICE.Permission.Has(r) {
 				api.UpdateCookie(w, r, user)
 				if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
 					// A write can change what any cached GET should return.

@@ -15,6 +15,7 @@ import {SnapshotCreateWid} from "../widget/snapshot/snapshotcreate.js";
 import {DiskRemoveWid} from "../widget/disk/diskremove.js";
 import {DiskApi} from "../api/diskapi.js";
 import {InterfaceApi} from "../api/interfaceapi.js";
+import {Role} from "../lib/role.js";
 
 export class Guest extends Container {
     // {
@@ -45,6 +46,7 @@ export class Guest extends Container {
     }
 
     loading(data) {
+        let isAdmin = Role.isAdmin();
         let ctl = new GuestController({
             id: this.id(),
             name: data.name,
@@ -66,87 +68,92 @@ export class Guest extends Container {
             snapshot: {id: this.id('#snapshot')},
             data: data,
         });
-        new InstanceSetWid({id: this.id('#settingModal'), data: data })
-            .onsubmit((e) => {
-                ctl.edit(Utils.toJSON(e.form));
-            });
+        if (isAdmin) {
+            new InstanceSetWid({id: this.id('#settingModal'), data: data })
+                .onsubmit((e) => {
+                    ctl.edit(Utils.toJSON(e.form));
+                });
+        }
+        // Guests may change the title of their own instances.
         new TitleSetWid({id: this.id('#settingTitleModal'), data: data })
             .onsubmit((e) => {
                 ctl.title(Utils.toJSON(e.form));
             });
-        new InstanceRemoveWid({id: this.id('#removeModal'), name: this.name, uuid: this.uuid })
-            .onsubmit((e) => {
-                ctl.remove();
+        if (isAdmin) {
+            new InstanceRemoveWid({id: this.id('#removeModal'), name: this.name, uuid: this.uuid })
+                .onsubmit((e) => {
+                    ctl.remove();
+                });
+            // loading disks and interfaces.
+            let diskCreateModal = new DiskCreateWid({id: this.id('#createDiskModal')});
+            diskCreateModal.onsubmit((e) => {
+                ctl.disk.create(Utils.toJSON(e.form));
             });
-        // loading disks and interfaces.
-        let diskCreateModal = new DiskCreateWid({id: this.id('#createDiskModal')});
-        diskCreateModal.onsubmit((e) => {
-            ctl.disk.create(Utils.toJSON(e.form));
-        });
-        let isoCreateModal = new IsoCreateWid({id: this.id("#createIsoModal")});
-        isoCreateModal.onsubmit((e) => {
-            ctl.disk.create(Utils.toJSON(e.form));
-        });
+            let isoCreateModal = new IsoCreateWid({id: this.id("#createIsoModal")});
+            isoCreateModal.onsubmit((e) => {
+                ctl.disk.create(Utils.toJSON(e.form));
+            });
 
-        let refreshUsedDiskSeqs = () => {
-            new DiskApi({inst: this.uuid}).list(this, (resp) => {
-                let items = (resp && resp.resp && resp.resp.items) ? resp.resp.items : [];
-                let usedPciSeqs = new Set();
-                let usedDriveSeqs = new Set();
-                for (let item of items) {
-                    if (item.addrType === 'pci') {
+            let refreshUsedDiskSeqs = () => {
+                new DiskApi({inst: this.uuid}).list(this, (resp) => {
+                    let items = (resp && resp.resp && resp.resp.items) ? resp.resp.items : [];
+                    let usedPciSeqs = new Set();
+                    let usedDriveSeqs = new Set();
+                    for (let item of items) {
+                        if (item.addrType === 'pci') {
+                            let bus = Number(item.addrBus);
+                            let slot = Number(item.addrSlot);
+                            let func = Number(item.addrFunc);
+                            if (bus === 1 && func === 0 && Number.isInteger(slot) && slot >= 1 && slot <= 15) {
+                                usedPciSeqs.add(slot);
+                            }
+                        } else if (item.addrType === 'drive') {
+                            let bus = Number(item.addrBus);
+                            let tgt = Number(item.addrTgt);
+                            let unit = Number(item.addrUnit);
+                            if (bus === 0 && tgt === 0 && Number.isInteger(unit) && unit >= 1 && unit <= 15) {
+                                usedDriveSeqs.add(unit);
+                            }
+                        }
+                    }
+                    diskCreateModal.setUsedSeqs({pciSeqs: usedPciSeqs, driveSeqs: usedDriveSeqs});
+                    isoCreateModal.setUsedSeqs({driveSeqs: usedDriveSeqs});
+                });
+            };
+            $(this.id('#createDiskModal')).on('show.bs.modal', refreshUsedDiskSeqs);
+            $(this.id('#createIsoModal')).on('show.bs.modal', refreshUsedDiskSeqs);
+            let interfaceCreateModal = new InterfaceCreateWid({id: this.id('#createInterfaceModal')});
+            interfaceCreateModal.onsubmit((e) => {
+                ctl.interface.create(Utils.toJSON(e.form));
+            });
+            let refreshUsedInterfaceSeqs = () => {
+                new InterfaceApi({inst: this.uuid}).list(this, (resp) => {
+                    let items = (resp && resp.resp && resp.resp.items) ? resp.resp.items : [];
+                    let usedPciSeqs = new Set();
+                    for (let item of items) {
+                        if (item.addrType !== 'pci') {
+                            continue;
+                        }
                         let bus = Number(item.addrBus);
                         let slot = Number(item.addrSlot);
                         let func = Number(item.addrFunc);
-                        if (bus === 1 && func === 0 && Number.isInteger(slot) && slot >= 1 && slot <= 15) {
+                        if (bus === 2 && func === 0 && Number.isInteger(slot) && slot >= 1 && slot <= 16) {
                             usedPciSeqs.add(slot);
                         }
-                    } else if (item.addrType === 'drive') {
-                        let bus = Number(item.addrBus);
-                        let tgt = Number(item.addrTgt);
-                        let unit = Number(item.addrUnit);
-                        if (bus === 0 && tgt === 0 && Number.isInteger(unit) && unit >= 1 && unit <= 15) {
-                            usedDriveSeqs.add(unit);
-                        }
                     }
-                }
-                diskCreateModal.setUsedSeqs({pciSeqs: usedPciSeqs, driveSeqs: usedDriveSeqs});
-                isoCreateModal.setUsedSeqs({driveSeqs: usedDriveSeqs});
-            });
-        };
-        $(this.id('#createDiskModal')).on('show.bs.modal', refreshUsedDiskSeqs);
-        $(this.id('#createIsoModal')).on('show.bs.modal', refreshUsedDiskSeqs);
-        let interfaceCreateModal = new InterfaceCreateWid({id: this.id('#createInterfaceModal')});
-        interfaceCreateModal.onsubmit((e) => {
-            ctl.interface.create(Utils.toJSON(e.form));
-        });
-        let refreshUsedInterfaceSeqs = () => {
-            new InterfaceApi({inst: this.uuid}).list(this, (resp) => {
-                let items = (resp && resp.resp && resp.resp.items) ? resp.resp.items : [];
-                let usedPciSeqs = new Set();
-                for (let item of items) {
-                    if (item.addrType !== 'pci') {
-                        continue;
-                    }
-                    let bus = Number(item.addrBus);
-                    let slot = Number(item.addrSlot);
-                    let func = Number(item.addrFunc);
-                    if (bus === 2 && func === 0 && Number.isInteger(slot) && slot >= 1 && slot <= 16) {
-                        usedPciSeqs.add(slot);
-                    }
-                }
-                interfaceCreateModal.setUsedSeqs({pciSeqs: usedPciSeqs});
-            });
-        };
-        $(this.id('#createInterfaceModal')).on('show.bs.modal', refreshUsedInterfaceSeqs);
-        new GraphicsCreateWid({id: this.id('#createGraphicModal')})
-            .onsubmit((e) => {
-                ctl.graphics.create(Utils.toJSON(e.form));
-            });
-        new SnapshotCreateWid({id: this.id('#createSnapshotModal')})
-            .onsubmit((e) => {
-                ctl.snapshot.create(Utils.toJSON(e.form));
-            });
+                    interfaceCreateModal.setUsedSeqs({pciSeqs: usedPciSeqs});
+                });
+            };
+            $(this.id('#createInterfaceModal')).on('show.bs.modal', refreshUsedInterfaceSeqs);
+            new GraphicsCreateWid({id: this.id('#createGraphicModal')})
+                .onsubmit((e) => {
+                    ctl.graphics.create(Utils.toJSON(e.form));
+                });
+            new SnapshotCreateWid({id: this.id('#createSnapshotModal')})
+                .onsubmit((e) => {
+                    ctl.snapshot.create(Utils.toJSON(e.form));
+                });
+        }
         // register console draggable.
         $((e) => {
             $(this.id('#consoleModal')).draggable();
@@ -170,6 +177,8 @@ export class Guest extends Container {
     }
 
     template(v) {
+        let isAdmin = Role.isAdmin();
+        let adminOnly = isAdmin ? '' : ' d-none';
         let disabled = (v.state === 'running' || v.state === 'paused' ) ? '' : 'disabled';
         let host = Api.host();
         let pass = Utils.graphic(v, 'vnc', 'password');
@@ -246,13 +255,13 @@ export class Guest extends Container {
                             <div name="btn-more" class="dropdown-menu" aria-labelledby="btns-more">
                                 <a id="suspend" class="dropdown-item ${disabled}" href="javascript:void(0)"><i class="bi bi-pause-fill" aria-hidden="true"></i>{{'suspend' | i}}</a>
                                 <a id="resume" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-play-fill" aria-hidden="true"></i>{{'resume' | i}}</a>
-                                <a id="setting" class="dropdown-item" href="javascript:void(0)" 
+                                <a id="setting" class="dropdown-item${adminOnly}" href="javascript:void(0)"
                                     data-toggle="modal" data-target="#settingModal"><i class="bi bi-sliders" aria-hidden="true"></i>{{'setting spec' | i}}</a>
                                 <a id="title" class="dropdown-item" href="javascript:void(0)" 
                                     data-toggle="modal" data-target="#settingTitleModal"><i class="bi bi-card-text" aria-hidden="true"></i>{{'setting title' | i}}</a>
                                 <a id="dumpxml" class="dropdown-item" href="${dumpUrl}"><i class="bi bi-file-earmark-code" aria-hidden="true"></i>{{'dump xml' | i}}</a>
-                                <div class="dropdown-divider"></div>
-                                <a id="remove" class="dropdown-item" href="javascript:void(0)" 
+                                <div class="dropdown-divider${adminOnly}"></div>
+                                <a id="remove" class="dropdown-item${adminOnly}" href="javascript:void(0)"
                                     data-toggle="modal" data-target="#removeModal"><i class="bi bi-trash" aria-hidden="true"></i>{{'remove' | i}}</a>
                             </div>
                         </div>
@@ -336,7 +345,7 @@ export class Guest extends Container {
                     <div class="card-body">
                         <div class="row card-body-hdl">
                             <div class="col-auto mr-auto">
-                                <div id="create-btns" class="btn-group btn-group-sm" role="group">
+                                <div id="create-btns" class="btn-group btn-group-sm${adminOnly}" role="group">
                                     <button id="create" type="button" class="btn btn-outline-info btn-sm"
                                             data-toggle="modal" data-target="#createDiskModal">
                                         <i class="bi bi-hdd" aria-hidden="true"></i>{{'attach disk' | i}}
@@ -352,11 +361,11 @@ export class Guest extends Container {
                                         </a>
                                     </div>
                                 </div>  
-                                <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
+                                <button id="edit" type="button" class="btn btn-outline-dark btn-sm${adminOnly}" disabled
                                     title="{{'not available yet' | i}}">
                                     <i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}
                                 </button>
-                                <button id="remove" type="button" class="btn btn-outline-dark btn-sm"
+                                <button id="remove" type="button" class="btn btn-outline-dark btn-sm${adminOnly}"
                                     data-toggle="modal" data-target="#removeDiskModal">
                                     <i class="bi bi-trash" aria-hidden="true"></i>{{'remove' | i}}
                                 </button>
@@ -395,15 +404,15 @@ export class Guest extends Container {
                     <div class="card-body">
                         <div class="row card-body-hdl">
                             <div class="col-auto mr-auto">
-                                <button id="create" type="button" class="btn btn-outline-info btn-sm"
+                                <button id="create" type="button" class="btn btn-outline-info btn-sm${adminOnly}"
                                         data-toggle="modal" data-target="#createInterfaceModal">
                                     <i class="bi bi-plug" aria-hidden="true"></i>{{'attach interface' | i}}
                                 </button>
-                                <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
+                                <button id="edit" type="button" class="btn btn-outline-dark btn-sm${adminOnly}" disabled
                                     title="{{'not available yet' | i}}">
                                     <i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}
                                 </button>
-                                <button id="remove" type="button" class="btn btn-outline-dark btn-sm">
+                                <button id="remove" type="button" class="btn btn-outline-dark btn-sm${adminOnly}">
                                     <i class="bi bi-trash" aria-hidden="true"></i>{{'remove' | i}}
                                 </button>
                             </div>
@@ -440,14 +449,14 @@ export class Guest extends Container {
                     <div class="card-body">
                         <div class="row card-body-hdl">
                             <div class="col-auto mr-auto">
-                                <button id="create" type="button" class="btn btn-outline-info btn-sm"
+                                <button id="create" type="button" class="btn btn-outline-info btn-sm${adminOnly}"
                                         data-toggle="modal" data-target="#createSnapshotModal">
                                     <i class="bi bi-camera" aria-hidden="true"></i>{{'create snapshot' | i}}
                                 </button>
-                                <button id="revert" type="button" class="btn btn-outline-dark btn-sm">
+                                <button id="revert" type="button" class="btn btn-outline-dark btn-sm${adminOnly}">
                                     <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'revert' | i}}
                                 </button>
-                                <button id="remove" type="button" class="btn btn-outline-dark btn-sm">
+                                <button id="remove" type="button" class="btn btn-outline-dark btn-sm${adminOnly}">
                                     <i class="bi bi-trash" aria-hidden="true"></i>{{'remove' | i}}
                                 </button>
                             </div>

@@ -4,7 +4,7 @@ import {Template} from "./lib/template.js";
 
 
 $(function() {
-    $.removeCookie('token', { path: '/' });
+    // The server invalidates the HttpOnly session on the login page.
     I18N.promise().then(function () {
         new Template();
         new LoginWid({

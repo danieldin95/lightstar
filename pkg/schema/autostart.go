@@ -46,6 +46,7 @@ func (a *Autostart) Load(confDir string) error {
 	a.Networks = nil
 	a.Guests = nil
 	a.exists = false
+	a.BootID = ""
 	data, err := os.ReadFile(a.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -79,8 +80,13 @@ func (a *Autostart) BootIDValue() string {
 func (a *Autostart) SetBootID(id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	old := a.BootID
 	a.BootID = id
-	return a.saveLocked()
+	if err := a.saveLocked(); err != nil {
+		a.BootID = old
+		return err
+	}
+	return nil
 }
 
 func (a *Autostart) slice(kind string) *[]string {
@@ -202,5 +208,21 @@ func (a *Autostart) saveLocked() error {
 		return err
 	}
 	a.exists = true
+	return nil
+}
+
+// Import initializes the registry atomically after all legacy flags were read.
+func (a *Autostart) Import(guests, networks, datastores []string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.exists {
+		return nil
+	}
+	oldGuests, oldNetworks, oldDatastores := a.Guests, a.Networks, a.Datastores
+	a.Guests, a.Networks, a.Datastores = guests, networks, datastores
+	if err := a.saveLocked(); err != nil {
+		a.Guests, a.Networks, a.Datastores = oldGuests, oldNetworks, oldDatastores
+		return err
+	}
 	return nil
 }

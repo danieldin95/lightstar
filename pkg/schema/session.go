@@ -1,11 +1,13 @@
 package schema
 
 type Session struct {
-	Value   string `json:"value"`
-	Date    string `json:"date"`
-	Client  string `json:"client"`
-	Expires string `json:"expires"`
-	Uuid    string `json:"uuid"`
+	User        string `json:"user"`
+	AuthVersion string `json:"authVersion"`
+	Value       string `json:"value,omitempty"` // Legacy credential data; never accepted by authentication.
+	Date        string `json:"date"`
+	Client      string `json:"client"`
+	Expires     string `json:"expires"`
+	Uuid        string `json:"uuid"`
 }
 
 type ListSession struct {

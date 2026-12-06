@@ -9,7 +9,6 @@ import (
 	"sync"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
-	"github.com/danieldin95/lightstar/pkg/libstar"
 )
 
 // BridgeMemberState is one VLAN/parent pair attached to a LightStar-managed
@@ -118,13 +117,18 @@ func (s *HostState) SeedSRIOV() error {
 	if len(s.SRIOV) != 0 {
 		return nil
 	}
+	previous := s.SRIOV
 	s.SRIOV = make(map[string]int, len(ports))
 	for _, port := range ports {
 		if port.NumVFs > 0 {
 			s.SRIOV[port.Name] = port.NumVFs
 		}
 	}
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.SRIOV = previous
+		return err
+	}
+	return nil
 }
 
 // SetSRIOV records the desired VF count of one PF.
@@ -279,105 +283,115 @@ func (s *HostState) snapshot() (map[string]int, map[string]BridgeState) {
 }
 
 // Apply restores SR-IOV functions and LightStar-managed Linux bridges. It runs
-// once per start, before the autostart sequence.
-func (s *HostState) Apply() {
+// before the autostart sequence and again when recovery is retried.
+func (s *HostState) Apply() error {
 	sriov, bridges := s.snapshot()
+	var failures []error
 	if len(sriov) > 0 {
-		applySRIOV(sriov)
+		if err := applySRIOV(sriov); err != nil {
+			failures = append(failures, err)
+		}
 	}
-	for name, st := range bridges {
-		applyBridge(name, st)
+	for name, state := range bridges {
+		if err := applyBridge(name, state); err != nil {
+			failures = append(failures, fmt.Errorf("bridge %s: %w", name, err))
+		}
 	}
+	return errors.Join(failures...)
 }
 
-func applySRIOV(want map[string]int) {
+func applySRIOV(want map[string]int) error {
 	ports, err := ListSRIOV()
 	if err != nil {
-		libstar.Warn("autostart: list sriov: %v", err)
-		return
+		return err
 	}
 	present := make(map[string]SRIOVPF, len(ports))
 	for _, port := range ports {
 		present[port.Name] = port
 	}
-	running := hasRunningGuests()
+	var failures []error
 	for name, count := range want {
-		port, ok := present[name]
-		if !ok {
-			libstar.Warn("autostart: sriov pf %s not found", name)
-			continue
+		err := restorePF(name, count, present)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("sriov %s: %w", name, err))
 		}
-		// libvirt refuses to configure a VF while the PF is administratively
-		// down, so always restore the link before the count.
-		if links, err := nodeLinks(); err == nil {
-			if link, ok := links[name]; ok && !link.adminUp() {
-				if _, err := runIP("link", "set", "dev", name, "up"); err != nil {
-					libstar.Warn("autostart: bring %s up: %v", name, err)
-				}
-			}
-		}
-		if port.NumVFs == count {
-			continue
-		}
-		if running {
-			libstar.Warn("autostart: skip sriov %s %d->%d, guests are running",
-				name, port.NumVFs, count)
-			continue
-		}
-		if err := SetSRIOVNumVFs(name, count); err != nil {
-			libstar.Warn("autostart: set sriov %s to %d: %v", name, count, err)
-			continue
-		}
-		libstar.Info("autostart: sriov %s %d->%d", name, port.NumVFs, count)
 	}
+	return errors.Join(failures...)
 }
 
-func hasRunningGuests() bool {
-	domains, err := compute.ListDomains()
-	if err != nil {
-		return false
+func restorePF(name string, count int, present map[string]SRIOVPF) error {
+	port, ok := present[name]
+	if !ok {
+		return errors.New("PF not found")
 	}
-	for i := range domains {
-		if running, _ := domains[i].IsActive(); running {
-			return true
-		}
-	}
-	return false
-}
-
-func applyBridge(name string, st BridgeState) {
 	links, err := nodeLinks()
 	if err != nil {
-		libstar.Warn("autostart: inspect links for %s: %v", name, err)
-		return
+		return err
+	}
+	if link, ok := links[name]; ok && !link.adminUp() {
+		if _, err := runIP("link", "set", "dev", name, "up"); err != nil {
+			return err
+		}
+	}
+	if port.NumVFs == count {
+		return nil
+	}
+	running, err := hasRunningGuests()
+	if err != nil {
+		return err
+	}
+	if running {
+		return errors.New("cannot change VF count while guests are running")
+	}
+	return SetSRIOVNumVFs(name, count)
+}
+
+func hasRunningGuests() (bool, error) {
+	domains, err := compute.ListDomains()
+	if err != nil {
+		return false, err
+	}
+	for i := range domains {
+		running, err := domains[i].IsActive()
+		if err != nil {
+			return false, err
+		}
+		if running {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func applyBridge(name string, st BridgeState) error {
+	links, err := nodeLinks()
+	if err != nil {
+		return err
 	}
 	if link, ok := links[name]; !ok {
 		if err := CreateNodeBridge(name); err != nil {
-			libstar.Warn("autostart: create bridge %s: %v", name, err)
-			return
+			return err
 		}
-		libstar.Info("autostart: created bridge %s", name)
 	} else if link.LinkInfo.Kind != "bridge" {
-		libstar.Warn("autostart: %s exists and is not a bridge", name)
-		return
+		return errors.New("interface exists and is not a bridge")
 	}
 	if err := SetNodeBridgeSTP(name, st.STP); err != nil {
-		libstar.Warn("autostart: stp %s: %v", name, err)
+		return err
 	}
 	for _, member := range st.Members {
 		if err := CreateNodeBridgeVlan(name, member.Parent, member.VLAN); err != nil {
-			libstar.Warn("autostart: %s member %s vlan %d: %v",
-				name, member.Parent, member.VLAN, err)
+			return err
 		}
 	}
 	for _, member := range st.Links {
 		if err := SetNodeBridgeMember(name, member, true); err != nil {
-			libstar.Warn("autostart: %s member %s: %v", name, member, err)
+			return err
 		}
 	}
 	for _, conf := range st.Vxlans {
 		if err := CreateNodeBridgeVxlan(name, conf); err != nil {
-			libstar.Warn("autostart: %s vxlan %s: %v", name, conf.Name, err)
+			return err
 		}
 	}
+	return nil
 }

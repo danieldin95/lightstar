@@ -57,7 +57,8 @@ docker build -f docker/Dockerfile -t lightstar:1.0.0 .
 The build stage uses the vendored dependencies (`-mod=vendor`) with
 `CGO_ENABLED=0`. The runtime image includes the server, the `startctl` CLI,
 `virsh`, `qemu-img`, and the static assets. Run `docker exec lightstar startctl --help`
-to see the available commands.
+to see the available commands. The [startctl CLI guide (中文)](../docs/cli.md)
+covers credentials, container execution, resource management, and troubleshooting.
 
 LightStar records directory datastores in `datastores.json` under its
 configuration directory. On first startup it imports standard numbered libvirt
@@ -159,9 +160,20 @@ more after the switch.
 | `LIGHTSTAR_CRT` | `/var/lightstar/cert` | TLS directory (`crt` + `key`) |
 | `LIGHTSTAR_LOG_LEVEL` | `2` | log verbosity |
 
-`auth.json` stores **plain text** passwords (the login handler compares with
-`==`), so treat the config volume as a secret: keep it `0600`, do not bake it
-into an image, and change the shipped `admin` password on first login.
+On startup, plaintext `password` fields in `auth.json` are replaced atomically
+with bcrypt `passwordHash` fields and a credential revision. Existing sessions
+that contain passwords are removed; sign in again with the original password.
+The files use mode `0600`. Passwords must be at most 72 bytes. Migration or
+credential-file failures stop startup. Hashed server credentials cannot be used
+as CLI passwords: pass `LIGHTSTAR_PASSWORD` or `--password` explicitly. Password
+changes invalidate all previous sessions, and visiting the login page revokes
+the current session on the server. Keep the config volume private and change the
+shipped administrator password on first login. Older binaries cannot read the
+new password format; see the root README for resetting credentials offline.
+
+The token cookie is HttpOnly and SameSite=Lax; direct HTTPS also sets Secure.
+When TLS terminates at a reverse proxy, configure it to enforce Secure cookies.
+LightStar does not trust client-supplied forwarded headers to detect HTTPS.
 
 ### What the entrypoints do at runtime
 
@@ -201,12 +213,19 @@ Both files live in the config volume next to `auth.json`. Only bridges created
 through LightStar are recorded; bridges owned by NetworkManager or libvirt stay
 under their owner's control. Writing `sriov_numvfs` requires `/sys/devices` to
 be mounted read-write (the compose file does this); without it LightStar can
-still autostart guests, but cannot restore VF counts after a host reboot.
+retry restoration and block dependent resource startup until the configured
+VF counts can be restored.
 
 The sequence runs on the first start of each host boot, not on every container
 restart: `autostart.json` records the host boot id. A container restart still
 re-applies `host.json`, so a bridge deleted by hand is recreated, but a guest
-that was stopped on purpose is not started again.
+that was stopped on purpose is not started again. If recovery fails, the boot
+ID is not acknowledged and recovery retries every 10 seconds (libvirt connection
+attempts can wait up to three minutes). Failures stop subsequent startup stages.
+`autostart-progress.json` records successfully handled resources, so retries and
+service restarts within the same boot do not restart them after an operator
+stops them. The progress is discarded logically on the next host boot. Keep this
+file with `autostart.json` when restoring the service configuration.
 
 Guest autostart can be changed without starting the guest with
 `PUT /api/instance/{id}/autostart?enable=true|false`; networks and datastores
@@ -251,9 +270,11 @@ mount or its permissions are wrong.
   `/lightstar/datastore/libvirt`; without a `/lightstar` mount the first start
   logs `mkdir /lightstar/datastore/libvirt: no such file or directory` and the
   pool never appears.
-- **multi zone**: `zone.json` points at other LightStar instances; nothing
-  changes inside the container, but the URLs must be reachable from it (host
-  networking makes this the same as running on the host).
+- **multi zone**: add remote LightStar instances from the Dashboard **Manage
+  nodes** page (or edit `zone.json`); nothing changes inside the container, but
+  the URLs must be reachable from it (host networking makes this the same as
+  running on the host). The manager stores node credentials owner-readable. Guests
+  only see instances assigned to them on those nodes.
 
 ## Shape B: libvirt in a container as well
 

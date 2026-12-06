@@ -1,6 +1,8 @@
 package autostart
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -17,45 +19,55 @@ import (
 // until the hypervisor socket is reachable, so a container that starts before
 // libvirtd is fine.
 func Run(confDir string) {
+	var pending *progress
+	for {
+		if err := runAttempt(confDir, &pending); err == nil {
+			return
+		} else {
+			libstar.Warn("autostart: recovery incomplete, retrying in 10s: %v", err)
+		}
+		time.Sleep(10 * time.Second)
+	}
+}
+
+func runAttempt(confDir string, pending **progress) error {
 	if err := waitHyper(3 * time.Minute); err != nil {
-		libstar.Error("autostart: hypervisor not ready: %v", err)
-		return
+		return err
 	}
 	bootID := readBootID()
+	if bootID == "" {
+		return errors.New("host boot ID unavailable")
+	}
 	seeded := !schema.AUTOSTART.Exists()
 	if err := seed(); err != nil {
-		libstar.Error("autostart: seed from libvirt: %v", err)
-		return
+		return err
 	}
-	// From this point on LightStar owns autostart; make sure libvirtd cannot
-	// start datastores, networks or guests behind our back on the next boot.
-	disableHyperAutostart()
-
-	if err := network.HOST.Load(confDir); err != nil {
-		libstar.Warn("autostart: load host state: %v", err)
+	if err := disableHyperAutostart(); err != nil {
+		return err
 	}
-	// SeedSRIOV is a no-op once host.json has counts; running it every start
-	// also covers a first start where a bridge was created before seeding.
 	if err := network.HOST.SeedSRIOV(); err != nil {
-		libstar.Warn("autostart: seed sriov: %v", err)
+		return err
 	}
-	network.HOST.Apply()
-
-	// Autostart is a boot concept. On a container restart within the same host
-	// boot the resources are left alone, otherwise a guest that was stopped on
-	// purpose would be started again. A freshly seeded registry is recorded for
-	// the current boot but not started either; the next host boot starts it.
-	if shouldStart(seeded, schema.AUTOSTART.BootIDValue(), bootID) {
-		libstar.Info("autostart: host boot changed, starting resources")
-		startDatastores()
-		startNetworks()
-		startGuests()
-	} else {
-		libstar.Info("autostart: boot %s already applied, not starting resources", bootID)
+	if !shouldStart(seeded, schema.AUTOSTART.BootIDValue(), bootID) {
+		if err := network.HOST.Apply(); err != nil {
+			return err
+		}
+		return schema.AUTOSTART.SetBootID(bootID)
 	}
-	if err := schema.AUTOSTART.SetBootID(bootID); err != nil {
-		libstar.Warn("autostart: save boot id: %v", err)
+	if *pending == nil {
+		var err error
+		*pending, err = loadProgress(confDir, bootID)
+		if err != nil {
+			return fmt.Errorf("load recovery progress: %w", err)
+		}
 	}
+	p := *pending
+	return completeBoot(func() error { return schema.AUTOSTART.SetBootID(bootID) },
+		network.HOST.Apply,
+		func() error { return startDatastores(p) },
+		func() error { return startNetworks(p) },
+		func() error { return startGuests(p) },
+	)
 }
 
 // shouldStart decides whether the autostart sequence runs. It only runs on the
@@ -103,11 +115,14 @@ func seed() error {
 	if err != nil {
 		return err
 	}
+	var guests, nets, stores []string
 	for i := range domains {
-		if auto, _ := domains[i].IsAutostart(); auto {
-			if err := schema.AUTOSTART.Add(schema.AutostartGuest, domains[i].Name); err != nil {
-				return err
-			}
+		auto, err := domains[i].IsAutostart()
+		if err != nil {
+			return err
+		}
+		if auto {
+			guests = append(guests, domains[i].Name)
 		}
 	}
 
@@ -120,10 +135,12 @@ func seed() error {
 		return err
 	}
 	for i := range networks {
-		if auto, _ := networks[i].HyperAutostart(); auto {
-			if err := schema.AUTOSTART.Add(schema.AutostartNetwork, networks[i].Name); err != nil {
-				return err
-			}
+		auto, err := networks[i].HyperAutostart()
+		if err != nil {
+			return err
+		}
+		if auto {
+			nets = append(nets, networks[i].Name)
 		}
 	}
 
@@ -136,111 +153,155 @@ func seed() error {
 			// Directory datastores already store autostart in datastores.json.
 			continue
 		}
-		if auto, _ := pools[i].IsAutostart(); auto {
-			if err := schema.AUTOSTART.Add(schema.AutostartDatastore, pools[i].Name); err != nil {
-				return err
-			}
+		auto, err := pools[i].IsAutostart()
+		if err != nil {
+			return err
+		}
+		if auto {
+			stores = append(stores, pools[i].Name)
 		}
 	}
-	return schema.AUTOSTART.Save()
+	return schema.AUTOSTART.Import(guests, nets, stores)
 }
 
-func disableHyperAutostart() {
-	if domains, err := compute.ListDomains(); err == nil {
-		for i := range domains {
-			if err := domains[i].SetAutostart(false); err != nil {
-				libstar.Debug("autostart: disable domain %s: %v", domains[i].Name, err)
-			}
-		}
-	}
-	if hyper, err := network.GetHyper(); err == nil {
-		if networks, err := hyper.ListAllNetworks(); err == nil {
-			for i := range networks {
-				if err := networks[i].DisableHyperAutostart(); err != nil {
-					libstar.Debug("autostart: disable network %s: %v", networks[i].Name, err)
-				}
-			}
-		}
-	}
-	if pools, err := storage.ListPools(); err == nil {
-		for i := range pools {
-			if err := pools[i].DisableHyperAutostart(); err != nil {
-				libstar.Debug("autostart: disable pool %s: %v", pools[i].Name, err)
-			}
-		}
-	}
-}
-
-func startDatastores() {
-	pools, err := storage.ListPools()
+func disableHyperAutostart() error {
+	domains, err := compute.ListDomains()
 	if err != nil {
-		libstar.Warn("autostart: list datastores: %v", err)
-		return
+		return err
 	}
-	for i := range pools {
-		pol := &pools[i]
-		auto := false
-		if pol.IsDirectory() {
-			auto, _ = pol.IsAutostart()
-		} else {
-			auto = schema.AUTOSTART.Has(schema.AutostartDatastore, pol.Name)
+	for i := range domains {
+		auto, err := domains[i].IsAutostart()
+		if err != nil {
+			return err
 		}
 		if !auto {
 			continue
 		}
-		if active, err := pol.IsActive(); err == nil && active {
-			continue
+		if err := domains[i].SetAutostart(false); err != nil {
+			return err
 		}
-		if err := pol.Start(); err != nil {
-			libstar.Warn("autostart: start datastore %s: %v", pol.Name, err)
-			continue
-		}
-		libstar.Info("autostart: started datastore %s", pol.Name)
 	}
-}
-
-func startNetworks() {
 	hyper, err := network.GetHyper()
 	if err != nil {
-		libstar.Warn("autostart: network hypervisor: %v", err)
-		return
+		return err
 	}
-	for _, name := range schema.AUTOSTART.List(schema.AutostartNetwork) {
-		obj, err := hyper.LookupNetwork(name)
+	networks, err := hyper.ListAllNetworks()
+	if err != nil {
+		return err
+	}
+	for i := range networks {
+		auto, err := networks[i].HyperAutostart()
 		if err != nil {
-			libstar.Warn("autostart: lookup network %s: %v", name, err)
+			return err
+		}
+		if !auto {
 			continue
 		}
-		if active, err := obj.IsActive(); err == nil && active {
-			continue
+		if err := networks[i].DisableHyperAutostart(); err != nil {
+			return err
 		}
-		if err := obj.Create(); err != nil {
-			libstar.Warn("autostart: start network %s: %v", name, err)
-			continue
-		}
-		libstar.Info("autostart: started network %s", name)
 	}
+	pools, err := storage.ListPools()
+	if err != nil {
+		return err
+	}
+	for i := range pools {
+		if pools[i].IsDirectory() {
+			continue
+		}
+		auto, err := pools[i].IsAutostart()
+		if err != nil {
+			return err
+		}
+		if !auto {
+			continue
+		}
+		if err := pools[i].DisableHyperAutostart(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func startGuests() {
+func startDatastores(p *progress) error {
+	pools, err := storage.ListPools()
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for i := range pools {
+		pool := &pools[i]
+		auto := schema.AUTOSTART.Has(schema.AutostartDatastore, pool.Name)
+		if pool.IsDirectory() {
+			auto, err = pool.IsAutostart()
+			if err != nil {
+				failures = append(failures, err)
+				continue
+			}
+		}
+		if !auto {
+			continue
+		}
+		err := p.run(schema.AutostartDatastore, pool.Name, func() error {
+			active, err := pool.IsActive()
+			if err != nil || active {
+				return err
+			}
+			return pool.Start()
+		})
+		if err != nil {
+			failures = append(failures, fmt.Errorf("datastore %s: %w", pool.Name, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func startNetworks(p *progress) error {
+	hyper, err := network.GetHyper()
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, name := range schema.AUTOSTART.List(schema.AutostartNetwork) {
+		err := p.run(schema.AutostartNetwork, name, func() error {
+			obj, err := hyper.LookupNetwork(name)
+			if err != nil {
+				return err
+			}
+			active, err := obj.IsActive()
+			if err != nil || active {
+				return err
+			}
+			return obj.Create()
+		})
+		if err != nil {
+			failures = append(failures, fmt.Errorf("network %s: %w", name, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func startGuests(p *progress) error {
 	hyper, err := compute.GetHyper()
 	if err != nil {
-		libstar.Warn("autostart: guest hypervisor: %v", err)
-		return
+		return err
 	}
+	var failures []error
 	for _, name := range schema.AUTOSTART.List(schema.AutostartGuest) {
-		dom, err := hyper.LookupDomainByName(name)
+		err := p.run(schema.AutostartGuest, name, func() error {
+			dom, err := hyper.LookupDomainByName(name)
+			if err != nil {
+				return err
+			}
+			active, err := dom.IsActive()
+			if err != nil || active {
+				return err
+			}
+			return dom.Create()
+		})
 		if err != nil {
-			libstar.Warn("autostart: lookup guest %s: %v", name, err)
-			continue
+			failures = append(failures, fmt.Errorf("guest %s: %w", name, err))
 		}
-		if active, err := dom.IsActive(); err == nil && active {
-			continue
-		}
-		if err := dom.Create(); err != nil {
-			libstar.Warn("autostart: start guest %s: %v", name, err)
-			continue
-		}
-		libstar.Info("autostart: started guest %s", name)
 	}
+	return errors.Join(failures...)
 }

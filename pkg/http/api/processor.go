@@ -1,7 +1,6 @@
 package api
 
 import (
-	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/gorilla/mux"
 	"net/http"
@@ -25,9 +24,8 @@ func (proc Processor) Post(w http.ResponseWriter, r *http.Request) {
 
 func (proc Processor) Put(w http.ResponseWriter, r *http.Request) {
 	uuid, _ := GetArg(r, "id")
-	dom, err := compute.LookupDomainByUUIDString(uuid)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	dom := AccessInstance(w, r, uuid)
+	if dom == nil {
 		return
 	}
 	defer dom.Free()
