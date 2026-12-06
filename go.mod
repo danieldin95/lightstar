@@ -1,6 +1,6 @@
 module github.com/danieldin95/lightstar
 
-go 1.23.0
+go 1.25.0
 
 require (
 	github.com/beevik/etree v1.1.0
@@ -8,8 +8,8 @@ require (
 	github.com/gorilla/mux v1.7.4
 	github.com/satori/go.uuid v1.2.0
 	github.com/stretchr/testify v1.5.1
-	golang.org/x/crypto v0.37.0
-	golang.org/x/net v0.21.0
+	golang.org/x/crypto v0.52.0
+	golang.org/x/net v0.54.0
 )
 
 require (
