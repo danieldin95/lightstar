@@ -2,6 +2,7 @@ package network
 
 import (
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 
@@ -164,33 +165,79 @@ func (n *Network) GetDHCPLeases() ([]DHCPLease, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseDHCPLeases(out), nil
+}
+
+// parseDHCPLeases parses the table printed by "virsh net-dhcp-leases".
+//
+// The Expiry Time column is rendered as two whitespace-separated tokens
+// ("2026-12-06 16:58:12") on current libvirt releases, and the client id
+// column may be missing, so the columns are located from the MAC address
+// rather than from a fixed offset.
+func parseDHCPLeases(out string) []DHCPLease {
 	ret := make([]DHCPLease, 0, 32)
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "Expiry") || strings.HasPrefix(line, "-") {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) < 5 {
-			continue
+		if lease, ok := parseDHCPLeaseLine(line); ok {
+			ret = append(ret, lease)
 		}
-		lease := DHCPLease{Mac: fields[1], Hostname: fields[4]}
-		if strings.Contains(strings.ToLower(fields[2]), "ipv6") {
-			lease.Type = 1
-		}
-		ip := fields[3]
-		if strings.Contains(ip, "/") {
-			arr := strings.SplitN(ip, "/", 2)
-			lease.IPAddr = arr[0]
-			if p, err := strconv.ParseUint(arr[1], 10, 32); err == nil {
-				lease.Prefix = uint(p)
-			}
-		} else {
-			lease.IPAddr = ip
-		}
-		ret = append(ret, lease)
 	}
-	return ret, nil
+	return ret
+}
+
+func parseDHCPLeaseLine(line string) (DHCPLease, bool) {
+	fields := strings.Fields(line)
+	macAt := -1
+	for i, field := range fields {
+		if isMACAddress(field) {
+			macAt = i
+			break
+		}
+	}
+	// After the MAC address: protocol, ip address and hostname are required.
+	if macAt < 0 || len(fields) < macAt+4 {
+		return DHCPLease{}, false
+	}
+	lease := DHCPLease{Mac: strings.ToLower(fields[macAt])}
+	if strings.Contains(strings.ToLower(fields[macAt+1]), "ipv6") {
+		lease.Type = 1
+	}
+	ip := fields[macAt+2]
+	if idx := strings.LastIndex(ip, "/"); idx >= 0 {
+		lease.IPAddr = ip[:idx]
+		if p, err := strconv.ParseUint(ip[idx+1:], 10, 32); err == nil {
+			lease.Prefix = uint(p)
+		}
+	} else {
+		lease.IPAddr = ip
+	}
+	if hostname := fields[macAt+3]; hostname != "-" {
+		lease.Hostname = hostname
+	}
+	if net.ParseIP(lease.IPAddr) == nil {
+		return DHCPLease{}, false
+	}
+	return lease, true
+}
+
+// isMACAddress reports whether value is an aa:bb:cc:dd:ee:ff style address.
+func isMACAddress(value string) bool {
+	parts := strings.Split(value, ":")
+	if len(parts) != 6 {
+		return false
+	}
+	for _, part := range parts {
+		if len(part) != 2 {
+			return false
+		}
+		if _, err := strconv.ParseUint(part, 16, 8); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func ListNetworks() ([]Network, error) {
