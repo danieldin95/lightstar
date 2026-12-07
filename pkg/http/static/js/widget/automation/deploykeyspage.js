@@ -78,8 +78,7 @@ export class DeployKeysPage extends AutomationPage {
             head: `
                 <th>${I18N.i("name")}</th>
                 <th>${I18N.i("fingerprint")}</th>
-                <th>${I18N.i("created")}</th>
-                <th class="text-right">${I18N.i("actions")}</th>`,
+                <th>${I18N.i("created")}</th>`,
             table: {columns: this.columns},
             modals: `
             <div id="deployKeyRevealModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
@@ -98,6 +97,10 @@ export class DeployKeysPage extends AutomationPage {
                 </div>
             </div>`,
         });
+    }
+
+    tableActions() {
+        return [this.removalAction({success: "deploy key deleted", canForce: true})];
     }
 
     loading() {
@@ -136,36 +139,16 @@ export class DeployKeysPage extends AutomationPage {
             return;
         }
         let html = "";
-        for (const item of this.items) {
+        for (const [index, item] of this.items.entries()) {
             html += `
             <tr>
+                ${this.rowSelection(index, item.name)}
                 <td class="font-weight-bold">${item.name}</td>
                 <td><code>${item.fingerprint || "-"}</code></td>
                 <td>${(item.createdAt || "").replace("T", " ").replace(/\\+\\d\\d:\\d\\d$/, "")}</td>
-                <td class="text-right">
-                    <button type="button" class="btn btn-outline-danger btn-sm" data-delete="${item.name}"
-                            title="${I18N.i("delete")}"><i class="bi bi-trash" aria-hidden="true"></i></button>
-                </td>
             </tr>`;
         }
         this.renderRows(html);
-        this.q("[data-delete]").off("click").on("click", (e) => {
-            const name = $(e.currentTarget).attr("data-delete");
-            this.confirmRemove(name, () => this.remove(name, false));
-        });
-    }
-
-    remove(name, force) {
-        this.api.remove(name, force, () => {
-            this.done(I18N.i("deploy key deleted"));
-            this.refresh();
-        }, (e, reason) => {
-            if (!force) {
-                this.confirmForce(name, () => this.remove(name, true));
-                return;
-            }
-            this.fail(e, reason);
-        });
     }
 
     reveal(created) {

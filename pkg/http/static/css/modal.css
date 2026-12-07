@@ -100,6 +100,17 @@
     }
 }
 
+.create-modal-scrollable {
+    margin: 1rem auto;
+    min-height: calc(100% - 2rem);
+}
+
+.create-modal-scrollable .modal-content {
+    height: 30rem;
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
+}
+
 /* Bootstrap's border utilities are light grey; the wizard runs on the dark
    theme, so recolour the nav/form divider used by the create wizard. */
 .create-modal .border-right {

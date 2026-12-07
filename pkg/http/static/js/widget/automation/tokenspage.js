@@ -116,8 +116,7 @@ export class TokensPage extends AutomationPage {
                 <th>${I18N.i("user")}</th>
                 <th>${I18N.i("scopes")}</th>
                 <th>${I18N.i("created")}</th>
-                <th>${I18N.i("expires")}</th>
-                <th class="text-right">${I18N.i("actions")}</th>`,
+                <th>${I18N.i("expires")}</th>`,
             table: {columns: this.columns},
             modals: `
             <div id="tokenRevealModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
@@ -136,6 +135,15 @@ export class TokensPage extends AutomationPage {
                 </div>
             </div>`,
         });
+    }
+
+    tableActions() {
+        return [this.removalAction({
+            label: "revoke",
+            icon: "bi-slash-circle",
+            key: "id",
+            success: "token revoked",
+        })];
     }
 
     loading() {
@@ -176,36 +184,18 @@ export class TokensPage extends AutomationPage {
             return;
         }
         let html = "";
-        for (const item of this.items) {
+        for (const [index, item] of this.items.entries()) {
             html += `
             <tr>
+                ${this.rowSelection(index, item.name)}
                 <td class="font-weight-bold">${item.name}</td>
                 <td>${item.user || "-"}</td>
                 <td>${(item.scopes || []).join(", ")}</td>
                 <td>${(item.createdAt || "").replace("T", " ").replace(/\+\d\d:\d\d$/, "")}</td>
                 <td>${item.expires ? item.expires.replace("T", " ").replace(/\+\d\d:\d\d$/, "") : "-"}</td>
-                <td class="text-right">
-                    <button type="button" class="btn btn-outline-danger btn-sm" data-revoke="${item.id}"
-                            data-name="${item.name}" title="${I18N.i("revoke")}">
-                        <i class="bi bi-slash-circle" aria-hidden="true"></i>
-                    </button>
-                </td>
             </tr>`;
         }
         this.renderRows(html);
-        this.q("[data-revoke]").off("click").on("click", (e) => {
-            const button = $(e.currentTarget);
-            const id = button.attr("data-revoke");
-            const name = button.attr("data-name");
-            this.confirmRemove(name, () => this.remove(id));
-        });
-    }
-
-    remove(id) {
-        this.api.remove(id, () => {
-            this.done(I18N.i("token revoked"));
-            this.refresh();
-        }, (e, reason) => this.fail(e, reason));
     }
 
     reveal(created) {

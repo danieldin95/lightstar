@@ -133,10 +133,13 @@ export class ImagesPage extends AutomationPage {
                 <th>${I18N.i("file")}</th>
                 <th>${I18N.i("format")}</th>
                 <th>${I18N.i("size")}</th>
-                <th>SHA256</th>
-                <th class="text-right">${I18N.i("actions")}</th>`,
+                <th>SHA256</th>`,
             table: {columns: this.columns},
         });
+    }
+
+    tableActions() {
+        return [this.removalAction({success: "image deleted", canForce: true})];
     }
 
     loading() {
@@ -189,39 +192,18 @@ export class ImagesPage extends AutomationPage {
             return;
         }
         let html = "";
-        for (const item of this.items) {
+        for (const [index, item] of this.items.entries()) {
             html += `
             <tr>
+                ${this.rowSelection(index, item.name)}
                 <td class="font-weight-bold">${item.name}</td>
                 <td>${item.datastore}</td>
                 <td><code>${item.file}</code></td>
                 <td><span class="badge badge-info">${item.format}</span></td>
                 <td>${AutomationPage.bytes(item.size)}</td>
                 <td><code title="${item.sha256 || ""}">${(item.sha256 || "").slice(0, 12)}…</code></td>
-                <td class="text-right">
-                    <button type="button" class="btn btn-outline-danger btn-sm" data-delete="${item.name}"
-                            title="${I18N.i("delete")}"><i class="bi bi-trash" aria-hidden="true"></i></button>
-                </td>
             </tr>`;
         }
         this.renderRows(html);
-        this.q("[data-delete]").off("click").on("click", (e) => {
-            const name = $(e.currentTarget).attr("data-delete");
-            this.confirmRemove(name, () => this.remove(name, false));
-        });
-    }
-
-    remove(name, force) {
-        this.api.remove(name, force, () => {
-            this.done(I18N.i("image deleted"));
-            this.refresh();
-        }, (e, reason) => {
-            if (!force) {
-                // An image referenced by a template needs an explicit force.
-                this.confirmForce(name, () => this.remove(name, true));
-                return;
-            }
-            this.fail(e, reason);
-        });
     }
 }

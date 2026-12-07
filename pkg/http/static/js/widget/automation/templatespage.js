@@ -7,29 +7,34 @@ import {TemplateCatalogApi, ImageCatalogApi} from "../../api/automationapi.js";
 import {TemplateInstantiateWid} from "./templateinstantiate.js";
 import {InstanceApi} from "../../api/instanceapi.js";
 
+const maxTemplateInterfaces = 8;
+
 class TemplateCreateWid extends FormModalWid {
     constructor(props) {
         super(props);
-        this.images = [];
         this.bridges = [];
         this.render();
         this.loading();
+        this.networkRows = this.view.find("[data-template-networks]");
+        this.addNetworkButton = this.view.find("[data-add-network]");
+        this.addNetworkButton.on("click", () => this.addNetwork().focus());
+        this.networkRows.on("click", "[data-remove-network]", (e) => {
+            const row = $(e.currentTarget).closest("[data-network-row]");
+            const nextRow = row.next().length ? row.next() : row.prev();
+            row.remove();
+            this.updateNetworkActions();
+            nextRow.find("select").focus();
+        });
+        this.addNetwork();
     }
 
     reset(images, bridges) {
-        this.images = Array.isArray(images) ? images : [];
         this.bridges = Array.isArray(bridges) ? bridges : [];
-        const bridgeSelector = this.view.find("select[name='network']");
-        bridgeSelector.empty();
-        for (const bridge of this.bridges) {
-            bridgeSelector.append(Option(bridge.network ? `${bridge.network} #${bridge.name}` : bridge.name, bridge.name));
-        }
-        if (bridgeSelector.find("option").length === 0) {
-            bridgeSelector.append(Option("virbr0", "virbr0"));
-        }
+        this.networkRows.empty();
+        this.addNetwork();
         const selector = this.view.find("select[name='image']");
         selector.empty();
-        for (const image of this.images) {
+        for (const image of Array.isArray(images) ? images : []) {
             selector.append(Option(image.name, image.name));
         }
         const form = this.view.find("form")[0];
@@ -41,16 +46,50 @@ class TemplateCreateWid extends FormModalWid {
         }
     }
 
+    addNetwork() {
+        const row = $(this.compile(`
+            <div class="col-12 col-md-6 mb-2" data-network-row>
+                <div class="input-group input-group-sm">
+                    <select class="form-control" name="network" aria-label="{{'network interface' | i}}"></select>
+                    <div class="input-group-append">
+                        <button type="button" class="btn btn-outline-danger" data-remove-network
+                                title="{{'remove network interface' | i}}" aria-label="{{'remove network interface' | i}}">
+                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>`));
+        const selector = row.find("select");
+        const bridges = this.bridges.length ? this.bridges : [{name: "virbr0"}];
+        for (const bridge of bridges) {
+            const label = bridge.network ? `${bridge.network} #${bridge.name}` : bridge.name;
+            selector.append($("<option>").val(bridge.name).text(label));
+        }
+        this.networkRows.append(row);
+        this.updateNetworkActions();
+        return selector;
+    }
+
+    updateNetworkActions() {
+        const count = this.networkRows.children().length;
+        this.addNetworkButton.prop("disabled", count >= maxTemplateInterfaces);
+        this.networkRows.find("[data-remove-network]").prop("disabled", count <= 1);
+    }
+
     data() {
         const values = {};
+        const interfaces = [];
         this.view.find("form").serializeArray().forEach((item) => {
-            values[item.name] = item.value;
+            if (item.name === "network") {
+                interfaces.push({source: item.value, model: "virtio"});
+            } else {
+                values[item.name] = item.value;
+            }
         });
-        const network = (values.network || "").trim();
         return {
             name: (values.name || "").trim(),
             image: values.image || "",
-            interfaces: network ? [{source: network, model: "virtio"}] : [],
+            interfaces: interfaces,
             version: (values.version || "v1").trim(),
             defaultCpu: parseInt(values.defaultCpu || "2", 10),
             defaultMem: parseInt(values.defaultMem || "2048", 10),
@@ -63,7 +102,7 @@ class TemplateCreateWid extends FormModalWid {
 
     template() {
         return this.compile(`
-        <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
+        <div class="modal-dialog modal-dialog-centered create-modal create-modal-scrollable modal-lg" role="document">
         <div class="modal-content">
             <div class="modal-header">
                 <h7 class="page-head">
@@ -121,9 +160,14 @@ class TemplateCreateWid extends FormModalWid {
                         <input type="text" class="form-control form-control-sm" id="templateMinDisk"
                                name="minDisk" value="" placeholder="10GiB"/>
                     </div>
-                    <div class="form-group col-12 col-md-4">
-                        <label for="templateNetwork" class="col-form-label-sm">{{'network interface' | i}}</label>
-                        <select class="select-lg" id="templateNetwork" name="network"></select>
+                    <div class="form-group col-12">
+                        <div class="d-flex flex-wrap align-items-center justify-content-between mb-2">
+                            <span id="templateNetworksLabel" class="col-form-label-sm">{{'network interfaces' | i}}</span>
+                            <button type="button" class="btn btn-outline-info btn-sm" data-add-network>
+                                <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'add network interface' | i}}
+                            </button>
+                        </div>
+                        <div class="form-row" data-template-networks role="group" aria-labelledby="templateNetworksLabel"></div>
                     </div>
                     <div class="form-group col-12">
                         <label class="d-inline-flex align-items-center mb-0" for="templateProtected">
@@ -172,11 +216,22 @@ export class TemplatesPage extends AutomationPage {
                 <th>${I18N.i("cpu")}</th>
                 <th>${I18N.i("memory")}</th>
                 <th>${I18N.i("network")}</th>
-                <th>${I18N.i("protected")}</th>
-                <th class="text-right">${I18N.i("actions")}</th>`,
+                <th>${I18N.i("protected")}</th>`,
             table: {columns: this.columns},
             modals: `<div id="instantiateModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>`,
         });
+    }
+
+    tableActions() {
+        return [
+            {
+                label: "instantiate template",
+                icon: "bi-plus-lg",
+                enabled: (items) => items.length === 1,
+                run: ([item]) => this.instantiate(item.name),
+            },
+            this.removalAction({success: "template deleted", canForce: true, divider: true}),
+        ];
     }
 
     loading() {
@@ -233,33 +288,22 @@ export class TemplatesPage extends AutomationPage {
             return;
         }
         let html = "";
-        for (const item of this.items) {
+        for (const [index, item] of this.items.entries()) {
+            const networkSources = (item.interfaces || []).map((nic) => nic.source).filter(Boolean).join(", ");
             html += `
             <tr>
+                ${this.rowSelection(index, item.name)}
                 <td class="font-weight-bold">${item.name}</td>
                 <td>${item.version || "v1"}</td>
                 <td>${item.image}</td>
                 <td>${item.defaultUser || "-"}</td>
                 <td>${item.defaultCpu || 0}</td>
                 <td>${item.defaultMem || 0} MiB</td>
-                <td>${(item.interfaces && item.interfaces[0] && item.interfaces[0].source) || "-"}</td>
+                <td>${$("<div>").text(networkSources || "-").html()}</td>
                 <td>${item.protected ? `<span class="badge badge-warning">${I18N.i("protected")}</span>` : "-"}</td>
-                <td class="text-right">
-                    <button type="button" class="btn btn-outline-info btn-sm" data-instantiate="${item.name}"
-                            title="${I18N.i("instantiate template")}"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
-                    <button type="button" class="btn btn-outline-danger btn-sm" data-delete="${item.name}"
-                            title="${I18N.i("delete")}"><i class="bi bi-trash" aria-hidden="true"></i></button>
-                </td>
             </tr>`;
         }
         this.renderRows(html);
-        this.q("[data-delete]").off("click").on("click", (e) => {
-            const name = $(e.currentTarget).attr("data-delete");
-            this.confirmRemove(name, () => this.remove(name, false));
-        });
-        this.q("[data-instantiate]").off("click").on("click", (e) => {
-            this.instantiate($(e.currentTarget).attr("data-instantiate"));
-        });
     }
 
     // Template instantiation uses its own dialog, not the generic Create Guest
@@ -281,19 +325,5 @@ export class TemplatesPage extends AutomationPage {
             new InstanceApi().create(data);
         });
         this.q("#instantiateModal").modal("show");
-    }
-
-    remove(name, force) {
-        this.api.remove(name, force, () => {
-            this.done(I18N.i("template deleted"));
-            this.refresh();
-        }, (e, reason) => {
-            if (!force) {
-                // Protected or in-use templates need an explicit second step.
-                this.confirmForce(name, () => this.remove(name, true));
-                return;
-            }
-            this.fail(e, reason);
-        });
     }
 }

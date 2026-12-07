@@ -1,25 +1,85 @@
 import {Widget} from "../widget.js";
+import {CheckboxWid} from "../../lib/checkbox.js";
 import {I18N} from "../../lib/i18n.js";
 import {Toast} from "../../lib/toast.js";
 import {ConfirmActionWid} from "../common/confirmaction.js";
+import {renderTableActions} from "../common/tableactions.js";
 import {V1Api} from "../../api/v1api.js";
 
-// Shared behaviour for the four automation pages: layout, loading/empty rows,
-// toast helpers and the delete confirmation dialog.
 export class AutomationPage extends Widget {
     constructor(props) {
         super(props);
         this.parent = props.parent;
         this.createModal = this.parent + " #createDialogModal";
         this.confirmModal = this.parent + " #confirmActionModal";
+        this.selectedItems = [];
+        this.removing = false;
     }
 
     q(selector) {
-        return $(this.parent).find(selector);
+        return this.view.find(selector);
     }
 
     render() {
-        $(this.parent).html(this.template());
+        this.actions = this.tableActions();
+        this.view = $(this.template());
+        $(this.parent).html(this.view);
+        if (!this.actions.length) {
+            return;
+        }
+        this.selection = new CheckboxWid({
+            one: this.parent + " [data-select-row]",
+            all: this.parent + " [data-select-all]",
+            change: ({store}) => {
+                this.selectedItems = store.map((index) => this.items[index]);
+                this.updateTableActions();
+            },
+        });
+        this.q("[data-table-actions]").on("click", "[data-table-action]", (e) => {
+            const action = this.actions[e.currentTarget.dataset.tableAction];
+            if (this.canRun(action)) {
+                action.run(this.selectedItems);
+            }
+        });
+    }
+
+    tableActions() {
+        return [];
+    }
+
+    removalAction({success, canForce = false, key = "name", label = "delete", icon = "bi-trash", divider = false}) {
+        const options = {success, canForce, key};
+        return {
+            label, icon, divider,
+            run: (items) => this.confirmRemoval(items, "remove", () => this.removeSelected(items, options)),
+        };
+    }
+
+    rowSelection(index, name) {
+        const input = $("<input>", {
+            type: "checkbox",
+            "data-select-row": "",
+            "aria-label": `${I18N.i("select row")} ${name}`,
+        }).attr("data", index);
+        return `<td>${input[0].outerHTML}</td>`;
+    }
+
+    canRun(action) {
+        return !this.removing && this.selectedItems.length > 0 && action.enabled?.(this.selectedItems) !== false;
+    }
+
+    updateTableActions() {
+        if (!this.actions.length) {
+            return;
+        }
+        this.q("#more").prop("disabled", this.removing || this.selectedItems.length === 0);
+        this.q("[data-select-all]").prop("disabled", this.q("[data-select-row]").length === 0);
+        this.q("[data-table-action]").each((index, item) => {
+            const disabled = !this.canRun(this.actions[index]);
+            $(item).toggleClass("disabled", disabled)
+                .attr("aria-disabled", disabled ? "true" : null)
+                .attr("tabindex", disabled ? "-1" : null);
+        });
     }
 
     layout({icon, title, description, createLabel, extraButtons, head, table, modals}) {
@@ -42,6 +102,7 @@ export class AutomationPage extends Widget {
                                 data-toggle="modal" data-target="#createDialogModal">
                             <i class="bi bi-plus-lg" aria-hidden="true"></i>${createLabel}
                         </button>` : ""}
+                        ${this.actions.length ? renderTableActions(this.actions) : ""}
                         ${extraButtons || ""}
                     </div>
                     <div class="col-auto list-toolbar-right">
@@ -52,7 +113,12 @@ export class AutomationPage extends Widget {
                 </div>
                 <div class="card-body-tbl">
                     <table class="table table-striped">
-                        <thead><tr>${head}</tr></thead>
+                        <thead><tr>
+                            ${this.actions.length ? `<th scope="col">
+                                <input type="checkbox" data-select-all aria-label="${I18N.i("select all rows")}" disabled>
+                            </th>` : ""}
+                            ${head}
+                        </tr></thead>
                         <tbody data-table>${this.loadingRow(table.columns)}</tbody>
                     </table>
                 </div>
@@ -85,7 +151,12 @@ export class AutomationPage extends Widget {
     }
 
     renderRows(html) {
+        if (!this.view[0].isConnected) {
+            return;
+        }
+        this.q("[data-table-actions] [aria-expanded='true']").dropdown("toggle");
         this.q("[data-table]").html(html);
+        this.selection?.refresh();
     }
 
     refresh() {
@@ -101,23 +172,53 @@ export class AutomationPage extends Widget {
         Toast.show("success", message);
     }
 
-    confirmRemove(name, onConfirm) {
-        new ConfirmActionWid({
-            id: this.confirmModal,
-            action: "remove",
-            name: name,
-            message: "remove",
-        }).onsubmit(onConfirm);
-        $(this.confirmModal).modal("show");
+    confirmRemoval(items, action, onConfirm) {
+        const modal = this.q("#confirmActionModal");
+        if (!this.confirmation) {
+            this.confirmation = new ConfirmActionWid({id: this.confirmModal});
+        }
+        this.confirmation.setAction(action, items.map((item) => item.name).join(", "));
+        this.confirmation.onsubmit(() => {
+            modal.off("hidden.bs.modal.automation").one("hidden.bs.modal.automation", onConfirm);
+        });
+        modal.modal("show");
     }
 
-    confirmForce(name, onConfirm) {
-        new ConfirmActionWid({
-            id: this.confirmModal,
-            action: "destroy",
-            name: name,
-            message: "destroy",
-        }).onsubmit(onConfirm);
-        $(this.confirmModal).modal("show");
+    async removeSelected(items, options, force = false) {
+        const {success, canForce, key} = options;
+        const conflicts = [];
+        let removed = 0;
+        this.removing = true;
+        this.updateTableActions();
+        try {
+            for (const item of items) {
+                const args = canForce ? [item[key], force] : [item[key]];
+                const result = await new Promise((resolve) => {
+                    this.api.remove(...args, () => resolve(null), (error, reason) => resolve({error, reason}));
+                });
+                if (!result) {
+                    removed++;
+                    continue;
+                }
+                const code = result.error.responseJSON?.error?.code;
+                if (canForce && !force && (code === "in_use" || code === "protected")) {
+                    conflicts.push(item);
+                } else {
+                    this.fail(result.error, `${item.name}: ${result.reason}`);
+                }
+            }
+        } finally {
+            this.removing = false;
+            if (this.view[0].isConnected) {
+                this.updateTableActions();
+                if (removed) {
+                    this.done(items.length === 1 ? I18N.i(success) : `${I18N.i(success)} (${removed}/${items.length})`);
+                    this.refresh();
+                }
+            }
+        }
+        if (conflicts.length && this.view[0].isConnected) {
+            this.confirmRemoval(conflicts, "destroy", () => this.removeSelected(conflicts, options, true));
+        }
     }
 }

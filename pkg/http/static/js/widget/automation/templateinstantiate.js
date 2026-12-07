@@ -16,12 +16,12 @@ export class TemplateInstantiateWid extends FormModalWid {
 
     prefill() {
         const template = this.templateData || {};
+        const networkSources = (template.interfaces || []).map((nic) => nic.source).filter(Boolean).join(", ");
         this.view.find("#instantiateSummary").text(
             [template.image, template.defaultCpu ? `${template.defaultCpu} vCPU` : "",
              template.defaultMem ? `${template.defaultMem} MiB` : "",
              template.defaultUser ? `${I18N.i("initial user")}: ${template.defaultUser}` : "",
-             template.interfaces && template.interfaces[0] && template.interfaces[0].source
-                 ? `${I18N.i("network")}: ${template.interfaces[0].source}` : ""]
+             networkSources ? `${I18N.i("network")}: ${networkSources}` : ""]
                 .filter(Boolean).join(" · "));
         this.view.find("input[name='cloudUser']").val(template.defaultUser || "");
     }

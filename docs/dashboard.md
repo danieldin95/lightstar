@@ -152,7 +152,7 @@ Dashboard:
 
 | Module | What it does |
 | --- | --- |
-| **Guest Templates** | List guest templates, create one from a registered image (name, version, default CPU/memory, initial user, **network interface**, protected flag), **instantiate** one from the per-row **+** action (dedicated dialog: guest name, linked/full clone, hostname, initial user, SSH keys; image/CPU/memory and network come from the template), and delete unused templates. |
+| **Guest Templates** | List guest templates, create one from a registered image (name, version, default CPU/memory, initial user, network interfaces, protected flag), instantiate a selected template, and delete unused templates. |
 | **Image Library** | Register a qcow2/raw file that already lives in a datastore; the API detects the format, records the size and SHA-256, and refuses to remove an image that a template still uses. |
 | **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory, clone mode and initial user, so those fields are not duplicated; the dialog only asks for the project, deploy key and the user's SSH keys. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. |
 | **Deploy Keys** | Generate read-only SSH deploy keys for private repositories, copy the public key once, see fingerprints, and delete keys that no environment still references. |
@@ -164,6 +164,10 @@ The submenu is deep-linkable: each tab has its own URL
 `?tab=secrets`, `?tab=tokens`, `?tab=tasks`), the
 zone selector is preserved across tabs, and the rail count shows the combined
 number of registered images and templates.
+
+Use the checkboxes and the **Actions** menu to manage records. Delete and
+revoke actions accept multiple selections. Select one row to instantiate a
+template or open an environment's SSH access.
 
 The guest detail page has an **SSH access** button. It shows readiness, the
 suggested login user, the `ssh` command and `~/.ssh/config` snippet, an
@@ -198,7 +202,7 @@ host with a `Not allowed at this time` banner until the penalty expires.
 - **Create guest** (Guest instances / Dashboard) builds a guest from a disk or
   ISO. Its last wizard step is **Cloud-init** (hostname, initial user, OpenSSH
   public keys); template and clone fields are not shown.
-- **Instantiate Template** (Automation Center → Guest Templates → row **+**)
+- **Instantiate Template** (Automation Center → Guest Templates → select a template → **Actions**)
   takes the image, CPU, memory, clone-mode defaults and initial user from the
   template, and only asks for the guest name, clone mode, hostname, initial
   user and SSH keys.

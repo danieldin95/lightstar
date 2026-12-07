@@ -185,12 +185,25 @@ export class EnvironmentsPage extends AutomationPage {
                 <th>${I18N.i("project")}</th>
                 <th>${I18N.i("guest")}</th>
                 <th>${I18N.i("owner")}</th>
-                <th>${I18N.i("created")}</th>
-                <th class="text-right">${I18N.i("actions")}</th>`,
+                <th>${I18N.i("created")}</th>`,
             table: {columns: this.columns},
             modals: `
-            <div id="envSshModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>`,
+            <div id="envSshModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered modal-lg" role="document"></div>
+            </div>`,
         });
+    }
+
+    tableActions() {
+        return [
+            {
+                label: "ssh access",
+                icon: "bi-terminal",
+                enabled: (items) => items.length === 1 && Boolean(items[0].instance),
+                run: ([item]) => this.openSSH(item.instance),
+            },
+            this.removalAction({success: "environment deleted", divider: true}),
+        ];
     }
 
     loading() {
@@ -247,11 +260,12 @@ export class EnvironmentsPage extends AutomationPage {
             return;
         }
         let html = "";
-        for (const item of this.items) {
+        for (const [index, item] of this.items.entries()) {
             const project = item.project || {};
             const auth = project.auth && project.auth.secretRef ? project.auth.secretRef : "";
             html += `
             <tr>
+                ${this.rowSelection(index, item.name)}
                 <td class="font-weight-bold">${item.name}</td>
                 <td>${item.template || item.image || "-"}
                     ${item.template && item.image ? `<div class="small text-muted">${item.image}</div>` : ""}</td>
@@ -260,24 +274,9 @@ export class EnvironmentsPage extends AutomationPage {
                 <td>${item.instanceName || "-"}</td>
                 <td>${item.owner || "-"}</td>
                 <td>${(item.createdAt || "").replace("T", " ").replace(/\\+\\d\\d:\\d\\d$/, "")}</td>
-                <td class="text-right">
-                    <button type="button" class="btn btn-outline-dark btn-sm" data-ssh="${item.instance || ""}"
-                            title="${I18N.i("ssh access")}" ${item.instance ? "" : "disabled"}>
-                        <i class="bi bi-terminal" aria-hidden="true"></i>
-                    </button>
-                    <button type="button" class="btn btn-outline-danger btn-sm" data-delete="${item.name}"
-                            title="${I18N.i("delete")}"><i class="bi bi-trash" aria-hidden="true"></i></button>
-                </td>
             </tr>`;
         }
         this.renderRows(html);
-        this.q("[data-ssh]").off("click").on("click", (e) => {
-            this.openSSH($(e.currentTarget).attr("data-ssh"));
-        });
-        this.q("[data-delete]").off("click").on("click", (e) => {
-            const name = $(e.currentTarget).attr("data-delete");
-            this.confirmRemove(name, () => this.remove(name));
-        });
     }
 
     openSSH(uuid) {
@@ -285,15 +284,7 @@ export class EnvironmentsPage extends AutomationPage {
             return;
         }
         const modal = this.parent + " #envSshModal";
-        const wid = new SshInfoWid({id: modal, uuid: uuid});
-        wid.refresh();
+        new SshInfoWid({id: modal, uuid: uuid});
         $(modal).modal("show");
-    }
-
-    remove(name) {
-        this.api.remove(name, () => {
-            this.done(I18N.i("environment deleted"));
-            this.refresh();
-        }, (e, reason) => this.fail(e, reason));
     }
 }

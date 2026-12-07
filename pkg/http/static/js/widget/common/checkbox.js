@@ -17,8 +17,6 @@ export class CheckboxWid {
                 this.change(e);
             },
         });
-        // disable firstly.
-        this.change(this.uuids);
     }
 
     refresh() {
@@ -26,7 +24,7 @@ export class CheckboxWid {
     }
 
     clear() {
-        $(this.child('#on-all')).prop('checked', false);
+        $(this.child('#on-all')).prop({checked: false, indeterminate: false});
         $(this.child('#on-one')).prop('checked', false);
         this.uuids.store = [];
         this.change(this.uuids);

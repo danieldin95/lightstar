@@ -80,8 +80,7 @@ export class Guest extends Container {
             .onsubmit((e) => {
                 ctl.title(Utils.toJSON(e.form));
             });
-        const sshWid = new SshInfoWid({id: this.id('#sshModal'), uuid: this.uuid, name: data.name});
-        $(this.id('#sshModal')).off('show.bs.modal.ssh').on('show.bs.modal.ssh', () => sshWid.refresh());
+        new SshInfoWid({id: this.id('#sshModal'), uuid: this.uuid});
         if (isAdmin) {
             new InstanceRemoveWid({id: this.id('#removeModal'), name: this.name, uuid: this.uuid })
                 .onsubmit((e) => {
@@ -504,8 +503,10 @@ export class Guest extends Container {
                     </div>
                 </div>
             </div>
+            <div id="sshModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered modal-lg" role="document"></div>
+            </div>
             <!-- Remove confirm -->
-            <div id="sshModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="removeModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="confirmActionModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <!-- Setting instance modal -->

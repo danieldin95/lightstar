@@ -15,41 +15,25 @@ export class CheckboxWid {
     }
 
     refresh() {
-        let your = this;
-        let storage = [];
-
-        // listen on all one.
-        $(your.one).each(function (i, e) {
-            $(e).prop('checked', false);
-            $(e).on("change", function(e) {
-                let data = $(this).attr('data');
-                if ($(this).prop('checked')) {
-                    storage.push(data);
-                } else {
-                    storage = storage.filter((v) => v !== data);
-                }
-                your.func({store: storage});
+        const rows = $(this.one);
+        const all = $(this.all);
+        const selectable = () => rows.filter(":enabled").filter((_, row) => !$(row).closest("tr").hasClass("d-none"));
+        const update = () => {
+            const visible = selectable();
+            const selected = visible.filter(":checked");
+            all.prop({
+                checked: visible.length > 0 && selected.length === visible.length,
+                indeterminate: selected.length > 0 && selected.length < visible.length,
             });
-        });
+            this.func({store: selected.map((_, row) => $(row).attr("data")).get()});
+        };
 
-        // listen on all and change to one.
-        $(your.all).prop('checked', false);
-        $(your.all).on("change", function(e) {
-            storage = []; // empty
-            if ($(this).prop('checked')) {
-                $(your.one).each(function (i, e) {
-                    if ($(e).closest('tr').hasClass('d-none')) {
-                        return;
-                    }
-                    storage.push($(e).attr('data'));
-                    $(e).prop('checked', true);
-                });
-            } else {
-                $(your.one).each(function (i, e) {
-                    $(e).prop('checked', false);
-                });
-            }
-            your.func({store: storage});
+        rows.prop("checked", false).off("change.list-checkbox").on("change.list-checkbox", update);
+        all.off("change.list-checkbox").on("change.list-checkbox", () => {
+            rows.prop("checked", false);
+            selectable().prop("checked", all.prop("checked"));
+            update();
         });
+        update();
     }
 }

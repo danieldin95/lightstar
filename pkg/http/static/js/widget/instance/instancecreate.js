@@ -129,7 +129,7 @@ export class InstanceCreateWid extends FormModalWid {
 
     template(props) {
         return this.compile(`
-        <div class="modal-dialog modal-dialog-centered create-modal modal-lg" role="document">
+        <div class="modal-dialog modal-dialog-centered create-modal create-modal-scrollable modal-lg" role="document">
         <div class="modal-content ">
             <div class="modal-header">
                 <h7 class="page-head">
@@ -269,6 +269,7 @@ export class InstanceCreateWid extends FormModalWid {
                 </div>
                 </form>
                 </div>
+            </div>
             </div>
             <div class="modal-footer text-right">
                 <button type="button" id="btn-prev" class="btn btn-outline-dark btn-sm">

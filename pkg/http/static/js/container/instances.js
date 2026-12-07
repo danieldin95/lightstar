@@ -6,6 +6,16 @@ import {InstanceCreateWid} from '../widget/instance/instancecreate.js';
 import {I18N} from "../lib/i18n.js";
 import {InstanceApi} from "../api/instanceapi.js";
 import {Role} from "../lib/role.js";
+import {renderTableActions} from "../widget/common/tableactions.js";
+
+const actions = [
+    {id: "more-start", label: "power on", icon: "bi-play-fill"},
+    {id: "more-shutdown", label: "power off", icon: "bi-stop-fill"},
+    {id: "more-suspend", label: "suspend", icon: "bi-pause-fill", divider: true},
+    {id: "more-resume", label: "resume", icon: "bi-play-fill"},
+    {id: "more-reset", label: "reset", icon: "bi-arrow-counterclockwise", divider: true},
+    {id: "more-destroy", label: "destroy", icon: "bi-x-octagon"},
+];
 
 export class Instances extends Container {
     // {
@@ -70,20 +80,7 @@ export class Instances extends Container {
                         <button id="start" type="button" class="btn btn-outline-dark btn-sm">
                             <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
                         </button>
-                        <button id="more" type="button" class="btn btn-outline-dark btn-sm dropdown-toggle"
-                                data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                            <i class="bi bi-three-dots" aria-hidden="true"></i>{{'actions' | i}}
-                        </button>
-                        <div name="btn-more" class="dropdown-menu">
-                            <a id="more-start" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}</a>
-                            <a id="more-shutdown" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-stop-fill" aria-hidden="true"></i>{{'power off' | i}}</a>
-                            <div class="dropdown-divider"></div>
-                            <a id="more-suspend" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-pause-fill" aria-hidden="true"></i>{{'suspend' | i}}</a>
-                            <a id="more-resume" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-play-fill" aria-hidden="true"></i>{{'resume' | i}}</a>
-                            <div class="dropdown-divider"></div>
-                            <a id="more-reset" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'reset' | i}}</a>
-                            <a id="more-destroy" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-x-octagon" aria-hidden="true"></i>{{'destroy' | i}}</a>
-                        </div>
+                        ${renderTableActions(actions)}
                     </div>
                     <div class="col-auto list-toolbar-right">
                         <div class="list-filter">

@@ -1,5 +1,6 @@
 import {Widget} from "../widget.js";
 import {I18N} from "../../lib/i18n.js";
+import {hideModal} from "../../lib/modal.js";
 import {Toast} from "../../lib/toast.js";
 import {SshInfoApi, PortMapApi} from "../../api/automationapi.js";
 
@@ -9,31 +10,23 @@ export class SshInfoWid extends Widget {
     constructor(props) {
         super(props);
         this.uuid = props.uuid;
-        this.name = props.name || "";
-        this.wid = props.id;
-        this.rendered = false;
         this.info = null;
-    }
 
-    ensure() {
-        if (this.rendered) {
-            return;
-        }
+        const modal = $(this.id);
         this.view = $(this.template());
-        $(this.wid).html(this.view);
-        // Delegate once per widget instance and use only Bootstrap's hide();
-        // touching modal classes by hand leaves _isShown set and the next open
-        // silently does nothing.
-        $(this.wid).off("click.ssh-close").on("click.ssh-close", "[data-close]", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            $(this.wid).modal("hide");
-        });
-        this.rendered = true;
+        // Bootstrap keeps a reference to the dialog for its transitions.
+        modal.children(".modal-dialog").html(this.view);
+        modal.off(".ssh")
+            .on("show.bs.modal.ssh", () => this.refresh())
+            .on("hide.bs.modal.ssh", function () {
+                if (this.contains(document.activeElement)) {
+                    document.activeElement.blur();
+                }
+            })
+            .on("click.ssh", "[data-ssh-cancel]", () => hideModal(modal));
     }
 
     refresh() {
-        this.ensure();
         this.body().html(`<div class="text-muted">${I18N.i("loading")}...</div>`);
         new SshInfoApi().get(this.uuid, (info) => {
             this.info = info;
@@ -216,7 +209,6 @@ export class SshInfoWid extends Widget {
 
     template() {
         return this.compile(`
-        <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
         <div class="modal-content">
             <div class="modal-header">
                 <h7 class="modal-title page-head">
@@ -226,11 +218,10 @@ export class SshInfoWid extends Widget {
             </div>
             <div class="modal-body" data-body></div>
             <div class="modal-footer">
-                <button type="button" data-close class="btn btn-outline-dark btn-sm">
-                    <i class="bi bi-x-lg" aria-hidden="true"></i>{{'close' | i}}
+                <button type="button" data-ssh-cancel class="btn btn-outline-dark btn-sm">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>{{'cancel' | i}}
                 </button>
             </div>
-        </div>
         </div>`);
     }
 }
