@@ -716,10 +716,10 @@
   "bootstrap log": "引导日志",
   "view bootstrap log": "查看引导日志",
   "bootstrap log hint": "从客户机串口控制台采集的 clone 与创建后命令输出。",
-  "bootstrap log empty": "暂无输出，cloud-init 可能还在执行。",
+  "bootstrap log empty": "cloud-init 正在安装依赖，项目引导随后开始，通常需要 1-2 分钟。",
   "bootstrap log unavailable": "无法读取引导日志",
   "bootstrap log truncated": "仅显示最近的输出。",
-  "bootstrap not started": "尚未开始",
+  "bootstrap not started": "等待 cloud-init 完成初始化",
   "bootstrap stage clone": "克隆项目",
   "bootstrap stage post-create": "执行创建后命令",
   "bootstrap exit code": "退出码"

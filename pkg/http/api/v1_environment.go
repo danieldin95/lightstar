@@ -587,7 +587,9 @@ func (EnvV1) EnvironmentSSH(w http.ResponseWriter, r *http.Request) {
 }
 
 // environmentLogLimit bounds the console transcript tail returned to clients.
-var environmentLogLimit int64 = 64 * 1024
+// Boot and cloud-init output comes first, so the window has to be large enough
+// to also hold the bootstrap transcript that follows it.
+var environmentLogLimit int64 = 128 * 1024
 
 // consoleLogFor resolves the host-side serial console log of a guest. It is a
 // variable so tests do not need libvirt.
@@ -688,7 +690,7 @@ func (EnvV1) EnvironmentLog(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusServiceUnavailable, "console_log", err.Error())
 		return
 	}
-	text, truncated, err := readConsoleLog(path, environmentLogLimit)
+	text, _, err := readConsoleLog(path, environmentLogLimit)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			ErrorJson(w, http.StatusInternalServerError, "console_log", err.Error())
@@ -701,7 +703,9 @@ func (EnvV1) EnvironmentLog(w http.ResponseWriter, r *http.Request) {
 	status, transcript, cut := bootstrap.ParseConsole(text)
 	payload.Status = status
 	payload.Log = transcript
-	payload.Truncated = truncated || cut
+	// Truncated reports only that the transcript was cut; a tail window that
+	// starts inside the boot log is expected and not worth flagging.
+	payload.Truncated = cut
 	ResponseJson(w, payload)
 }
 

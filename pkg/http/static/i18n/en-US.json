@@ -716,10 +716,10 @@
   "bootstrap log": "Bootstrap log",
   "view bootstrap log": "View bootstrap log",
   "bootstrap log hint": "Clone and post-create output captured from the guest serial console.",
-  "bootstrap log empty": "No output yet; cloud-init may still be running.",
+  "bootstrap log empty": "The project bootstrap starts after cloud-init installs packages; this usually takes a minute or two.",
   "bootstrap log unavailable": "Cannot read the bootstrap log",
   "bootstrap log truncated": "Showing the most recent output only.",
-  "bootstrap not started": "Not started yet",
+  "bootstrap not started": "Waiting for cloud-init",
   "bootstrap stage clone": "Cloning project",
   "bootstrap stage post-create": "Running post-create commands",
   "bootstrap exit code": "Exit code"

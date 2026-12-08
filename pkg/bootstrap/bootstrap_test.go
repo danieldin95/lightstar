@@ -59,7 +59,7 @@ func TestUserDataIncludesDeployKeyAndClone(t *testing.T) {
 		"--branch", "main", "make setup", "known_hosts",
 		"StrictHostKeyChecking=yes", "trap", "rm -f", "/home/ubuntu/.ssh/lightstar_deploy_key",
 		DefaultLogPath, ConsoleMarker + " start", "mark clone running", "mark post-create running",
-		"/dev/ttyS0", "exec > >(tee -a ",
+		"/dev/ttyS0", "exec > >(tee -a ", ">/dev/null",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Fatalf("user-data missing %q:\n%s", want, flat)
@@ -139,6 +139,9 @@ rm() { printf '%s\n' "$2" > "$POST_TEST_CLEANUP"; }
 			status, transcript, cut := ParseConsole(string(logText))
 			if cut || !strings.Contains(transcript, ConsoleMarker+" start") {
 				t.Fatalf("console transcript = %q truncated=%v", transcript, cut)
+			}
+			if !strings.Contains(transcript, ConsoleMarker+" end") {
+				t.Fatalf("transcript has no end marker: %q", transcript)
 			}
 			if tc.fail {
 				if status.State != "failed" || status.Stage != "post-create" || status.ExitCode == 0 {
@@ -227,7 +230,8 @@ func TestParseConsole(t *testing.T) {
 		ConsoleMarker + " stage=post-create state=running rc=0 at=2026-12-08T06:00:20Z\n" +
 		"make: ok\n" +
 		ConsoleMarker + " stage=post-create state=done rc=0 at=2026-12-08T06:00:40Z\n" +
-		ConsoleMarker + " end 2026-12-08T06:00:40Z\n"
+		ConsoleMarker + " end 2026-12-08T06:00:40Z\n" +
+		"-----BEGIN SSH HOST KEY KEYS-----\ntrailing noise\n"
 	status, transcript, cut := ParseConsole(boot)
 	if cut || status.State != "done" || status.Stage != "post-create" || status.ExitCode != 0 {
 		t.Fatalf("status = %+v truncated=%v", status, cut)
@@ -237,6 +241,9 @@ func TestParseConsole(t *testing.T) {
 	}
 	if !strings.Contains(transcript, "make: ok") {
 		t.Fatalf("transcript lost command output: %q", transcript)
+	}
+	if strings.Contains(transcript, "bootstrap end 2026") == false || strings.Contains(transcript, "trailing noise") {
+		t.Fatalf("transcript should stop at the end marker: %q", transcript)
 	}
 
 	failed := ConsoleMarker + " start 2026-12-08T06:00:00Z\n" +
@@ -251,6 +258,14 @@ func TestParseConsole(t *testing.T) {
 	status, transcript, cut = ParseConsole(window)
 	if !cut || status.State != "running" || status.Stage != "clone" || !strings.Contains(transcript, "state=running") {
 		t.Fatalf("window status = %+v truncated=%v (%q)", status, cut, transcript)
+	}
+
+	// Carriage returns from apt/dpkg progress must not break lines.
+	status, transcript, cut = ParseConsole(ConsoleMarker + " start 2026-12-08T06:00:00Z\n" +
+		"(Reading database ... 5%\r(Reading database ... 50%)\r\n" +
+		ConsoleMarker + " stage=clone state=done rc=0 at=2026-12-08T06:00:40Z\n")
+	if strings.Contains(transcript, "\r") || !strings.Contains(transcript, "(Reading database ... 50%)") {
+		t.Fatalf("transcript kept carriage returns: %q", transcript)
 	}
 
 	// Kernel noise with no bootstrap marker yet means "not started".

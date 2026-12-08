@@ -143,6 +143,29 @@ func TestEnvironmentLogPending(t *testing.T) {
 	if payload.Bootstrap.State != "pending" || payload.Log != "" {
 		t.Fatalf("pending payload = %+v", payload)
 	}
+	// Boot noise outside the bootstrap is not a truncated transcript.
+	if payload.Truncated {
+		t.Fatalf("pending payload reported truncation: %+v", payload)
+	}
+}
+
+func TestEnvironmentLogTruncatedTranscript(t *testing.T) {
+	automationFixture(t)
+	seedLogEnvironment(t, "cut-env", "bob", "cut-env-1")
+	// A tail window that starts inside the transcript: stage markers without
+	// the start marker.
+	withConsoleLog(t, bootstrap.ConsoleMarker+
+		" stage=post-create state=running rc=0 at=2026-12-08T06:00:40Z\n")
+	router := v1Router()
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("GET", "http://lightstar/api/v1/environment/cut-env/log", "bob", "bob-secret", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("truncated environment log = %d %s", w.Code, w.Body.String())
+	}
+	payload := decodeLog(t, w.Body.Bytes())
+	if !payload.Truncated || payload.Bootstrap.State != "running" || payload.Bootstrap.Stage != "post-create" {
+		t.Fatalf("truncated payload = %+v", payload)
+	}
 }
 
 func TestEnvironmentLogFailedStage(t *testing.T) {

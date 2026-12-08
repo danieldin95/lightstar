@@ -130,10 +130,13 @@ func UserData(cfg Config) (string, error) {
 		`if [ -w /dev/ttyS0 ]; then console=/dev/ttyS0
 elif [ -w /dev/console ]; then console=/dev/console
 else console=; fi`,
-		"if [ -n \"$console\" ]; then exec > >(tee -a " + shellQuote(logPath) + ` "$console") 2>&1
+		// tee also copies to its own stdout, which cloud-init already mirrors to
+		// the console; discard that copy so every line is logged once.
+		"if [ -n \"$console\" ]; then exec > >(tee -a " + shellQuote(logPath) + ` "$console" >/dev/null) 2>&1
 else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		`echo "` + ConsoleMarker + ` start $(date -u +%Y-%m-%dT%H:%M:%SZ)"`,
 		`mark() { echo "` + ConsoleMarker + ` stage=$1 state=$2 rc=${3:-0} at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; }`,
+		`mark_end() { echo "` + ConsoleMarker + ` end $(date -u +%Y-%m-%dT%H:%M:%SZ)"; }`,
 		fmt.Sprintf("install -d -m 0700 -o %s -g %s %s", user, user, shellQuote(sshDir)),
 		fmt.Sprintf("install -d -o %s -g %s %s", user, user, shellQuote(path.Dir(repoPath))),
 	}
@@ -167,10 +170,13 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 	if gitEnv != "" {
 		clone = gitEnv + " " + clone
 	}
+	// The exit trap closes the transcript even when a stage fails early, and
+	// removes the temporary deploy key.
+	cleanup := "mark_end"
 	if cfg.DeployKey != "" {
-		// Remove the temporary deploy key even when clone or a post command fails.
-		script = append(script, "trap "+shellQuote("rm -f "+shellQuote(keyPath))+" EXIT")
+		cleanup = "rm -f " + shellQuote(keyPath) + "; mark_end"
 	}
+	script = append(script, "trap "+shellQuote(cleanup)+" EXIT")
 	script = append(script, "mark clone running")
 	script = append(script,
 		"su - "+user+" -c "+shellQuote(clone)+" || { rc=$?; mark clone failed $rc; exit $rc; }")
@@ -185,7 +191,6 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 	} else {
 		script = append(script, "mark clone done")
 	}
-	script = append(script, `echo "`+ConsoleMarker+` end $(date -u +%Y-%m-%dT%H:%M:%SZ)"`)
 
 	userData := map[interface{}]interface{}{
 		"packages": []interface{}{"git"},
@@ -219,12 +224,16 @@ type Status struct {
 // longer holds that marker is reported as truncated.
 func ParseConsole(text string) (Status, string, bool) {
 	status := Status{State: "pending"}
-	lines := strings.Split(text, "\n")
-	start, firstStage := -1, -1
+	// apt and dpkg draw progress with carriage returns; drop them so the
+	// transcript does not break lines in the middle of a word in the UI.
+	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
+	start, firstStage, end := -1, -1, -1
 	for i, line := range lines {
 		switch {
 		case strings.Contains(line, ConsoleMarker+" start"):
 			start = i
+		case strings.Contains(line, ConsoleMarker+" end"):
+			end = i
 		case firstStage < 0 && strings.Contains(line, ConsoleMarker+" stage="):
 			firstStage = i
 		}
@@ -236,12 +245,17 @@ func ParseConsole(text string) (Status, string, bool) {
 		}
 		start, truncated = firstStage, true
 	}
-	for i := start; i < len(lines); i++ {
+	stop := len(lines)
+	if end > start {
+		// Everything after the end marker is cloud-init's own output.
+		stop = end + 1
+	}
+	for i := start; i < stop; i++ {
 		if strings.Contains(lines[i], ConsoleMarker+" stage=") {
 			status = parseMarkers(lines[i])
 		}
 	}
-	transcript := strings.TrimRight(strings.Join(lines[start:], "\n"), "\n")
+	transcript := strings.TrimRight(strings.Join(lines[start:stop], "\n"), "\n")
 	return status, transcript, truncated
 }
 
