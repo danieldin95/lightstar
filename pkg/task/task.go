@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,14 +23,22 @@ const (
 	StateFailed  = "failed"
 )
 
+var (
+	ErrNotFound = errors.New("task not found")
+	ErrActive   = errors.New("only completed or failed tasks can be deleted")
+)
+
 // Task is the public representation of a background operation.
 type Task struct {
 	Id         string   `json:"id"`
 	Op         string   `json:"op"`
+	Target     string   `json:"target,omitempty"`
+	Stage      string   `json:"stage,omitempty"`
 	User       string   `json:"user"`
 	State      string   `json:"state"`
 	Progress   int      `json:"progress"`
 	Error      string   `json:"error,omitempty"`
+	ErrorCode  string   `json:"errorCode,omitempty"`
 	Items      []string `json:"items,omitempty"`
 	CreatedAt  string   `json:"createdAt"`
 	StartedAt  string   `json:"startedAt,omitempty"`
@@ -68,11 +77,22 @@ func Init(file string, max int) {
 		return
 	}
 	DEFAULT.Tasks = make(map[string]*Task, len(tasks))
+	interrupted := false
 	for i := range tasks {
 		task := tasks[i]
 		if task.Id != "" {
+			if task.State == StatePending || task.State == StateRunning {
+				task.State = StateFailed
+				task.ErrorCode = "interrupted"
+				task.Error = "service restarted before task completed"
+				task.FinishedAt = time.Now().Format(time.RFC3339)
+				interrupted = true
+			}
 			DEFAULT.Tasks[task.Id] = &task
 		}
+	}
+	if interrupted {
+		DEFAULT.saveLocked()
 	}
 }
 
@@ -84,9 +104,9 @@ func newId() string {
 	return "t-" + hex.EncodeToString(data[:])
 }
 
-func (r *Registry) saveLocked() {
+func (r *Registry) saveLocked() error {
 	if r.File == "" {
-		return
+		return nil
 	}
 	tasks := make([]Task, 0, len(r.Tasks))
 	for _, task := range r.Tasks {
@@ -99,30 +119,32 @@ func (r *Registry) saveLocked() {
 	data, err := json.MarshalIndent(tasks, "", "  ")
 	if err != nil {
 		libstar.Warn("task.save %s", err)
-		return
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(r.File), 0755); err != nil {
 		libstar.Warn("task.save %s", err)
-		return
+		return err
 	}
 	temp, err := os.CreateTemp(filepath.Dir(r.File), ".tasks-*")
 	if err != nil {
 		libstar.Warn("task.save %s", err)
-		return
+		return err
 	}
 	defer os.Remove(temp.Name())
 	if _, err := temp.Write(data); err != nil {
 		_ = temp.Close()
 		libstar.Warn("task.save %s", err)
-		return
+		return err
 	}
 	if err := temp.Close(); err != nil {
 		libstar.Warn("task.save %s", err)
-		return
+		return err
 	}
 	if err := os.Rename(temp.Name(), r.File); err != nil {
 		libstar.Warn("task.save %s", err)
+		return err
 	}
+	return nil
 }
 
 // Create registers a pending task.
@@ -165,6 +187,26 @@ func (r *Registry) Get(id string) (Task, bool) {
 	return copy, true
 }
 
+// Delete removes a terminal task record, leaving its created resources intact.
+// The state check and deletion share the lock with Update.
+func (r *Registry) Delete(id string) error {
+	r.Lock.Lock()
+	defer r.Lock.Unlock()
+	item := r.Tasks[id]
+	if item == nil {
+		return ErrNotFound
+	}
+	if item.State != StateDone && item.State != StateFailed {
+		return ErrActive
+	}
+	delete(r.Tasks, id)
+	if err := r.saveLocked(); err != nil {
+		r.Tasks[id] = item
+		return err
+	}
+	return nil
+}
+
 func (r *Registry) List(user string) []Task {
 	r.Lock.RLock()
 	defer r.Lock.RUnlock()
@@ -186,6 +228,8 @@ func Create(op, user string) Task { return DEFAULT.Create(op, user) }
 func Update(id string, fn func(*Task)) { DEFAULT.Update(id, fn) }
 
 func Get(id string) (Task, bool) { return DEFAULT.Get(id) }
+
+func Delete(id string) error { return DEFAULT.Delete(id) }
 
 func List(user string) []Task { return DEFAULT.List(user) }
 

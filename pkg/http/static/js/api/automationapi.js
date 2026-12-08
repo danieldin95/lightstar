@@ -49,12 +49,28 @@ export class TokenApi extends V1Api {
 
 // Background tasks started by batch operations.
 export class TaskApi extends V1Api {
+    remove(id, withInstances, done, fail) {
+        const suffix = "/task/" + encodeURIComponent(id) + (withInstances ? "?withInstances=true" : "");
+        this.deleteJSON(suffix, done, fail);
+    }
+
+    create(data, done, fail) {
+        this.postJSON("/instance/batch", data, done, fail);
+    }
+
     list(done, fail) {
         this.getJSON("/task", done, fail);
     }
 
     get(id, done, fail) {
         this.getJSON("/task/" + encodeURIComponent(id), done, fail);
+    }
+}
+
+// Single guest creation. async=true answers 202 with a background task id.
+export class InstanceCreateApi extends V1Api {
+    createAsync(data, done, fail) {
+        this.postJSON("/instance?async=true", data, done, fail);
     }
 }
 
@@ -96,6 +112,10 @@ export class PortMapApi extends V1Api {
 
 // SSH deploy keys used to clone private repositories.
 export class DeployKeyApi extends V1Api {
+    publicKeyURL(name) {
+        return this.url("/secret/" + encodeURIComponent(name) + "/public-key");
+    }
+
     list(done, fail) {
         this.getJSON("/secret", done, fail);
     }
@@ -110,6 +130,13 @@ export class DeployKeyApi extends V1Api {
     }
 }
 
+// Environment access test: resolves the deploy key and runs git ls-remote.
+export class EnvironmentPreflightApi extends V1Api {
+    test(data, done, fail) {
+        this.postJSON("/environment/preflight", data, done, fail);
+    }
+}
+
 // Project environments: image + git project + injected SSH keys.
 export class EnvironmentApi extends V1Api {
     list(done, fail) {
@@ -121,7 +148,7 @@ export class EnvironmentApi extends V1Api {
     }
 
     create(data, done, fail) {
-        this.postJSON("/environment", data, done, fail);
+        this.postJSON("/environment?async=true", data, done, fail);
     }
 
     remove(name, done, fail) {
@@ -130,5 +157,10 @@ export class EnvironmentApi extends V1Api {
 
     ssh(name, done, fail) {
         this.getJSON("/environment/" + encodeURIComponent(name) + "/ssh", done, fail);
+    }
+
+    // Clone and post-create transcript captured inside the guest.
+    log(name, done, fail) {
+        this.getJSON("/environment/" + encodeURIComponent(name) + "/log", done, fail);
     }
 }

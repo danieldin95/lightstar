@@ -65,6 +65,7 @@ export class SshInfoWid extends Widget {
         if (mappingRows === "") {
             mappingRows = `<tr><td colspan="4" class="text-center text-muted">${I18N.i("no port mappings")}</td></tr>`;
         }
+        const bindOptions = this.bindOptions(info);
         this.body().html(`
             <div class="card-body-hdl mb-2">
                 <span class="font-weight-bold">${info.name}</span>
@@ -110,6 +111,10 @@ export class SshInfoWid extends Widget {
             <div class="form-group mb-1">
                 <label class="col-form-label-sm">${I18N.i("port mappings")}</label>
                 <div class="input-group input-group-sm mb-2">
+                    <select id="sshBind" class="form-control" style="max-width:230px"
+                            aria-label="${I18N.i("bind address")}">
+                        ${bindOptions}
+                    </select>
                     <input id="sshGuestPort" type="number" min="1" max="65535" class="form-control"
                            value="22" placeholder="${I18N.i("guest port")}">
                     <div class="input-group-append">
@@ -118,6 +123,7 @@ export class SshInfoWid extends Widget {
                         </button>
                     </div>
                 </div>
+                <small class="form-text text-muted mb-2">${I18N.i("bind address hint")}</small>
                 <div class="card-body-tbl">
                     <table class="table table-sm table-striped mb-0">
                         <thead><tr>
@@ -188,13 +194,38 @@ export class SshInfoWid extends Widget {
         window.open(this.info.webssh, "_blank");
     }
 
+    // bindOptions renders the local addresses a forward can listen on. The
+    // server reports the host's interface addresses plus the configured
+    // default; loopback and the wildcards get a human readable label.
+    bindOptions(info) {
+        const esc = (value) => $("<div>").text(value == null ? "" : String(value)).html();
+        let addresses = Array.isArray(info.bindAddresses) ? info.bindAddresses.filter(Boolean) : [];
+        if (addresses.length === 0) {
+            addresses = ["127.0.0.1", "0.0.0.0"];
+        }
+        const selected = info.defaultBind || "127.0.0.1";
+        if (!addresses.includes(selected)) {
+            addresses = [selected].concat(addresses);
+        }
+        return addresses.map((address) => {
+            let label = address;
+            if (address === "127.0.0.1") {
+                label = `${address} (${I18N.i("bind loopback")})`;
+            } else if (address === "0.0.0.0" || address === "::") {
+                label = `${address} (${I18N.i("bind all interfaces")})`;
+            }
+            return `<option value="${esc(address)}"${address === selected ? " selected" : ""}>${esc(label)}</option>`;
+        }).join("");
+    }
+
     addMapping() {
         const port = parseInt(this.view.find("#sshGuestPort").val(), 10);
         if (!port || port < 1 || port > 65535) {
             Toast.show("warning", I18N.i("invalid guest port"));
             return;
         }
-        new PortMapApi().add(this.uuid, {guestPort: port, protocol: "tcp"}, () => {
+        const bind = (this.view.find("#sshBind").val() || "").trim();
+        new PortMapApi().add(this.uuid, {guestPort: port, protocol: "tcp", bind: bind}, () => {
             Toast.show("success", I18N.i("port mapping created"));
             this.refresh();
         }, (e, reason) => Toast.show("warning", reason));

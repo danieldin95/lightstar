@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"text/tabwriter"
 )
 
@@ -88,6 +89,7 @@ func (c *commands) guestPortMap(args []string) int {
 		var resp struct {
 			Items []struct {
 				Id          string `json:"id"`
+				Host        string `json:"host"`
 				HostPort    int    `json:"hostPort"`
 				ConnectHost string `json:"connectHost"`
 				GuestPort   int    `json:"guestPort"`
@@ -99,13 +101,13 @@ func (c *commands) guestPortMap(args []string) int {
 			return c.fail(err)
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tHOST PORT\tGUEST PORT\tCONNECT")
+		fmt.Fprintln(w, "ID\tBIND\tGUEST PORT\tCONNECT")
 		for _, item := range resp.Items {
 			connect := item.URL
 			if item.Command != "" {
 				connect = item.Command
 			}
-			fmt.Fprintf(w, "%s\t%s:%d\t%d\t%s\n", item.Id, item.ConnectHost, item.HostPort, item.GuestPort, connect)
+			fmt.Fprintf(w, "%s\t%s:%d\t%d\t%s\n", item.Id, item.Host, item.HostPort, item.GuestPort, connect)
 		}
 		_ = w.Flush()
 		return 0
@@ -114,10 +116,14 @@ func (c *commands) guestPortMap(args []string) int {
 		fs.SetOutput(os.Stderr)
 		guestPort := fs.Int("guest-port", 22, "")
 		protocol := fs.String("protocol", "tcp", "")
+		bind := fs.String("bind", "", "")
 		if err := fs.Parse(args[2:]); err != nil || fs.NArg() != 0 {
 			return 2
 		}
 		body := map[string]interface{}{"guestPort": *guestPort, "protocol": *protocol}
+		if strings.TrimSpace(*bind) != "" {
+			body["bind"] = strings.TrimSpace(*bind)
+		}
 		raw, err := c.client.Post(base, body)
 		if err != nil {
 			return c.fail(err)
@@ -128,6 +134,7 @@ func (c *commands) guestPortMap(args []string) int {
 		}
 		var mapping struct {
 			Id          string `json:"id"`
+			Host        string `json:"host"`
 			ConnectHost string `json:"connectHost"`
 			HostPort    int    `json:"hostPort"`
 			GuestPort   int    `json:"guestPort"`
@@ -138,6 +145,7 @@ func (c *commands) guestPortMap(args []string) int {
 			return c.fail(err)
 		}
 		fmt.Printf("id       %s\n", mapping.Id)
+		fmt.Printf("bind     %s:%d\n", mapping.Host, mapping.HostPort)
 		fmt.Printf("forward  %s:%d -> guest:%d\n", mapping.ConnectHost, mapping.HostPort, mapping.GuestPort)
 		if mapping.Command != "" {
 			fmt.Printf("ssh      %s\n", mapping.Command)

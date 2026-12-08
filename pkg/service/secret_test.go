@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,90 @@ func secretFixture(t *testing.T) *Secrets {
 		t.Fatal(err)
 	}
 	return secrets
+}
+
+func TestImportLoginPublicKey(t *testing.T) {
+	secrets := secretFixture(t)
+	deploy, err := secrets.CreateDeployKey("deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := secrets.ImportPublicKey("laptop", "  "+deploy.PublicKey+"\r\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported.Type != "ssh_public_key" || imported.PublicKey != deploy.PublicKey || imported.Fingerprint != deploy.Fingerprint {
+		t.Fatalf("imported = %+v", imported)
+	}
+	if _, err := secrets.PrivateKey("laptop"); err == nil {
+		t.Fatal("public-only key was accepted as a git credential")
+	}
+	data, err := os.ReadFile(secrets.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records map[string]map[string]interface{}
+	if err := json.Unmarshal(data, &records); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := records["laptop"]["privateKey"]; exists {
+		t.Fatal("imported key has a privateKey field")
+	}
+	// Repair old generated-key fingerprints on load without changing the key.
+	records["deploy"]["fingerprint"] = "legacy-fingerprint"
+	data, _ = json.Marshal(records)
+	if err := os.WriteFile(secrets.File, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := &Secrets{}
+	if err := reloaded.Load(secrets.File, secrets.KeyFile); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := reloaded.Get("laptop")
+	if !ok || got != imported {
+		t.Fatalf("public key did not survive reload: %+v", got)
+	}
+	got, _ = reloaded.Get("deploy")
+	if got.Fingerprint != deploy.Fingerprint {
+		t.Fatalf("legacy fingerprint was not repaired: %+v", got)
+	}
+	if removed, err := reloaded.Del("laptop"); err != nil || !removed {
+		t.Fatalf("remove imported key = %v, %v", removed, err)
+	}
+}
+
+func TestImportPublicKeyValidation(t *testing.T) {
+	secrets := secretFixture(t)
+	deploy, err := secrets.CreateDeployKey("deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKey, err := secrets.PrivateKey("deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, key string }{
+		{"empty", ""}, {"malformed", "ssh-ed25519 not-a-key"},
+		{"truncated", "ssh-ed25519 AAAA"}, {"private", privateKey},
+		{"multiple", deploy.PublicKey + "\n" + deploy.PublicKey},
+		{"options", `from="127.0.0.1" ` + deploy.PublicKey},
+		{"too large", strings.Repeat("x", 16385)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := secrets.ImportPublicKey("invalid", tc.key); err == nil {
+				t.Fatal("invalid key accepted")
+			}
+			if _, exists := secrets.Get("invalid"); exists {
+				t.Fatal("failed import created a record")
+			}
+		})
+	}
+	if _, err := secrets.ImportPublicKey("deploy", deploy.PublicKey); err == nil {
+		t.Fatal("duplicate name accepted")
+	}
+	if _, err := secrets.ImportPublicKey("bad name", deploy.PublicKey); err == nil {
+		t.Fatal("invalid name accepted")
+	}
 }
 
 func TestDeployKeyGenerateAndDecrypt(t *testing.T) {
@@ -52,6 +137,10 @@ func TestDeployKeyGenerateAndDecrypt(t *testing.T) {
 		want := strings.Fields(created.PublicKey)
 		if len(fields) < 2 || len(want) < 2 || fields[1] != want[1] {
 			t.Fatalf("public key mismatch: %v vs %v", fields, want)
+		}
+		fingerprint, err := exec.Command("ssh-keygen", "-l", "-E", "sha256", "-f", path).Output()
+		if err != nil || len(strings.Fields(string(fingerprint))) < 2 || strings.Fields(string(fingerprint))[1] != created.Fingerprint {
+			t.Fatalf("fingerprint differs from OpenSSH: %q, %v", fingerprint, err)
 		}
 	}
 

@@ -2,6 +2,9 @@ package compute
 
 import (
 	"encoding/xml"
+	"errors"
+	"strings"
+
 	"github.com/danieldin95/lightstar/pkg/libstar"
 )
 
@@ -142,6 +145,54 @@ type DevicesXML struct {
 	Sound       SoundDeviceXML     `xml:"sound" json:"sound"`
 	Video       VideoDeviceXML     `xml:"video" json:"video"`
 	Channels    []ChannelDeviceXML `xml:"channel" json:"channel"`
+	Serials     []SerialXML        `xml:"serial" json:"serial,omitempty"`
+}
+
+// SerialXML is the guest serial console. Its log file keeps everything the
+// guest writes to the serial port in a host file, which is how the project
+// bootstrap transcript is read back without an agent inside the guest.
+type SerialXML struct {
+	XMLName xml.Name         `xml:"serial" json:"-"`
+	Type    string           `xml:"type,attr" json:"type"` // pty
+	Log     *ChardevLogXML   `xml:"log,omitempty" json:"log,omitempty"`
+	Target  *SerialTargetXML `xml:"target,omitempty" json:"target,omitempty"`
+}
+
+// ChardevLogXML asks libvirt to keep character device output in a file.
+type ChardevLogXML struct {
+	XMLName xml.Name `xml:"log" json:"-"`
+	File    string   `xml:"file,attr" json:"file"`
+	Append  string   `xml:"append,attr,omitempty" json:"append,omitempty"`
+}
+
+type SerialTargetXML struct {
+	XMLName xml.Name `xml:"target" json:"-"`
+	Port    string   `xml:"port,attr,omitempty" json:"port,omitempty"`
+}
+
+// ErrNoConsoleLog reports a guest defined without a serial console log.
+var ErrNoConsoleLog = errors.New("guest has no console log")
+
+// ConsoleLogFile returns the host path capturing the serial console, or "".
+func (domain *DomainXML) ConsoleLogFile() string {
+	for _, serial := range domain.Devices.Serials {
+		if serial.Log != nil && strings.TrimSpace(serial.Log.File) != "" {
+			return strings.TrimSpace(serial.Log.File)
+		}
+	}
+	return ""
+}
+
+// ConsoleLogFile asks libvirt for the host path of the guest console log.
+func (d *Domain) ConsoleLogFile() (string, error) {
+	obj := NewDomainXMLFromDom(d, false)
+	if obj == nil {
+		return "", libstar.NewErr("cannot read the domain XML of the guest")
+	}
+	if path := obj.ConsoleLogFile(); path != "" {
+		return path, nil
+	}
+	return "", ErrNoConsoleLog
 }
 
 // Bus 0: root

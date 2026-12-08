@@ -179,10 +179,25 @@ func (c *commands) tokenList() int {
 
 func (c *commands) task(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, "usage: startctl task show <id>|list\n")
+		fmt.Fprint(os.Stderr, "usage: startctl task show <id>|list|delete <id>\n")
 		return 2
 	}
 	switch args[0] {
+	case "delete":
+		if len(args) != 2 {
+			fmt.Fprint(os.Stderr, "usage: startctl task delete <id>\n")
+			return 2
+		}
+		raw, err := c.client.Delete("/api/v1/task/" + url.PathEscape(args[1]))
+		if err != nil {
+			return c.fail(err)
+		}
+		if c.json {
+			fmt.Println(string(raw))
+		} else {
+			fmt.Printf("deleted task %s\n", args[1])
+		}
+		return 0
 	case "show":
 		if len(args) != 2 {
 			fmt.Fprint(os.Stderr, "usage: startctl task show <id>\n")
@@ -199,10 +214,13 @@ func (c *commands) task(args []string) int {
 		var obj struct {
 			Id         string   `json:"id"`
 			Op         string   `json:"op"`
+			Target     string   `json:"target"`
+			Stage      string   `json:"stage"`
 			User       string   `json:"user"`
 			State      string   `json:"state"`
 			Progress   int      `json:"progress"`
 			Error      string   `json:"error"`
+			ErrorCode  string   `json:"errorCode"`
 			Items      []string `json:"items"`
 			CreatedAt  string   `json:"createdAt"`
 			FinishedAt string   `json:"finishedAt"`
@@ -212,10 +230,19 @@ func (c *commands) task(args []string) int {
 		}
 		fmt.Printf("id        %s\n", obj.Id)
 		fmt.Printf("op        %s\n", obj.Op)
+		if obj.Target != "" {
+			fmt.Printf("target    %s\n", obj.Target)
+		}
+		if obj.Stage != "" {
+			fmt.Printf("stage     %s\n", obj.Stage)
+		}
 		fmt.Printf("user      %s\n", obj.User)
 		fmt.Printf("state     %s (%d%%)\n", obj.State, obj.Progress)
 		if obj.Error != "" {
 			fmt.Printf("error     %s\n", obj.Error)
+		}
+		if obj.ErrorCode != "" {
+			fmt.Printf("code      %s\n", obj.ErrorCode)
 		}
 		if len(obj.Items) > 0 {
 			fmt.Printf("items     %s\n", strings.Join(obj.Items, ","))

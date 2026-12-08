@@ -109,11 +109,85 @@ LightStar 宿主机上（默认只绑定 `127.0.0.1`）。
 | M4 cloud-init 与 guest agent | `instance` | linked clone 创建、`cloudInit.sshKeys`/hostname/user、用生成的密钥真实 SSH 登录、status 上报 `guestAgent`、非法 SSH key 422 |
 | M5 就绪、IP、SSH、端口映射、WebSSH | `instance`、`ssh` | status `state/ready/ip/guestAgent/ssh.port=22/checkedAt`、就绪轮询、SSH bundle 字段、手动地址设置/校验/清除、端口映射 201/9000-9999/列表/删除/404/400、通过映射的真实 TCP 连接、WebSSH 目标 |
 | M6 任务与 SSE 事件 | `instance` | `GET /api/v1/events` 返回 `text/event-stream`、`data:` 帧、回放 `instance.created`/`: ready`；异步批量任务轮询 |
-| M15 项目环境 | `environment`、`cli` | 环境校验/预检错误（template+image、未知/缺失模板、缺少 project.url、认证类型/secretRef、不可达仓库 `project_unreachable`、非法 sshKeys）；happy path 创建/重复 409/列表/详情/ssh/删除并回收客户机；可选客户机内克隆校验 |
+| M15 项目环境 | `environment`、`cli` | 环境校验/预检错误（template+image、未知/缺失模板、缺少 project.url、认证类型/secretRef、不可达仓库 `project_unreachable`、非法 sshKeys）；happy path 创建/重复 409/列表/详情/ssh/删除并回收客户机；可选客户机内克隆校验；引导日志接口（state 到达 done；客户机没有串口日志时 skip） |
 | M16 Deploy Key Secret | `environment`、`cli` | Secret 创建（只返回公钥、fingerprint）、重复 422、列表只含公开信息、未知 404、被环境引用 409、删除 200 |
 | Dashboard 自动化界面 | `health` | `container/automation.js`、`widget/automation/*`、`api/automationapi.js`、`images/automation.svg` 为公开 200；`/static/sshy` 下的 WebSSH 资源需会话/Token 才返回 200，匿名访问 WebSSH 页面返回 401 |
+| WebSSH 私钥登录 | 独立 Node 用例 | Ed25519/RSA 私钥解析（OpenSSH、PKCS#1、PKCS#8）、RFC 8032 向量、RSA 签名与 OpenSSL 逐字节一致（`rsa-sha2-256`/`ssh-rsa`）、独立解析生成的 userauth 报文并按 `session-id + request` 验签、拒绝公钥/带口令/ECDSA 密钥、页面加载登录卡片资源 |
 | startctl 透传 | `cli` | `version`、`health`、`token create/list/delete`、`image list`、`template create --network`/list/delete、`guest create --template/--label/--ssh-key`、show/list/wait/ssh/portmap add/list/remove、remove --force、`secret create/list/delete`、`environment list/show/ssh`（有 git 夹具时含 create/delete） |
 | v0.9 未实现能力 | `gaps` | TTL 续期、janitor/`POST /api/v1/gc`、forensics、`GET /metrics`、`DELETE /api/v1/instance?label=...`、在线快照：各探测一次并始终记 SKIP，附实际 HTTP 状态 |
+
+模板引用保护可运行 `go test -mod=vendor ./pkg/http/api -run 'TestCatalogTemplateReferenceProtection|TestCatalogEnvironmentTemplateProtectionWithoutGuestMetadata'`，覆盖列表/详情状态、实例与环境引用、重新加载后仍受保护、最后一个引用解除、手动保护保留和显式强制删除。
+
+### Task 专项用例
+
+以下用例在本机使用临时文件和 HTTP 测试服务执行，无需运行 LightStar 或 libvirt：
+
+```bash
+go test -mod=vendor ./pkg/task ./pkg/http/api ./cmd/startctl -run 'TestTask|TestV1Task|TestRunTask' -v
+```
+
+| 用例 | 操作 | 预期结果 | 测试文件 |
+| --- | --- | --- | --- |
+| 状态与部分结果 | pending → running → done/failed；终态后再次更新 | running 无结束时间；终态写入 RFC3339 结束时间且不覆盖已有值；保留进度、已完成实例与失败原因 | `pkg/task/task_test.go` |
+| 列表过滤与顺序 | 创建不同用户、不同时间的任务；查询全部/指定/不存在用户 | 仅返回匹配用户的任务，按创建时间倒序；不存在用户返回空列表 | `pkg/task/task_test.go` |
+| 未知任务与读取隔离 | 更新不存在的 ID；修改 Get 返回的 items | 不执行更新回调、不新增任务；修改副本不影响内部记录 | `pkg/task/task_test.go` |
+| 持久化与保留上限 | 保存失败任务后重新加载；创建 3 个任务并设 Max=2 | 状态和失败原因可恢复；磁盘仅保留最新 2 个任务，自动创建父目录 | `pkg/task/task_test.go` |
+| 详情认证与权限 | 匿名/错误密码/所有者/管理员/其他用户查询详情 | 分别为 401/401/200/200/403；未知 ID 返回 404；错误带 code 和 message | `pkg/http/api/v1_task_test.go` |
+| 详情字段 | 查询含部分成功结果的失败任务 | ID、操作、用户、状态、进度、items、错误与时间字段完整匹配 | `pkg/http/api/v1_task_test.go` |
+| API 列表 | 空列表、管理员列表、普通用户列表、匿名列表 | 空列表为 `items:[]`/`total:0`；管理员可见全部，普通用户仅见自己的任务，total 匹配；匿名 401 | `pkg/http/api/v1_task_test.go` |
+| CLI 成功与空列表 | `task show/list`，分别使用文本与 `--json` | 正确的 GET 路径和 Bearer 认证；文本展示状态/进度/错误/结果；JSON 保留响应；退出码 0，stderr 为空 | `cmd/startctl/task_test.go` |
+| CLI 服务错误 | 详情返回 403/404；列表返回无效 JSON | 退出码 1，错误写入 stderr，stdout 为空 | `cmd/startctl/task_test.go` |
+| CLI 参数错误 | 缺少子命令/ID、show 多余参数、未知子命令 | 退出码 2，输出用法或错误说明，不发送 HTTP 请求 | `cmd/startctl/task_test.go` |
+
+真实批量创建与轮询仍由 `instance.sh` 覆盖：返回 202 与 taskId，最终 done、
+progress=100，items 与实际创建的两台客户机匹配；`cli.sh` 检查 task list/show。
+`make test` 也执行上述三个包。
+
+Dashboard 交互回归使用本地模拟 API 和仓库中的实际页面、jQuery、Bootstrap 资源，
+无需运行 LightStar 或 libvirt。需要 Node.js 22+ 和 Chrome/Chromium：
+
+```bash
+make test-dashboard
+# 无法自动找到浏览器时：
+LIGHTSTAR_TEST_CHROME=/path/to/chromium node tests/dashboard-tasks.mjs
+# 容器或嵌套沙箱中 Chrome 自身沙箱无法初始化时：
+LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-dashboard
+```
+
+| Dashboard 用例 | 预期结果 |
+| --- | --- |
+| 删除任务 | 已完成/失败任务可勾选并确认删除；确认框列出已创建的虚拟机，可勾选连同磁盘一并删除（环境任务同时删除环境记录）；不勾选则仅删记录并保留虚拟机；等待中/执行中任务不可选；取消与失败保留记录；刷新保留勾选与筛选；全选跳过活动任务 |
+| 只读任务中心 | 不再提供“创建任务”按钮和批量对话框；任务来自模板实例化和项目环境 |
+| 多行创建后命令 | 使用 textarea；换行在表单读取、错误保留与 JSON 提交中保持不变 |
+| New Environment 后台任务 | 校验/提交错误保留表单；防止重复提交；202 后跳转任务详情且保留节点；显示创建阶段、Git 认证错误和实例链接；任务链接刷新后可重开 |
+| GitHub/Gerrit 环境输入 | GitHub 地址自动识别平台并生成 `/home/<用户>/<仓库>`，无需密钥；Gerrit SSH 地址自动识别 Gerrit、选择已有部署密钥并生成路径；提示随平台变化 |
+| 项目访问测试 | 测试访问会把地址、ref 和所选部署密钥提交到预检接口；可访问时显示成功提示，失败时就地显示转义后的服务端原因 |
+| 模板实例化后台任务 | 未填虚拟机名时停留在对话框；只提交一次带模板和 cloud-init 的 `instance.create` 任务；跳转任务中心并显示目标虚拟机，完成后链接到新建虚拟机 |
+| 部署密钥与公钥管理 | 区分两类记录；已有公钥查看/复制/真实 `.pub` 下载；文件导入后仅提示不重复打开、错误保留输入、删除；生成的密钥仍打开一次；项目环境筛除公钥认证条目，登录公钥合并去重 |
+| 导航数量边界 | 中英文、390/768/1024/1440px 下验证 0、9、99、100、999、1000、九位数和最大安全整数；徽标不换行、不溢出，超过 99 显示 99+，title/aria-label 保留原值 |
+| 状态与关键词组合筛选 | 按状态筛选；关键词不区分大小写，支持实例名；无匹配时显示提示 |
+| 详情与部分成功结果 | 展示完整时间、进度、错误及实例链接；链接保留节点 |
+| 自动化各标签页详情 | 点击行或选中一行后使用“操作 → 查看详情”打开只读详情：实例模板、镜像、项目环境、部署密钥、访问令牌和任务；勾选行不打开详情；字段来自 API 且经过转义；虚拟机链接保留节点 |
+| 自动刷新与暂停 | 每 5 秒更新列表和详情，保留筛选；暂停后无请求，手动刷新可用 |
+| 列表/详情失败后重试 | 保留已有数据并显示错误，刷新后恢复；失败详情保留成功实例 |
+| 异步响应与离页 | 旧详情响应不能覆盖新任务；离页后停止轮询 |
+| 文本、空状态与布局 | 服务端文本不执行 HTML；0% 可见；空列表提示；中英文可用；窄屏筛选可用 |
+
+`pkg/http/api/v1_batch_template_test.go` 验证批量请求展开已保存模板的磁盘、规格、
+网络、默认用户与系统标签，并在未知模板、非法克隆方式、磁盘冲突或非法 SSH 公钥时
+拒绝请求且不创建任务。原有展开配置的批量接口保持兼容。
+
+公钥后端用例在 `pkg/service/secret_test.go` 和 `pkg/http/api/v1_public_key_test.go`：
+验证格式校验、私钥/多公钥/过大输入拒绝、持久化、OpenSSH 指纹一致、仅公钥下载、
+401/403/404 和下载文件名，以及登录公钥不能用于仓库认证。
+
+`pkg/http/api/v1_environment_task_test.go` 覆盖异步请求不等待预检、同名并发拒绝、
+Deploy Key 传递、预检/建机失败、成功结果与归属、输入校验，以及同步 API 兼容。
+`pkg/task/task_test.go` 验证重启后未完成任务的中断状态持久化。
+
+`pkg/bootstrap/bootstrap_test.go` 实际执行生成的 shell（替换安装与克隆操作），
+验证多行顺序、Windows 换行、变量共享、引号与项目目录、失败即停止，以及临时
+Deploy Key 在失败后仍会被清理。
 
 ### v0.9 未实现能力
 
@@ -127,9 +201,13 @@ LightStar 宿主机上（默认只绑定 `127.0.0.1`）。
 - 在线快照（离线快照仍由旧 `/api` 接口提供）
 
 `docs/product-roadmap.md` §5.10 记录的实现边界不作为失败：幂等缓存仅在进程内、
-Token scope 目前只在 Token/实例接口强制（模板/镜像 scope 预留）、事件与任务
-不持久化、端口映射在服务重启后需重建；未认证的 `/api/v1` 路由可能被 HTTP
+Token scope 目前只在 Token/实例接口强制（模板/镜像 scope 预留）、事件不持久化
+（任务记录通过 `tasks.json` 持久化）、端口映射在服务重启后需重建；未认证的 `/api/v1` 路由可能被 HTTP
 中间件以纯文本 401 提前拦截而不是 v1 错误信封（此时套件把信封检查记为 SKIP）。
+
+### WebSSH 私钥登录
+
+`node tests/sshy-auth.mjs`（或 `make test-webssh`）在无需浏览器与 SSH 服务的情况下校验浏览器端私钥认证模块：SHA-1/256/512 与 Ed25519（含 RFC 8032 向量）对照 Node 的 OpenSSL 实现；解析并签名 `ssh-keygen` 生成的 OpenSSH、PKCS#1、PKCS#8 格式 Ed25519/RSA 私钥；RSA `rsa-sha2-256`/`ssh-rsa` 签名与 OpenSSL 逐字节一致；独立解析生成的 `SSH_MSG_USERAUTH_REQUEST` 报文并按 `session-id + request` 验签；拒绝公钥、带口令与 ECDSA 密钥；检查 `/static/sshy/index.html` 的脚本顺序、`defer`、样式与两种登录方式。`ssh-keygen` 可选：缺失时跳过 OpenSSH 格式相关用例。
 
 ### 报告
 

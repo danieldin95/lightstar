@@ -6,11 +6,13 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/event"
+	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/storage"
@@ -211,6 +213,25 @@ func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	auditUser := automationUser(user)
+	if requestIsAsync(r, body) {
+		created := task.Create("instance.create", user.Name)
+		task.Update(created.Id, func(item *task.Task) {
+			item.State, item.Stage, item.Target = task.StateRunning, "creating", conf.Name
+			item.StartedAt = time.Now().Format(time.RFC3339)
+		})
+		go runInstanceCreate(created.Id, auditUser, user.Name, conf)
+		payload := writeJSON(w, http.StatusAccepted, map[string]interface{}{
+			"taskId": created.Id,
+			"name":   conf.Name,
+			"status": "pending",
+		})
+		if idemKey != "" && payload != nil {
+			idem.Store(user.Name, idemKey, requestHash, http.StatusAccepted, payload)
+		}
+		return
+	}
+
 	dom, _, status, err := createInstance(conf)
 	if err != nil {
 		code := "create_failed"
@@ -225,11 +246,68 @@ func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
 	defer dom.Free()
 	inst := compute.NewInstance(*dom)
 	saveInstanceMeta(&inst, user.Name, conf.Labels)
-	publishInstanceEvent("instance.created", automationUser(user), inst)
+	publishInstanceEvent("instance.created", auditUser, inst)
 	payload := writeJSON(w, http.StatusCreated, inst)
 	if idemKey != "" && payload != nil {
 		idem.Store(user.Name, idemKey, requestHash, http.StatusCreated, payload)
 	}
+}
+
+// requestIsAsync accepts the background-task flag in the query string (used by
+// the Dashboard) or in the JSON body (used by clients that cannot easily add a
+// query parameter).
+func requestIsAsync(r *http.Request, body []byte) bool {
+	if strings.EqualFold(r.URL.Query().Get("async"), "true") {
+		return true
+	}
+	var hint struct {
+		Async bool `json:"async"`
+	}
+	return json.Unmarshal(body, &hint) == nil && hint.Async
+}
+
+// runInstanceCreate creates one guest in the background and keeps the task in
+// sync with the same failure codes the synchronous endpoint returns.
+func runInstanceCreate(id, auditUser, owner string, conf *schema.Instance) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			task.Update(id, func(item *task.Task) {
+				item.State, item.ErrorCode = task.StateFailed, "create_failed"
+				item.Error = fmt.Sprintf("instance creation interrupted: %v", recovered)
+			})
+		}
+		if current, ok := task.Get(id); ok {
+			event.Publish(event.Event{Type: "task.finished", User: auditUser, Node: "localhost",
+				Data: map[string]interface{}{"taskId": id, "op": "instance.create", "state": current.State, "target": conf.Name}})
+		}
+	}()
+	task.Update(id, func(item *task.Task) { item.Stage = "creating" })
+	dom, _, status, err := createInstance(conf)
+	if err != nil {
+		code := "create_failed"
+		switch status {
+		case http.StatusBadRequest:
+			code = "invalid_request"
+		case http.StatusConflict:
+			code = "already_exists"
+		}
+		task.Update(id, func(item *task.Task) {
+			item.State, item.Stage, item.ErrorCode, item.Error = task.StateFailed, "creating", code, err.Error()
+		})
+		event.Publish(event.Event{
+			Type: "instance.failed", User: auditUser, Node: "localhost",
+			Data: map[string]interface{}{"name": conf.Name, "error": err.Error(), "status": status},
+		})
+		return
+	}
+	defer dom.Free()
+	inst := compute.NewInstance(*dom)
+	saveInstanceMeta(&inst, owner, conf.Labels)
+	publishInstanceEvent("instance.created", auditUser, inst)
+	task.Update(id, func(item *task.Task) {
+		item.State, item.Stage, item.Progress = task.StateDone, "created", 100
+		item.Items = append(item.Items, inst.Name)
+	})
 }
 
 type batchRequest struct {
@@ -269,6 +347,10 @@ func (InstanceV1) Batch(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_labels", err.Error())
 		return
 	}
+	if status, code, err := prepareBatchTemplate(&req); err != nil {
+		ErrorJson(w, status, code, err.Error())
+		return
+	}
 	names := make([]string, 0, req.Count)
 	for i := 0; i < req.Count; i++ {
 		names = append(names, fmt.Sprintf("%s%d", req.NamePrefix, i+1))
@@ -284,6 +366,29 @@ func (InstanceV1) Batch(w http.ResponseWriter, r *http.Request) {
 		"count":  req.Count,
 		"names":  names,
 	})
+}
+
+// Resolve catalogue templates before starting the task, so invalid input does
+// not create a background task or silently fall back to an empty guest.
+func prepareBatchTemplate(req *batchRequest) (int, string, error) {
+	req.Template.Labels = make(map[string]string, len(req.Labels)+1)
+	for key, value := range req.Labels {
+		req.Template.Labels[key] = value
+	}
+	if req.Template.Template != "" {
+		if status, code, err := applyTemplate(&req.Template); err != nil {
+			return status, code, err
+		}
+	}
+	if req.Template.CloudInit != nil {
+		for _, key := range req.Template.CloudInit.SSHKeys {
+			if key = strings.TrimSpace(key); key != "" && !validSSHPublicKey(key) {
+				return http.StatusUnprocessableEntity, "invalid_ssh_key", fmt.Errorf("invalid SSH public key")
+			}
+		}
+	}
+	req.Labels = req.Template.Labels
+	return 0, "", nil
 }
 
 func runBatch(id, auditUser, owner string, req batchRequest, names []string) {
@@ -397,12 +502,25 @@ func applyTemplate(conf *schema.Instance) (int, string, error) {
 	}
 	// The system label is added after user label validation on purpose.
 	conf.Labels[TemplateLabel] = template.Name
-	conf.Disks = []schema.Disk{{
+	disk := schema.Disk{
 		Source: imageSource(image),
 		Format: image.Format,
 		Bus:    "virtio",
 		Clone:  clone,
-	}}
+	}
+	// The minimum disk belongs to the template: the cloned image is grown to
+	// it when the guest is defined. Without this the guest kept the image size
+	// and the template setting was silently ignored.
+	if template.MinDisk != "" {
+		size, err := libstar.ParseSizeBytes(template.MinDisk)
+		if err != nil {
+			return http.StatusUnprocessableEntity, "invalid_template_disk",
+				fmt.Errorf("template %q has invalid minDisk %q", template.Name, template.MinDisk)
+		}
+		disk.Size = strconv.FormatUint(size, 10)
+		disk.SizeUnit = "Bytes"
+	}
+	conf.Disks = []schema.Disk{disk}
 	// Network info belongs to the template so instantiated guests are
 	// reachable without repeating the interface in every create dialog.
 	if len(conf.Interfaces) == 0 {

@@ -102,3 +102,29 @@ func TestCreateCloneRejectsBadFormat(t *testing.T) {
 		t.Fatal("unsupported backing format accepted")
 	}
 }
+
+func TestResizeImageGrowsOnly(t *testing.T) {
+	old := qemuImg
+	defer func() { qemuImg = old }()
+	var resizes [][]string
+	qemuImg = func(name string, args ...string) *exec.Cmd {
+		if len(args) > 0 && args[0] == "info" {
+			return exec.Command("echo", `{"format":"qcow2","virtual-size":1073741824}`)
+		}
+		resizes = append(resizes, append([]string{name}, args...))
+		return exec.Command("true")
+	}
+	if err := ResizeImage("/tmp/disk.qcow2", 1<<30); err != nil {
+		t.Fatal(err)
+	}
+	if len(resizes) != 0 {
+		t.Fatalf("resize ran for a disk that is already large enough: %v", resizes)
+	}
+	if err := ResizeImage("/tmp/disk.qcow2", 20<<30); err != nil {
+		t.Fatal(err)
+	}
+	if len(resizes) != 1 || resizes[0][0] != "qemu-img" || resizes[0][1] != "resize" ||
+		resizes[0][3] != "21474836480" {
+		t.Fatalf("resize calls = %v", resizes)
+	}
+}

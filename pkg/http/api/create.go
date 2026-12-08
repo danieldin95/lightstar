@@ -15,8 +15,9 @@ import (
 // createInstance validates and defines a libvirt domain together with its
 // backing files. It returns the domain (owned by the caller), the XML object
 // used as a response fallback, and an HTTP status for the error (0 on
-// success). HTTP handlers own the response formatting.
-func createInstance(conf *schema.Instance) (*compute.Domain, compute.DomainXML, int, error) {
+// success). HTTP handlers own the response formatting. It is a variable so
+// tests can substitute the libvirt side, like createEnvironmentGuest.
+var createInstance = func(conf *schema.Instance) (*compute.Domain, compute.DomainXML, int, error) {
 	storageChanges.Lock()
 	defer storageChanges.Unlock()
 

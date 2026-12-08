@@ -1,0 +1,895 @@
+// Browser regression checks using repository assets and a local mock API.
+// Node.js 22+ and Chrome/Chromium; override its path with LIGHTSTAR_TEST_CHROME.
+import assert from "node:assert/strict";
+import {spawn} from "node:child_process";
+import {existsSync} from "node:fs";
+import {mkdtemp, readFile, rm} from "node:fs/promises";
+import {createServer} from "node:http";
+import {tmpdir} from "node:os";
+import {dirname, extname, resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../pkg/http/static");
+const chromePath = process.env.LIGHTSTAR_TEST_CHROME || [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+].find(existsSync);
+assert(chromePath, "Set LIGHTSTAR_TEST_CHROME to a Chrome/Chromium executable");
+// Nested sandboxes (containers, agent harnesses) can block Chrome's own
+// sandbox and leave the renderer unresponsive; opt out explicitly.
+const chromeFlags = process.env.LIGHTSTAR_TEST_CHROME_NO_SANDBOX ? ["--no-sandbox"] : [];
+const baseTasks = [
+    {id: "t-running", op: "instance.batch", user: "admin", state: "running", progress: 25,
+        createdAt: "2026-12-07T08:00:00Z", startedAt: "2026-12-07T08:00:01Z", items: ["batch-1"]},
+    {id: "t-failed", op: "instance.batch", user: "bob", state: "failed", progress: 50,
+        createdAt: "2026-12-07T07:00:00Z", finishedAt: "2026-12-07T07:00:10Z",
+        error: '<img src=x onerror="window.injected=true"> disk failed', items: ["partial-1"]},
+    {id: "t-done", op: "instance.batch", user: "admin", state: "done", progress: 100,
+        createdAt: "2026-12-07T06:00:00Z", finishedAt: "2026-12-07T06:00:10Z", items: ["done-1", "done-2"]},
+    {id: "t-pending", op: "instance.batch", user: "alice", state: "pending", progress: 0, items: []},
+];
+let items = structuredClone(baseTasks);
+let listError = false, detailError = false, detailDelay = 0;
+let taskDeleteError = false;
+const taskDeletes = [];
+const taskDeleteOptions = [];
+const baseTemplates = [{name: "ubuntu", version: "v1", image: "ubuntu-24.04", osFamily: "ubuntu",
+    defaultCpu: 2, defaultMem: 2048, defaultUser: "ubuntu", minDisk: "10GiB",
+    interfaces: [{source: "virbr0", model: "virtio"}], protected: true, createdAt: "2026-12-01T10:00:00Z"}];
+let templates = structuredClone(baseTemplates);
+const baseImages = [
+    {name: "ubuntu-24.04", datastore: "datastore@01", file: 'x<img src=x onerror="window.injected=true">.qcow2',
+        format: "qcow2", size: 1073741824, sha256: "a".repeat(64), osFamily: "ubuntu",
+        defaultUser: "ubuntu", createdAt: "2026-12-01T10:00:00Z"},
+    {name: "legacy", datastore: "datastore@01", file: "images/legacy.qcow2", format: "raw", size: 2048,
+        sha256: "b".repeat(64), createdAt: "2026-12-02T10:00:00Z"},
+];
+let images = structuredClone(baseImages);
+const baseTokens = [
+    {id: "tok-1", name: "ci-runner", user: "admin", scopes: ["instance:rw", "template:r", "<b>instance:r</b>"],
+        createdAt: "2026-12-01T10:00:00Z", expires: "2027-01-01T10:00:00Z", lastUsed: "2026-12-05T09:00:00Z"},
+    {id: "tok-2", name: "readonly", user: "bob", scopes: ["instance:r"],
+        createdAt: "2026-12-03T10:00:00Z"},
+];
+let tokens = structuredClone(baseTokens);
+const baseEnvironments = [{
+    name: "app-dev", template: "ubuntu", image: "ubuntu-24.04", resources: {cpu: 2, mem: 2048},
+    project: {url: "git@github.com:acme/app.git", ref: "main", path: "/home/ubuntu/repo",
+        postCreate: 'make test\n<img src=x onerror="window.injected=true">',
+        auth: {type: "ssh_deploy_key", secretRef: "gh-deploy"}},
+    sshKeys: ["ssh-ed25519 AAAA app@test"], owner: "admin", instance: "uuid-1",
+    instanceName: "app-dev-1", createdAt: "2026-12-04T10:00:00Z",
+}];
+let environments = structuredClone(baseEnvironments);
+const calls = [];
+const publicBlob = Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from('ssh-ed25519'), Buffer.from([0, 0, 0, 32]), Buffer.alloc(32, 7)]).toString('base64');
+const loginPublicKey = 'ssh-ed25519 ' + publicBlob + ' laptop@test';
+let savedKeys = [
+    {name: 'gh-deploy', type: 'ssh_deploy_key', publicKey: 'ssh-ed25519 ' + publicBlob + ' deploy@test', fingerprint: 'SHA256:deploy'},
+    {name: 'laptop', type: 'ssh_public_key', publicKey: loginPublicKey, fingerprint: 'SHA256:login'},
+];
+let keyImportError = false;
+const keyRequests = [];
+const environmentRequests = [];
+const preflightRequests = [];
+let preflightFailure = false;
+const instanceRequests = [];
+const templateRequests = [];
+let environmentSubmissionError = false;
+const fixture = `<!doctype html><html><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="/static/asset/bootstrap/4.0.0/css/bootstrap.css">
+    <link rel="stylesheet" href="/static/asset/bootstrap-icons-1.5.0/bootstrap-icons.css">
+    <link rel="stylesheet" href="/static/css/boot.css">
+    <link rel="stylesheet" href="/static/css/main.css">
+    <link rel="stylesheet" href="/static/css/modal.css"></head>
+    <body><main id="tasks" style="padding:24px"></main>
+    <script src="/static/asset/jquery-1.12.4.js"></script>
+    <script src="/static/asset/popper.js/1.12.9/umd/popper.js"></script>
+    <script src="/static/asset/bootstrap/4.0.0/js/bootstrap.js"></script>
+    <script src="/static/asset/template-web.js"></script>
+    <script type="module">
+        import {TasksPage} from '/static/js/widget/automation/taskspage.js';
+        import {Api} from '/static/js/api/api.js';
+        import {NavigationWid} from '/static/js/widget/navigation.js';
+        import {Template} from '/static/js/lib/template.js';
+        import {DeployKeysPage} from '/static/js/widget/automation/deploykeyspage.js';
+        import {EnvironmentsPage} from '/static/js/widget/automation/environmentspage.js';
+        import {TemplatesPage} from '/static/js/widget/automation/templatespage.js';
+        import {ImagesPage} from '/static/js/widget/automation/imagespage.js';
+        import {TokensPage} from '/static/js/widget/automation/tokenspage.js';
+        const locale = new URLSearchParams(location.search).get('lang') || 'zh-CN';
+        const dictionary = await (await fetch('/static/i18n/' + locale + '.json')).json();
+        $.i18n = (key, value) => (dictionary[key] || key).replace('$1', value);
+        Api.host('edge');
+        new Template();
+        const params = new URLSearchParams(location.search);
+        if (params.has('keys')) {
+            window.keysPage = new DeployKeysPage({parent: '#tasks'});
+        } else if (params.has('environment')) {
+            const renderEnvironmentRoute = () => {
+                const query = new URLSearchParams(location.hash.split('?')[1] || '');
+                if (query.get('tab') === 'tasks') window.taskPage = new TasksPage({parent: '#tasks'});
+                else window.environmentPage = new EnvironmentsPage({parent: '#tasks'});
+            };
+            window.addEventListener('hashchange', renderEnvironmentRoute);
+            renderEnvironmentRoute();
+        } else if (params.has('instantiate')) {
+            const renderInstantiateRoute = () => {
+                const query = new URLSearchParams(location.hash.split('?')[1] || '');
+                if (query.get('tab') === 'tasks') window.taskPage = new TasksPage({parent: '#tasks'});
+                else window.templatePage = new TemplatesPage({parent: '#tasks'});
+            };
+            window.addEventListener('hashchange', renderInstantiateRoute);
+            renderInstantiateRoute();
+        } else if (params.get('page') === 'templates') {
+            window.detailPage = new TemplatesPage({parent: '#tasks'});
+        } else if (params.get('page') === 'images') {
+            window.detailPage = new ImagesPage({parent: '#tasks'});
+        } else if (params.get('page') === 'tokens') {
+            window.detailPage = new TokensPage({parent: '#tasks'});
+        } else if (params.get('page') === 'environments') {
+            window.detailPage = new EnvironmentsPage({parent: '#tasks'});
+        } else if (params.has('navigation')) {
+            document.querySelector('#tasks').remove();
+            document.body.insertAdjacentHTML('afterbegin', '<div id="navigation"></div>');
+            window.navigationWidget = Object.assign(Object.create(NavigationWid.prototype), {user: 'admin', home: '/'});
+            $('#navigation').html(navigationWidget.render({isAdmin: true, hyper: {host: 'localhost'}}));
+            navigationWidget.view = $('#navigation');
+            $('#navbarMore').addClass('show');
+        } else {
+            window.taskPage = new TasksPage({parent: '#tasks'});
+        }
+    </script></body></html>`;
+const server = createServer(async (req, res) => {
+    const pathname = new URL(req.url, "http://localhost").pathname;
+    if (pathname === '/host/edge/api/v1/environment/preflight' && req.method === 'POST') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        preflightRequests.push(JSON.parse(body));
+        if (preflightFailure) {
+            res.writeHead(422, {'Content-Type': 'application/json'})
+                .end(JSON.stringify({error: {code: 'project_unreachable', message: 'Permission denied (publickey) <test>'}}));
+        } else {
+            res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({ok: true}));
+        }
+        return;
+    }
+    if (pathname === '/host/edge/api/v1/environment') {
+        if (req.method === 'POST') {
+            let body = '';
+            for await (const chunk of req) body += chunk;
+            const request = JSON.parse(body);
+            environmentRequests.push({body: request, async: new URL(req.url, 'http://localhost').searchParams.get('async')});
+            if (environmentSubmissionError) {
+                res.writeHead(422, {'Content-Type': 'application/json'}).end(JSON.stringify({error: {message: 'Invalid template <test>'}}));
+            } else {
+                const taskId = 't-environment-' + environmentRequests.length;
+                items.unshift({id: taskId, op: 'environment.create', target: request.name, user: 'admin',
+                    state: 'running', stage: 'preflight', progress: 10, items: []});
+                setTimeout(() => res.writeHead(202, {'Content-Type': 'application/json'}).end(JSON.stringify({taskId, status: 'pending', name: request.name})), 300);
+            }
+            return;
+        }
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({items: environments}));
+        return;
+    }
+    if (pathname.startsWith('/host/edge/api/v1/environment/') && pathname.endsWith('/log')) {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            name: decodeURIComponent(pathname.split('/').at(-2)),
+            bootstrap: {stage: 'post-create', state: 'done', exitCode: 0, at: '2026-12-04T10:01:00Z'},
+            log: '== lightstar bootstrap start\nmake setup\nbuilt ok\n<img src=x onerror="window.injected=true">\n',
+        }));
+        return;
+    }
+    if (pathname === '/host/edge/api/v1/secret' && req.method === 'GET') {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({items: savedKeys}));
+        return;
+    }
+    if (pathname === '/host/edge/api/v1/secret' && req.method === 'POST') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const request = JSON.parse(body);
+        keyRequests.push(request);
+        if (keyImportError) {
+            res.writeHead(422, {'Content-Type': 'application/json'}).end(JSON.stringify({error: {message: 'Invalid public key <test>'}}));
+        } else {
+            const item = {...request, publicKey: request.publicKey || loginPublicKey, fingerprint: 'SHA256:imported'};
+            savedKeys.push(item);
+            res.writeHead(201, {'Content-Type': 'application/json'}).end(JSON.stringify(item));
+        }
+        return;
+    }
+    if (pathname.startsWith('/host/edge/api/v1/secret/') && pathname.endsWith('/public-key')) {
+        const name = decodeURIComponent(pathname.split('/').at(-2));
+        const item = savedKeys.find(item => item.name === name);
+        if (!item) { res.writeHead(404).end(); return; }
+        res.writeHead(200, {'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename="' + name + '.pub"'});
+        res.end(item.publicKey + '\n');
+        return;
+    }
+    if (pathname.startsWith('/host/edge/api/v1/secret/') && req.method === 'DELETE') {
+        savedKeys = savedKeys.filter(item => item.name !== decodeURIComponent(pathname.split('/').pop()));
+        res.writeHead(200, {'Content-Type': 'application/json'}).end('{}');
+        return;
+    }
+    if (pathname === "/host/edge/api/v1/image" && req.method === "GET") {
+        res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify({items: images}));
+        return;
+    }
+    if (pathname === "/host/edge/api/v1/token" && req.method === "GET") {
+        res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify({items: tokens}));
+        return;
+    }
+    if (pathname === "/host/edge/api/bridge" && req.method === "GET") {
+        res.writeHead(200, {"Content-Type": "application/json"})
+            .end(JSON.stringify([{name: "virbr0", network: "default"}]));
+        return;
+    }
+    if (pathname === "/host/edge/api/datastore" && req.method === "GET") {
+        res.writeHead(200, {"Content-Type": "application/json"})
+            .end(JSON.stringify({items: [{name: "datastore@01"}], metadata: {size: 1, total: 1}}));
+        return;
+    }
+    if (pathname === "/host/edge/api/v1/template") {
+        if (req.method === "POST") {
+            let body = "";
+            for await (const chunk of req) body += chunk;
+            const request = JSON.parse(body);
+            templateRequests.push(request);
+            const created = {...request, createdAt: "2026-12-08T10:00:00Z"};
+            templates.push(created);
+            res.writeHead(201, {"Content-Type": "application/json"}).end(JSON.stringify(created));
+            return;
+        }
+        res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify({items: templates}));
+        return;
+    }
+    if (pathname === "/host/edge/api/v1/instance" && req.method === "POST") {
+        let data = "";
+        for await (const chunk of req) data += chunk;
+        const request = JSON.parse(data);
+        instanceRequests.push({body: request, async: new URL(req.url, "http://localhost").searchParams.get("async")});
+        const taskId = "t-instantiate-" + instanceRequests.length;
+        items.unshift({id: taskId, op: "instance.create", target: request.name, user: "admin",
+            state: "running", stage: "creating", progress: 10, items: []});
+        res.writeHead(202, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({taskId, name: request.name, status: "pending"}));
+        return;
+    }
+    if (pathname.startsWith("/host/edge/api/v1/task")) {
+        calls.push(pathname);
+        const isList = pathname === "/host/edge/api/v1/task";
+        const item = items.find((item) => item.id === decodeURIComponent(pathname.split("/").pop()));
+        if (req.method === 'DELETE') {
+            taskDeletes.push(item?.id);
+            taskDeleteOptions.push(new URL(req.url, "http://localhost").searchParams.get("withInstances"));
+            const status = taskDeleteError ? 503 : !item ? 404 : ['done', 'failed'].includes(item.state) ? 200 : 409;
+            if (status === 200) items = items.filter(candidate => candidate.id !== item.id);
+            res.writeHead(status, {'Content-Type': 'application/json'}).end(JSON.stringify(status === 200 ? {message: 'deleted'}
+                : {error: {code: status === 409 ? 'task_active' : 'unavailable', message: 'Task deletion unavailable <test>'}}));
+            return;
+        }
+        const failed = isList ? listError : detailError;
+        const status = failed ? 503 : (!isList && !item ? 404 : 200);
+        const body = status === 200 ? (isList ? {items, total: items.length} : item)
+            : {error: {code: "unavailable", message: "temporarily unavailable <test>"}};
+        const reply = () => {
+            res.writeHead(status, {"Content-Type": "application/json"});
+            res.end(JSON.stringify(body));
+        };
+        if (!isList && detailDelay) setTimeout(reply, detailDelay);
+        else reply();
+        return;
+    }
+    if (pathname.startsWith("/static/")) {
+        const path = resolve(root, "." + pathname.slice(7));
+        if (!path.startsWith(root + "/")) {
+            res.writeHead(403).end();
+            return;
+        }
+        try {
+            const content = await readFile(path);
+            const mime = {".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2"};
+            res.writeHead(200, {"Content-Type": mime[extname(path)] || "application/octet-stream"});
+            res.end(content);
+        } catch {
+            res.writeHead(404).end();
+        }
+        return;
+    }
+    res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"});
+    res.end(fixture);
+});
+const profile = await mkdtemp(resolve(tmpdir(), "lightstar-task-dashboard-"));
+let chrome, ws;
+try {
+    await new Promise((done) => server.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${server.address().port}/?lang=zh-CN#/automation?tab=tasks&node=edge`;
+    chrome = spawn(chromePath, ["--headless=new", "--disable-gpu", ...chromeFlags, "--no-first-run", "--no-default-browser-check",
+        "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "--disable-background-networking",
+        `--user-data-dir=${profile}`, "about:blank"], {stdio: ["ignore", "ignore", "pipe"]});
+    const endpoint = await new Promise((done, fail) => {
+        const timeout = setTimeout(() => fail(new Error("Chrome startup timed out")), 15000);
+        let output = "";
+        chrome.once("error", (error) => { clearTimeout(timeout); fail(error); });
+        chrome.stderr.on("data", (chunk) => {
+            output += chunk;
+            const match = output.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+            if (match) { clearTimeout(timeout); done(match[1]); }
+        });
+    });
+    ws = new WebSocket(endpoint);
+    await new Promise((done, fail) => { ws.onopen = done; ws.onerror = fail; });
+    let serial = 0;
+    const pending = new Map();
+    ws.onmessage = ({data}) => {
+        const message = JSON.parse(data);
+        if (message.method === 'Runtime.exceptionThrown') {
+            console.error('Browser error:', message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+        }
+        const entry = pending.get(message.id);
+        if (!entry) return;
+        pending.delete(message.id);
+        clearTimeout(entry.timeout);
+        if (message.error) entry.fail(new Error(JSON.stringify(message.error)));
+        else entry.done(message.result);
+    };
+    const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
+        const id = ++serial;
+        const timeout = setTimeout(() => { pending.delete(id); fail(new Error(method + " timed out")); }, 15000);
+        pending.set(id, {done, fail, timeout});
+        ws.send(JSON.stringify({id, method, params, sessionId}));
+    });
+    const {targetId} = await send("Target.createTarget", {url: "about:blank"});
+    const {sessionId} = await send("Target.attachToTarget", {targetId, flatten: true});
+    await send('Runtime.enable', {}, sessionId);
+    const evaluate = async (expression) => {
+        const result = await send("Runtime.evaluate", {expression, awaitPromise: true, returnByValue: true}, sessionId);
+        if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+        return result.result.value;
+    };
+    const waitFor = (expression) => evaluate(`(async () => {
+        const deadline = Date.now() + 10000;
+        while (!(${expression})) {
+            if (Date.now() > deadline) throw new Error('Timed out: ' + ${JSON.stringify(expression)});
+            await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        return true;
+    })()`).catch(async (error) => {
+        console.error(await evaluate(`JSON.stringify({id: window.taskPage?.detailId,
+            request: window.taskPage?.detailRequest, pending: window.taskPage?.detailPending,
+            detail: document.querySelector('[data-task-detail]')?.innerText,
+            error: document.querySelector('[data-task-detail-error]')?.innerText,
+            selected: window.taskPage?.selectedItems, removing: window.taskPage?.removing,
+            confirm: {classes: $('#confirmActionModal').attr('class'), shown: $('#confirmActionModal').data('bs.modal')?._isShown,
+                transition: $('#confirmActionModal').data('bs.modal')?._isTransitioning},
+            taskModal: {classes: $('#taskDetailModal').attr('class'), shown: $('#taskDetailModal').data('bs.modal')?._isShown,
+                transition: $('#taskDetailModal').data('bs.modal')?._isTransitioning},
+            pageState: {hidden: document.hidden, auto: window.taskPage?.autoRefresh, timer: window.taskPage?.timer,
+                connected: window.taskPage?.view?.[0]?.isConnected, pending: window.taskPage?.pending}})`));
+        throw error;
+    });
+    const check = async (name, expression) => {
+        assert.equal(await evaluate(expression), true, name);
+        console.log("PASS " + name);
+    };
+    const click = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    const filter = (state, query = "") => evaluate(`
+        $('[data-task-state]').val(${JSON.stringify(state)}).trigger('change');
+        $('[data-task-search]').val(${JSON.stringify(query)}).trigger('input');`);
+    await send("Emulation.setDeviceMetricsOverride", {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false}, sessionId);
+    if (!process.env.LIGHTSTAR_TEST_NAV_ONLY && !process.env.LIGHTSTAR_TEST_KEYS_ONLY) {
+        await send("Page.navigate", {url}, sessionId);
+        await waitFor("window.taskPage?.loaded && !taskPage.pending");
+        await check("all states, localized labels and visible 0% progress", `
+            $('[data-task-id]').length === 4 && $('[data-table]').text().includes('等待中') &&
+            $('[data-table]').text().includes('0%') && $('[data-task-summary]').text().includes('匹配 4 项')`);
+        await check('Task Center is read-only and offers no batch create action', `
+            $('#create').length === 0 && !document.body.innerText.includes('创建任务') &&
+            $('[data-table-actions]').length === 1`);
+        await check('running and pending tasks are not selectable', `$('[data-select-row]:disabled').length === 2`);
+        await check("API data is rendered as text", `!window.injected && $('[data-table] img').length === 0 && $('[data-table]').text().includes('<img')`);
+        await filter("failed", "BOB");
+        await check("state and case-insensitive search combine", `$('[data-task-id]').length === 1 && $('[data-task-id]').attr('data-task-id') === 't-failed'`);
+        await filter("", "done-2");
+        await check("search includes created instance names", `$('[data-task-id]').length === 1 && $('[data-task-id]').attr('data-task-id') === 't-done'`);
+        await filter("", "missing");
+        await check("filtered empty state", `$('[data-task-id]').length === 0 && $('[data-table]').text().includes('没有匹配')`);
+        await filter("running");
+        await click('[data-task-id="t-running"]');
+        await waitFor("!taskPage.detailPending && $('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning");
+        await check("detail fields and instance link preserve node", `
+            $('[data-task-detail]').text().includes('开始时间') &&
+            $('[data-task-detail] a').attr('href') === '#/guest/batch-1?tab=tasks&node=edge'`);
+        items[0].state = "done";
+        items[0].progress = 100;
+        items[0].items.push("batch-2");
+        items[0].finishedAt = "2026-12-07T08:01:00Z";
+        await waitFor("$('[data-task-detail] a').length === 2 && $('[data-task-id]').length === 0");
+        await check("automatic refresh updates detail and preserves filters", `
+            $('[data-task-state]').val() === 'running' && $('[data-task-detail] [aria-valuenow]').attr('aria-valuenow') === '100'`);
+        await click("[data-task-close]");
+        await waitFor("!$('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        await filter("");
+        await evaluate("document.querySelector('tr[data-detail=\"0\"] td:nth-child(3)').click()");
+        await waitFor("!taskPage.detailPending && $('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning");
+        await check("clicking a task row opens its details", "taskPage.detailId === 't-running'");
+        await click("[data-task-close]");
+        await waitFor("!$('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        await filter("done", "t-done");
+        await click('[data-select-row]');
+        await click('[data-table-action="0"]');
+        await waitFor("!taskPage.detailPending && $('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning");
+        await check("Actions → View details opens the selected task", `
+            taskPage.detailId === 't-done' && $('[data-table-actions] .dropdown-item').first().text().includes('查看详情')`);
+        await click("[data-task-close]");
+        await waitFor("!$('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        await filter("");
+        await click("[data-task-auto]");
+        const pausedCalls = calls.length;
+        await evaluate("new Promise(resolve => setTimeout(resolve, 5300))");
+        assert.equal(calls.length, pausedCalls, "paused refresh must issue no requests");
+        console.log("PASS pause automatic refresh and close modal");
+        listError = true;
+        await click("#refresh");
+        await waitFor("!taskPage.pending");
+        await check("list error retains data and escapes diagnostics", `taskPage.items.length === 4 && !$('[data-task-list-error]').hasClass('d-none') && $('[data-task-list-error]').text().includes('<test>')`);
+        listError = false;
+        await click("#refresh");
+        await waitFor("!taskPage.pending");
+        await check("list refresh recovers", `$('[data-task-list-error]').hasClass('d-none')`);
+        await filter("failed");
+        detailError = true;
+        await click('[data-task-id="t-failed"]');
+        await waitFor("!taskPage.detailPending && !document.querySelector('[data-task-detail-error]').classList.contains('d-none')");
+        detailError = false;
+        await click("[data-task-retry]");
+        await waitFor("!taskPage.detailPending && $('[data-task-detail] a').length === 1");
+        await check("detail error retry, partial results and escaped failure reason", `
+            $('[data-task-detail-error]').hasClass('d-none') && $('[data-task-detail]').text().includes('partial-1') &&
+            $('[data-task-detail]').text().includes('disk failed') && $('[data-task-detail] img').length === 0`);
+        detailError = true;
+        await click("[data-task-retry]");
+        await waitFor("!taskPage.detailPending");
+        await check("detail refresh error retains the last successful results", `
+            !$('[data-task-detail-error]').hasClass('d-none') && $('[data-task-detail] a').text() === 'partial-1'`);
+        detailError = false;
+        await click("[data-task-retry]");
+        await waitFor("!taskPage.detailPending");
+        await waitFor("$('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning");
+        if (process.env.LIGHTSTAR_TEST_SCREENSHOT) {
+            const {data} = await send("Page.captureScreenshot", {format: "png"}, sessionId);
+            const {writeFile} = await import("node:fs/promises");
+            await writeFile(process.env.LIGHTSTAR_TEST_SCREENSHOT, Buffer.from(data, "base64"));
+        }
+        await click("[data-task-close]");
+        await waitFor("!$('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        detailDelay = 400;
+        await evaluate("taskPage.openDetail('t-failed'); taskPage.openDetail('t-done')");
+        await waitFor("!taskPage.detailPending && $('[data-task-detail] a').length === 2");
+        await check("stale detail response cannot overwrite the current task", `$('[data-task-detail]').text().includes('t-done') && !$('[data-task-detail]').text().includes('t-failed')`);
+        await click("[data-task-close]");
+        await waitFor("!$('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        detailDelay = 0;
+        await filter('pending');
+        await check('pending tasks cannot be selected for deletion', `
+            $('[data-select-row]').length === 1 && $('[data-select-row]').prop('disabled') &&
+            $('[data-table-action="1"]').hasClass('disabled')`);
+        await filter('failed');
+        await click('[data-select-row]');
+        await click('#refresh');
+        await waitFor('!taskPage.pending');
+        await check('selection survives polling and refers to the filtered task', `
+            $('[data-select-row]').prop('checked') && taskPage.selectedItems.length === 1 && taskPage.selectedItems[0].id === 't-failed'`);
+        await click('[data-table-action="1"]');
+        await waitFor("$('#confirmActionModal').hasClass('show') && !$('#confirmActionModal').data('bs.modal')._isTransitioning");
+        await check('delete confirmation offers guest cleanup and lists created guests', `
+            $('[data-confirm-name]').text() === 't-failed' &&
+            $('[data-task-delete-instances] input[type=checkbox]').prop('checked') === false &&
+            $('[data-task-delete-instances]').text().includes('partial-1') &&
+            $('[data-task-delete-instances]').text().includes('不勾选时只删除任务记录')`);
+        await click('#confirmActionModal [name="cancel-btn"]');
+        await waitFor("!$('#confirmActionModal').hasClass('show') && !$('#confirmActionModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        assert.equal(taskDeletes.length, 0, 'cancel must not delete a task');
+        console.log('PASS cancelling deletion leaves task untouched');
+        await check('selection remains available after cancelling deletion', `taskPage.selectedItems.length === 1 && !taskPage.removing && !$('[data-table-action="1"]').hasClass('disabled')`);
+        taskDeleteError = true;
+        await click('[data-table-action="1"]');
+        await waitFor("$('#confirmActionModal').hasClass('show') && !$('#confirmActionModal').data('bs.modal')._isTransitioning");
+        await click('#confirmActionModal [name="finish-btn"]');
+        await waitFor("!$('#confirmActionModal').hasClass('show') && !$('#confirmActionModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0 && !taskPage.removing");
+        assert.equal(taskDeletes.length, 1);
+        await check('failed task deletion retains the task', `taskPage.items.some(item => item.id === 't-failed') && $('[data-task-id="t-failed"]').length === 1`);
+        taskDeleteError = false;
+        await click('[data-table-action="1"]');
+        await waitFor("$('#confirmActionModal').hasClass('show') && !$('#confirmActionModal').data('bs.modal')._isTransitioning");
+        await click('#confirmActionModal [name="finish-btn"]');
+        await waitFor("!taskPage.removing && !taskPage.pending && !taskPage.items.some(item => item.id === 't-failed')");
+        assert.deepEqual(taskDeletes, ['t-failed', 't-failed']);
+        assert.deepEqual(taskDeleteOptions, [null, null], 'record-only deletion must not pass the cleanup flag');
+        await check('deletion removes the selected record and preserves other tasks and filters', `
+            taskPage.items.length === 3 && $('[data-task-state]').val() === 'failed' &&
+            $('[data-task-id]').length === 0 && taskPage.items.some(item => item.id === 't-pending')`);
+        await filter("");
+        await click('[data-select-all]');
+        await check('select all includes finished tasks and skips pending tasks', `
+            taskPage.selectedItems.length === 2 && taskPage.selectedItems.every(item => item.state === 'done')`);
+        await click('[data-table-action="1"]');
+        await waitFor("$('#confirmActionModal').hasClass('show') && !$('#confirmActionModal').data('bs.modal')._isTransitioning");
+        await check('bulk delete lists every created guest before cleanup', `
+            $('[data-task-delete-instances]').text().includes('batch-1') &&
+            $('[data-task-delete-instances]').text().includes('done-1')`);
+        await click('[data-task-delete-instances] input[type=checkbox]');
+        await click('#confirmActionModal [name="finish-btn"]');
+        await waitFor("!taskPage.removing && !taskPage.pending && taskPage.items.length === 1");
+        assert.deepEqual(taskDeletes.slice(2), ['t-running', 't-done']);
+        assert.deepEqual(taskDeleteOptions.slice(2), ['true', 'true'], 'cleanup flag must be sent for both tasks');
+        await check('bulk deletion removes only selected terminal records', `taskPage.items[0].id === 't-pending' && $('[data-select-row]').prop('disabled')`);
+        items = [];
+        await click("#refresh");
+        await waitFor("!taskPage.pending");
+        await check("empty API list", `$('[data-table]').text().includes('暂无任务') && $('[data-task-summary]').text().includes('匹配 0 项')`);
+        await click("[data-task-auto]");
+        await waitFor("!taskPage.pending");
+        await evaluate("$('#tasks').empty()");
+        const detachedCalls = calls.length;
+        await evaluate("new Promise(resolve => setTimeout(resolve, 5300))");
+        assert.equal(calls.length, detachedCalls, "detached page must stop polling");
+        console.log("PASS stop polling after page removal");
+        items = structuredClone(baseTasks);
+        await send("Page.navigate", {url: url.replace("lang=zh-CN", "lang=en-US")}, sessionId);
+        await waitFor("window.taskPage?.loaded && !taskPage.pending");
+        await check("English task controls and state labels", `document.body.innerText.includes('Auto refresh (5s)') && $('[data-table]').text().includes('Pending')`);
+        await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 1, mobile: false}, sessionId);
+        await check("filters fit a narrow viewport", `document.querySelector('[data-task-state]').getBoundingClientRect().right <= innerWidth`);
+        await click('[data-task-id="t-failed"]');
+        await waitFor("!taskPage.detailPending && $('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning");
+        await check("detail dialog fits a narrow viewport", `document.querySelector('#taskDetailModal .modal-dialog').getBoundingClientRect().width <= innerWidth`);
+        await click("[data-task-close]");
+        await waitFor("!$('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning");
+    }
+    if (!process.env.LIGHTSTAR_TEST_KEYS_ONLY && !process.env.LIGHTSTAR_TEST_TASKS_ONLY) for (const locale of ['en-US', 'zh-CN']) {
+        await send('Page.navigate', {url: url.replace('lang=zh-CN', 'lang=' + locale).replace('/?lang=', '/?navigation=1&lang=')}, sessionId);
+        await waitFor('window.navigationWidget && document.querySelector("[data-nav-count=automation]")');
+        for (const width of [1440, 1024, 768, 390]) {
+            await send('Emulation.setDeviceMetricsOverride', {width, height: 1000, deviceScaleFactor: 1, mobile: false}, sessionId);
+            await evaluate(`window.countBaseline = null`);
+            for (const count of [0, 9, 99, 100, 999, 1000, 999999999, Number.MAX_SAFE_INTEGER]) {
+                await evaluate(`['instances','datastores','networks','devices','automation'].forEach(key => navigationWidget.setCount(key, ${count}))`);
+                await check(`navigation ${locale} ${width}px count=${count} stays on one line`, `(() => {
+                    const links = [...document.querySelectorAll('.nav-main .nav-link')];
+                    const heights = links.map(link => link.getBoundingClientRect().height);
+                    if (!window.countBaseline) window.countBaseline = heights;
+                    return links.every((link, index) => {
+                        const badge = link.querySelector('.nav-count');
+                        if (!badge) return true;
+                        const box = badge.getBoundingClientRect();
+                        const row = link.getBoundingClientRect();
+                        return Math.abs(heights[index] - window.countBaseline[index]) < 0.5 &&
+                            box.height <= parseFloat(getComputedStyle(badge).lineHeight) + 1 &&
+                            box.right <= row.right + 0.5 && badge.scrollWidth <= badge.clientWidth + 1 &&
+                            badge.textContent === ${JSON.stringify(count > 99 ? '99+' : String(count))} &&
+                            badge.title === ${JSON.stringify(String(count))} &&
+                            badge.getAttribute('aria-label').endsWith(': ' + ${JSON.stringify(String(count))});
+                    });
+                })()`);
+            }
+        }
+        await evaluate("navigationWidget.setCount('automation', '—')");
+        await check(`navigation ${locale} unavailable count clears tooltip`, `
+            $('[data-nav-count=automation]').text() === '—' && !$('[data-nav-count=automation]').attr('title')`);
+    }
+    if (!process.env.LIGHTSTAR_TEST_NAV_ONLY && !process.env.LIGHTSTAR_TEST_TASKS_ONLY) {
+        await send('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false}, sessionId);
+        await send('Page.navigate', {url: url.replace('/?lang=', '/?keys=1&lang=')}, sessionId);
+        await waitFor('window.keysPage?.items.length === 2');
+        await check('key management distinguishes generated deploy keys and imported public keys', `
+            $('[data-table]').text().includes('部署密钥') && $('[data-table]').text().includes('SSH 公钥')`);
+        await click('[data-key-index="0"]');
+        await waitFor("$('#deployKeyRevealModal').hasClass('show') && !$('#deployKeyRevealModal').data('bs.modal')._isTransitioning");
+        await check('existing deploy key public half remains viewable', `
+            $('#deployKeyPlain').val().endsWith('deploy@test') && $('[data-key-download]').attr('download') === 'gh-deploy.pub'`);
+        await evaluate("Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async text => { window.copiedPublicKey = text; }}})");
+        await click('[data-key-copy]');
+        await check('copy action copies the complete public key', "window.copiedPublicKey === $('#deployKeyPlain').val()");
+        await send('Browser.setDownloadBehavior', {behavior: 'allow', downloadPath: resolve(profile, 'downloads')});
+        await click('[data-key-download]');
+        let downloaded;
+        for (let attempt = 0; attempt < 100; attempt++) {
+            try { downloaded = await readFile(resolve(profile, 'downloads/gh-deploy.pub'), 'utf8'); break; }
+            catch { await new Promise(done => setTimeout(done, 50)); }
+        }
+        assert.equal(downloaded, savedKeys[0].publicKey + '\n', 'download must contain the public key only');
+        console.log('PASS public key downloads as a .pub file with exact content');
+        await click('[data-key-close]');
+        await waitFor("!$('#deployKeyRevealModal').hasClass('show') && !$('#deployKeyRevealModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        await evaluate("document.querySelector('tr[data-detail=\"1\"] td:nth-child(3)').click()");
+        await waitFor("$('#deployKeyRevealModal').hasClass('show') && !$('#deployKeyRevealModal').data('bs.modal')._isTransitioning");
+        await check('clicking a key row opens its details', `
+            $('[data-key-name]').text() === 'laptop' && $('[data-key-type]').text().includes('SSH 公钥') &&
+            $('#deployKeyPlain').val().includes('laptop@test')`);
+        await click('[data-key-close]');
+        await waitFor("!$('#deployKeyRevealModal').hasClass('show') && !$('#deployKeyRevealModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        await click('[data-select-row]');
+        await click('[data-table-action="0"]');
+        await waitFor("$('#deployKeyRevealModal').hasClass('show') && !$('#deployKeyRevealModal').data('bs.modal')._isTransitioning");
+        await check('Actions → View details opens the selected key', `
+            $('[data-key-name]').text() === 'gh-deploy' && $('[data-key-type]').text().includes('部署密钥')`);
+        await click('[data-key-close]');
+        await waitFor("!$('#deployKeyRevealModal').hasClass('show') && !$('#deployKeyRevealModal').data('bs.modal')._isTransitioning");
+        await click('[data-import-public-key]');
+        await waitFor("$('#importSSHKeyModal').hasClass('show') && !$('#importSSHKeyModal').data('bs.modal')._isTransitioning");
+        await evaluate(`$('#importSSHKeyModal [name=name]').val('workstation');
+            const upload = new DataTransfer();
+            upload.items.add(new File([${JSON.stringify(loginPublicKey)}], 'id_ed25519.pub', {type: 'text/plain'}));
+            const input = document.querySelector('[data-key-file]');
+            input.files = upload.files; input.dispatchEvent(new Event('change', {bubbles: true}));`);
+        await waitFor(`$('#importSSHKeyModal [name=publicKey]').val() === ${JSON.stringify(loginPublicKey)}`);
+        console.log('PASS import dialog reads a .pub file');
+        keyImportError = true;
+        await click('#importSSHKeyModal [data-key-submit]');
+        await waitFor("!$('#importSSHKeyModal').data('saving') && !$('#importSSHKeyModal [data-key-error]').hasClass('d-none')");
+        await check('failed public key import preserves form values and escapes errors', `
+            $('#importSSHKeyModal [name=name]').val() === 'workstation' &&
+            $('#importSSHKeyModal [data-key-error]').text().includes('<test>') && $('#importSSHKeyModal test').length === 0`);
+        keyImportError = false;
+        await evaluate("keysPage.createKey($('#importSSHKeyModal'), true); keysPage.createKey($('#importSSHKeyModal'), true)");
+        await waitFor("keysPage.items.length === 3 && !$('#importSSHKeyModal').hasClass('show') && !$('#importSSHKeyModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        assert.equal(keyRequests.length, 2, 'retry must not double submit');
+        assert.deepEqual(keyRequests[1], {name: 'workstation', type: 'ssh_public_key', publicKey: loginPublicKey});
+        await check('imported public key is saved without reopening it', `
+            !$('#deployKeyRevealModal').hasClass('show') &&
+            $('#lightstar-toast').text().includes('SSH 公钥已导入') &&
+            keysPage.items.some(key => key.name === 'workstation' && key.type === 'ssh_public_key')`);
+        await evaluate("keysPage.removeSelected([keysPage.items.find(key => key.name === 'workstation')], {success: 'deploy key deleted', canForce: true, key: 'name'})");
+        await waitFor('keysPage.items.length === 2');
+        await check('imported public keys can be removed without removing deploy keys', "keysPage.items.some(key => key.name === 'gh-deploy') && !keysPage.items.some(key => key.name === 'workstation')");
+        await click('#create');
+        await waitFor("$('#createDialogModal').hasClass('show') && !$('#createDialogModal').data('bs.modal')._isTransitioning");
+        await evaluate("$('#createDialogModal [name=name]').val('ci-deploy')");
+        await click('#createDialogModal [data-key-submit]');
+        await waitFor("keysPage.items.length === 3 && $('#deployKeyRevealModal').hasClass('show') && !$('#deployKeyRevealModal').data('bs.modal')._isTransitioning");
+        await check('generated deploy key still opens its public key', `
+            $('[data-key-name]').text() === 'ci-deploy' && $('#deployKeyPlain').val() === ${JSON.stringify(loginPublicKey)}`);
+        await click('[data-key-close]');
+        await waitFor("!$('#deployKeyRevealModal').hasClass('show') && !$('#deployKeyRevealModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        await evaluate("keysPage.removeSelected([keysPage.items.find(key => key.name === 'ci-deploy')], {success: 'deploy key deleted', canForce: true, key: 'name'})");
+        await waitFor('keysPage.items.length === 2');
+        const environmentURL = url.replace('/?lang=', '/?environment=1&lang=').replace('tab=tasks', 'tab=environments');
+        await send('Page.navigate', {url: environmentURL}, sessionId);
+        await waitFor('window.environmentPage?.createWid?.keys.length === 2');
+        await check('project credentials exclude public-only keys', `$('#envSecret option').length === 2 && $('#envSecret option[value=laptop]').length === 0 && $('#envSecret option[value=gh-deploy]').length === 1`);
+        await evaluate("$('#envSshKeys').val('ssh-ed25519 AAAA manual@test'); $('[data-add-saved-key]').click().click()");
+        await check('environment form merges manual and imported login keys as separate lines', `
+            environmentPage.createWid.data().sshKeys.length === 2 && environmentPage.createWid.data().sshKeys[1] === ${JSON.stringify(loginPublicKey)}`);
+        await click('#create');
+        await waitFor("$('#createDialogModal').hasClass('show') && !$('#createDialogModal').data('bs.modal')._isTransitioning");
+        await click('#createDialogModal [name=finish-btn]');
+        await check('invalid New Environment input keeps the form open and creates no task', `
+            $('#createDialogModal').hasClass('show') && !$('[data-environment-error]').hasClass('d-none')`);
+        assert.equal(environmentRequests.length, 0);
+        await evaluate("$('#envProject').val('https://github.com/acme/app.git').trigger('input')");
+        await check('GitHub URL detects the provider and derives the guest path', `
+            $('#envProvider').val() === 'github' && $('[data-repo-provider]').text() === 'GitHub' &&
+            $('#envPath').val() === '/home/ubuntu/app' && $('#envSecret').val() === '' &&
+            $('[data-repo-key-hint]').hasClass('d-none') && $('[data-repo-hint]').text().includes('GitHub')`);
+        await evaluate("$('#envProject').val('ssh://user@gerrit.example.com:29418/demo').trigger('input')");
+        await check('Gerrit SSH URL selects a deploy key and derives its path', `
+            $('#envProvider').val() === 'gerrit' && $('[data-repo-provider]').text() === 'Gerrit' &&
+            $('#envSecret').val() === 'gh-deploy' && $('#envPath').val() === '/home/ubuntu/demo' &&
+            $('[data-path-hint]').text().includes('自动生成')`);
+        await click('[data-test-project]');
+        await waitFor("$('[data-preflight-result]').text().includes('仓库可访问')");
+        assert.deepEqual(preflightRequests[0], {url: 'ssh://user@gerrit.example.com:29418/demo', ref: '', secretRef: 'gh-deploy'});
+        await check('project access test reports a reachable repository', `
+            $('[data-preflight-result]').hasClass('text-success') && $('#envProject').val().includes('gerrit')`);
+        preflightFailure = true;
+        await evaluate("$('#envProject').val('git@github.com:acme/missing.git').trigger('input')");
+        await click('[data-test-project]');
+        await waitFor("$('[data-preflight-result]').hasClass('text-danger') && $('[data-preflight-result]').text().includes('仓库不可访问')");
+        assert.equal(preflightRequests.length, 2, 'second access test must reach the preflight endpoint');
+        await check('project access test surfaces repository errors', `
+            $('[data-preflight-result]').text().includes('仓库不可访问') &&
+            $('[data-preflight-result]').text().includes('<test>') && $('[data-preflight-result] test').length === 0`);
+        preflightFailure = false;
+        const postCommands = 'sudo apt install -y make\nmake test';
+        await evaluate(`$('#envName').val('app-env'); $('#envProject').val('git@github.com:acme/app.git').trigger('input'); $('#envSshKeys').val(${JSON.stringify(loginPublicKey)}); $('#envPost').val(${JSON.stringify(postCommands)})`);
+        await check('New Environment preserves multiline post commands', `
+            document.querySelector('#envPost').tagName === 'TEXTAREA' && environmentPage.createWid.data().project.postCreate === ${JSON.stringify(postCommands)}`);
+        environmentSubmissionError = true;
+        await click('#createDialogModal [name=finish-btn]');
+        await waitFor("!environmentPage.createWid.pending");
+        await check('New Environment submission errors preserve the form', `
+            $('#createDialogModal').hasClass('show') && $('#envName').val() === 'app-env' &&
+            $('#envPost').val() === ${JSON.stringify(postCommands)} &&
+            $('[data-environment-error]').text().includes('<test>') && $('[data-environment-error] test').length === 0`);
+        environmentSubmissionError = false;
+        await evaluate("$('#createDialogModal [name=finish-btn]').click().click()");
+        await waitFor("window.taskPage?.detailId === 't-environment-2' && !taskPage.detailPending && $('#taskDetailModal').hasClass('show')");
+        assert.equal(environmentRequests.length, 2, 'New Environment must not double-submit');
+        assert.equal(environmentRequests[1].async, 'true');
+        assert.equal(environmentRequests[1].body.project.postCreate, postCommands, 'post-command line breaks must survive JSON submission');
+        await check('New Environment opens its task on the selected node', `
+            location.hash.includes('tab=tasks') && location.hash.includes('node=edge') && location.hash.includes('task=t-environment-2') &&
+            $('[data-task-detail]').text().includes('app-env') && $('[data-task-detail]').text().includes('检查仓库访问')`);
+        await filter('', 'app-env');
+        await check('environment tasks are searchable by target before a guest exists', `$('[data-task-id]').length === 1 && $('[data-task-id]').attr('data-task-id') === 't-environment-2'`);
+        Object.assign(items.find(item => item.id === 't-environment-2'), {state: 'failed', errorCode: 'project_unreachable', error: 'Permission denied (publickey)', finishedAt: '2026-12-07T10:00:00Z'});
+        // Refresh explicitly: headless Chrome may report the tab as hidden and
+        // the page intentionally pauses its five-second polling then.
+        await click('[data-task-retry]');
+        await waitFor("!taskPage.detailPending && $('[data-task-detail]').text().includes('Permission denied (publickey)')");
+        await check('environment preflight failures remain visible in task details', `
+            $('[data-task-detail]').text().includes('project_unreachable') && $('[data-task-detail]').text().includes('失败')`);
+        const failedTaskURL = await evaluate('location.href');
+        await send('Page.navigate', {url: failedTaskURL}, sessionId);
+        await waitFor("window.taskPage?.detailId === 't-environment-2' && !taskPage.detailPending");
+        await check('task deep links survive a page reload', `$('[data-task-detail]').text().includes('Permission denied (publickey)')`);
+        await send('Page.navigate', {url: environmentURL}, sessionId);
+        await waitFor('window.environmentPage?.createWid?.keys.length === 2');
+        await click('#create');
+        await waitFor("$('#createDialogModal').hasClass('show') && !$('#createDialogModal').data('bs.modal')._isTransitioning");
+        await evaluate("$('#envName').val('app-env-done'); $('#envProject').val('https://github.com/acme/app.git')");
+        await click('#createDialogModal [name=finish-btn]');
+        await waitFor("window.taskPage?.detailId === 't-environment-3' && !taskPage.detailPending");
+        Object.assign(items.find(item => item.id === 't-environment-3'), {stage: 'creating', progress: 45});
+        await click('[data-task-retry]');
+        await waitFor('!taskPage.detailPending');
+        await check('environment task shows the creation stage and progress', `$('[data-task-detail]').text().includes('创建实例') && $('[data-task-detail] [aria-valuenow]').attr('aria-valuenow') === '45'`);
+        Object.assign(items.find(item => item.id === 't-environment-3'), {stage: 'done', state: 'done', progress: 100, items: ['app-env-done']});
+        await click('[data-task-retry]');
+        await waitFor('!taskPage.detailPending');
+        await check('successful environment tasks link to the created guest', `
+            $('[data-task-detail]').text().includes('环境已创建') && $('[data-task-detail] a').attr('href').includes('/guest/app-env-done') &&
+            $('[data-task-detail] a').attr('href').includes('node=edge') && $('[data-task-detail] [aria-valuenow]').attr('aria-valuenow') === '100'`);
+
+        // Every Automation Center tab exposes the same detail dialog: clicking a
+        // row or using Actions → View details inspects the record read-only.
+        templates = structuredClone(baseTemplates);
+        images = structuredClone(baseImages);
+        tokens = structuredClone(baseTokens);
+        environments = structuredClone(baseEnvironments);
+        const detailURL = (page) => url.replace('/?lang=', `/?page=${page}&lang=`);
+        const openRowStep = async (page, cell) => {
+            await send('Page.navigate', {url: detailURL(page)}, sessionId);
+            await waitFor('window.detailPage?.items.length > 0');
+            await evaluate(`document.querySelector('tr[data-detail="0"] td:nth-child(${cell})').click()`);
+            await waitFor("$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning");
+        };
+        await openRowStep('templates', 2);
+        await check('template row click opens its detail dialog', `
+            $('[data-detail-title]').text() === '实例模板详情' &&
+            $('[data-detail-content]').text().includes('10G') && $('[data-detail-content]').text().includes('2G') && $('[data-detail-content]').text().includes('virbr0') &&
+            $('[data-detail-content]').text().includes('受保护') && $('[data-detail-content]').text().includes('ubuntu-24.04')`);
+        await click('[data-detail-close]');
+        await waitFor("!$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        await click('[data-select-row]');
+        await evaluate("new Promise(resolve => setTimeout(resolve, 150))");
+        await check('selecting a row does not open the detail dialog', `
+            !$('#detailModal').hasClass('show') && !$('#more').prop('disabled') &&
+            $('[data-table-action="0"]').text().includes('查看详情')`);
+        await click('[data-table-action="0"]');
+        await waitFor("$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning");
+        await check('Actions → View details opens the selected template', `$('[data-detail-title]').text() === '实例模板详情'`);
+        await check('template detail offers an instantiate button', `
+            $('[data-detail-actions] [data-detail-action]').length === 1 &&
+            $('[data-detail-actions]').text().includes('创建实例')`);
+        await click('[data-detail-actions] [data-detail-action="0"]');
+        await waitFor(`!$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning &&
+            $('#instantiateModal').hasClass('show') && !$('#instantiateModal').data('bs.modal')._isTransitioning`);
+        await check('template detail instantiate opens the prefilled dialog', `
+            $('#instantiateTemplateName').text() === 'ubuntu' && $('#instantiateUser').val() === 'ubuntu' &&
+            $('.modal-backdrop').length === 1`);
+        await click('#instantiateModal [name=cancel-btn]');
+        await waitFor("!$('#instantiateModal').hasClass('show') && !$('#instantiateModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
+        // Template sizing is edited in GB (memory in G, minimum disk in G) and
+        // converted to the canonical API units (MiB, "<n>GiB").
+        await send('Page.navigate', {url: detailURL('templates')}, sessionId);
+        await waitFor('window.detailPage?.items.length > 0');
+        await click('#create');
+        await waitFor("$('#createDialogModal').hasClass('show') && !$('#createDialogModal').data('bs.modal')._isTransitioning");
+        await check('template form sizes memory and minimum disk in GB', `
+            $('#createDialogModal [name=defaultMem]').val() === '2' &&
+            $('#createDialogModal [name=minDisk]').val() === '10' &&
+            $('label[for=templateMem]').text().includes('(G)') &&
+            $('label[for=templateMinDisk]').text().includes('(G)')`);
+        await evaluate(`
+            const form = $('#createDialogModal form');
+            form.find('[name=name]').val('ui-template');
+            form.find('select[name=image]').val('ubuntu-24.04');
+            form.find('[name=defaultMem]').val('4');
+            form.find('[name=minDisk]').val('20');
+        `);
+        await click('#createDialogModal [name=finish-btn]');
+        await waitFor("window.detailPage.items.some(item => item.name === 'ui-template')");
+        assert.equal(templateRequests.length, 1, 'template create must submit exactly once');
+        assert.equal(templateRequests[0].name, 'ui-template');
+        assert.equal(templateRequests[0].image, 'ubuntu-24.04');
+        assert.equal(templateRequests[0].defaultMem, 4096, 'memory must be converted from GB to MiB');
+        assert.equal(templateRequests[0].minDisk, '20GiB', 'minimum disk must be submitted as a GiB string');
+        console.log('PASS template create converts GB sizing to the API units');
+        await openRowStep('images', 2);
+        await check('image row click shows format, size, checksum and escapes metadata', `
+            $('[data-detail-title]').text() === '镜像详情' && $('[data-detail-content]').text().includes('1.0 GiB') &&
+            $('[data-detail-content]').text().includes(${JSON.stringify('a'.repeat(64))}) &&
+            $('[data-detail-content]').text().includes('<img') && $('[data-detail-content] img').length === 0 && !window.injected`);
+        await click('[data-detail-close]');
+        await waitFor("!$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning");
+        await openRowStep('tokens', 2);
+        await check('token row click shows scopes, expiry and usage', `
+            $('[data-detail-title]').text() === '访问令牌详情' &&
+            $('[data-detail-content]').text().includes('instance:rw') && $('[data-detail-content]').text().includes('最近使用') &&
+            $('[data-detail-content]').text().includes('<b>instance:r</b>') && $('[data-detail-content] b').length === 0`);
+        await click('[data-detail-close]');
+        await waitFor("!$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning");
+        await openRowStep('environments', 2);
+        await check('environment row click shows project, credentials, commands and guest link', `
+            $('[data-detail-title]').text() === '项目环境详情' &&
+            $('[data-detail-content]').text().includes('git@github.com:acme/app.git') &&
+            $('[data-detail-content]').text().includes('gh-deploy') && $('[data-detail-content]').text().includes('make test') &&
+            $('[data-detail-content]').text().includes('<img') && $('[data-detail-content] img').length === 0 && !window.injected &&
+            $('[data-detail-content] a').attr('href').includes('/guest/app-dev-1') &&
+            $('[data-detail-content] a').attr('href').includes('node=edge')`);
+        await check('post-create commands stay readable on the dark detail dialog', `(() => {
+            const pre = document.querySelector('[data-detail-content] pre');
+            const style = getComputedStyle(pre);
+            return style.color === 'rgb(219, 228, 240)' && style.backgroundColor === 'rgb(11, 18, 32)';
+        })()`);
+        // Clone and post-create output only exists inside the guest, so the
+        // detail dialog offers the bootstrap transcript as a follow-up action.
+        await click('[data-detail-actions] [data-detail-action]');
+        await waitFor("$('#envLogModal').hasClass('show') && !$('#envLogModal').data('bs.modal')._isTransitioning");
+        await waitFor("$('[data-log-content]').text().includes('built ok')");
+        await check('environment detail opens the guest bootstrap log', `
+            $('[data-log-title]').text().includes('引导日志') && $('[data-log-title]').text().includes('app-dev') &&
+            $('[data-log-content]').text().includes('make setup') && $('[data-log-content]').text().includes('built ok') &&
+            $('[data-log-content]').text().includes('<img') && $('[data-log-content] img').length === 0 && !window.injected &&
+            $('[data-log-status]').text().includes('已完成') && $('[data-log-status]').text().includes('执行创建后命令')`);
+        await click('#envLogModal [data-dismiss="modal"]');
+        await waitFor("!$('#envLogModal').hasClass('show') && !$('#envLogModal').data('bs.modal')._isTransitioning");
+        await click('[data-detail-close]');
+        await waitFor("!$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning");
+
+        // Template instantiation submits one async instance task and follows it
+        // in the Task Center instead of blocking the Templates tab.
+        await send('Page.navigate', {url: url.replace('/?lang=', '/?instantiate=1&lang=').replace('tab=tasks', 'tab=templates')}, sessionId);
+        await waitFor('window.templatePage?.items.length > 0');
+        await click('[data-select-row]');
+        await click('[data-table-action="1"]');
+        await waitFor("$('#instantiateModal').hasClass('show') && !$('#instantiateModal').data('bs.modal')._isTransitioning");
+        await click('#instantiateModal [name=finish-btn]');
+        await evaluate("new Promise(resolve => setTimeout(resolve, 100))");
+        await check('instantiate validates the guest name before submitting', `
+            !$('[data-instantiate-error]').hasClass('d-none') && $('#instantiateModal').hasClass('show')`);
+        assert.equal(instanceRequests.length, 0, 'missing name must not submit');
+        await evaluate("$('#instantiateName').val('ui-guest'); $('#instantiateUser').val('ubuntu'); $('#instantiateKeys').val('ssh-ed25519 AAAA ui@test')");
+        await click('#instantiateModal [name=finish-btn]');
+        await waitFor("window.taskPage?.detailId === 't-instantiate-1' && !taskPage.detailPending");
+        assert.equal(instanceRequests.length, 1, 'instantiate must submit exactly once');
+        assert.equal(instanceRequests[0].async, 'true', 'instantiate must request a background task');
+        assert.deepEqual(instanceRequests[0].body, {name: 'ui-guest', template: 'ubuntu', clone: 'linked',
+            cloudInit: {hostname: '', user: 'ubuntu', sshKeys: ['ssh-ed25519 AAAA ui@test']}});
+        await check('template instantiate opens the running task with the guest target', `
+            location.hash.includes('tab=tasks') && location.hash.includes('task=t-instantiate-1') &&
+            $('[data-task-detail]').text().includes('ui-guest') && $('[data-task-detail]').text().includes('创建实例')`);
+        Object.assign(items.find(item => item.id === 't-instantiate-1'), {state: 'done', stage: 'created', progress: 100, items: ['ui-guest']});
+        await click('[data-task-retry]');
+        await waitFor('!taskPage.detailPending');
+        await check('completed instantiate task links to the created guest', `
+            $('[data-task-detail]').text().includes('虚拟机已创建') &&
+            $('[data-task-detail] a').attr('href').includes('/guest/ui-guest') &&
+            $('[data-task-detail] a').attr('href').includes('node=edge')`);
+    }
+    assert(calls.every((path) => path.startsWith("/host/edge/api/v1/task")));
+    console.log("All Dashboard browser checks passed.");
+} finally {
+    if (ws) ws.close();
+    if (chrome && chrome.exitCode === null) {
+        chrome.kill();
+        await new Promise((done) => chrome.once("exit", done));
+    }
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    await rm(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
+}

@@ -68,7 +68,10 @@ scenario_health() {
         /static/sshy/index.html
         /static/sshy/js/auth_handler.js
         /static/sshy/js/SSHyClient.js
+        /static/sshy/js/ls-sshkey.js
+        /static/sshy/js/ls-authkey.js
         /static/sshy/css/xterm.css
+        /static/sshy/css/ls-login.css
     )
     for path in "${sshy_assets[@]}"; do
         asset_probe_auth "$path"

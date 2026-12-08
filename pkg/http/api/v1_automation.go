@@ -2,11 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/danieldin95/lightstar/pkg/event"
+	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/task"
 	"github.com/gorilla/mux"
 )
@@ -17,6 +20,7 @@ type Automation struct{}
 func (Automation) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/task", Automation{}.Tasks).Methods("GET")
 	router.HandleFunc("/api/v1/task/{id}", Automation{}.Task).Methods("GET")
+	router.HandleFunc("/api/v1/task/{id}", Automation{}.TaskDelete).Methods("DELETE")
 	router.HandleFunc("/api/v1/events", Automation{}.Events).Methods("GET")
 }
 
@@ -42,6 +46,105 @@ func (Automation) Task(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ResponseJson(w, obj)
+}
+
+// TaskDelete removes a finished task record. With ?withInstances=true the
+// guests the task created (and their owned disks) are removed as well; an
+// environment task also removes its environment record.
+func (Automation) TaskDelete(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if !HasScope(user, service.ScopeInstanceRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+		return
+	}
+	id, _ := GetArg(r, "id")
+	item, found := task.Get(id)
+	if !found {
+		ErrorJson(w, http.StatusNotFound, "not_found", "task not found")
+		return
+	}
+	if !IsAdmin(user) && item.User != user.Name {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "task belongs to another user")
+		return
+	}
+	if strings.EqualFold(r.URL.Query().Get("withInstances"), "true") {
+		if item.State != task.StateDone && item.State != task.StateFailed {
+			ErrorJson(w, http.StatusConflict, "task_active", "only finished tasks can delete their instances")
+			return
+		}
+		if status, code, err := deleteTaskResources(item); err != nil {
+			ErrorJson(w, status, code, err.Error())
+			return
+		}
+	}
+	if err := task.Delete(id); err != nil {
+		switch {
+		case errors.Is(err, task.ErrNotFound):
+			ErrorJson(w, http.StatusNotFound, "not_found", err.Error())
+		case errors.Is(err, task.ErrActive):
+			ErrorJson(w, http.StatusConflict, "task_active", err.Error())
+		default:
+			ErrorJson(w, http.StatusInternalServerError, "task_store", "failed to persist task deletion")
+		}
+		return
+	}
+	ResponseJson(w, map[string]string{"message": "deleted"})
+}
+
+// deleteTaskResources removes the guests and environment a finished task
+// created. Resources already removed by hand are skipped so the task record
+// can still be deleted.
+func deleteTaskResources(item task.Task) (int, string, error) {
+	if item.Op == "environment.create" && item.Target != "" && service.SERVICE.Environments != nil {
+		if environment, ok := service.SERVICE.Environments.Get(item.Target); ok {
+			return deleteEnvironmentResources(environment)
+		}
+	}
+	return deleteTaskGuests(item.Items)
+}
+
+// deleteTaskGuests stops and removes each named guest together with its owned
+// disks and instance metadata.
+func deleteTaskGuests(names []string) (int, string, error) {
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		dom, err := lookupGuest(name)
+		if err != nil || dom == nil {
+			continue
+		}
+		active, _ := dom.IsActive()
+		if active {
+			_ = dom.DestroyFlags(0)
+			for i := 0; i < 20; i++ {
+				if active, _ = dom.IsActive(); !active {
+					break
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+		}
+		if active {
+			dom.Free()
+			return http.StatusConflict, "guest_active", fmt.Errorf("%s is still running", name)
+		}
+		status, err := deleteInstance(dom)
+		dom.Free()
+		if err != nil {
+			return status, "delete_failed", fmt.Errorf("delete %s: %w", name, err)
+		}
+		if service.SERVICE.Meta != nil {
+			_ = service.SERVICE.Meta.Del(name)
+		}
+	}
+	return 0, "", nil
 }
 
 // Tasks lists recent tasks.

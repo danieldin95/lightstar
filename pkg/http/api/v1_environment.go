@@ -2,16 +2,22 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danieldin95/lightstar/pkg/bootstrap"
 	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/event"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
-	"github.com/danieldin95/lightstar/pkg/storage"
+	"github.com/danieldin95/lightstar/pkg/task"
 	"github.com/gorilla/mux"
 )
 
@@ -20,6 +26,8 @@ const EnvironmentLabel = "lightstar.io/environment"
 
 // preflightProject is injectable so tests do not touch the network.
 var preflightProject = bootstrap.Preflight
+var createEnvironmentGuest = createInstance
+var environmentCreations sync.Map
 
 // EnvV1 manages project environments and their deploy-key secrets.
 type EnvV1 struct{}
@@ -28,20 +36,24 @@ func (EnvV1) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/secret", EnvV1{}.SecretCreate).Methods("POST")
 	router.HandleFunc("/api/v1/secret", EnvV1{}.Secrets).Methods("GET")
 	router.HandleFunc("/api/v1/secret/{name}", EnvV1{}.SecretDelete).Methods("DELETE")
+	router.HandleFunc("/api/v1/secret/{name}/public-key", EnvV1{}.SecretPublicKey).Methods("GET")
 	router.HandleFunc("/api/v1/environment", EnvV1{}.Environments).Methods("GET")
 	router.HandleFunc("/api/v1/environment", EnvV1{}.EnvironmentCreate).Methods("POST")
+	router.HandleFunc("/api/v1/environment/preflight", EnvV1{}.EnvironmentPreflight).Methods("POST")
 	router.HandleFunc("/api/v1/environment/{name}", EnvV1{}.EnvironmentGet).Methods("GET")
 	router.HandleFunc("/api/v1/environment/{name}", EnvV1{}.EnvironmentDelete).Methods("DELETE")
 	router.HandleFunc("/api/v1/environment/{name}/ssh", EnvV1{}.EnvironmentSSH).Methods("GET")
+	router.HandleFunc("/api/v1/environment/{name}/log", EnvV1{}.EnvironmentLog).Methods("GET")
 }
 
 type secretRequest struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	PublicKey string `json:"publicKey"`
 }
 
-// SecretCreate generates an SSH deploy key. The public key is returned for
-// registration at the git host; the private key never leaves the server.
+// SecretCreate generates a deploy key or imports a login public key. Only
+// public material is returned; generated private keys remain on the server.
 func (EnvV1) SecretCreate(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireAdmin(w, r); !ok {
 		return
@@ -51,16 +63,26 @@ func (EnvV1) SecretCreate(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
 		return
 	}
-	if req.Type != "" && req.Type != "ssh_deploy_key" {
+	if req.Type != "" && req.Type != "ssh_deploy_key" && req.Type != "ssh_public_key" {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_type",
-			"only ssh_deploy_key secrets are supported in this phase")
+			"type must be ssh_deploy_key or ssh_public_key")
 		return
 	}
 	if service.SERVICE.Secrets == nil {
 		ErrorJson(w, http.StatusServiceUnavailable, "secret_store", "secret store is not available")
 		return
 	}
-	secret, err := service.SERVICE.Secrets.CreateDeployKey(req.Name)
+	var secret schema.Secret
+	var err error
+	if req.Type == "ssh_public_key" {
+		secret, err = service.SERVICE.Secrets.ImportPublicKey(req.Name, req.PublicKey)
+	} else {
+		if req.PublicKey != "" {
+			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_type", "use ssh_public_key to import a public key")
+			return
+		}
+		secret, err = service.SERVICE.Secrets.CreateDeployKey(req.Name)
+	}
 	if err != nil {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_secret", err.Error())
 		return
@@ -68,7 +90,29 @@ func (EnvV1) SecretCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, secret)
 }
 
-// Secrets lists deploy keys (public metadata only).
+// SecretPublicKey downloads only the public half of either key type.
+func (EnvV1) SecretPublicKey(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAdmin(w, r); !ok {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	if service.SERVICE.Secrets == nil {
+		ErrorJson(w, http.StatusNotFound, "not_found", "key not found")
+		return
+	}
+	key, exists := service.SERVICE.Secrets.Get(name)
+	if !exists {
+		ErrorJson(w, http.StatusNotFound, "not_found", "key not found")
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": key.Name + ".pub"}))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.WriteString(w, strings.TrimSpace(key.PublicKey)+"\n")
+}
+
+// Secrets lists generated deploy keys and imported login public keys.
 func (EnvV1) Secrets(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireAdmin(w, r); !ok {
 		return
@@ -160,7 +204,7 @@ func (EnvV1) EnvironmentCreate(w http.ResponseWriter, r *http.Request) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.Image = strings.TrimSpace(req.Image)
 	req.Project.Url = strings.TrimSpace(req.Project.Url)
-	if !storage.ValidFileName(req.Name) {
+	if !service.ValidCatalogName(req.Name) {
 		ErrorJson(w, http.StatusBadRequest, "invalid_name", "a valid environment name is required")
 		return
 	}
@@ -242,10 +286,142 @@ func (EnvV1) EnvironmentCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		privateKey = key
 	}
+	// Reserve names across both sync and async requests until creation finishes.
+	if _, busy := environmentCreations.LoadOrStore(req.Name, struct{}{}); busy {
+		ErrorJson(w, http.StatusConflict, "already_exists", "environment "+req.Name+" is being created")
+		return
+	}
+	plan := environmentPlan{Request: req, Template: template, Image: image, PrivateKey: privateKey}
+	if queryBool(r, "async") {
+		created := task.Create("environment.create", user.Name)
+		task.Update(created.Id, func(item *task.Task) { item.Target = req.Name })
+		go runEnvironmentCreation(created.Id, user.Name, automationUser(user), plan)
+		writeJSON(w, http.StatusAccepted, map[string]string{"taskId": created.Id, "status": task.StatePending, "name": req.Name})
+		return
+	}
+	defer environmentCreations.Delete(req.Name)
+	result, status, code, err := createProjectEnvironment(user.Name, plan, func(string, int) {})
+	if err != nil {
+		ErrorJson(w, status, code, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, result)
+}
+
+// environmentPreflightTimeout bounds the synchronous access test, so an
+// unreachable host cannot pin an HTTP request forever.
+var environmentPreflightTimeout = 20 * time.Second
+
+type environmentPreflightRequest struct {
+	Url       string `json:"url"`
+	Ref       string `json:"ref"`
+	SecretRef string `json:"secretRef"`
+}
+
+type environmentPreflightResult struct {
+	err error
+}
+
+// EnvironmentPreflight verifies the project URL and optional deploy key before
+// an environment is created, so the Dashboard can offer a Test access button.
+func (EnvV1) EnvironmentPreflight(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if !HasScope(user, service.ScopeInstanceRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+		return
+	}
+	req := environmentPreflightRequest{}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	req.Url = strings.TrimSpace(req.Url)
+	req.Ref = strings.TrimSpace(req.Ref)
+	req.SecretRef = strings.TrimSpace(req.SecretRef)
+	if req.Url == "" {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_project", "project url is required")
+		return
+	}
+	privateKey := ""
+	if req.SecretRef != "" {
+		if service.SERVICE.Secrets == nil {
+			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_auth", "secret store is not available")
+			return
+		}
+		key, err := service.SERVICE.Secrets.PrivateKey(req.SecretRef)
+		if err != nil {
+			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_auth", err.Error())
+			return
+		}
+		privateKey = key
+	}
+	result := make(chan environmentPreflightResult, 1)
+	go func() {
+		_, err := preflightProject(req.Url, req.Ref, privateKey)
+		result <- environmentPreflightResult{err: err}
+	}()
+	select {
+	case res := <-result:
+		if res.err != nil {
+			ErrorJson(w, http.StatusUnprocessableEntity, "project_unreachable", res.err.Error())
+			return
+		}
+		ResponseJson(w, map[string]interface{}{"ok": true})
+	case <-time.After(environmentPreflightTimeout):
+		ErrorJson(w, http.StatusGatewayTimeout, "project_timeout", "repository access test timed out")
+	}
+}
+
+type environmentPlan struct {
+	Request    schema.Environment
+	Template   schema.Template
+	Image      schema.Image
+	PrivateKey string
+}
+
+type environmentCreationResult struct {
+	Environment schema.Environment `json:"environment"`
+	SSH         sshInfo            `json:"ssh"`
+}
+
+func runEnvironmentCreation(id, owner, auditUser string, plan environmentPlan) {
+	defer environmentCreations.Delete(plan.Request.Name)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			task.Update(id, func(item *task.Task) {
+				item.State, item.ErrorCode, item.Error = task.StateFailed, "create_failed", "environment creation interrupted"
+			})
+		}
+		if current, ok := task.Get(id); ok {
+			event.Publish(event.Event{Type: "task.finished", User: auditUser, Node: "localhost",
+				Data: map[string]interface{}{"taskId": id, "op": "environment.create", "state": current.State, "target": plan.Request.Name}})
+		}
+	}()
+	task.Update(id, func(item *task.Task) { item.State, item.StartedAt = task.StateRunning, time.Now().Format(time.RFC3339) })
+	result, _, code, err := createProjectEnvironment(owner, plan, func(stage string, progress int) {
+		task.Update(id, func(item *task.Task) { item.Stage, item.Progress = stage, progress })
+	})
+	if err != nil {
+		task.Update(id, func(item *task.Task) { item.State, item.ErrorCode, item.Error = task.StateFailed, code, err.Error() })
+		return
+	}
+	task.Update(id, func(item *task.Task) {
+		item.State, item.Stage, item.Progress = task.StateDone, "done", 100
+		item.Items = []string{result.Environment.InstanceName}
+	})
+}
+
+func createProjectEnvironment(owner string, plan environmentPlan, progress func(string, int)) (environmentCreationResult, int, string, error) {
+	req, template, image, privateKey := plan.Request, plan.Template, plan.Image, plan.PrivateKey
+	useTemplate := req.Template != ""
+	progress("preflight", 10)
 	knownHosts, err := preflightProject(req.Project.Url, req.Project.Ref, privateKey)
 	if err != nil {
-		ErrorJson(w, http.StatusUnprocessableEntity, "project_unreachable", err.Error())
-		return
+		return environmentCreationResult{}, http.StatusUnprocessableEntity, "project_unreachable", err
 	}
 	// A template supplies image, disk, CPU, memory and initial user, exactly
 	// like POST /api/v1/instance; only the project data is environment-specific.
@@ -261,8 +437,7 @@ func (EnvV1) EnvironmentCreate(w http.ResponseWriter, r *http.Request) {
 	if useTemplate {
 		conf.Template = template.Name
 		if status, code, err := applyTemplate(conf); err != nil {
-			ErrorJson(w, status, code, err.Error())
-			return
+			return environmentCreationResult{}, status, code, err
 		}
 		loginUser = conf.CloudInit.User
 		req.Image = template.Image
@@ -307,18 +482,18 @@ func (EnvV1) EnvironmentCreate(w http.ResponseWriter, r *http.Request) {
 		KnownHosts: knownHosts,
 	})
 	if err != nil {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_project", err.Error())
-		return
+		return environmentCreationResult{}, http.StatusUnprocessableEntity, "invalid_project", err
 	}
 	conf.CloudInit.UserData = projectData
 	// Keep the stored spec informative for lists; the template remains the
 	// single source of truth when the guest is (re)created.
 	req.Resources = schema.EnvironmentResources{Cpu: conf.MaxCpu, Mem: uint(conf.MaxMem / 1024)}
-	dom, _, status, err := createInstance(conf)
+	progress("creating", 45)
+	dom, _, status, err := createEnvironmentGuest(conf)
 	if err != nil {
-		ErrorJson(w, status, "create_failed", err.Error())
-		return
+		return environmentCreationResult{}, status, "create_failed", err
 	}
+	progress("saving", 85)
 	inst := compute.NewInstance(*dom)
 	ssh := sshInfoFor(dom)
 	dom.Free()
@@ -329,11 +504,11 @@ func (EnvV1) EnvironmentCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = service.SERVICE.Meta.Set(service.InstanceMeta{
 			Name:   inst.Name,
-			Owner:  user.Name,
+			Owner:  owner,
 			Labels: labels,
 		})
 	}
-	req.Owner = user.Name
+	req.Owner = owner
 	req.Instance = inst.UUID
 	req.InstanceName = inst.Name
 	req.CreatedAt = time.Now().Format(time.RFC3339)
@@ -346,13 +521,9 @@ func (EnvV1) EnvironmentCreate(w http.ResponseWriter, r *http.Request) {
 			_, _ = deleteInstance(dom)
 			dom.Free()
 		}
-		ErrorJson(w, http.StatusInternalServerError, "environment_store", "cannot persist the environment")
-		return
+		return environmentCreationResult{}, http.StatusInternalServerError, "environment_store", fmt.Errorf("cannot persist the environment")
 	}
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
-		"environment": req,
-		"ssh":         ssh,
-	})
+	return environmentCreationResult{Environment: req, SSH: ssh}, 0, "", nil
 }
 
 // EnvironmentGet returns the spec plus live guest state.
@@ -415,6 +586,125 @@ func (EnvV1) EnvironmentSSH(w http.ResponseWriter, r *http.Request) {
 	ResponseJson(w, sshInfoFor(dom))
 }
 
+// environmentLogLimit bounds the console transcript tail returned to clients.
+var environmentLogLimit int64 = 64 * 1024
+
+// consoleLogFor resolves the host-side serial console log of a guest. It is a
+// variable so tests do not need libvirt.
+var consoleLogFor = func(dom *compute.Domain) (string, error) {
+	return dom.ConsoleLogFile()
+}
+
+// readConsoleLog tails a host file; the returned bool reports truncation.
+var readConsoleLog = readFileTail
+
+// environmentLog is the bootstrap transcript of one environment guest.
+type environmentLog struct {
+	Name      string           `json:"name"`
+	Status    bootstrap.Status `json:"bootstrap"`
+	Truncated bool             `json:"truncated,omitempty"`
+	Log       string           `json:"log"`
+	CheckedAt string           `json:"checkedAt"`
+}
+
+// readFileTail returns at most maxBytes from the end of a file, starting on a
+// line boundary, and reports whether older content was dropped.
+func readFileTail(path string, maxBytes int64) (string, bool, error) {
+	if maxBytes <= 0 {
+		maxBytes = 64 * 1024
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", false, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", false, err
+	}
+	start := info.Size() - maxBytes
+	if start < 0 {
+		start = 0
+	}
+	if _, err := file.Seek(start, io.SeekStart); err != nil {
+		return "", false, err
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes))
+	if err != nil {
+		return "", false, err
+	}
+	text := string(data)
+	if start > 0 {
+		if index := strings.IndexByte(text, '\n'); index >= 0 {
+			text = text[index+1:]
+		}
+	}
+	return text, start > 0, nil
+}
+
+// EnvironmentLog returns the clone and post-create output of the guest. Those
+// commands run inside the guest after the environment task has finished, so the
+// transcript is read from the serial console log the host keeps for the guest;
+// no agent or SSH access inside the guest is involved.
+func (EnvV1) EnvironmentLog(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if service.SERVICE.Environments == nil {
+		ErrorJson(w, http.StatusNotFound, "not_found", "environment not found")
+		return
+	}
+	name, _ := GetArg(r, "name")
+	environment, ok := service.SERVICE.Environments.Get(name)
+	if !ok {
+		ErrorJson(w, http.StatusNotFound, "not_found", "environment not found")
+		return
+	}
+	if !ownerOrAdmin(user, environment) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "environment belongs to another user")
+		return
+	}
+	if environment.InstanceName == "" {
+		ErrorJson(w, http.StatusNotFound, "not_found", "environment guest is gone")
+		return
+	}
+	dom, err := lookupGuest(environment.InstanceName)
+	if err != nil || dom == nil {
+		ErrorJson(w, http.StatusNotFound, "not_found", "environment guest is gone")
+		return
+	}
+	defer dom.Free()
+	payload := environmentLog{Name: environment.Name, Status: bootstrap.Status{State: "pending"},
+		CheckedAt: time.Now().Format(time.RFC3339)}
+	path, err := consoleLogFor(dom)
+	if errors.Is(err, compute.ErrNoConsoleLog) {
+		ErrorJson(w, http.StatusConflict, "console_log_unavailable",
+			"the guest was created without a console log; recreate the environment")
+		return
+	}
+	if err != nil {
+		ErrorJson(w, http.StatusServiceUnavailable, "console_log", err.Error())
+		return
+	}
+	text, truncated, err := readConsoleLog(path, environmentLogLimit)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			ErrorJson(w, http.StatusInternalServerError, "console_log", err.Error())
+			return
+		}
+		// The guest has not started writing yet.
+		ResponseJson(w, payload)
+		return
+	}
+	status, transcript, cut := bootstrap.ParseConsole(text)
+	payload.Status = status
+	payload.Log = transcript
+	payload.Truncated = truncated || cut
+	ResponseJson(w, payload)
+}
+
 // EnvironmentDelete stops and removes the guest, then forgets the environment.
 func (EnvV1) EnvironmentDelete(w http.ResponseWriter, r *http.Request) {
 	user, ok := GetUser(r)
@@ -440,6 +730,18 @@ func (EnvV1) EnvironmentDelete(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "environment belongs to another user")
 		return
 	}
+	if status, code, err := deleteEnvironmentResources(environment); err != nil {
+		ErrorJson(w, status, code, err.Error())
+		return
+	}
+	ResponseJson(w, map[string]string{"message": "deleted"})
+}
+
+// deleteEnvironmentResources stops and removes the environment guest, its
+// instance metadata and the environment record. It returns an HTTP status and
+// error code for the caller's response (0 when successful), so automation task
+// cleanup can reuse the same behaviour.
+func deleteEnvironmentResources(environment schema.Environment) (int, string, error) {
 	if dom, err := lookupGuest(environment.InstanceName); err == nil && dom != nil {
 		active, _ := dom.IsActive()
 		if active {
@@ -452,23 +754,20 @@ func (EnvV1) EnvironmentDelete(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if status, err := deleteInstance(dom); err != nil {
-			if active, _ := dom.IsActive(); active {
-				dom.Free()
-				ErrorJson(w, http.StatusConflict, "guest_active", "guest is still running")
-				return
-			}
+			stillActive, _ := dom.IsActive()
 			dom.Free()
-			ErrorJson(w, status, "delete_failed", err.Error())
-			return
+			if stillActive {
+				return http.StatusConflict, "guest_active", fmt.Errorf("guest is still running")
+			}
+			return status, "delete_failed", err
 		}
 		dom.Free()
 	}
 	if service.SERVICE.Meta != nil && environment.InstanceName != "" {
 		_ = service.SERVICE.Meta.Del(environment.InstanceName)
 	}
-	if _, err := service.SERVICE.Environments.Del(name); err != nil {
-		ErrorJson(w, http.StatusInternalServerError, "environment_store", err.Error())
-		return
+	if _, err := service.SERVICE.Environments.Del(environment.Name); err != nil {
+		return http.StatusInternalServerError, "environment_store", err
 	}
-	ResponseJson(w, map[string]string{"message": "deleted"})
+	return 0, "", nil
 }

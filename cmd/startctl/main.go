@@ -95,7 +95,7 @@ Commands:
   guest address show <id|name>   show the effective SSH address
   guest address clear <id|name>  clear the manual SSH address
   guest portmap list <id|name>   list host-port forwards
-  guest portmap add <id|name> [--guest-port 22] [--protocol tcp]
+  guest portmap add <id|name> [--guest-port 22] [--protocol tcp] [--bind 127.0.0.1]
   guest portmap remove <id|name> <mapping-id>
 
   datastore list                 list datastores
@@ -146,11 +146,14 @@ Commands:
   environment show <name>        show environment and guest state
   environment ssh <name>         show SSH access for the environment guest
   environment wait <name> [--timeout <s>]  wait until the environment is SSH-ready
+  environment log <name> [--follow] [--timeout <s>]
+                                 print the clone/post-create log from the guest
   environment delete <name>      remove the environment guest
 
   health                         authenticated dependency health (API v1)
   task show <id>                 show one background task (API v1)
   task list                      list recent background tasks (API v1)
+  task delete <id>               delete a completed or failed task record
 `
 
 type options struct {

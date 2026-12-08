@@ -24,6 +24,8 @@ func TestRunSecretAndEnvironment(t *testing.T) {
 			_, _ = w.Write([]byte(`{"environment":{"name":"app","image":"ubuntu-24.04","instanceName":"app","owner":"admin","project":{"url":"git@x:y.git"}},"ssh":{"state":"running","ready":true,"ip":"10.0.0.12","user":"ubuntu"}}`))
 		case r.URL.Path == "/api/v1/environment/app/ssh":
 			_, _ = w.Write([]byte(`{"state":"running","ready":true,"ip":"10.0.0.12","user":"ubuntu","command":"ssh ubuntu@10.0.0.12","webssh":"/static/sshy/index.html?target=10.0.0.12%3A22"}`))
+		case r.URL.Path == "/api/v1/environment/app/log":
+			_, _ = w.Write([]byte(`{"name":"app","bootstrap":{"stage":"post-create","state":"done","exitCode":0},"log":"== lightstar bootstrap start\nmake setup\n"}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -36,10 +38,29 @@ func TestRunSecretAndEnvironment(t *testing.T) {
 		{"--url", srv.URL, "--token", "lst_test", "environment", "list"},
 		{"--url", srv.URL, "--token", "lst_test", "environment", "show", "app"},
 		{"--url", srv.URL, "--token", "lst_test", "environment", "ssh", "app"},
+		{"--url", srv.URL, "--token", "lst_test", "environment", "log", "app"},
+		{"--url", srv.URL, "--token", "lst_test", "environment", "log", "app", "--follow"},
 	}
 	for _, args := range cases {
 		if code := run(args); code != 0 {
 			t.Fatalf("%v exit = %d", args, code)
 		}
+	}
+}
+
+// A failed post-create command must be visible to CI through the exit code.
+func TestRunEnvironmentLogFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/environment/app/log":
+			_, _ = w.Write([]byte(`{"name":"app","bootstrap":{"stage":"post-create","state":"failed","exitCode":2},"log":"make: *** No rule to make target 'setup'\n"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "environment", "log", "app"}); code == 0 {
+		t.Fatal("failed bootstrap log returned exit code 0")
 	}
 }

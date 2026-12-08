@@ -1,5 +1,7 @@
 import {FormModalWid} from "../form/formmodal.js";
 import {I18N} from "../../lib/i18n.js";
+import {SavedSSHKeysWid} from "./savedsshkeys.js";
+import {Utils} from "../../lib/utils.js";
 
 // Dedicated dialog for instantiating a Guest Template. It is intentionally
 // separate from the generic Create Guest dialog: image, CPU, memory and clone
@@ -12,6 +14,8 @@ export class TemplateInstantiateWid extends FormModalWid {
         this.render();
         this.loading();
         this.prefill();
+        const input = this.view.find("textarea[name=sshKeys]");
+        this.sshKeyPicker = new SavedSSHKeysWid({parent: input.parent(), input});
     }
 
     prefill() {
@@ -19,11 +23,21 @@ export class TemplateInstantiateWid extends FormModalWid {
         const networkSources = (template.interfaces || []).map((nic) => nic.source).filter(Boolean).join(", ");
         this.view.find("#instantiateSummary").text(
             [template.image, template.defaultCpu ? `${template.defaultCpu} vCPU` : "",
-             template.defaultMem ? `${template.defaultMem} MiB` : "",
+             template.defaultMem ? Utils.memInG(template.defaultMem) : "",
+             template.minDisk ? `${I18N.i("minimum disk")}: ${Utils.diskInG(template.minDisk)}` : "",
              template.defaultUser ? `${I18N.i("initial user")}: ${template.defaultUser}` : "",
              networkSources ? `${I18N.i("network")}: ${networkSources}` : ""]
                 .filter(Boolean).join(" · "));
         this.view.find("input[name='cloudUser']").val(template.defaultUser || "");
+    }
+
+    showError(message) {
+        this.view.find("[data-instantiate-error]").text(message || "").toggleClass("d-none", !message);
+    }
+
+    setBusy(busy) {
+        this.pending = busy;
+        this.view.find(":input").prop("disabled", busy);
     }
 
     data() {
@@ -55,6 +69,7 @@ export class TemplateInstantiateWid extends FormModalWid {
             </div>
             <div class="modal-body">
                 <form>
+                <div class="alert alert-danger d-none" data-instantiate-error role="alert"></div>
                 <div class="form-group">
                     <label class="col-form-label-sm">{{'template' | i}}</label>
                     <div class="form-control form-control-sm bg-light" id="instantiateTemplateName">${this.templateData.name || ""}</div>

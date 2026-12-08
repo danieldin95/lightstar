@@ -14,12 +14,26 @@ repository on first boot.
 
 All project documentation and their Chinese versions are listed in the
 [documentation index](docs/README.md) (简体中文).
+For module responsibilities, request flows, persistence, and deployment topology,
+see the [architecture guide (中文)](docs/architecture.md).
 
 Version **1.0.0** manages local datastores and guest images as files and
 directories. Libvirt continues to manage virtual machines, snapshots, and
 virtual networks. Existing numbered directory pools are imported in place,
 retaining their UUIDs and disk paths. See the
 [container and migration guide](docker/README.md) ([中文](docker/README.zh-CN.md)).
+
+<!-- TOC -->
+## Contents
+
+- [Screenshots](#screenshots)
+- [Run with Docker Compose](#run-with-docker-compose)
+  - [Upgrade](#upgrade)
+- [Dashboard and CLI](#dashboard-and-cli)
+- [Automation and project environments](#automation-and-project-environments)
+- [Test](#test)
+- [Repository structure](#repository-structure)
+<!-- /TOC -->
 
 ## Screenshots
 
@@ -94,9 +108,12 @@ API. It is designed for CI pipelines and developer workstations:
   templates with default CPU, memory and initial user.
 - **SSH access** — `startctl guest ssh <guest>` prints the ssh command, a
   `~/.ssh/config` snippet and a WebSSH URL; `startctl guest portmap add`
-  forwards a guest TCP port through a user-space proxy (loopback by default;
-  set `--public:host` or `LIGHTSTAR_PUBLIC_HOST` to expose it). Images without
-  cloud-init can record a manual SSH address with `startctl guest address set`.
+  forwards a guest TCP port through a user-space proxy (all interfaces by
+  default). Pick the local bind address with `--bind` or the Dashboard
+  selector (`127.0.0.1` for loopback-only, or a host address); `--public:host`
+  or `LIGHTSTAR_PUBLIC_HOST` only changes the returned connect address. Images
+  without cloud-init can record a manual SSH address with `startctl guest
+  address set`.
 - **Project environments** — generate a deploy key, add its public half to the
   git repository, then create an environment from a guest template. The Dashboard
   manages both under **Automation Center → Project Environments / Deploy Keys**.
@@ -120,9 +137,15 @@ startctl environment create app-dev --template ubuntu \
 
 On first boot cloud-init injects the user's public keys and the deploy key,
 clones the repository into the guest (optionally running `--post-create`),
-removes the deploy key, and the guest becomes reachable over SSH. WebSSH runs
-the encrypted SSH session in the browser; the server only tunnels bytes and
-restricts the tunnel to guest addresses the signed-in user can access.
+removes the deploy key, and the guest becomes reachable over SSH. Because that
+work continues after the environment task finishes, `startctl environment log
+app-dev --follow` (or **View details → View bootstrap log** in the Dashboard)
+streams the clone and post-create output with its stage and exit code; it reads
+the host-side serial console log (`<guest dir>/console.log`) and exits
+non-zero when the bootstrap fails. WebSSH runs
+the encrypted SSH session in the browser (password or private-key login); the
+server only tunnels bytes and restricts the tunnel to guest addresses the
+signed-in user can access.
 
 Server prerequisites: `git`, `ssh-keygen` (openssh-client) and `genisoimage`
 (or `mkisofs`/`xorriso`) for cloud-init seeds; the container image includes
@@ -133,7 +156,6 @@ The design, API surface and phased roadmap are in the
 [product roadmap](docs/product-roadmap.md). Command reference:
 [startctl CLI guide (中文)](docs/cli.md).
 
-## Test
 ## Test
 
 Build and test with Go 1.23 or newer. Run Go tests with `go test ./...`. The end-to-end scenario uses a running test
@@ -147,5 +169,32 @@ LIGHTSTAR_PASSWORD=<password> make test-e2e
 See [scenario setup and coverage](tests/README.md)
 ([中文](tests/README.zh-CN.md)). The scenario scripts are
 under `tests/scenarios/`, with `tests/scenario.sh` as the entry point.
+
+## Repository structure
+
+```text
+lightstar/
+├── cmd/
+│   ├── lightstar/       # Server entry point
+│   └── startctl/        # HTTP command line client
+├── pkg/                 # Backend modules and shared data models
+│   └── http/
+│       ├── api/         # Resource and automation APIs
+│       ├── client/      # Go HTTP client
+│       └── static/      # Dashboard, console, and WebSSH assets
+├── docs/                # Architecture, Dashboard, CLI, and roadmap
+├── docker/              # Images, Compose, and container entry points
+├── dist/                # Native installation resources and systemd unit
+├── deploy/k8s/          # Kubernetes deployment examples
+├── tests/               # End-to-end scenarios and test guides
+├── misc/                # Examples, playbooks, and screenshots
+├── vendor/              # Vendored Go dependencies
+├── Makefile             # Build, packaging, and test commands
+└── go.mod               # Go module and dependencies
+```
+
+The [architecture guide](docs/architecture.md#2-源码目录与模块职责) describes the
+individual packages. Go unit tests live alongside their packages; end-to-end
+scenarios live under `tests/scenarios/`.
 
 LightStar is licensed under [GPL-3.0](LICENSE).

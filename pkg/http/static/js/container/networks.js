@@ -69,16 +69,14 @@ export class Networks extends Container {
                                     data-toggle="modal" data-target="#createNatModal">
                                 <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'create network' | i}}
                             </button>
-                            <button id="creates" type="button"
-                                    class="btn btn-outline-info dropdown-toggle dropdown-toggle-split"
-                                    data-toggle="dropdown" aria-expanded="false">
-                                <span class="sr-only">Toggle dropdown</span>
+                            <button id="create-isolated" type="button" class="btn btn-outline-info btn-sm"
+                                    data-toggle="modal" data-target="#createIsolatedModal">
+                                <i class="bi bi-diagram-2" aria-hidden="true"></i>{{'create isolated network' | i}}
                             </button>
-                            <div id="create-more" class="dropdown-menu" aria-labelledby="creates">
-                                <a id="create-bridge" class="dropdown-item" data-toggle="modal" data-target="#createBridgeModal">
-                                    <i class="bi bi-diagram-3" aria-hidden="true"></i>{{'linux bridge based' | i}}
-                                </a>                            
-                            </div>
+                            <button id="create-bridge" type="button" class="btn btn-outline-info btn-sm"
+                                    data-toggle="modal" data-target="#createBridgeModal">
+                                <i class="bi bi-diagram-3" aria-hidden="true"></i>{{'create linux bridge network' | i}}
+                            </button>
                         </div>
                         <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
                                     title="{{'not available yet' | i}}">

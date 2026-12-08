@@ -182,14 +182,30 @@ export class NavigationWid extends Widget {
         this.auditRail.refresh();
     }
 
+    setCount(key, value) {
+        const number = Number(value);
+        const count = Number.isFinite(number) && number >= 0 ? Math.floor(number) : null;
+        const badge = this.view.find(`[data-nav-count="${key}"]`);
+        badge.text(count === null ? "—" : (count > 99 ? "99+" : String(count)));
+        if (count === null) {
+            badge.removeAttr("title aria-label");
+        } else {
+            badge.attr("title", String(count)).attr("aria-label", `${I18N.i("total")}: ${count}`);
+        }
+        // Labels can be ellipsized in the narrow rail; keep their full text
+        // available independently of the compact count.
+        badge.siblings("span:not(.nav-count)").each(function () {
+            $(this).attr("title", $(this).text());
+        });
+    }
+
     refreshCounts() {
         const seq = ++this.countSeq;
         const update = (key, value) => {
             if (seq !== this.countSeq) {
                 return;
             }
-            const count = Number(value);
-            this.view.find(`[data-nav-count="${key}"]`).text(Number.isFinite(count) ? String(count) : "—");
+            this.setCount(key, value);
         };
         const total = (resp) => {
             if (resp && resp.metadata && Number.isFinite(resp.metadata.total)) {
@@ -381,7 +397,7 @@ export class NavigationWid extends Widget {
                 <li class="nav-item">
                     <a id="automation" class="nav-link" href="${this.url('#/automation')}">
                         <img class="nav-logo" src="/static/images/automation.svg" alt="">
-                        <span>{{'automation' | i}}</span>
+                        <span>{{'automation center' | i}}</span>
                         <span class="nav-count" data-nav-count="automation">0</span>
                     </a>
                 </li>

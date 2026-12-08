@@ -129,3 +129,35 @@ func TestManagerDropInstance(t *testing.T) {
 		t.Fatal("second mapping was removed")
 	}
 }
+
+func TestManagerAddBind(t *testing.T) {
+	MGR.Close()
+	t.Cleanup(MGR.Close)
+	target, closeEcho := echoServer(t)
+	defer closeEcho()
+	host, port, err := net.SplitHostPort(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guestPort, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loop, err := MGR.AddBind("ci-1", "uuid-1", host, guestPort, "tcp", "127.0.0.1")
+	if err != nil || loop.HostAddr != "127.0.0.1" {
+		t.Fatalf("loopback bind = %+v, %v", loop, err)
+	}
+	// The same guest port may be published on a different local address.
+	other, err := MGR.AddBind("ci-1", "uuid-1", host, guestPort, "tcp", "0.0.0.0")
+	if err != nil || other.Id == loop.Id || other.HostAddr != "0.0.0.0" {
+		t.Fatalf("second bind = %+v, %v", other, err)
+	}
+	again, err := MGR.AddBind("ci-1", "uuid-1", host, guestPort, "tcp", "0.0.0.0")
+	if err != nil || again.Id != other.Id {
+		t.Fatalf("idempotent bind = %+v, %v", again, err)
+	}
+	if _, err := MGR.AddBind("ci-1", "uuid-1", host, guestPort, "tcp", "not-an-ip"); err == nil {
+		t.Fatal("invalid bind address accepted")
+	}
+}

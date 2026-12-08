@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,20 +19,15 @@ import (
 	"github.com/gorilla/mux"
 )
 
-// publicHost is the address users should dial for port mappings. Empty means
-// mappings are only reachable from the LightStar host (loopback).
+// publicHost is the address users should dial for port mappings. It only
+// changes the returned connect address; the listener uses the mapping's bind
+// address (all interfaces by default).
 var publicHost string
 
 // SetPublicHost configures the externally reachable host name for SSH and port
 // mapping responses (lightstar --public:host).
 func SetPublicHost(host string) {
 	publicHost = strings.TrimSpace(host)
-	if publicHost == "" {
-		// Loopback-only unless an external address is explicitly configured.
-		portmap.MGR.SetBind("127.0.0.1")
-		return
-	}
-	portmap.MGR.SetBind("0.0.0.0")
 }
 
 // PublicHost returns the configured public host.
@@ -48,6 +44,58 @@ func mappingHost(mapping portmap.Mapping) string {
 		return "127.0.0.1"
 	}
 	return host
+}
+
+// portmapBindAddresses lists the local addresses an operator can bind a port
+// mapping to: loopback, the wildcards and every non-loopback host address.
+func portmapBindAddresses() []string {
+	seen := map[string]bool{"127.0.0.1": true, "0.0.0.0": true}
+	out := []string{"127.0.0.1", "0.0.0.0"}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return out
+	}
+	var extra []string
+	for _, addr := range addrs {
+		ipnet, ok := addr.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip := ipnet.IP
+		if ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
+			continue
+		}
+		text := ip.String()
+		if seen[text] {
+			continue
+		}
+		seen[text] = true
+		extra = append(extra, text)
+	}
+	sort.Strings(extra)
+	return append(out, extra...)
+}
+
+// localBindAddress accepts loopback and wildcard addresses plus any address
+// assigned to a host interface; anything else cannot be listened on locally.
+func localBindAddress(bind string) bool {
+	ip := net.ParseIP(bind)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsUnspecified() {
+		return true
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		if ipnet, ok := addr.(*net.IPNet); ok && ipnet.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // guestAddress resolves the guest IP, preferring qemu-guest-agent and falling
@@ -85,11 +133,19 @@ func sshCommand(user, host string, port int) string {
 	return fmt.Sprintf("ssh -p %d %s@%s", port, user, host)
 }
 
-func sshWebURL(host string, port int) string {
+// sshWebURL builds the WebSSH link. The suggested login user is passed along as
+// a hint for the login form; the password or private key never leaves the
+// browser.
+func sshWebURL(host string, port int, user string) string {
 	if port == 0 {
 		port = 22
 	}
-	return "/static/sshy/index.html?target=" + url.QueryEscape(net.JoinHostPort(host, strconv.Itoa(port)))
+	query := url.Values{}
+	query.Set("target", net.JoinHostPort(host, strconv.Itoa(port)))
+	if user != "" {
+		query.Set("user", user)
+	}
+	return "/static/sshy/index.html?" + query.Encode()
 }
 
 func sshReachableAddr(host string, port int) bool {
@@ -135,6 +191,10 @@ type sshInfo struct {
 	Manual        bool               `json:"manual,omitempty"`
 	Address       *schema.SSHAddress `json:"address,omitempty"`
 	Portmaps      []portmap.Mapping  `json:"portmaps"`
+	// BindAddresses lists the local addresses a port mapping can listen on;
+	// DefaultBind is what a mapping binds to when the client sends no choice.
+	BindAddresses []string `json:"bindAddresses"`
+	DefaultBind   string   `json:"defaultBind"`
 }
 
 // Info returns the connection bundle for one guest.
@@ -156,12 +216,14 @@ func (SshV1) Info(w http.ResponseWriter, r *http.Request) {
 func sshInfoFor(dom *compute.Domain) sshInfo {
 	inst := compute.NewInstance(*dom)
 	info := sshInfo{
-		Name:     inst.Name,
-		UUID:     inst.UUID,
-		State:    inst.State,
-		User:     guestLoginUser(inst.Name),
-		Port:     22,
-		Portmaps: portmap.MGR.List(inst.UUID),
+		Name:          inst.Name,
+		UUID:          inst.UUID,
+		State:         inst.State,
+		User:          guestLoginUser(inst.Name),
+		Port:          22,
+		Portmaps:      portmap.MGR.List(inst.UUID),
+		BindAddresses: portmapBindAddresses(),
+		DefaultBind:   portmap.MGR.DefaultBind(),
 	}
 	// A manually recorded address wins: images without cloud-init or guests
 	// reached through a different address/port can still be accessed.
@@ -187,7 +249,7 @@ func sshInfoFor(dom *compute.Domain) sshInfo {
 		info.Address = manual
 		info.DirectCommand = sshCommand(user, manual.Host, port)
 		info.Command = info.DirectCommand
-		info.WebSSH = sshWebURL(manual.Host, port)
+		info.WebSSH = sshWebURL(manual.Host, port, user)
 		info.Ready = inst.State == "running" && sshReachableAddr(manual.Host, port)
 		return info
 	}
@@ -195,7 +257,7 @@ func sshInfoFor(dom *compute.Domain) sshInfo {
 	if err == nil && ip != "" {
 		info.IP = ip
 		info.DirectCommand = fmt.Sprintf("ssh %s@%s", info.User, ip)
-		info.WebSSH = sshWebURL(ip, 22)
+		info.WebSSH = sshWebURL(ip, 22, info.User)
 	}
 	// Prefer an existing forward for SSH when one is configured.
 	for _, mapping := range info.Portmaps {
@@ -349,6 +411,9 @@ func (SshV1) PortMapList(w http.ResponseWriter, r *http.Request) {
 type portMapRequest struct {
 	GuestPort int    `json:"guestPort"`
 	Protocol  string `json:"protocol"`
+	// Bind is the local address the forward listens on. Empty keeps the
+	// configured default (all interfaces unless changed).
+	Bind string `json:"bind"`
 }
 
 type portMapResponse struct {
@@ -388,6 +453,12 @@ func (SshV1) PortMapAdd(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusBadRequest, "invalid_port", "guestPort must be between 1 and 65535")
 		return
 	}
+	bind := strings.TrimSpace(req.Bind)
+	if bind != "" && !localBindAddress(bind) {
+		ErrorJson(w, http.StatusBadRequest, "invalid_bind",
+			"bind must be a loopback, wildcard or local address")
+		return
+	}
 	id, _ := GetArg(r, "id")
 	dom := AccessInstance(w, r, id)
 	if dom == nil {
@@ -408,7 +479,7 @@ func (SshV1) PortMapAdd(w http.ResponseWriter, r *http.Request) {
 			portmap.MGR.Del(mapping.Id)
 		}
 	}
-	mapping, err := portmap.MGR.Add(inst.Name, inst.UUID, ip, req.GuestPort, req.Protocol)
+	mapping, err := portmap.MGR.AddBind(inst.Name, inst.UUID, ip, req.GuestPort, req.Protocol, bind)
 	if err != nil {
 		ErrorJson(w, http.StatusConflict, "portmap_failed", err.Error())
 		return

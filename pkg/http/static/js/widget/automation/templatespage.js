@@ -3,9 +3,10 @@ import {I18N} from "../../lib/i18n.js";
 import {Option} from "../option.js";
 import {FormModalWid} from "../form/formmodal.js";
 import {BridgeApi} from "../../api/bridgeapi.js";
-import {TemplateCatalogApi, ImageCatalogApi} from "../../api/automationapi.js";
+import {TemplateCatalogApi, ImageCatalogApi, InstanceCreateApi} from "../../api/automationapi.js";
 import {TemplateInstantiateWid} from "./templateinstantiate.js";
-import {InstanceApi} from "../../api/instanceapi.js";
+import {Location} from "../../lib/location.js";
+import {Utils} from "../../lib/utils.js";
 
 const maxTemplateInterfaces = 8;
 
@@ -86,16 +87,20 @@ class TemplateCreateWid extends FormModalWid {
                 values[item.name] = item.value;
             }
         });
+        // The form asks for GB; the API stores memory in MiB and the minimum
+        // disk as a "<n>GiB" string.
+        const memG = parseFloat(values.defaultMem);
+        const diskG = parseFloat(values.minDisk);
         return {
             name: (values.name || "").trim(),
             image: values.image || "",
             interfaces: interfaces,
             version: (values.version || "v1").trim(),
             defaultCpu: parseInt(values.defaultCpu || "2", 10),
-            defaultMem: parseInt(values.defaultMem || "2048", 10),
+            defaultMem: Number.isFinite(memG) && memG > 0 ? Math.round(memG * 1024) : 2048,
             defaultUser: (values.defaultUser || "").trim(),
             osFamily: values.osFamily || "",
-            minDisk: (values.minDisk || "").trim(),
+            minDisk: Number.isFinite(diskG) && diskG > 0 ? `${diskG}GiB` : "",
             protected: values.protected === "on",
         };
     }
@@ -135,9 +140,9 @@ class TemplateCreateWid extends FormModalWid {
                                name="defaultCpu" value="2"/>
                     </div>
                     <div class="form-group col-12 col-md-4">
-                        <label for="templateMem" class="col-form-label-sm">{{'memory' | i}} (MiB)</label>
-                        <input type="number" min="128" class="form-control form-control-sm" id="templateMem"
-                               name="defaultMem" value="2048"/>
+                        <label for="templateMem" class="col-form-label-sm">{{'memory' | i}} (G)</label>
+                        <input type="number" min="1" step="1" class="form-control form-control-sm" id="templateMem"
+                               name="defaultMem" value="2"/>
                     </div>
                     <div class="form-group col-12 col-md-4">
                         <label for="templateUser" class="col-form-label-sm">{{'initial user' | i}}</label>
@@ -156,9 +161,9 @@ class TemplateCreateWid extends FormModalWid {
                         </select>
                     </div>
                     <div class="form-group col-12 col-md-4">
-                        <label for="templateMinDisk" class="col-form-label-sm">{{'minimum disk' | i}}</label>
-                        <input type="text" class="form-control form-control-sm" id="templateMinDisk"
-                               name="minDisk" value="" placeholder="10GiB"/>
+                        <label for="templateMinDisk" class="col-form-label-sm">{{'minimum disk' | i}} (G)</label>
+                        <input type="number" min="1" step="1" class="form-control form-control-sm" id="templateMinDisk"
+                               name="minDisk" value="10" placeholder="10"/>
                     </div>
                     <div class="form-group col-12">
                         <div class="d-flex flex-wrap align-items-center justify-content-between mb-2">
@@ -282,6 +287,42 @@ export class TemplatesPage extends AutomationPage {
         });
     }
 
+    detailTitle() {
+        return I18N.i("template details");
+    }
+
+    // Offer the same flow as Actions → Instantiate Template directly from the
+    // detail dialog, so a template can be instantiated without closing it first.
+    detailActions(item) {
+        return [
+            {
+                label: "create a instance",
+                icon: "bi-plus-lg",
+                tone: "success",
+                run: () => this.instantiate(item.name),
+            },
+        ];
+    }
+
+    detailFields(item) {
+        const networks = (item.interfaces || []).map((nic) => nic.source).filter(Boolean);
+        return [
+            ["name", this.esc(item.name)],
+            ["version", this.esc(item.version || "v1")],
+            ["image", this.esc(item.image)],
+            ["operating system", this.esc(item.osFamily || "-")],
+            ["initial user", this.esc(item.defaultUser || "-")],
+            ["cpu", this.esc(item.defaultCpu || 0)],
+            ["memory", this.esc(Utils.memInG(item.defaultMem))],
+            ["minimum disk", this.esc(Utils.diskInG(item.minDisk) || "-")],
+            ["network interfaces", networks.length
+                ? networks.map((source) => `<code>${this.esc(source)}</code>`).join(", ") : "-"],
+            ["protected", item.protected
+                ? `<span class="badge badge-warning">${I18N.i("protected")}</span>` : "-"],
+            ["created", this.timestamp(item.createdAt) || "-"],
+        ];
+    }
+
     renderTable() {
         if (this.items.length === 0) {
             this.renderRows(this.emptyRow(this.columns, I18N.i("no guest templates")));
@@ -291,15 +332,15 @@ export class TemplatesPage extends AutomationPage {
         for (const [index, item] of this.items.entries()) {
             const networkSources = (item.interfaces || []).map((nic) => nic.source).filter(Boolean).join(", ");
             html += `
-            <tr>
+            <tr data-detail="${index}">
                 ${this.rowSelection(index, item.name)}
-                <td class="font-weight-bold">${item.name}</td>
-                <td>${item.version || "v1"}</td>
-                <td>${item.image}</td>
-                <td>${item.defaultUser || "-"}</td>
-                <td>${item.defaultCpu || 0}</td>
-                <td>${item.defaultMem || 0} MiB</td>
-                <td>${$("<div>").text(networkSources || "-").html()}</td>
+                <td class="font-weight-bold">${this.esc(item.name)}</td>
+                <td>${this.esc(item.version || "v1")}</td>
+                <td>${this.esc(item.image)}</td>
+                <td>${this.esc(item.defaultUser || "-")}</td>
+                <td>${this.esc(item.defaultCpu || 0)}</td>
+                <td>${this.esc(Utils.memInG(item.defaultMem))}</td>
+                <td>${this.esc(networkSources || "-")}</td>
                 <td>${item.protected ? `<span class="badge badge-warning">${I18N.i("protected")}</span>` : "-"}</td>
             </tr>`;
         }
@@ -307,7 +348,9 @@ export class TemplatesPage extends AutomationPage {
     }
 
     // Template instantiation uses its own dialog, not the generic Create Guest
-    // wizard: template/image/CPU/memory are fixed by the template.
+    // wizard: template/image/CPU/memory are fixed by the template. Creation
+    // runs as a background task so the Dashboard can follow progress and the
+    // stored task keeps the result (including a failed libvirt create).
     instantiate(name) {
         const template = this.items.find((item) => item.name === name);
         if (!template) {
@@ -315,14 +358,49 @@ export class TemplatesPage extends AutomationPage {
         }
         const modal = this.parent + " #instantiateModal";
         const wid = new TemplateInstantiateWid({id: modal, template: template});
+        // Keep the dialog open until the task is accepted so validation and
+        // service errors stay next to the form.
         wid.onsubmit(() => {
+            if (wid.pending) {
+                return false;
+            }
             const data = wid.data();
             if (!data.name) {
-                this.fail(null, I18N.i("guest name required"));
-                return;
+                wid.showError(I18N.i("guest name required"));
+                return false;
             }
-            wid.hide();
-            new InstanceApi().create(data);
+            wid.showError("");
+            wid.setBusy(true);
+            const sshKeys = String(data.sshKeys || "").split(/\r?\n/)
+                .map((key) => key.trim()).filter(Boolean);
+            new InstanceCreateApi().createAsync({
+                name: data.name,
+                template: data.template,
+                clone: data.clone,
+                cloudInit: {hostname: data.hostname, user: data.cloudUser, sshKeys: sshKeys},
+            }, (resp) => {
+                wid.setBusy(false);
+                if (!this.view[0].isConnected) return;
+                const taskId = resp && resp.taskId;
+                if (taskId) {
+                    // Open the task before leaving the tab, like New Environment.
+                    this.q("#instantiateModal").one("hidden.bs.modal.instantiate", () => {
+                        const query = new URLSearchParams(Location.query());
+                        query.set("tab", "tasks");
+                        query.set("task", taskId);
+                        Location.href("#/automation?" + query.toString());
+                    });
+                    this.done(I18N.i("guest creation task started"));
+                }
+                wid.hide();
+                if (!taskId) {
+                    this.refresh();
+                }
+            }, (e, reason) => {
+                wid.setBusy(false);
+                wid.showError(reason || I18N.i("request failed"));
+            });
+            return false;
         });
         this.q("#instantiateModal").modal("show");
     }

@@ -4,13 +4,49 @@
 
 本页汇总仓库中由项目维护的文档，并列出各文档的简体中文版与英文版。提供中英文
 对照的文档会在顶部显示 English 与简体中文之间的语言切换链接；CLI 指南、产品
-路线图和本索引本身仅有简体中文版本。
+路线图、架构说明和本索引本身仅有简体中文版本。
+
+<!-- TOC -->
+## 目录
+
+- [文档目录结构](#文档目录结构)
+- [项目文档](#项目文档)
+- [未翻译的第三方上游文档](#未翻译的第三方上游文档)
+- [翻译约定](#翻译约定)
+<!-- /TOC -->
+
+## 文档目录结构
+
+```text
+lightstar/
+├── README.md / README.zh-CN.md        # 项目总览、快速开始与仓库结构
+├── docs/
+│   ├── README.md                      # 文档索引（本页）
+│   ├── architecture.md                # 当前实现的架构、模块与关键流程
+│   ├── images/architecture.svg        # 总体架构图（SVG 源文件）
+│   ├── cli.md                         # startctl 命令、认证与自动化示例
+│   ├── dashboard.md                   # Dashboard 英文指南
+│   ├── dashboard.zh-CN.md             # Dashboard 中文指南
+│   └── product-roadmap.md             # 产品方向、阶段目标与后续规划
+├── docker/README*.md                  # 容器部署、升级与存储迁移
+├── dist/README*.md                    # 原生二进制安装
+├── deploy/k8s/README*.md              # Kubernetes 部署示例
+├── tests/README*.md                   # 端到端测试配置与覆盖范围
+├── misc/example/                     # KVM、NFS 与嵌套虚拟化示例
+├── misc/playbook/readme*.md           # Ansible 部署与升级
+└── pkg/hoster/README*.md              # hoster 包说明
+```
+
+首次阅读建议从项目总览进入，再读[架构说明](architecture.md)，根据使用方式选择
+[Dashboard 指南](dashboard.zh-CN.md)或 [CLI 指南](cli.md)。部署和测试文档分布在
+对应目录，链接见下表；产品路线图包含规划内容，当前架构以架构说明和代码为准。
 
 ## 项目文档
 
 | 文档 | 简体中文 | English |
 | --- | --- | --- |
 | 项目总览 | [README.zh-CN.md](../README.zh-CN.md) | [README.md](../README.md) |
+| 架构说明 | [docs/architecture.md](architecture.md) | 无英文版本（仅有中文） |
 | Dashboard 指南 | [docs/dashboard.zh-CN.md](dashboard.zh-CN.md) | [docs/dashboard.md](dashboard.md) |
 | startctl CLI 指南 | [docs/cli.md](cli.md) | 无英文版本（仅有中文） |
 | 产品路线图 | [docs/product-roadmap.md](product-roadmap.md) | 无英文版本（仅有中文） |
@@ -24,8 +60,8 @@
 | Ansible playbook | [misc/playbook/readme.zh-CN.md](../misc/playbook/readme.zh-CN.md) | [misc/playbook/readme.md](../misc/playbook/readme.md) |
 | hoster 包说明 | [pkg/hoster/README.zh-CN.md](../pkg/hoster/README.zh-CN.md) | [pkg/hoster/README.md](../pkg/hoster/README.md) |
 
-`docs/cli.md` 和 `docs/product-roadmap.md` 目前只有简体中文版本，没有对应的
-英文文件。
+`docs/architecture.md`、`docs/cli.md` 和 `docs/product-roadmap.md` 目前只有简体
+中文版本，没有对应的英文文件。各篇文档顶部提供可跳转的章节目录。
 
 ## 未翻译的第三方上游文档
 

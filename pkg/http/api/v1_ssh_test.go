@@ -65,12 +65,14 @@ func TestV1SSHInfo(t *testing.T) {
 		t.Fatalf("ssh info = %d: %s", w.Code, w.Body.String())
 	}
 	var info struct {
-		User          string `json:"user"`
-		IP            string `json:"ip"`
-		Command       string `json:"command"`
-		DirectCommand string `json:"directCommand"`
-		WebSSH        string `json:"webssh"`
-		Port          int    `json:"port"`
+		User          string   `json:"user"`
+		IP            string   `json:"ip"`
+		Command       string   `json:"command"`
+		DirectCommand string   `json:"directCommand"`
+		WebSSH        string   `json:"webssh"`
+		Port          int      `json:"port"`
+		BindAddresses []string `json:"bindAddresses"`
+		DefaultBind   string   `json:"defaultBind"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil {
 		t.Fatal(err)
@@ -78,11 +80,18 @@ func TestV1SSHInfo(t *testing.T) {
 	if info.User != "ubuntu" || info.IP != "10.0.0.12" || info.Port != 22 {
 		t.Fatalf("info = %+v", info)
 	}
+	if info.DefaultBind != "0.0.0.0" || len(info.BindAddresses) < 2 ||
+		info.BindAddresses[0] != "127.0.0.1" || info.BindAddresses[1] != "0.0.0.0" {
+		t.Fatalf("bind choices = %q %v", info.DefaultBind, info.BindAddresses)
+	}
 	if info.Command != "ssh ubuntu@10.0.0.12" || info.DirectCommand != info.Command {
 		t.Fatalf("command = %q direct = %q", info.Command, info.DirectCommand)
 	}
 	if !strings.Contains(info.WebSSH, "target=10.0.0.12%3A22") {
 		t.Fatalf("webssh = %q", info.WebSSH)
+	}
+	if !strings.Contains(info.WebSSH, "user=ubuntu") {
+		t.Fatalf("webssh misses the suggested user = %q", info.WebSSH)
 	}
 }
 
@@ -100,7 +109,7 @@ func TestV1PortMapLifecycle(t *testing.T) {
 	guestPort, stopEcho := echoTCP(t)
 	defer stopEcho()
 
-	body := `{"guestPort":` + strconv.Itoa(guestPort) + `,"protocol":"tcp"}`
+	body := `{"guestPort":` + strconv.Itoa(guestPort) + `,"protocol":"tcp","bind":"127.0.0.1"}`
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/instance/uuid-1/portmap", "admin", password, body))
 	if w.Code != http.StatusCreated {
@@ -108,6 +117,7 @@ func TestV1PortMapLifecycle(t *testing.T) {
 	}
 	var mapping struct {
 		Id          string `json:"id"`
+		Host        string `json:"host"`
 		HostPort    int    `json:"hostPort"`
 		ConnectHost string `json:"connectHost"`
 		GuestPort   int    `json:"guestPort"`
@@ -115,8 +125,17 @@ func TestV1PortMapLifecycle(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &mapping); err != nil {
 		t.Fatal(err)
 	}
-	if mapping.Id == "" || mapping.HostPort == 0 || mapping.ConnectHost != "127.0.0.1" {
+	if mapping.Id == "" || mapping.HostPort == 0 || mapping.Host != "127.0.0.1" ||
+		mapping.ConnectHost != "127.0.0.1" {
 		t.Fatalf("mapping = %+v", mapping)
+	}
+
+	// A bind address that is not local is rejected before any forward starts.
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/instance/uuid-1/portmap", "admin", password,
+		`{"guestPort":`+strconv.Itoa(guestPort)+`,"bind":"203.0.113.7"}`))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_bind") {
+		t.Fatalf("non-local bind = %d: %s", w.Code, w.Body.String())
 	}
 
 	// The forward actually carries bytes.
@@ -284,5 +303,23 @@ func TestManualSSHAddressAllowedForWebSocket(t *testing.T) {
 	}
 	if AuthorizeSSHHost(admin, "192.168.50.11") {
 		t.Fatal("unknown address accepted by WS authorization")
+	}
+}
+
+func TestSSHWebURL(t *testing.T) {
+	cases := []struct {
+		host string
+		port int
+		user string
+		want string
+	}{
+		{"10.0.0.12", 0, "ubuntu", "/static/sshy/index.html?target=10.0.0.12%3A22&user=ubuntu"},
+		{"10.0.0.12", 2222, "", "/static/sshy/index.html?target=10.0.0.12%3A2222"},
+		{"guest.example", 22, "dev user", "/static/sshy/index.html?target=guest.example%3A22&user=dev+user"},
+	}
+	for _, tc := range cases {
+		if got := sshWebURL(tc.host, tc.port, tc.user); got != tc.want {
+			t.Fatalf("sshWebURL(%q, %d, %q) = %q, want %q", tc.host, tc.port, tc.user, got, tc.want)
+		}
 	}
 }

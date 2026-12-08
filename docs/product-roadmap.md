@@ -7,6 +7,42 @@
 
 ---
 
+<!-- TOC -->
+## 目录
+
+- [TL;DR（一页纸）](#tldr一页纸)
+- [1. 定位与目标用户](#1-定位与目标用户)
+  - [1.1 一句话定位](#11-一句话定位)
+  - [1.2 目标用户与场景](#12-目标用户与场景)
+  - [1.3 产品原则](#13-产品原则)
+- [2. 现状能力盘点（可复用的家底）](#2-现状能力盘点可复用的家底)
+  - [2.1 两块"半成品"（投入产出比最高）](#21-两块半成品投入产出比最高)
+  - [2.2 已确认的关键约束](#22-已确认的关键约束)
+- [3. 缺口分析（自动化测试视角）](#3-缺口分析自动化测试视角)
+- [4. 产品能力地图](#4-产品能力地图)
+- [5. Phase 1 MVP：CI 可用的最短闭环](#5-phase-1-mvpci-可用的最短闭环)
+  - [5.1 目标与 Definition of Done](#51-目标与-definition-of-done)
+  - [5.2 范围（In / Out）](#52-范围in--out)
+  - [5.3 能力详设](#53-能力详设)
+  - [5.4 API 契约摘要](#54-api-契约摘要)
+  - [5.5 数据模型变更](#55-数据模型变更)
+  - [5.6 代码落点（实现时按此拆任务）](#56-代码落点实现时按此拆任务)
+  - [5.7 实施计划（里程碑）](#57-实施计划里程碑)
+  - [5.8 风险与开放问题](#58-风险与开放问题)
+  - [5.9 需求走查：项目 + 镜像 + SSH pub-key → 远程 SSH](#59-需求走查项目--镜像--ssh-pub-key--远程-ssh)
+  - [5.10 实现状态（v0.9）](#510-实现状态v09)
+- [6. Phase 2 / Phase 3 预览](#6-phase-2--phase-3-预览)
+  - [Phase 2：多租户、网络与生态（约 4–6 周）](#phase-2多租户网络与生态约-46-周)
+  - [Phase 3：开发工作站体验（约 4–6 周）](#phase-3开发工作站体验约-46-周)
+- [7. 附录](#7-附录)
+  - [A. 目标 CI 使用流程（Phase 1 验收脚本形态）](#a-目标-ci-使用流程phase-1-验收脚本形态)
+  - [B. 任务与事件 schema](#b-任务与事件-schema)
+  - [C. 标签与 TTL 约定](#c-标签与-ttl-约定)
+  - [D. 安全与审计](#d-安全与审计)
+  - [E. 兼容与迁移](#e-兼容与迁移)
+- [8. 变更记录](#8-变更记录)
+<!-- /TOC -->
+
 ## TL;DR（一页纸）
 
 - **定位**：单机/小集群的 libvirt 管理面，以"强自动化接口 + 开发体验"为核心差异；不做 OpenStack / KubeVirt 替代。
@@ -235,6 +271,7 @@
 
 - **端口映射**：`POST /api/v1/instance/{id}/portmap {"guestPort":8080,"protocol":"tcp"}` → `{"host":"127.0.0.1","port":9000,"url":"http://127.0.0.1:9000"}`；`GET`/`DELETE`。实现直接接线 `pkg/proxy`（端口池 9000+，默认只绑 `127.0.0.1`；绑定地址可配）。
 - **WebSSH**：UI 增加"SSH 终端"入口；前端复用 `sshy`，后端复用 `/ext/ws/tcp`（补上权限校验、审计 `console.open type=ssh`、空闲超时）；`startctl guest ssh <name>` 输出一次性 URL 或直接打开本地映射端口。
+- **WebSSH 登录方式**：浏览器内支持密码与私钥（Ed25519 / RSA，本地签名、私钥不出浏览器）；暂不支持带口令的私钥与 ECDSA；私钥登录不改变端到端加密模型。
 - 权限：仅实例 owner/admin；guest 角色按现有实例指派规则校验；审计字段补 `type`。
 - 限制：userspace proxy 面向开发/测试流量，文档注明不用于生产大流量；后续可加 nftables 直连模式。
 
@@ -280,6 +317,7 @@
 | POST/GET/DELETE | `/api/v1/secret[/{id}]` | 凭据创建/列出/删除（内容不可回读） | admin/owner |
 | POST/GET/DELETE | `/api/v1/environment[/{id}]` | 项目环境创建/查询/删除（异步） | owner/admin |
 | GET | `/api/v1/environment/{id}/ssh` | ssh 命令、config 片段、known_hosts、WebSSH 链接 | owner/admin |
+| GET | `/api/v1/environment/{id}/log` | clone/postCreate 输出与阶段（读宿主侧串口控制台日志） | owner/admin |
 
 > 现有 `/api/*` 保持兼容；`/api/v1` 只增不改。`startctl` 同步扩展：`guest wait`、`guest ssh`、`guest portmap`、`template`、`image`、`guest batch`、`guest renew`、`guest forensics`、`token`、`secret`、`environment`。
 
@@ -344,13 +382,13 @@ IP        string            // 最近一次已知 IP（缓存）
 | cloud-init ISO 生成依赖 | 部署环境缺 `genisoimage` | 纯 Go ISO9660 实现为主，外部工具仅回退 |
 | `virsh` 并发与 fork 开销 | 批量 10+ 台变慢 | 任务队列限流（默认并发 4）、批量串行、后续可加连接池 |
 | linked clone 依赖 backing 链 | 模板删除破坏实例 | 模板 `protected` + 引用检查（复用现有 backing 保护逻辑） |
-| Token / user-data 泄露 | 凭据风险 | 只存哈希；user-data 不进日志/审计；端口映射默认绑 127.0.0.1 |
+| Token / user-data 泄露 | 凭据风险 | 只存哈希；user-data 不进日志/审计；端口映射可逐条选择绑定地址（默认 0.0.0.0，建议配合防火墙） |
 | SSE/webhook 仅进程内 | 多节点/重启丢事件 | 事件定位为"通知"；关键状态以 API 查询为准；Phase 2 再做 zone 转发 |
 | userspace proxy 性能 | 大流量场景不适用 | 明确适用边界；后续 nftables 直连模式 |
 | 现有权限规则需扩展 | 新接口默认拒绝 | 在 `pkg/service/permis.go` 为新路径补规则并加测试 |
 | git 凭据泄露 | 仓库权限/密钥安全 | Secret 加密存储；guest 内 clone 后清理；审计只记 secretRef；日志统一脱敏 |
 | 镜像缺 cloud-init | 无法注入 SSH key | Phase 1 仅支持 cloud-init 镜像；缺少时创建前 422 并给出指引 |
-| 公网 SSH 暴露 | 安全风险 | 默认只经 WebSSH/端口映射绑 `127.0.0.1`；显式配置 `LIGHTSTAR_PUBLIC_HOST` 才对外 |
+| 公网 SSH 暴露 | 安全风险 | WebSSH 仅经授权隧道；端口映射默认绑 `0.0.0.0`，可逐条选择 `127.0.0.1`，对外暴露需配合宿主机防火墙 |
 | git 凭据预检失败 | 启动后才报错、浪费资源 | 创建前在宿主机用 `git ls-remote` 预检（临时凭据，不落盘、不落日志） |
 
 **开放问题（实现前需确认）**：
@@ -439,6 +477,7 @@ POST /api/v1/environment
 
 GET    /api/v1/environment/{id}       # spec + status（复用 §5.3.5 的 ready/ip/guestAgent）
 GET    /api/v1/environment/{id}/ssh   # {user,host,port,command,configSnippet,knownHosts,webssh}
+GET    /api/v1/environment/{id}/log   # {bootstrap:{stage,state,exitCode},log}：客户机内 clone/postCreate 输出
 DELETE /api/v1/environment/{id}       # 删除实例 + 端口映射 + 临时 ISO + 凭据临时拷贝
 ```
 
@@ -488,7 +527,7 @@ type Environment struct {
 2. 创建 Secret（生成型返回公钥，用户加到 git 仓库 Deploy Keys）。
 3. `POST /environment` → 宿主机 `git ls-remote` 预检（失败 422）→ 异步任务。
 4. 任务：linked clone 实例 → 生成 cloud-init（用户 pub-key + 项目凭据 + clone/`postCreate` 脚本）→ 启动。
-5. 等待就绪（state + SSH 端口 + 注入校验）→ 发 `environment.ready`。
+5. 等待就绪（state + SSH 端口 + 注入校验）→ 发 `environment.ready`；`GET /environment/{id}/log` 轮询 `bootstrap.state=done` 确认 clone 与 `postCreate` 真正完成。
 6. `GET /environment/{id}/ssh` 返回连接信息；用户 `ssh` 进入，项目已在 `project.path`。
 7. TTL 回收或手动删除；失败时 `forensics` + `environment.failed`，错误信息包含 git/clone 失败原因。
 
@@ -546,12 +585,13 @@ type Environment struct {
 | Dashboard 创建集成 | ✅ | `static/js/widget/instance/instancecreate.js`、`static/js/api/instanceapi.js` | 创建实例时可选模板、传 SSH 公钥/用户/hostname；创建后轮询就绪并提示 SSH 地址 |
 | SSH 接入信息 | ✅ | `GET /api/v1/instance/{id}/ssh`、`startctl guest ssh` | 返回 user/ip/port、ssh 命令、config 片段、WebSSH 链接；登录用户从模板推断 |
 | 端口映射 | ✅ | `pkg/portmap`、`/api/v1/instance/{id}/portmap` | 用户态 TCP 转发（127.0.0.1:9000-9999）；实例删除/重启换 IP 自动清理；默认只绑回环 |
-| WebSSH | ✅ | `/static/sshy`、`/ext/ws/proxy` 授权 | 浏览器内 E2E SSH；ws 目标限制为当前用户可访问实例的地址 |
+| WebSSH | ✅ | `/static/sshy`、`/ext/ws/proxy` 授权 | 浏览器内 E2E SSH；支持密码 / 私钥（Ed25519、RSA）登录；ws 目标限制为当前用户可访问实例的地址 |
 | Dashboard SSH 面板 | ✅ | `static/js/widget/instance/sshinfo.js` | 就绪状态、命令复制、WebSSH、端口映射增删 |
 | Deploy key 凭据 | ✅ | `pkg/service/secret.go`、`/api/v1/secret` | ed25519 OpenSSH 私钥（纯 Go 生成，ssh-keygen 可读）；AES-GCM 落盘；API 只返回公钥 |
 | 项目预检 | ✅ | `pkg/bootstrap/bootstrap.go` | 建机前 `git ls-remote` 校验 URL/凭据并采集 known_hosts；失败即 422 |
 | 项目环境 | ✅ | `/api/v1/environment`、`pkg/service/environment.go` | 镜像 → linked clone → cloud-init 写入 deploy key/known_hosts 并 clone + postCreate → 返回 SSH bundle；删除环境回收客户机 |
-| CLI 环境命令 | ✅ | `cmd/startctl/environment.go` | `secret create/list/delete`、`environment create/list/show/ssh/wait/delete` |
+| 引导日志 | ✅ | `/api/v1/environment/{name}/log`、`pkg/compute/instanceXML.go` | 实例 XML 增加 `<serial><log>`，引导输出与阶段标记经串口写入宿主侧 `console.log`；CLI `environment log --follow` 与 Dashboard 复用，无需客户机 agent |
+| CLI 环境命令 | ✅ | `cmd/startctl/environment.go` | `secret create/list/delete`、`environment create/list/show/ssh/wait/log/delete` |
 | startctl 透传 | ✅ | `cmd/startctl/automation.go` | `token create/list/delete`、`health`、`task show/list`、`--token`/`LIGHTSTAR_TOKEN` |
 | 兼容性 | ✅ | 现有 `/api`、既有 `startctl` 命令 | `go build`、`go vet`、`go test ./...`、`-race`（新包）全绿 |
 
@@ -738,3 +778,5 @@ startctl environment ssh myapp-dev
 | v0.7 | 2026-12-06 | 新增 Dashboard Automation 统一菜单与子模块（模板/镜像/令牌/任务），创建实例支持模板与 cloud-init SSH 公钥；更新 Dashboard 指南 |
 | v0.8 | 2026-12-06 | M5 已实现：SSH 接入信息、端口映射（用户态转发）、WebSSH（sshy + ws 授权）、`--public:host`、Dashboard SSH 面板与 startctl 命令 |
 | v0.9 | 2026-12-06 | M15/M16 已实现：deploy key、git 预检、项目环境（cloud-init clone/postCreate）、CLI environment/secret 子命令；README 与 CLI 文档更新 |
+| v0.10 | 2026-12-08 | WebSSH 支持私钥登录：浏览器内解析 Ed25519/RSA 私钥并签名（私钥不上传），登录页支持密码/私钥切换与终端交互回退，`webssh` 链接带用户名提示 |
+| v0.11 | 2026-12-08 | 项目环境新增引导日志：引导输出与阶段标记写入串口，宿主侧保留 `<guest>/console.log`，`GET /api/v1/environment/{name}/log` 读取该文件；新增 `startctl environment log --follow` 与 Dashboard「查看引导日志」，不依赖客户机 agent |

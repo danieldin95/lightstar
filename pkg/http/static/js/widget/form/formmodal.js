@@ -73,7 +73,7 @@ export class FormModalWid {
 
     submit() {
         if (this.events.submit.func) {
-            this.events.submit.func({
+            return this.events.submit.func({
                 data: this.events.submit.data,
                 form: $(this.forms).serializeArray(),
             });
@@ -127,8 +127,9 @@ export class FormModalWid {
             e.stopPropagation();
             $(e.currentTarget).attr('type', 'button');
             releaseFocus(e.data.container());
-            e.data.submit();
-            e.data.hide();
+            if (e.data.submit() !== false) {
+                e.data.hide();
+            }
         });
         this.container().off('click.formmodal', '[name=cancel-btn]');
         this.container().on('click.formmodal', '[name=cancel-btn]', this, function(e) {

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v2"
@@ -22,7 +23,19 @@ type Config struct {
 	PostCreate string
 	DeployKey  string // PEM private key; empty for public repositories
 	KnownHosts string // captured by Preflight; empty means accept-new
+	// LogPath overrides the guest-side copy of the transcript; the zero value
+	// keeps the default below. Tests use this to stay off /var/log.
+	LogPath string
 }
+
+// Bootstrap transcript. Every stage is echoed to the guest serial console, so
+// the host-side console log (see compute.ChardevLogXML) has both the output and
+// the current stage. A copy is kept inside the guest for SSH users.
+const (
+	DefaultLogPath = "/var/log/lightstar-bootstrap.log"
+	// ConsoleMarker prefixes every line the API parses out of the console.
+	ConsoleMarker = "== lightstar-bootstrap"
+)
 
 // runGit is injectable so preflight tests do not touch the network.
 var runGit = func(dir string, env []string, args ...string) ([]byte, error) {
@@ -100,10 +113,29 @@ func UserData(cfg Config) (string, error) {
 	knownPath := path.Join(sshDir, "known_hosts")
 
 	writeFiles := make([]interface{}, 0, 2)
+	logPath := strings.TrimSpace(cfg.LogPath)
+	if logPath == "" {
+		logPath = DefaultLogPath
+	}
+	for _, value := range []string{sshDir, repoPath, logPath} {
+		if !strings.HasPrefix(value, "/") {
+			return "", fmt.Errorf("bootstrap paths must be absolute")
+		}
+	}
 	script := []string{
 		"set -eu",
-		fmt.Sprintf("install -d -m 0700 -o %s -g %s %s", user, user, sshDir),
-		fmt.Sprintf("install -d -o %s -g %s %s", user, user, path.Dir(repoPath)),
+		// Mirror the transcript to the serial console so the host-side console
+		// log has it, and keep a copy inside the guest for SSH users. Guests
+		// without a serial console keep writing to the file only.
+		`if [ -w /dev/ttyS0 ]; then console=/dev/ttyS0
+elif [ -w /dev/console ]; then console=/dev/console
+else console=; fi`,
+		"if [ -n \"$console\" ]; then exec > >(tee -a " + shellQuote(logPath) + ` "$console") 2>&1
+else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
+		`echo "` + ConsoleMarker + ` start $(date -u +%Y-%m-%dT%H:%M:%SZ)"`,
+		`mark() { echo "` + ConsoleMarker + ` stage=$1 state=$2 rc=${3:-0} at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; }`,
+		fmt.Sprintf("install -d -m 0700 -o %s -g %s %s", user, user, shellQuote(sshDir)),
+		fmt.Sprintf("install -d -o %s -g %s %s", user, user, shellQuote(path.Dir(repoPath))),
 	}
 	gitEnv := ""
 	if cfg.DeployKey != "" {
@@ -135,13 +167,25 @@ func UserData(cfg Config) (string, error) {
 	if gitEnv != "" {
 		clone = gitEnv + " " + clone
 	}
-	script = append(script, "su - "+user+" -c "+shellQuote(clone))
-	if postCreate := strings.TrimSpace(cfg.PostCreate); postCreate != "" {
-		script = append(script, "su - "+user+" -c "+shellQuote("cd "+repoPath+" && "+postCreate))
-	}
 	if cfg.DeployKey != "" {
-		script = append(script, "rm -f "+keyPath)
+		// Remove the temporary deploy key even when clone or a post command fails.
+		script = append(script, "trap "+shellQuote("rm -f "+shellQuote(keyPath))+" EXIT")
 	}
+	script = append(script, "mark clone running")
+	script = append(script,
+		"su - "+user+" -c "+shellQuote(clone)+" || { rc=$?; mark clone failed $rc; exit $rc; }")
+	postCreate := strings.ReplaceAll(cfg.PostCreate, "\r\n", "\n")
+	postCreate = strings.TrimSpace(strings.ReplaceAll(postCreate, "\r", "\n"))
+	if postCreate != "" {
+		commands := "set -e\ncd " + shellQuote(repoPath) + "\n" + postCreate
+		script = append(script,
+			"mark post-create running",
+			"su - "+user+" -c "+shellQuote(commands)+" || { rc=$?; mark post-create failed $rc; exit $rc; }",
+			"mark post-create done")
+	} else {
+		script = append(script, "mark clone done")
+	}
+	script = append(script, `echo "`+ConsoleMarker+` end $(date -u +%Y-%m-%dT%H:%M:%SZ)"`)
 
 	userData := map[interface{}]interface{}{
 		"packages": []interface{}{"git"},
@@ -157,4 +201,70 @@ func UserData(cfg Config) (string, error) {
 		return "", err
 	}
 	return string(out), nil
+}
+
+// Status is the last bootstrap stage seen in the console transcript. State is
+// "running" while a stage executes, "done" once the whole bootstrap finished
+// and "failed" when a stage exited non-zero.
+type Status struct {
+	Stage    string `json:"stage,omitempty"`
+	State    string `json:"state"`
+	ExitCode int    `json:"exitCode"`
+	At       string `json:"at,omitempty"`
+}
+
+// ParseConsole extracts the bootstrap transcript and its current stage from the
+// host-side serial console log. The console also carries kernel and cloud-init
+// output, so the transcript starts at the last "start" marker; a window that no
+// longer holds that marker is reported as truncated.
+func ParseConsole(text string) (Status, string, bool) {
+	status := Status{State: "pending"}
+	lines := strings.Split(text, "\n")
+	start, firstStage := -1, -1
+	for i, line := range lines {
+		switch {
+		case strings.Contains(line, ConsoleMarker+" start"):
+			start = i
+		case firstStage < 0 && strings.Contains(line, ConsoleMarker+" stage="):
+			firstStage = i
+		}
+	}
+	truncated := false
+	if start < 0 {
+		if firstStage < 0 {
+			return status, "", false
+		}
+		start, truncated = firstStage, true
+	}
+	for i := start; i < len(lines); i++ {
+		if strings.Contains(lines[i], ConsoleMarker+" stage=") {
+			status = parseMarkers(lines[i])
+		}
+	}
+	transcript := strings.TrimRight(strings.Join(lines[start:], "\n"), "\n")
+	return status, transcript, truncated
+}
+
+// parseMarkers decodes one "stage=... state=... rc=... at=..." marker line.
+func parseMarkers(line string) Status {
+	status := Status{State: "unknown"}
+	for _, field := range strings.Fields(line) {
+		key, value, ok := strings.Cut(field, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "stage":
+			status.Stage = value
+		case "state":
+			status.State = value
+		case "rc":
+			if code, err := strconv.Atoi(value); err == nil {
+				status.ExitCode = code
+			}
+		case "at":
+			status.At = value
+		}
+	}
+	return status
 }

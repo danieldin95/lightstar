@@ -1,0 +1,230 @@
+/*
+ * LightStar WebSSH login card (see js/ls-authkey.js).
+ * Matches the Material colour scheme SSHy starts the terminal with.
+ */
+.ls-login {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: #1b2226;
+    font-family: "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #eceff1;
+}
+
+.ls-login[hidden] {
+    display: none;
+}
+
+.ls-card {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 430px;
+    padding: 24px;
+    border: 1px solid #37474f;
+    border-radius: 8px;
+    background: #263238;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+}
+
+.ls-head {
+    margin-bottom: 18px;
+}
+
+.ls-brand {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: .3px;
+}
+
+.ls-target {
+    margin-top: 4px;
+    font-family: Menlo, Consolas, "Courier New", monospace;
+    font-size: 12px;
+    color: #90a4ae;
+    word-break: break-all;
+}
+
+.ls-label {
+    display: block;
+    margin: 12px 0 6px;
+    font-size: 12px;
+    color: #b0bec5;
+}
+
+.ls-input,
+.ls-textarea {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid #455a64;
+    border-radius: 4px;
+    background: #1e272c;
+    color: #eceff1;
+    font-size: 13px;
+    outline: none;
+}
+
+.ls-input:focus,
+.ls-textarea:focus {
+    border-color: #4fc3f7;
+}
+
+.ls-textarea {
+    margin-top: 8px;
+    min-height: 96px;
+    resize: vertical;
+    font-family: Menlo, Consolas, "Courier New", monospace;
+    font-size: 11px;
+    line-height: 1.45;
+    word-break: break-all;
+}
+
+.ls-tabs {
+    display: flex;
+    margin: 16px 0 10px;
+    border: 1px solid #455a64;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.ls-tab {
+    flex: 1;
+    padding: 8px 0;
+    border: 0;
+    background: transparent;
+    color: #90a4ae;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.ls-tab.is-active {
+    background: #37474f;
+    color: #eceff1;
+}
+
+.ls-pane[hidden] {
+    display: none;
+}
+
+.ls-file-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.ls-file {
+    position: relative;
+    display: inline-block;
+    padding: 6px 10px;
+    border: 1px solid #455a64;
+    border-radius: 4px;
+    color: #cfd8dc;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.ls-file:hover {
+    border-color: #4fc3f7;
+}
+
+.ls-file input {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.ls-key-info {
+    flex: 1;
+    min-width: 140px;
+    font-size: 11px;
+    color: #78909c;
+    word-break: break-all;
+}
+
+.ls-key-info.is-ok {
+    color: #9ccc65;
+}
+
+.ls-key-info.is-bad {
+    color: #ffa74d;
+}
+
+.ls-notice,
+.ls-error {
+    margin-top: 12px;
+    padding: 8px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.ls-notice {
+    border: 1px solid #607d8b;
+    background: #37474f;
+    color: #cfd8dc;
+}
+
+.ls-error {
+    border: 1px solid #a14b3d;
+    background: #3a2b2b;
+    color: #ffab91;
+}
+
+.ls-submit {
+    width: 100%;
+    margin-top: 16px;
+    padding: 10px 0;
+    border: 0;
+    border-radius: 4px;
+    background: #0288d1;
+    color: #fff;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.ls-submit:hover {
+    background: #039be5;
+}
+
+.ls-submit:disabled {
+    background: #455a64;
+    color: #90a4ae;
+    cursor: default;
+}
+
+.ls-hint {
+    margin-top: 14px;
+    font-size: 11px;
+    line-height: 1.6;
+    color: #78909c;
+}
+
+.ls-footer {
+    margin-top: 10px;
+    text-align: right;
+}
+
+.ls-link,
+.ls-link:visited {
+    color: #4fc3f7;
+    font-size: 11px;
+    text-decoration: none;
+}
+
+.ls-link:hover {
+    text-decoration: underline;
+}

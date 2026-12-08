@@ -27,6 +27,28 @@
     margin-bottom: 10px;
 }
 
+/* Networks and datastores list every create action as its own button instead of
+   hiding the less common types behind a dropdown. Long labels must not push the
+   toolbar search box out of the row, so the action column and the create group
+   are both allowed to wrap. */
+#networks .card-body-hdl > .col-auto.mr-auto,
+#datastores .card-body-hdl > .col-auto.mr-auto {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    min-width: 0;
+    gap: .25rem;
+}
+
+#networks #create-btns,
+#datastores #create-btns {
+    display: inline-flex;
+    flex-wrap: wrap;
+    max-width: 100%;
+    row-gap: .25rem;
+}
+
 /* Stacked panels need a gap; otherwise their borders touch and read as one
    card split by a rule (e.g. detail header + file browser). */
 #container .card + .card,
@@ -2723,6 +2745,167 @@ select {
     color: #fde68a;
 }
 
+.tasks-page .card-body-hdl > .col-auto:first-child {
+    display: flex;
+    flex: 1 1 22rem;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+/* The actions dropdown and filters form the toolbar row; the statistics line
+   (with refresh) and the hint keep the full column width below it. */
+.tasks-page .task-toolbar-notes {
+    flex: 1 1 100%;
+    min-width: 0;
+    margin-top: .25rem;
+}
+
+.tasks-page .task-filters {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    min-width: 0;
+}
+
+/* Statistics and refresh share the line below the toolbar, with refresh on the
+   right edge so polling status and the manual trigger read as one block. */
+.tasks-page .task-summary-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    min-width: 0;
+}
+
+.tasks-page .task-summary-line .task-summary {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.tasks-page .task-summary-line .btn {
+    flex: 0 0 auto;
+    margin-left: auto;
+}
+
+.tasks-page > .card-body {
+    max-height: none;
+    overflow: visible;
+}
+
+.tasks-page #taskDetailModal .modal-dialog,
+.tasks-page #createDialogModal .modal-dialog {
+    min-width: 0;
+}
+
+.keys-page .modal-dialog {
+    min-width: 0;
+}
+
+.keys-page [data-key-form] > .form-group > label {
+    display: block;
+}
+
+.key-fingerprint {
+    max-width: 24rem;
+    overflow-wrap: anywhere;
+}
+
+.saved-ssh-keys select {
+    min-width: 0;
+}
+
+.task-filters, .task-summary, .task-progress {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+.task-summary {
+    flex-wrap: wrap;
+}
+
+.task-filters input[type="search"] {
+    flex: 1 1 14rem;
+    min-width: 0;
+    max-width: 24rem;
+}
+
+.task-filters select {
+    width: auto;
+}
+
+.task-progress {
+    min-width: 7rem;
+}
+
+.task-progress .progress {
+    flex: 1 1 auto;
+    min-width: 4rem;
+    height: .5rem;
+    margin-bottom: 0;
+}
+
+.task-error, .task-fields dd, .task-results {
+    overflow-wrap: anywhere;
+}
+
+.task-error {
+    white-space: pre-wrap;
+}
+
+.task-results {
+    max-height: 16rem;
+    overflow-y: auto;
+}
+
+/* Automation detail dialog: rows are clickable and long values must wrap. */
+.automation-page [data-table] tr[data-detail] {
+    cursor: pointer;
+}
+
+.automation-page #detailModal .modal-dialog,
+.detail-modal .modal-dialog {
+    min-width: 0;
+}
+
+.detail-fields dd {
+    overflow-wrap: anywhere;
+}
+
+.detail-fields dd pre {
+    margin-bottom: 0;
+    padding: .5rem .75rem;
+    max-height: 12rem;
+    overflow: auto;
+    color: inherit;
+    background-color: #0b1220;
+    border: 1px solid var(--border-dark);
+    border-radius: .375rem;
+    white-space: pre-wrap;
+}
+
+.detail-fields dd code {
+    white-space: normal;
+    word-break: break-all;
+}
+
+/* Guest bootstrap transcript (clone + post-create commands). */
+.bootstrap-log {
+    max-height: 22rem;
+    min-height: 6rem;
+    overflow: auto;
+    padding: .5rem .75rem;
+    color: inherit;
+    background-color: #0b1220;
+    border: 1px solid var(--border-dark);
+    border-radius: .375rem;
+    white-space: pre-wrap;
+    word-break: break-all;
+    font-size: .8125rem;
+}
+
 /* Compact search box for instance, datastore and network tables. */
 .list-toolbar-right {
     display: flex;
@@ -3669,6 +3852,13 @@ select {
     .list-filter {
         flex: 1 1 100%;
         width: 100%;
+    }
+
+    /* Phone widths: refresh already takes its own row, so let the filter group
+       use the full toolbar row instead of squeezing the search box flat. */
+    .tasks-page .task-filters {
+        flex: 1 1 100%;
+        flex-wrap: wrap;
     }
 
 

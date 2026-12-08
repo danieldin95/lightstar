@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -113,6 +114,26 @@ func createImageFile(root, name string, size uint64, backing, format string) (st
 		return "", err
 	}
 	return path, nil
+}
+
+// ResizeImage grows a qcow2 disk to at least size bytes. It never shrinks a
+// disk, so an image already larger than the requested minimum is kept as is.
+func ResizeImage(path string, size uint64) error {
+	if size == 0 {
+		return nil
+	}
+	info, err := inspectImage(path, "")
+	if err != nil {
+		return err
+	}
+	if info.Capacity >= size {
+		return nil
+	}
+	output, err := qemuImg("qemu-img", "resize", path, strconv.FormatUint(size, 10)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("resize disk: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
 }
 
 // CreateClone creates a qcow2 linked clone. Passing the backing format skips

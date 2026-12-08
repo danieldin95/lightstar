@@ -133,6 +133,21 @@ func NewDiskXML(format, file, bus string, seq *diskSeq) compute.DiskXML {
 	return disk
 }
 
+// diskSizeBytes returns the configured size of a disk in bytes. Template
+// clones carry the minimum disk as raw bytes; other callers keep using the
+// Size/SizeUnit pair sent by the Dashboard.
+func diskSizeBytes(disk *schema.Disk) uint64 {
+	if disk == nil || strings.TrimSpace(disk.Size) == "" {
+		return 0
+	}
+	if strings.EqualFold(disk.SizeUnit, "Bytes") {
+		if value, err := strconv.ParseUint(strings.TrimSpace(disk.Size), 10, 64); err == nil {
+			return value
+		}
+	}
+	return libstar.ToBytes(disk.Size, disk.SizeUnit)
+}
+
 func NewFileXML(disk *schema.Disk, dir, family string, seq *diskSeq, created *[]string) (compute.DiskXML, error) {
 	name := compute.DISK.Slot2Name(seq.VdId)
 	var file string
@@ -160,6 +175,15 @@ func NewFileXML(disk *schema.Disk, dir, family string, seq *diskSeq, created *[]
 		return compute.DiskXML{}, err
 	}
 	*created = append(*created, file)
+	// A disk cloned from a catalogue image inherits that image's virtual size.
+	// Grow it to the template's minimum disk without ever shrinking the image.
+	if disk.Source != "" {
+		if size := diskSizeBytes(disk); size > 0 {
+			if err := storage.ResizeImage(file, size); err != nil {
+				return compute.DiskXML{}, err
+			}
+		}
+	}
 	bus := "ide"
 	if family == "linux" {
 		bus = "virtio"
@@ -383,7 +407,41 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 			Name: "org.qemu.guest_agent.0",
 		},
 	})
+	// Keep the serial console on the host: boot diagnostics and the project
+	// bootstrap transcript land in <guest dir>/console.log, so they can be read
+	// without any agent or SSH access inside the guest.
+	if path, err := prepareConsoleLog(guestDir); err != nil {
+		libstar.Warn("instance.console %s: %v", conf.Name, err)
+	} else {
+		dom.Devices.Serials = []compute.SerialXML{{
+			Type:   "pty",
+			Log:    &compute.ChardevLogXML{File: path, Append: "on"},
+			Target: &compute.SerialTargetXML{Port: "0"},
+		}}
+		*created = append(*created, path)
+	}
 	return dom, nil
+}
+
+// consoleLogName is the per-guest serial console transcript.
+const consoleLogName = "console.log"
+
+// prepareConsoleLog creates the console transcript with permissions qemu can
+// write to. Failing here only disables console capture for the guest, it never
+// blocks creation.
+func prepareConsoleLog(guestDir string) (string, error) {
+	path := filepath.Join(guestDir, consoleLogName)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0666)
+	if err != nil {
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(path, 0666); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // lookupGuest resolves a guest by UUID or name for ownership checks. It is a
@@ -697,8 +755,9 @@ func (ins Instance) Delete(w http.ResponseWriter, r *http.Request) {
 
 // deleteInstance removes an inactive guest and its owned disks. It returns an
 // HTTP status for the error (0 on success) so both the HTTP handler and the
-// environment API can reuse it.
-func deleteInstance(dom *compute.Domain) (int, error) {
+// environment API can reuse it. It is a variable so tests can substitute the
+// libvirt side.
+var deleteInstance = func(dom *compute.Domain) (int, error) {
 	storageChanges.Lock()
 	defer storageChanges.Unlock()
 	active, err := dom.IsActive()

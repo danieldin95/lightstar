@@ -178,6 +178,27 @@ export class TokensPage extends AutomationPage {
         });
     }
 
+    detailTitle() {
+        return I18N.i("token details");
+    }
+
+    detailFields(item) {
+        return [
+            ["name", this.esc(item.name)],
+            ["user", this.esc(item.user || "-")],
+            ["scopes", (item.scopes || []).length
+                ? item.scopes.map((scope) => `<span class="badge badge-info mr-1">${this.esc(scope)}</span>`).join("") : "-"],
+            ["created", this.timestamp(item.createdAt) || "-"],
+            ["expires", this.timestamp(item.expires) || "-"],
+            ["last used", this.timestamp(item.lastUsed) || "-"],
+            ["id", `<code>${this.esc(item.id)}</code>`],
+        ];
+    }
+
+    detailExtra() {
+        return `<div class="alert alert-info mb-0 mt-3">${I18N.i("token detail hint")}</div>`;
+    }
+
     renderTable() {
         if (this.items.length === 0) {
             this.renderRows(this.emptyRow(this.columns, I18N.i("no access tokens")));
@@ -186,13 +207,13 @@ export class TokensPage extends AutomationPage {
         let html = "";
         for (const [index, item] of this.items.entries()) {
             html += `
-            <tr>
+            <tr data-detail="${index}">
                 ${this.rowSelection(index, item.name)}
-                <td class="font-weight-bold">${item.name}</td>
-                <td>${item.user || "-"}</td>
-                <td>${(item.scopes || []).join(", ")}</td>
-                <td>${(item.createdAt || "").replace("T", " ").replace(/\+\d\d:\d\d$/, "")}</td>
-                <td>${item.expires ? item.expires.replace("T", " ").replace(/\+\d\d:\d\d$/, "") : "-"}</td>
+                <td class="font-weight-bold">${this.esc(item.name)}</td>
+                <td>${this.esc(item.user || "-")}</td>
+                <td>${this.esc((item.scopes || []).join(", "))}</td>
+                <td>${this.timestamp(item.createdAt)}</td>
+                <td>${this.timestamp(item.expires) || "-"}</td>
             </tr>`;
         }
         this.renderRows(html);

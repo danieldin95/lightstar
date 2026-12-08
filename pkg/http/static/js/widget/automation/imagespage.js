@@ -186,6 +186,24 @@ export class ImagesPage extends AutomationPage {
         });
     }
 
+    detailTitle() {
+        return I18N.i("image details");
+    }
+
+    detailFields(item) {
+        return [
+            ["name", this.esc(item.name)],
+            ["datastore", this.esc(item.datastore)],
+            ["file", `<code>${this.esc(item.file)}</code>`],
+            ["format", `<span class="badge badge-info">${this.esc(item.format)}</span>`],
+            ["size", AutomationPage.bytes(item.size)],
+            ["sha256", item.sha256 ? `<code class="text-break">${this.esc(item.sha256)}</code>` : "-"],
+            ["operating system", this.esc(item.osFamily || "-")],
+            ["initial user", this.esc(item.defaultUser || "-")],
+            ["created", this.timestamp(item.createdAt) || "-"],
+        ];
+    }
+
     renderTable() {
         if (this.items.length === 0) {
             this.renderRows(this.emptyRow(this.columns, I18N.i("no library images")));
@@ -194,14 +212,14 @@ export class ImagesPage extends AutomationPage {
         let html = "";
         for (const [index, item] of this.items.entries()) {
             html += `
-            <tr>
+            <tr data-detail="${index}">
                 ${this.rowSelection(index, item.name)}
-                <td class="font-weight-bold">${item.name}</td>
-                <td>${item.datastore}</td>
-                <td><code>${item.file}</code></td>
-                <td><span class="badge badge-info">${item.format}</span></td>
+                <td class="font-weight-bold">${this.esc(item.name)}</td>
+                <td>${this.esc(item.datastore)}</td>
+                <td><code>${this.esc(item.file)}</code></td>
+                <td><span class="badge badge-info">${this.esc(item.format)}</span></td>
                 <td>${AutomationPage.bytes(item.size)}</td>
-                <td><code title="${item.sha256 || ""}">${(item.sha256 || "").slice(0, 12)}…</code></td>
+                <td><code title="${this.esc(item.sha256 || "")}">${this.esc((item.sha256 || "").slice(0, 12))}…</code></td>
             </tr>`;
         }
         this.renderRows(html);

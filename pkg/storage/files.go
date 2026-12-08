@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -18,11 +17,18 @@ type ImageInfo struct {
 }
 
 func InspectImage(path string, format string) (ImageInfo, error) {
+	return inspectImage(path, format)
+}
+
+// inspectImage is the shared implementation behind InspectImage and
+// ResizeImage; it uses the substitutable qemuImg command so tests can run
+// without qemu installed.
+func inspectImage(path string, format string) (ImageInfo, error) {
 	args := []string{"info", "--output=json", "-U"}
 	if format != "" {
 		args = append(args, "-f", format)
 	}
-	data, err := exec.Command("qemu-img", append(args, path)...).Output()
+	data, err := qemuImg("qemu-img", append(args, path)...).Output()
 	if err != nil {
 		return ImageInfo{}, fmt.Errorf("inspect image %q: %w", path, err)
 	}

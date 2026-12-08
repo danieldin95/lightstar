@@ -104,7 +104,7 @@ func (c *commands) secret(args []string) int {
 // environment manages guests created from an image plus a git project.
 func (c *commands) environment(args []string) int {
 	if len(args) == 0 {
-		return c.missing("environment create|list|show|ssh|delete ...")
+		return c.missing("environment create|list|show|ssh|log|delete ...")
 	}
 	switch args[0] {
 	case "create":
@@ -252,8 +252,10 @@ func (c *commands) environment(args []string) int {
 		return 0
 	case "wait":
 		return c.environmentWait(args[1:])
+	case "log":
+		return c.environmentLog(args[1:])
 	default:
-		return c.missing("environment create|list|show|ssh|delete ...")
+		return c.missing("environment create|list|show|ssh|log|delete ...")
 	}
 }
 
@@ -380,6 +382,99 @@ func (c *commands) environmentWait(args []string) int {
 		}
 		if time.Now().After(deadline) {
 			return c.fail(fmt.Errorf("timeout after %ds waiting for environment %s", *timeout, name))
+		}
+		time.Sleep(time.Duration(*interval) * time.Second)
+	}
+}
+
+// environmentLogEntry is one bootstrap log read from the server.
+type environmentLogEntry struct {
+	Name      string `json:"name"`
+	Bootstrap struct {
+		Stage    string `json:"stage"`
+		State    string `json:"state"`
+		ExitCode int    `json:"exitCode"`
+		At       string `json:"at"`
+	} `json:"bootstrap"`
+	Truncated bool   `json:"truncated"`
+	Log       string `json:"log"`
+}
+
+// environmentLog prints the clone/post-create transcript kept inside the guest.
+// Those commands run after the environment task finishes, so this is the only
+// way to see whether the project really came up.
+func (c *commands) environmentLog(args []string) int {
+	if len(args) == 0 {
+		return c.missing("environment log <name> [--follow]")
+	}
+	name := args[0]
+	fs := flag.NewFlagSet("environment log", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	follow := fs.Bool("follow", false, "")
+	timeout := fs.Int("timeout", 600, "")
+	interval := fs.Int("interval", 2, "")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || *timeout <= 0 {
+		return 2
+	}
+	if *interval <= 0 {
+		*interval = 1
+	}
+	deadline := time.Now().Add(time.Duration(*timeout) * time.Second)
+	printed, lastState, warned, flushed := "", "", false, false
+	for {
+		raw, err := c.client.Get("/api/v1/environment/" + url.PathEscape(name) + "/log")
+		if err != nil {
+			return c.fail(err)
+		}
+		if c.json {
+			fmt.Println(string(raw))
+			return 0
+		}
+		entry := environmentLogEntry{}
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			return c.fail(err)
+		}
+		state := entry.Bootstrap.State
+		if entry.Bootstrap.Stage != "" {
+			state += " (" + entry.Bootstrap.Stage + ")"
+		}
+		if state != lastState {
+			fmt.Fprintf(os.Stderr, "state    %s\n", state)
+			lastState = state
+		}
+		switch {
+		case entry.Log == printed:
+		case strings.HasPrefix(entry.Log, printed):
+			fmt.Print(entry.Log[len(printed):])
+		default:
+			// The tail window moved between reads; start over on the new one.
+			fmt.Print(entry.Log)
+		}
+		printed = entry.Log
+		if entry.Truncated && !warned {
+			warned = true
+			fmt.Fprintln(os.Stderr, "note     log truncated to the most recent bytes")
+		}
+		finished := entry.Bootstrap.State == "done" || entry.Bootstrap.State == "failed"
+		if !*follow || finished {
+			if *follow && finished && !flushed {
+				// The status file is written just before the final log line is
+				// flushed, so read once more before leaving.
+				flushed = true
+				time.Sleep(300 * time.Millisecond)
+				continue
+			}
+			if printed != "" && !strings.HasSuffix(printed, "\n") {
+				fmt.Println()
+			}
+			if entry.Bootstrap.State == "failed" {
+				return c.fail(fmt.Errorf("bootstrap failed at stage %s with exit code %d",
+					entry.Bootstrap.Stage, entry.Bootstrap.ExitCode))
+			}
+			return 0
+		}
+		if time.Now().After(deadline) {
+			return c.fail(fmt.Errorf("timeout after %ds following environment %s", *timeout, name))
 		}
 		time.Sleep(time.Duration(*interval) * time.Second)
 	}

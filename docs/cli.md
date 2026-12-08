@@ -4,6 +4,37 @@
 
 本文对应当前仓库的命令实现。示例中的主机名、网卡、数据存储和文件名需要替换为实际值。
 
+<!-- TOC -->
+## 目录
+
+- [1. 安装与首次连接](#1-安装与首次连接)
+- [2. 参数位置与认证](#2-参数位置与认证)
+  - [全局参数](#全局参数)
+  - [修改密码](#修改密码)
+  - [会话与凭据安全](#会话与凭据安全)
+  - [角色与实例归属](#角色与实例归属)
+- [3. 查询资源与选择主机](#3-查询资源与选择主机)
+- [4. 虚拟机](#4-虚拟机)
+  - [创建与检查](#创建与检查)
+  - [电源、配置与删除](#电源配置与删除)
+  - [磁盘与网卡](#磁盘与网卡)
+  - [SR-IOV VF 直通](#sr-iov-vf-直通)
+  - [快照与控制台](#快照与控制台)
+- [5. 数据存储与文件](#5-数据存储与文件)
+- [6. 虚拟网络](#6-虚拟网络)
+- [7. Linux Bridge、VLAN 与 VXLAN](#7-linux-bridgevlan-与-vxlan)
+- [8. 自动启动与恢复](#8-自动启动与恢复)
+- [9. 脚本、导出与退出码](#9-脚本导出与退出码)
+- [10. API Token、健康检查与任务](#10-api-token健康检查与任务)
+  - [创建与使用 Token](#创建与使用-token)
+  - [健康检查](#健康检查)
+  - [镜像与模板](#镜像与模板)
+  - [SSH 接入与端口映射](#ssh-接入与端口映射)
+  - [项目环境（Secret + Environment）](#项目环境secret--environment)
+  - [标签、幂等与批量（REST v1）](#标签幂等与批量rest-v1)
+- [11. 常见问题](#11-常见问题)
+<!-- /TOC -->
+
 ## 1. 安装与首次连接
 
 从源码构建需要 Go 1.23 或更新版本。在仓库根目录执行：
@@ -484,7 +515,7 @@ curl -H "Authorization: Bearer $LIGHTSTAR_TOKEN" \
 
 cloud-init 参数：`--ssh-key` 可重复（路径或公钥字符串），`--cloud-user` 指定登录用户，`--hostname` 指定主机名，`--user-data <file>` 追加/覆盖 cloud-config。目标镜像需内置 cloud-init 与 sshd；宿主机需安装 `genisoimage` 生成 seed ISO（Docker 镜像已包含）。`guest wait` 依据 `state + IP + 22 端口可达` 判定就绪。
 
-注意：从模板创建时不能再指定 `--disk`/`--disk-source`；额外磁盘用 `guest disk add` 追加。`template delete` 对 `protected` 模板或被实例引用的模板需要 `--force`。
+注意：从模板创建时不能再指定 `--disk`/`--disk-source`；额外磁盘用 `guest disk add` 追加。被实例或项目环境引用的模板在 `template list/show` 中自动显示 `protected=true`；全部引用解除后自动取消，手动保护仍保留。`template delete` 对这些模板需要管理员显式指定 `--force`。
 
 ### SSH 接入与端口映射
 
@@ -492,13 +523,17 @@ cloud-init 参数：`--ssh-key` 可重复（路径或公钥字符串），`--clo
 # 查看 SSH 接入信息：状态、IP、建议用户、ssh 命令、WebSSH 链接、现有映射
 startctl guest ssh ci-123-1
 
-# 把实例的 22 端口映射到宿主 9000+ 的可用端口（默认只绑 127.0.0.1）
+# 把实例的 22 端口映射到宿主 9000+ 的可用端口（默认绑 0.0.0.0，即所有网卡）
 startctl guest portmap list ci-123-1
 startctl guest portmap add ci-123-1 --guest-port 22
+startctl guest portmap add ci-123-1 --guest-port 22 --bind 0.0.0.0   # 也可指定某个宿主网卡地址
 startctl guest portmap remove ci-123-1 <mapping-id>
 ```
 
-- `guest ssh` 的 `webssh` 地址可直接在浏览器打开，使用 sshy 在浏览器内完成端到端加密的 SSH 登录（需要知道实例内的用户名/密码）。
+- `guest ssh` 的 `webssh` 地址可直接在浏览器打开，使用 sshy 在浏览器内完成端到端加密的 SSH 登录。登录页提供两种方式，认证成功后在浏览器内打开终端：
+  - **密码**：输入实例内该用户的密码；
+  - **私钥**：选择或粘贴 Ed25519 / RSA 私钥，签名在浏览器内完成，私钥不会上传到服务器。支持 OpenSSH、PKCS#1、PKCS#8 格式；带口令保护的私钥与 ECDSA 私钥暂不支持。
+  用户名会从 WebSSH 链接的 `user` 参数预填（模板默认用户或手动地址中的用户）。服务端只允许公钥时登录页会自动切到私钥页，并提示服务器允许的认证方式；需要时仍可点“改用终端交互登录”回到 sshy 原生的终端提示登录。
 - **镜像没有 cloud-init 时**：guest agent / DHCP 都拿不到地址，可手工录入 SSH 地址（仅 IP，可选端口与用户），之后 `guest ssh` / WebSSH / 端口映射都会用它：
   ```bash
   startctl guest address set app-dev --host 192.168.50.10 --port 2222 --user ubuntu
@@ -506,7 +541,8 @@ startctl guest portmap remove ci-123-1 <mapping-id>
   startctl guest address clear app-dev
   ```
   只有实例 owner 或管理员可以设置；WS 隧道授权也会把该手动地址视为合法目标。
-- 配置 `--public:host` 或 `LIGHTSTAR_PUBLIC_HOST` 后，端口映射与 ssh 命令会返回该外部地址；否则只返回 `127.0.0.1`，避免误暴露。
+- 每个映射可用 `--bind`（Dashboard 为“绑定地址”下拉框）选择本地监听地址：默认 `0.0.0.0`（所有网卡）；填 `127.0.0.1` 仅本机；也可填宿主某个网卡地址，仅在该网络暴露。默认与网卡地址都会对宿主机所在网络开放，请配合防火墙使用。
+- 配置 `--public:host` 或 `LIGHTSTAR_PUBLIC_HOST` 后，端口映射与 ssh 命令会返回该外部地址；否则只返回 `127.0.0.1`，避免误暴露。该配置只影响返回的连接地址，不改变监听地址。
 - 端口映射由服务进程内的用户态代理转发；服务重启或实例重启导致 IP 变化后需要重新创建（旧映射会自动清理）。实例删除时会清理其全部映射。
 - 管理接口为 `/api/v1/instance/{id}/ssh` 与 `/api/v1/instance/{id}/portmap`，权限遵循实例归属（owner/admin）。
 
@@ -528,6 +564,8 @@ startctl environment list
 startctl environment show app-dev
 startctl environment ssh app-dev
 startctl environment wait app-dev --timeout 300
+startctl environment log app-dev            # 打印 clone 与 post-create 的输出
+startctl environment log app-dev --follow   # 持续跟踪到 done/failed，失败时退出码非 0
 startctl environment delete app-dev
 ```
 
@@ -535,11 +573,14 @@ startctl environment delete app-dev
 
 - **实例模板是唯一来源**：镜像、CPU、内存、clone 模式、初始用户都取自 `--template`，环境只补充项目与用户 SSH 公钥，避免和 Create Guest 重复配置。
 - 创建前会在宿主机执行 `git ls-remote` 预检 URL 与凭据，失败直接返回 422，不创建客户机。
+- REST API 可加 `?async=true`：立即返回 202 与 `taskId`，使用 `GET /api/v1/task/{id}` 或 `startctl task show <taskId>` 查看 `environment.create` 的目标、阶段、进度和错误。Dashboard 的 New Environment 使用此模式；不加参数的同步 API 和现有 CLI 创建流程保持兼容。
 - 兼容旧调用：仍可用 `--image/--cpu/--mem`，但新用法应使用 `--template`（两者不能同时传）。
 - deploy key 由服务端生成并以 AES-GCM 加密保存在 `secrets.json`（主密钥为 `secret.key`）；API 只返回公钥，私钥不外泄。
 - cloud-init 在首次启动时写入 deployment key、`known_hosts` 并克隆仓库，随后删除私钥；`--post-create` 在仓库目录内执行。
-- `environment ... --wait` / `environment wait` 以 SSH 可达为就绪标准；克隆完成与否不在 ready 中体现，必要时通过 SSH 进入客户机检查。
-- 服务端需要 `git`、`ssh-keygen`（openssh-client）与 `genisoimage`（或 `mkisofs`/`xorriso`）；客户机镜像需要 cloud-init 与 sshd，bootstrap 会尝试用 cloud-init 安装 `git`。
+- `--post-create` 支持多行，Bash/zsh 示例：`--post-create $'sudo apt install -y make\nmake test'`。各行在同一 shell 中以初始用户依次执行，失败即停止；临时 Deploy Key 在成功或失败退出时都会清理。
+- `environment ... --wait` / `environment wait` 以 SSH 可达为就绪标准；克隆完成与否不在 ready 中体现，用 `environment log` 查看克隆与 `--post-create` 的实际输出（`GET /api/v1/environment/{name}/log`）。
+- `environment log` 从宿主侧串口控制台日志读取：每个客户机在数据存储目录下保留 `<guest>/console.log`（实例 XML 中的 `<serial><log .../></serial>`），引导脚本把 clone/创建后命令的输出和阶段标记写进串口，因此不依赖客户机内的 agent 或 SSH。客户机尚无输出时返回 `state=pending`；早期创建、没有串口日志的客户机返回 409 `console_log_unavailable`，重建环境即可。
+- 服务端需要 `git`、`ssh-keygen`（openssh-client）与 `genisoimage`（或 `mkisofs`/`xorriso`）；客户机镜像需要 cloud-init 与 sshd，bootstrap 会用 cloud-init 安装 `git`；引导日志走串口控制台，不要求镜像内装 agent。
 - 目前只支持 SSH deploy key 认证；公开仓库可不带 `--secret`。PAT/用户自带私钥留到后续阶段。
 - 安全提示：cloud-init seed ISO 会随实例保留到删除，其中包含一次性 deploy key；请使用只读、可轮换的 Deploy Key，并在环境销毁后确认清理。
 
@@ -552,9 +593,10 @@ startctl environment delete app-dev
 ```bash
 startctl task list
 startctl task show <taskId>
+startctl task delete <taskId>
 ```
 
-注意：任务与事件保存在进程内，重启后不会恢复；实例的最终状态始终以 `guest show` 或 REST API 查询为准。
+`task delete` 对应 `DELETE /api/v1/task/{id}`，仅删除已完成或失败的任务记录，保留已创建的实例和项目环境；等待中、执行中的任务返回 409 `task_active`。任务所有者或管理员可删除，Token 需要 `instance:rw` 或 `admin` scope。删除结果会持久化；持久化失败时返回错误并保留记录。任务在服务重启后恢复，未完成任务会标记为失败；事件仅保存在进程内。实例最终状态以 `guest show` 或 REST API 查询为准。
 
 ## 11. 常见问题
 

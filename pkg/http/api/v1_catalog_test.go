@@ -148,6 +148,116 @@ func TestCatalogImageInUse(t *testing.T) {
 	}
 }
 
+func TestCatalogTemplateReferenceProtection(t *testing.T) {
+	password := automationFixture(t)
+	router := v1Router()
+	seedImage(t, "ubuntu-image")
+	seedTemplate(t, "ubuntu", "ubuntu-image", false)
+	seedTemplate(t, "manual", "ubuntu-image", true)
+	seedTemplate(t, "unused", "ubuntu-image", false)
+	request := func(method, target string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, basicRequest(method, "/api/v1/template"+target, "admin", password, ""))
+		return w
+	}
+	assertProtection := func(want bool) {
+		t.Helper()
+		w := request("GET", "/ubuntu")
+		var detail schema.Template
+		if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil || w.Code != http.StatusOK || detail.Protected != want {
+			t.Fatalf("template detail protection want %v: %d %s (%v)", want, w.Code, w.Body.String(), err)
+		}
+		w = request("GET", "")
+		var list schema.ListTemplate
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != http.StatusOK || len(list.Items) != 3 {
+			t.Fatalf("template list = %d %s (%v)", w.Code, w.Body.String(), err)
+		}
+		for _, item := range list.Items {
+			expected := item.Name == "manual" || (item.Name == "ubuntu" && want)
+			if item.Protected != expected {
+				t.Fatalf("template %s protection = %v, want %v", item.Name, item.Protected, expected)
+			}
+		}
+		if stored, _ := service.SERVICE.Templates.Get("ubuntu"); stored.Protected {
+			t.Fatal("automatic protection overwrote the manual setting")
+		}
+	}
+	assertBlocked := func(reference string) {
+		t.Helper()
+		w := request("DELETE", "/ubuntu")
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"in_use"`) || !strings.Contains(w.Body.String(), reference) {
+			t.Fatalf("referenced template delete = %d %s", w.Code, w.Body.String())
+		}
+		if _, exists := service.SERVICE.Templates.Get("ubuntu"); !exists {
+			t.Fatal("blocked deletion removed the template")
+		}
+	}
+
+	assertProtection(false)
+	if err := service.SERVICE.Meta.Set(service.InstanceMeta{
+		Name: "ci-1", Labels: map[string]string{TemplateLabel: "ubuntu"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertProtection(true)
+	assertBlocked("guest ci-1")
+	if err := service.SERVICE.Environments.Add(schema.Environment{
+		Name: "app", Template: "ubuntu", Owner: "bob",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Existing references must protect templates after a restart as well.
+	if err := service.SERVICE.Templates.Load(service.SERVICE.Templates.File); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SERVICE.Environments.Load(service.SERVICE.Environments.File); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SERVICE.Meta.Del("ci-1"); err != nil {
+		t.Fatal(err)
+	}
+	assertProtection(true)
+	assertBlocked("environment app")
+	if _, err := service.SERVICE.Environments.Del("app"); err != nil {
+		t.Fatal(err)
+	}
+	assertProtection(false)
+	w := request("DELETE", "/ubuntu")
+	if w.Code != http.StatusOK {
+		t.Fatalf("unreferenced template delete = %d %s", w.Code, w.Body.String())
+	}
+	w = request("DELETE", "/manual")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"protected"`) {
+		t.Fatalf("manual protection was lost: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCatalogEnvironmentTemplateProtectionWithoutGuestMetadata(t *testing.T) {
+	password := automationFixture(t)
+	router := v1Router()
+	seedImage(t, "ubuntu-image")
+	seedTemplate(t, "ubuntu", "ubuntu-image", false)
+	if err := service.SERVICE.Environments.Add(schema.Environment{Name: "app", Template: "ubuntu"}); err != nil {
+		t.Fatal(err)
+	}
+	service.SERVICE.Meta = nil
+	for _, tc := range []struct {
+		method, target, contains string
+		status                   int
+	}{
+		{"GET", "/ubuntu", `"protected":true`, http.StatusOK},
+		{"DELETE", "/ubuntu", `"code":"in_use"`, http.StatusConflict},
+		{"DELETE", "/ubuntu?force=true", `"message":"deleted"`, http.StatusOK},
+	} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, basicRequest(tc.method, "/api/v1/template"+tc.target, "admin", password, ""))
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.contains) {
+			t.Fatalf("%s %s = %d %s", tc.method, tc.target, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestCatalogAdminOnly(t *testing.T) {
 	automationFixture(t)
 	router := v1Router()
@@ -252,5 +362,63 @@ func TestApplyTemplateCarriesNetwork(t *testing.T) {
 	}
 	if len(conf.Interfaces) != 1 || conf.Interfaces[0].Source != "br0" {
 		t.Fatalf("interfaces = %+v", conf.Interfaces)
+	}
+}
+
+func TestCatalogTemplateMinDisk(t *testing.T) {
+	password := automationFixture(t)
+	router := v1Router()
+	seedImage(t, "ubuntu-24.04")
+
+	// Invalid sizes are rejected while creating the template.
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/template", "admin", password,
+		`{"name":"bad","image":"ubuntu-24.04","minDisk":"banana"}`))
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "invalid_min_disk") {
+		t.Fatalf("invalid minimum disk = %d: %s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/template", "admin", password,
+		`{"name":"disk","image":"ubuntu-24.04","minDisk":"20GiB"}`))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create template = %d: %s", w.Code, w.Body.String())
+	}
+	var created schema.Template
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.MinDisk != "20GiB" {
+		t.Fatalf("template minimum disk = %q", created.MinDisk)
+	}
+}
+
+func TestApplyTemplateMinDisk(t *testing.T) {
+	_ = automationFixture(t)
+	seedImage(t, "ubuntu-24.04")
+	templates := []schema.Template{
+		{Name: "big", Version: "v1", Image: "ubuntu-24.04", OsFamily: "ubuntu",
+			DefaultUser: "ubuntu", DefaultCpu: 2, DefaultMem: 2048, MinDisk: "20GiB"},
+		{Name: "broken", Version: "v1", Image: "ubuntu-24.04", OsFamily: "ubuntu",
+			DefaultUser: "ubuntu", DefaultCpu: 2, DefaultMem: 2048, MinDisk: "banana"},
+	}
+	for _, template := range templates {
+		if err := service.SERVICE.Templates.Add(template); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	conf := &schema.Instance{Name: "ci-1", Template: "big"}
+	if status, code, err := applyTemplate(conf); err != nil {
+		t.Fatalf("applyTemplate = %d %s %v", status, code, err)
+	}
+	if len(conf.Disks) != 1 || conf.Disks[0].Size != "21474836480" || conf.Disks[0].SizeUnit != "Bytes" {
+		t.Fatalf("template disk size not applied: %+v", conf.Disks)
+	}
+
+	// A stored value that cannot be parsed must not be ignored silently.
+	broken := &schema.Instance{Name: "ci-2", Template: "broken"}
+	if status, code, err := applyTemplate(broken); err == nil || status != http.StatusUnprocessableEntity || code != "invalid_template_disk" {
+		t.Fatalf("invalid stored minimum disk = %d %s %v", status, code, err)
 	}
 }

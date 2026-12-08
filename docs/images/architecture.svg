@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="850" viewBox="0 0 1120 850" role="img" aria-labelledby="title description">
+  <title id="title">LightStar 总体架构</title>
+  <desc id="description">核心链路为 Dashboard、startctl 和 CI 经统一 API 接入单进程 LightStar 管理服务，再由服务操作宿主机虚拟化资源。服务主要提供资源管理和自动化环境两类能力，以本地 JSON 文件保存管理状态，通过 Zone 代理访问其他 LightStar 节点。</desc>
+  <defs>
+    <marker id="main-arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 12 6 0 12Z" class="main-arrow"/>
+    </marker>
+    <marker id="side-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 8 4 0 8Z" class="side-arrow"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #24364d; }
+      .title { font-size: 30px; font-weight: 700; }
+      .section { font-size: 27px; font-weight: 700; fill: #244b78; }
+      .heading { font-size: 22px; font-weight: 600; }
+      .body { font-size: 18px; fill: #4c5a6a; }
+      .note { font-size: 16px; fill: #4c5a6a; }
+      .client { fill: #e3e6eb; stroke: #a9b4c2; stroke-width: 1.5; }
+      .service { fill: #dde5ef; stroke: #527caa; stroke-width: 2.5; }
+      .capability { fill: #edf0f4; stroke: #a4b8cf; stroke-width: 1.5; }
+      .secondary { fill: #e3e6eb; stroke: #b0bac7; stroke-width: 1.5; }
+      .canvas-text { fill: #53657a; }
+      .title.canvas-text { fill: #24364d; }
+      .main-arrow { fill: #2866ba; }
+      .side-arrow { fill: #62758d; }
+      .main-link { fill: none; stroke: #2866ba; stroke-width: 3; stroke-linejoin: round; }
+      .side-link { fill: none; stroke: #62758d; stroke-width: 1.5; stroke-dasharray: 5 5; marker-end: url(#side-arrow); }
+      @media (prefers-color-scheme: dark) {
+        .canvas-text { fill: #afbdd0; }
+        .title.canvas-text { fill: #eef3fa; }
+        .main-arrow { fill: #6aafff; }
+        .side-arrow { fill: #8195af; }
+        .main-link { stroke: #6aafff; }
+        .side-link { stroke: #8195af; }
+      }
+    </style>
+  </defs>
+
+  <text x="32" y="49" class="title canvas-text">LightStar 总体架构</text>
+  <text x="32" y="82" class="body canvas-text">通过统一 API 管理虚拟化资源，创建可远程访问的开发与测试环境。</text>
+
+  <!-- Primary flow: clients → one management service → host resources. -->
+  <rect x="56" y="130" width="220" height="78" rx="12" class="client"/>
+  <text x="166" y="162" text-anchor="middle" class="heading">Dashboard</text>
+  <text x="166" y="189" text-anchor="middle" class="body">浏览器管理</text>
+  <rect x="302" y="130" width="220" height="78" rx="12" class="client"/>
+  <text x="412" y="162" text-anchor="middle" class="heading">startctl</text>
+  <text x="412" y="189" text-anchor="middle" class="body">命令行管理</text>
+  <rect x="548" y="130" width="220" height="78" rx="12" class="client"/>
+  <text x="658" y="162" text-anchor="middle" class="heading">CI / API</text>
+  <text x="658" y="189" text-anchor="middle" class="body">自动化调用</text>
+
+  <path d="M166 208V234H658V208M412 208V274" class="main-link" marker-end="url(#main-arrow)"/>
+  <text x="432" y="259" class="note canvas-text">HTTP(S)</text>
+
+  <!-- Two capabilities are emphasized; implementation packages stay in the text. -->
+  <rect x="32" y="274" width="760" height="320" rx="18" class="service"/>
+  <text x="56" y="316" class="section">LightStar 管理服务</text>
+  <rect x="656" y="292" width="112" height="32" rx="16" fill="#c9d8ea"/>
+  <text x="712" y="314" text-anchor="middle" class="note">单进程部署</text>
+
+  <rect x="56" y="340" width="712" height="54" rx="10" fill="#c9d8ea"/>
+  <text x="412" y="374" text-anchor="middle" class="heading">统一 REST API / 自动化 API v1</text>
+
+  <rect x="56" y="418" width="344" height="110" rx="12" class="capability"/>
+  <text x="228" y="457" text-anchor="middle" class="heading">资源管理</text>
+  <text x="228" y="492" text-anchor="middle" class="body">虚拟机 · 网络 · 存储 · 快照</text>
+
+  <rect x="424" y="418" width="344" height="110" rx="12" class="capability"/>
+  <text x="596" y="457" text-anchor="middle" class="heading">自动化环境</text>
+  <text x="596" y="492" text-anchor="middle" class="body">镜像 / 模板 → cloud-init → 项目</text>
+
+  <text x="412" y="565" text-anchor="middle" class="note">统一支撑：认证权限 · 任务与审计 · 控制台 / WebSSH</text>
+
+  <path d="M412 594V668" class="main-link" marker-end="url(#main-arrow)"/>
+  <text x="432" y="637" class="note canvas-text">virsh · 系统命令 · 文件操作</text>
+
+  <rect x="32" y="668" width="760" height="132" rx="16" fill="#e3e6eb" stroke="#a9b4c2" stroke-width="1.5"/>
+  <text x="56" y="703" class="heading">宿主机资源</text>
+  <path d="M292 724V779M535 724V779" stroke="#bdc6d2" stroke-width="1.5"/>
+  <text x="56" y="744" class="body">虚拟机与虚拟网络</text>
+  <text x="56" y="774" class="note">libvirt / QEMU / KVM</text>
+  <text x="316" y="744" class="body">宿主网络</text>
+  <text x="316" y="774" class="note">Linux Bridge / SR-IOV</text>
+  <text x="559" y="744" class="body">镜像与磁盘</text>
+  <text x="559" y="774" class="note">文件系统 / qemu-img</text>
+
+  <!-- Secondary relationships use muted cards and short dashed links. -->
+  <path d="M792 370H840" class="side-link"/>
+  <rect x="840" y="324" width="248" height="92" rx="12" class="secondary"/>
+  <text x="964" y="359" text-anchor="middle" class="heading">本地管理状态</text>
+  <text x="964" y="390" text-anchor="middle" class="body">JSON 文件 / 加密密钥</text>
+
+  <path d="M792 514H840" class="side-link"/>
+  <rect x="840" y="468" width="248" height="92" rx="12" class="secondary"/>
+  <text x="964" y="503" text-anchor="middle" class="heading">远程 LightStar</text>
+  <text x="964" y="534" text-anchor="middle" class="body">通过 Zone 代理访问</text>
+
+  <text x="32" y="832" class="note canvas-text">本地资源由本节点管理；Zone 提供远程节点的统一访问入口。</text>
+</svg>

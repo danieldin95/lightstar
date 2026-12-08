@@ -73,19 +73,14 @@ export class DataStores extends Container {
                                     data-toggle="modal" data-target="#createDirModal">
                                 <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'new a datastore' | i}}
                             </button>
-                            <button id="creates" type="button"
-                                    class="btn btn-outline-info dropdown-toggle dropdown-toggle-split"
-                                    data-toggle="dropdown" aria-expanded="false">
-                                <span class="sr-only">Toggle dropdown</span>
+                            <button id="create-nfs" type="button" class="btn btn-outline-info btn-sm"
+                                    data-toggle="modal" data-target="#createNfsModal">
+                                <i class="bi bi-hdd-network" aria-hidden="true"></i>{{'new datastore by nfs' | i}}
                             </button>
-                            <div id="create-more" class="dropdown-menu" aria-labelledby="creates">
-                                <a id="create-nfs" class="dropdown-item" data-toggle="modal" data-target="#createNfsModal">
-                                    <i class="bi bi-hdd-network" aria-hidden="true"></i>{{'nfs based' | i}}
-                                </a>
-                                <a id="create-iscsi" class="dropdown-item" data-toggle="modal" data-target="#createIscsiModal">
-                                    <i class="bi bi-hdd" aria-hidden="true"></i>{{'iscsi based' | i}}
-                                </a>
-                            </div>
+                            <button id="create-iscsi" type="button" class="btn btn-outline-info btn-sm"
+                                    data-toggle="modal" data-target="#createIscsiModal">
+                                <i class="bi bi-hdd" aria-hidden="true"></i>{{'new datastore by iscsi' | i}}
+                            </button>
                         </div>
                         <button id="upload" type="button" class="btn btn-outline-dark btn-sm"
                                 data-toggle="modal" data-target="#uploadFileModal">

@@ -170,6 +170,27 @@ scenario_environment() {
         else
             skip "in-guest clone verification (--verify-clone and ssh-keygen required)"
         fi
+        # The transcript is read from the host-side serial console log, so no
+        # agent is needed inside the guest.
+        api GET "/api/v1/environment/${ENV_NAME}/log"
+        if [[ "$HTTP_CODE" == "409" ]]; then
+            skip "environment bootstrap log (guest has no console log)"
+        else
+            expect_code "environment bootstrap log returns 200" 200
+            local log_state log_deadline=$((SECONDS + TIMEOUT))
+            log_state=$(json_get bootstrap.state)
+            while [[ "$log_state" != "done" && "$log_state" != "failed" ]] && ((SECONDS < log_deadline)); do
+                sleep 5
+                api GET "/api/v1/environment/${ENV_NAME}/log"
+                log_state=$(json_get bootstrap.state)
+            done
+            if [[ "$log_state" == "done" ]]; then
+                ok "environment bootstrap log reached done"
+                expect_key "environment bootstrap log carries the transcript" log
+            else
+                bad "environment bootstrap log reached done" "state=${log_state:-<missing>} $(head -c 300 "$BODY")"
+            fi
+        fi
     else
         skip "environment readiness / clone verification (guest did not become SSH-ready)"
     fi

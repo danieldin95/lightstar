@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -48,14 +49,18 @@ type Manager struct {
 	entries  map[string]*entry
 }
 
-// MGR is the process-wide manager.
-var MGR = NewManager("127.0.0.1", 9000, 9999)
+// MGR is the process-wide manager. New mappings listen on every interface by
+// default; callers may still choose loopback or one host address per mapping.
+var MGR = NewManager("0.0.0.0", 9000, 9999)
 
-// NewManager creates a manager. Pass an empty bind address to listen on all
-// interfaces; the default is loopback so mappings are not exposed by accident.
+// NewManager creates a manager. The bind address is the default for mappings
+// that do not choose one; pass "127.0.0.1" for loopback-only forwards.
 func NewManager(bind string, low, high int) *Manager {
 	if low <= 0 || high < low || high > 65535 {
 		low, high = 9000, 9999
+	}
+	if bind == "" {
+		bind = "0.0.0.0"
 	}
 	return &Manager{Bind: bind, PortLow: low, PortHigh: high, entries: make(map[string]*entry)}
 }
@@ -79,8 +84,17 @@ func listenOn(bind string, low, high int) (net.Listener, int, error) {
 	return nil, 0, fmt.Errorf("no free port in %s:%d-%d", bind, low, high)
 }
 
-// Add starts a forward to guestIP:guestPort and returns the new mapping.
+// Add starts a forward to guestIP:guestPort using the manager's default bind
+// address and returns the new mapping.
 func (m *Manager) Add(name, instance, guestIP string, guestPort int, protocol string) (Mapping, error) {
+	return m.AddBind(name, instance, guestIP, guestPort, protocol, "")
+}
+
+// AddBind starts a forward listening on bind, which may be a loopback address,
+// a wildcard (0.0.0.0/::) or one of the host's interface addresses. An empty
+// bind uses the manager default so existing callers keep the configured
+// behaviour.
+func (m *Manager) AddBind(name, instance, guestIP string, guestPort int, protocol, bind string) (Mapping, error) {
 	if instance == "" {
 		return Mapping{}, errors.New("instance is required")
 	}
@@ -96,18 +110,29 @@ func (m *Manager) Add(name, instance, guestIP string, guestPort int, protocol st
 	if protocol != "tcp" {
 		return Mapping{}, fmt.Errorf("unsupported protocol %q", protocol)
 	}
+	bind = strings.TrimSpace(bind)
+	if bind != "" && net.ParseIP(bind) == nil {
+		return Mapping{}, fmt.Errorf("invalid bind address %q", bind)
+	}
 
 	m.Lock.Lock()
 	defer m.Lock.Unlock()
 	m.ensureLocked()
+	if bind == "" {
+		bind = m.Bind
+	}
+	if bind == "" {
+		bind = "0.0.0.0"
+	}
 	for _, item := range m.entries {
 		if item.mapping.Instance == instance && item.mapping.GuestPort == guestPort &&
-			item.mapping.Protocol == protocol {
-			// Idempotent: return the existing forward for the same guest port.
+			item.mapping.Protocol == protocol && item.mapping.HostAddr == bind {
+			// Idempotent: return the existing forward for the same guest port
+			// and bind address.
 			return item.mapping, nil
 		}
 	}
-	listener, port, err := listenOn(m.Bind, m.PortLow, m.PortHigh)
+	listener, port, err := listenOn(bind, m.PortLow, m.PortHigh)
 	if err != nil {
 		return Mapping{}, err
 	}
@@ -118,12 +143,9 @@ func (m *Manager) Add(name, instance, guestIP string, guestPort int, protocol st
 		Protocol:  protocol,
 		GuestIP:   guestIP,
 		GuestPort: guestPort,
-		HostAddr:  m.Bind,
+		HostAddr:  bind,
 		HostPort:  port,
 		CreatedAt: time.Now().Format(time.RFC3339),
-	}
-	if mapping.HostAddr == "" {
-		mapping.HostAddr = "0.0.0.0"
 	}
 	item := &entry{mapping: mapping, listener: listener, conns: make(map[net.Conn]struct{})}
 	m.entries[mapping.Id] = item
@@ -250,9 +272,20 @@ func (m *Manager) SetBind(bind string) {
 	m.Lock.Lock()
 	defer m.Lock.Unlock()
 	if bind == "" {
-		bind = "127.0.0.1"
+		bind = "0.0.0.0"
 	}
 	m.Bind = bind
+}
+
+// DefaultBind returns the address new forwards listen on when a call does not
+// choose one. It is never empty.
+func (m *Manager) DefaultBind() string {
+	m.Lock.Lock()
+	defer m.Lock.Unlock()
+	if m.Bind == "" {
+		return "0.0.0.0"
+	}
+	return m.Bind
 }
 
 // Close stops every mapping (used by tests and shutdown).

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ed25519"
@@ -12,6 +13,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"os"
+	"os/exec"
 	"sort"
 	"strings"
 	"sync"
@@ -23,7 +25,7 @@ import (
 // secretRecord is the persisted form: the private key is AES-GCM encrypted.
 type secretRecord struct {
 	schema.Secret
-	PrivateKey string `json:"privateKey"` // base64(nonce || ciphertext)
+	PrivateKey string `json:"privateKey,omitempty"` // base64(nonce || ciphertext); absent for public-only keys
 }
 
 // Secrets stores deploy keys and the server master key used to encrypt them.
@@ -87,6 +89,13 @@ func (s *Secrets) Load(file, keyFile string) error {
 	}
 	if s.Items == nil {
 		s.Items = make(map[string]*secretRecord)
+	}
+	for _, record := range s.Items {
+		if record != nil {
+			if fingerprint, err := publicKeyFingerprint(record.PublicKey); err == nil {
+				record.Fingerprint = fingerprint
+			}
+		}
 	}
 	return nil
 }
@@ -154,8 +163,10 @@ func (s *Secrets) CreateDeployKey(name string) (schema.Secret, error) {
 	comment := "lightstar-" + name
 	privatePEM := marshalOpenSSHPrivateKey(privateKey, comment)
 	publicLine := marshalAuthorizedKey(publicKey, comment)
-	sum := sha256.Sum256(publicKey)
-	fingerprint := "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
+	fingerprint, err := publicKeyFingerprint(publicLine)
+	if err != nil {
+		return schema.Secret{}, err
+	}
 
 	s.Lock.Lock()
 	defer s.Lock.Unlock()
@@ -195,6 +206,95 @@ func (s *Secrets) CreateDeployKey(name string) (schema.Secret, error) {
 	return record.Secret, nil
 }
 
+// ImportPublicKey stores one OpenSSH login public key without a private key.
+func (s *Secrets) ImportPublicKey(name, publicKey string) (schema.Secret, error) {
+	name = strings.TrimSpace(name)
+	if !ValidCatalogName(name) {
+		return schema.Secret{}, fmt.Errorf("a valid key name is required")
+	}
+	if len(publicKey) > 16384 {
+		return schema.Secret{}, fmt.Errorf("public key must not exceed 16 KiB")
+	}
+	line, fingerprint, err := validateLoginPublicKey(publicKey)
+	if err != nil {
+		return schema.Secret{}, err
+	}
+	s.Lock.Lock()
+	defer s.Lock.Unlock()
+	if s.Items == nil {
+		s.Items = make(map[string]*secretRecord)
+	}
+	if _, exists := s.Items[name]; exists {
+		return schema.Secret{}, fmt.Errorf("key %q already exists", name)
+	}
+	id, err := NewToken()
+	if err != nil {
+		return schema.Secret{}, err
+	}
+	record := &secretRecord{Secret: schema.Secret{
+		Id: id[:16], Name: name, Type: "ssh_public_key", PublicKey: line,
+		Fingerprint: fingerprint, CreatedAt: time.Now().Format(time.RFC3339),
+	}}
+	s.Items[name] = record
+	if err := s.saveLocked(); err != nil {
+		delete(s.Items, name)
+		return schema.Secret{}, err
+	}
+	return record.Secret, nil
+}
+
+// Fingerprints hash the SSH wire encoding, matching ssh-keygen -l.
+func publicKeyFingerprint(publicKey string) (string, error) {
+	fields := strings.Fields(publicKey)
+	if len(fields) < 2 {
+		return "", fmt.Errorf("invalid public key")
+	}
+	blob, err := base64.StdEncoding.DecodeString(fields[1])
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(blob)
+	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]), nil
+}
+
+// OpenSSH is already required for project bootstrap. Use its parser to
+// validate imported key material rather than accepting a key-shaped string.
+func validateLoginPublicKey(value string) (string, string, error) {
+	line := strings.TrimSpace(value)
+	fields := strings.Fields(line)
+	if len(fields) < 2 || strings.ContainsAny(line, "\r\n") {
+		return "", "", fmt.Errorf("provide exactly one OpenSSH public key")
+	}
+	switch fields[0] {
+	case "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+		"sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com":
+	default:
+		return "", "", fmt.Errorf("unsupported SSH public key type")
+	}
+	file, err := os.CreateTemp("", "lightstar-public-key-*.pub")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.Remove(file.Name())
+	if _, err := file.WriteString(line + "\n"); err != nil {
+		_ = file.Close()
+		return "", "", err
+	}
+	if err := file.Close(); err != nil {
+		return "", "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(ctx, "ssh-keygen", "-l", "-E", "sha256", "-f", file.Name()).Run(); err != nil {
+		if _, missing := err.(*exec.Error); missing {
+			return "", "", fmt.Errorf("ssh-keygen is required to validate public keys")
+		}
+		return "", "", fmt.Errorf("invalid OpenSSH public key")
+	}
+	fingerprint, err := publicKeyFingerprint(line)
+	return line, fingerprint, err
+}
+
 // Get returns masked metadata.
 func (s *Secrets) Get(name string) (schema.Secret, bool) {
 	s.Lock.RLock()
@@ -216,6 +316,9 @@ func (s *Secrets) PrivateKey(name string) (string, error) {
 	record := s.Items[strings.TrimSpace(name)]
 	if record == nil {
 		return "", fmt.Errorf("secret %q not found", name)
+	}
+	if record.Type != "ssh_deploy_key" || record.PrivateKey == "" {
+		return "", fmt.Errorf("key %q is a login public key and cannot authenticate a git repository", name)
 	}
 	plain, err := s.open(record.PrivateKey)
 	if err != nil {

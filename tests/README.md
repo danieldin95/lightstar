@@ -107,6 +107,8 @@ kernels have no driver for it (readiness then never happens). Port-map
 reachability assumes the suite runs on the LightStar host (the mapping binds
 `127.0.0.1` by default).
 
+Template reference protection is covered by `go test -mod=vendor ./pkg/http/api -run 'TestCatalogTemplateReferenceProtection|TestCatalogEnvironmentTemplateProtectionWithoutGuestMetadata'`: list/detail protection, guest and environment references, protection after reloading stored references, release after the last reference, manual protection, and explicit force deletion.
+
 ### Coverage matrix
 
 | Capability | Module(s) | Main checks |
@@ -117,11 +119,92 @@ reachability assumes the suite runs on the LightStar host (the mapping binds
 | M4 cloud-init + guest agent | `instance` | Create with linked clone, `cloudInit.sshKeys`/hostname/user, real SSH login with the generated key, `guestAgent` reported by status, invalid SSH key 422 |
 | M5 readiness, IP, SSH, port maps, WebSSH | `instance`, `ssh` | Status `state/ready/ip/guestAgent/ssh.port=22/checkedAt`, ready polling, SSH bundle fields, manual address set/validate/clear, port-map 201/9000-9999/list/delete/404/400, real TCP connection through the mapping, WebSSH target |
 | M6 tasks + SSE events | `instance` | `GET /api/v1/events` streams `text/event-stream`, `data:` frames, replay `instance.created`/`: ready`; async batch task polling |
-| M15 project environments | `environment`, `cli` | Environment validation/preflight errors (template+image, unknown/missing template, missing project URL, auth type/secretRef, unreachable URL `project_unreachable`, invalid sshKeys); happy path create/duplicate 409/list/get/ssh/delete with guest cleanup; optional in-guest clone verification |
+| M15 project environments | `environment`, `cli` | Environment validation/preflight errors (template+image, unknown/missing template, missing project URL, auth type/secretRef, unreachable URL `project_unreachable`, invalid sshKeys); happy path create/duplicate 409/list/get/ssh/delete with guest cleanup; optional in-guest clone verification; bootstrap log endpoint (state reaches done from the host console log; 409 skipped when the guest has none) |
 | M16 deploy-key secrets | `environment`, `cli` | Secret create (public key only, fingerprint), duplicate 422, list is public-only, unknown 404, secret-in-use 409, delete 200 |
 | Dashboard automation UI | `health` | `container/automation.js`, `widget/automation/*`, `api/automationapi.js`, `images/automation.svg` are public 200; the WebSSH assets under `/static/sshy` are served 200 with a session/token and the anonymous WebSSH page is rejected with 401 |
+| WebSSH private key login | standalone Node case | Ed25519/RSA key parsing (OpenSSH, PKCS#1, PKCS#8), RFC 8032 vectors, RSA signatures identical to OpenSSL for `rsa-sha2-256`/`ssh-rsa`, generated userauth packet parsed independently and verified over `session-id + request`, public/encrypted/ECDSA keys rejected, page loads the login card assets |
 | startctl passthrough | `cli` | `version`, `health`, `token create/list/delete`, `image register/list/delete`, `template create --network`/list/delete, `guest create --template/--label/--ssh-key`, show/list/wait/ssh/address set+show+clear/portmap add/list/remove, remove --force, `task list`, `secret create/list/delete`, `environment list/show/ssh/wait` (+create/delete with a git fixture) |
 | Not implemented in v0.9 | `gaps` | TTL renew, janitor/`POST /api/v1/gc`, forensics, `GET /metrics`, `DELETE /api/v1/instance?label=...`, live snapshots: probed once, always reported as SKIP with the observed HTTP status |
+
+### Task test cases
+
+Run the focused cases using temporary files and HTTP test servers; a running
+LightStar service or libvirt installation is not required:
+
+```bash
+go test -mod=vendor ./pkg/task ./pkg/http/api ./cmd/startctl -run 'TestTask|TestV1Task|TestRunTask' -v
+```
+
+| Case | Action | Expected result | Test file |
+| --- | --- | --- | --- |
+| Delete records | Delete done/failed and pending/running tasks; reload storage; make storage unwritable | Only terminal tasks delete; unknown ID returns not found; deleted records stay deleted; save failures restore memory | `pkg/task/task_test.go` |
+| Delete API and CLI | Owner/admin/foreign user, read-only token, active/missing IDs; text/JSON and argument errors | Correct DELETE request; 200/401/403/404/409 as applicable; CLI output and exit status match | `pkg/http/api/v1_task_test.go`, `cmd/startctl/task_test.go` |
+| State and partial results | pending → running → done/failed; update a terminal task again | No finish time while running; terminal states set an RFC3339 finish time and preserve an existing value; progress, completed items and failure reason are retained | `pkg/task/task_test.go` |
+| Filtering and ordering | Create tasks for different owners and dates; list all/specific/unknown owners | Matching tasks only, newest first; unknown owner returns an empty list | `pkg/task/task_test.go` |
+| Unknown ID and copy isolation | Update a missing ID; mutate items returned by Get | No callback or new task for the unknown ID; changing the copy leaves stored items intact | `pkg/task/task_test.go` |
+| Persistence and retention | Reload a failed task; save 3 tasks with Max=2 | State and failure reason survive reload; disk retains the newest 2 tasks and parent directories are created | `pkg/task/task_test.go` |
+| Detail authentication and access | Read anonymously/with wrong password/as owner/as admin/as another user | 401/401/200/200/403; missing ID returns 404; error envelopes contain code and message | `pkg/http/api/v1_task_test.go` |
+| Detail fields | Read a failed task with partial results | ID, operation, owner, state, progress, items, error and timestamps match the stored task | `pkg/http/api/v1_task_test.go` |
+| API lists | Empty/admin/guest/anonymous lists | Empty list is `items:[]`/`total:0`; admin sees all, guest sees own tasks only, total matches; anonymous gets 401 | `pkg/http/api/v1_task_test.go` |
+| CLI success and empty list | `task show/list` in text and `--json` modes | Correct GET path and Bearer auth; text includes state/progress/error/items; JSON preserves response; exit 0 and empty stderr | `cmd/startctl/task_test.go` |
+| CLI service errors | Detail returns 403/404; list returns invalid JSON | Exit 1, diagnostics on stderr, empty stdout | `cmd/startctl/task_test.go` |
+| CLI argument errors | Missing subcommand/ID, extra show argument, unknown subcommand | Exit 2, usage/error diagnostic, no HTTP request | `cmd/startctl/task_test.go` |
+
+The real batch creation flow remains in `instance.sh`: 202 and taskId, polling
+to done with progress=100, and items matching both created guests. `cli.sh`
+checks task list/show. `make test` also runs the three packages above.
+
+Dashboard interaction checks use a local mock API with the repository's actual
+page, jQuery and Bootstrap assets. No LightStar service or libvirt is required.
+Install Node.js 22+ and Chrome/Chromium, then run:
+
+```bash
+make test-dashboard
+# If the browser cannot be located automatically:
+LIGHTSTAR_TEST_CHROME=/path/to/chromium node tests/dashboard-tasks.mjs
+# In containers or nested sandboxes that block Chrome's own sandbox:
+LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-dashboard
+```
+
+| Dashboard case | Expected result |
+| --- | --- |
+| Task deletion | Finished/failed records can be selected and deleted after confirmation; the dialog lists created guests and can delete them with their disks (environment tasks also remove the environment); record-only deletion keeps guests; pending/running tasks are disabled; cancellation and errors retain records; refresh preserves selection and filters; select all skips active tasks |
+| Read-only Task Center | No create-task button or batch dialog; tasks arrive from template instantiation and environment creation |
+| Multiline post commands | Textarea preserves line breaks through form serialization, failed submissions and the JSON request |
+| New Environment tasks | Validation/submission errors retain the form; duplicate submission is blocked; 202 opens task details while preserving the node; stages, repository auth errors and guest links are shown; task deep links survive reload |
+| GitHub/Gerrit environment input | A GitHub URL detects the provider and derives `/home/<user>/<repo>` with no key; a Gerrit SSH URL detects Gerrit, selects an existing deploy key and derives its path; hints describe each provider |
+| Project access test | Test access sends the URL, ref and selected deploy key to the preflight endpoint; a reachable repository shows a success hint and a failure shows the escaped service reason inline |
+| Template instantiate task | Missing guest name stays in the dialog; one `instance.create` task is submitted with template and cloud-init; the Task Center opens with the guest target and the completed task links to the created guest |
+| Deploy/login key management | Distinct key types; viewing/copying existing keys, actual `.pub` downloads, file import saved with a toast and without reopening the key, retained input after errors and deletion, generated keys still opening once; credential selectors exclude public-only keys, login fields merge keys without duplicates |
+| Navigation count bounds | English/Chinese at 390/768/1024/1440px with 0, 9, 99, 100, 999, 1000, nine digits and the maximum safe integer; badges stay on one line without overflow, show 99+ above 99 and retain exact title/aria-label values |
+| Combined state and keyword filters | Case-insensitive search includes instance names; unmatched filters show an empty-state message |
+| Details and partial results | Complete timestamps, progress, errors and instance links; links preserve the node |
+| Automation tab details | Clicking a row (or Actions → View details for one selected row) opens a read-only dialog for templates, images, project environments, deploy keys, access tokens and tasks; checkbox clicks do not open it; fields come from the API and are escaped; guest links preserve the node |
+| Automatic and manual refresh | List and details update every 5s without losing filters; pause stops requests while manual refresh remains available |
+| List/detail error recovery | Existing data remains visible; inline errors clear after a successful retry; failed batches retain created instances |
+| Async responses and navigation | Stale detail responses cannot overwrite a different task; leaving the page stops polling |
+| Text, empty states and layout | API text cannot inject HTML; 0% remains visible; empty list message; English/Chinese labels; filters fit a narrow viewport |
+
+`pkg/http/api/v1_batch_template_test.go` verifies expansion of saved templates
+into batch disks, resources, networking, initial user and system labels.
+Unknown templates, invalid clone modes, conflicting disks and invalid SSH keys
+are rejected without creating tasks. Existing raw-schema batches remain compatible.
+
+Public-key backend cases in `pkg/service/secret_test.go` and
+`pkg/http/api/v1_public_key_test.go` cover format validation, private/multiple/oversized
+input rejection, persistence, OpenSSH fingerprint parity, public-only downloads,
+401/403/404 and attachment filenames, and preventing login public keys from being
+used for repository authentication.
+
+`pkg/http/api/v1_environment_task_test.go` covers immediate async acceptance,
+duplicate-name exclusion, deploy-key forwarding, preflight/creation failures,
+ownership and successful results, input validation and synchronous API compatibility.
+`pkg/task/task_test.go` verifies interrupted task state is persisted after restart.
+
+`pkg/bootstrap/bootstrap_test.go` executes the generated shell with setup and
+cloning replaced by test shims. It verifies multiline order, Windows line endings,
+shared variables, quoting and working directory, stop-on-failure behavior and
+temporary deploy-key cleanup after failures.
 
 ### Not implemented in v0.9
 
@@ -138,10 +221,23 @@ SKIP so the coverage gap is explicit in the report:
 Known implementation boundaries (documented in `docs/product-roadmap.md` §5.10)
 are not treated as failures: idempotency is process-local, token scopes are only
 enforced by the token/instance APIs (template/image scopes are reserved), events
-and tasks are in-process, port mappings do not survive a service restart, and
+are in-process (task records persist in `tasks.json`), port mappings do not survive a service restart, and
 unauthenticated `/api/v1` routes can be short-circuited by the HTTP middleware
 with a plain 401 instead of the v1 error envelope (the suite reports the
 envelope check as SKIP in that case).
+
+### WebSSH private key login
+
+`node tests/sshy-auth.mjs` (or `make test-webssh`) checks the browser-side key
+authentication module without a browser or SSH server: SHA-1/256/512 and Ed25519
+against Node's OpenSSL implementation (including the RFC 8032 vectors), parsing
+and signing of OpenSSH, PKCS#1 and PKCS#8 Ed25519/RSA keys generated by
+`ssh-keygen`, byte-identical RSA `rsa-sha2-256`/`ssh-rsa` signatures, the
+generated `SSH_MSG_USERAUTH_REQUEST` packet and its signature over
+`session-id + request`, rejection of public/encrypted/ECDSA keys, and the static
+wiring of `/static/sshy/index.html` (script order, `defer`, CSS, both login
+modes). `ssh-keygen` is optional: the OpenSSH format cases are skipped when it
+is missing.
 
 ### Report
 

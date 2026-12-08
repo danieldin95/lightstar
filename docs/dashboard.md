@@ -7,6 +7,21 @@ It manages virtual machines, virtual networks, storage, Linux bridges, an audit
 log, and user accounts. The Dashboard and the `startctl` client use the same
 REST API, so permissions and ownership rules described here apply to both.
 
+<!-- TOC -->
+## Contents
+
+- [Screenshots](#screenshots)
+- [Overview](#overview)
+- [Zones and remote nodes](#zones-and-remote-nodes)
+- [Roles and user management](#roles-and-user-management)
+- [Audit log](#audit-log)
+- [Virtual networks](#virtual-networks)
+- [Device settings and SR-IOV](#device-settings-and-sr-iov)
+- [Linux bridges](#linux-bridges)
+- [Automation Center](#automation-center)
+- [Related documentation](#related-documentation)
+<!-- /TOC -->
+
 ## Screenshots
 
 Guest instances
@@ -32,8 +47,12 @@ networks, storage, an audit log, and Linux Bridge management. Audit records live
 in the left navigation rail with click-through details; administrators can open
 the full audit log for search, filters, paging and CSV export. The rail shows
 counts for guests, datastores, networks, and Linux bridges. Instance, datastore,
-and network lists have filters; bulk selection only includes the rows currently
-visible.
+and network lists have search boxes; bulk selection only includes the rows
+currently visible.
+
+Navigation count badges have a fixed width: 0–99 display exactly and larger
+counts display `99+`, with the full count on hover. Labels stay on one line,
+with ellipsis when space is limited and the full name on hover.
 
 ## Zones and remote nodes
 
@@ -152,12 +171,12 @@ Dashboard:
 
 | Module | What it does |
 | --- | --- |
-| **Guest Templates** | List guest templates, create one from a registered image (name, version, default CPU/memory, initial user, network interfaces, protected flag), instantiate a selected template, and delete unused templates. |
+| **Guest Templates** | List guest templates, create one from a registered image (name, version, default CPU, memory in GB, minimum disk in GB, initial user, network interfaces, protected flag), instantiate a selected template as a background task, and delete unused templates. The template's minimum disk grows the cloned guest disk; an image that is already larger keeps its own size. Templates referenced by guests or environments automatically show Protected and reject ordinary deletion. Automatic protection clears when all references are removed; manual protection remains. Explicit administrator force deletion is still available. |
 | **Image Library** | Register a qcow2/raw file that already lives in a datastore; the API detects the format, records the size and SHA-256, and refuses to remove an image that a template still uses. |
-| **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory, clone mode and initial user, so those fields are not duplicated; the dialog only asks for the project, deploy key and the user's SSH keys. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. |
-| **Deploy Keys** | Generate read-only SSH deploy keys for private repositories, copy the public key once, see fingerprints, and delete keys that no environment still references. |
+| **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory, clone mode and initial user, so those fields are not duplicated; the dialog only asks for the project, deploy key and the user's SSH keys. GitHub, Gerrit and other Git URLs are detected automatically: the guest path is derived from the repository name and initial user, an existing deploy key is selected for SSH URLs, and provider-specific guidance is shown. **Test access** runs the same repository preflight with the selected key before creation and reports reachability inline. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. |
+| **Deploy Keys** | Generate repository deploy keys or import SSH login public keys by pasting a key or choosing a `.pub` file. View, copy and download any public key later; see its type and fingerprint, and delete unused records. |
 | **Access Tokens** | Create scoped tokens for CI (`instance:rw`, `template:r`, `admin`, ...), see when each token expires, and revoke it immediately. The secret is shown only once, with a copy button. |
-| **Task Center** | Inspect background operations such as batch guest creation, including state, progress, failure reason and the created instances. |
+| **Task Center** | Inspect background operations such as template instantiation and environment creation, including state, progress, failure reason and the created instances. |
 
 The submenu is deep-linkable: each tab has its own URL
 (`#/automation?tab=templates`, `?tab=images`, `?tab=environments`,
@@ -167,26 +186,108 @@ number of registered images and templates.
 
 Use the checkboxes and the **Actions** menu to manage records. Delete and
 revoke actions accept multiple selections. Select one row to instantiate a
-template or open an environment's SSH access.
+template or open an environment's SSH access. Template instantiation submits an
+`instance.create` background task and opens the Task Center (like New
+Environment), so progress, failure reason and the created guest stay on the
+task instead of blocking the Templates tab.
+
+Every tab supports a detail dialog: click anywhere on a row, or select one row
+and choose **Actions → View details**. Templates show their image, sizing
+(CPU, memory and minimum disk in GB), network interfaces and protection state, and offer **Create
+instance** as a shortcut into template instantiation; images
+show datastore, file, format, size and the full SHA-256; project environments
+show the git project, deploy key, SSH keys, post-create commands, resources,
+owner and a link to the guest, plus **View bootstrap log** for the clone and
+post-create transcript captured inside the guest; deploy keys show type,
+fingerprint and public
+key with copy/download; access tokens show scopes, creation, expiry and last
+use; tasks show progress, failure reason and created instances. Selecting a row
+with its checkbox does not open the dialog, and the dialog closes with
+**Close** or Escape.
+
+The **Deploy Keys** tab distinguishes generated repository credentials from
+imported login public keys. Click anywhere in a key row or choose
+**Actions → View details** to copy or download `<name>.pub`; generated private
+keys stay on the server. Importing a login public key saves it and confirms with
+a toast without reopening the key; a newly generated deploy key opens once so its
+public half can be copied.
+Saved login keys can be added to the SSH public-key field in template
+instantiation, batch-task and project-environment dialogs. The project credential
+selector lists generated deploy keys; imported login public keys are selected
+separately for guest access. Public keys must be single OpenSSH keys (up to 16 KiB)
+and are validated using `ssh-keygen`. Public-key downloads use
+`GET /api/v1/secret/{name}/public-key` and require administrator access.
+
+The **Task Center** (`#/automation?tab=tasks`) shows counts for pending,
+running, completed and failed tasks. Filter by state and search by task ID,
+operation, user, failure reason or a created instance name. Click anywhere in a
+task row (or its ID) to open its details: status, progress, creation/start/finish
+times, full failure reason and links to the instances already created. Instance
+links keep the selected node, including partial results from a failed batch.
+
+**Project Environments → New Environment** also creates an `environment.create`
+task. Submission opens its task details on the current node, with repository
+preflight, instance creation and environment persistence stages. Repository
+authentication failures remain in the task with their error code and message;
+no guest is created. Validation errors retain the form inputs. Concurrent
+creation of the same environment is rejected, and service restarts mark
+unfinished tasks as interrupted. Task completion means the guest was created
+and the environment recorded; in-guest cloud-init/git cloning continues during
+boot. Open the environment's **View details → View bootstrap log** to read the
+clone and post-create output and its stage (`clone`, `post-create`, plus the
+exit code of a failure); the dialog refreshes itself while the bootstrap runs.
+The transcript comes from the guest serial console, which the host keeps in
+`<guest>/console.log`; nothing inside the guest has to cooperate.
+
+**Post-create commands** accepts multiple lines, for example:
+
+```bash
+sudo apt install -y make
+make test
+```
+
+Commands run in order in the project directory, in the same shell as the
+instance's initial user. A failed command stops subsequent commands. Use
+`sudo` for commands that require administrator privileges.
+
+Tasks are created by the workflows that own the work: **Instantiate Template**
+in the Guest Templates tab and **New Environment** in Project Environments, plus
+lifecycle operations started through the API. The Task Center itself is read-only
+and does not create batch guests.
+
+Select completed or failed tasks, then choose **Actions → Delete** to remove one or more task records. When a task created guests, the confirmation lists them and offers an opt-in to delete the guests and their owned disks together with the task; environment tasks also remove their environment record. Without the option only the task record is deleted and the guests are kept. Pending and running tasks cannot be selected or deleted. Owners can delete their own records; administrators can delete any finished record. Selection stays stable during refresh, and deletion failures keep the record available for retry.
+
+The list and open details refresh every five seconds. Automatic refresh can
+be paused; manual refresh remains available. Refresh keeps current filters
+and retains the last successful data on a request failure, with an inline
+error and a refresh button for retrying. Polling stops after leaving the page
+and pauses while the browser tab is hidden.
 
 The guest detail page has an **SSH access** button. It shows readiness, the
 suggested login user, the `ssh` command and `~/.ssh/config` snippet, an
 **Open WebSSH** link (shyy runs a full SSH client in the browser and the server
 only tunnels the encrypted stream, restricted to guest addresses the user can
 access), and a user-space port mapping table: forward a guest TCP port (22 by
-default) to a free host port, then connect with the printed command/URL.
-Mappings default to `127.0.0.1`; set `LIGHTSTAR_PUBLIC_HOST` (or
-`--public:host`) to return an externally reachable address.
+default) to a free host port, then connect with the printed command/URL. Each
+mapping listens on all interfaces (`0.0.0.0`) by default; pick loopback
+(`127.0.0.1`) or one specific host address when it should stay local.
+`LIGHTSTAR_PUBLIC_HOST` (or `--public:host`) only changes the address returned
+in commands and URLs; it does not move the listener.
 
-WebSSH logs in with the guest's Linux account (password); the prompt shows the
-guest target address. Images without cloud-init/guest-agent cannot report an address. The same panel
+WebSSH opens a login card for the guest's Linux account: pick **Password** or
+**Private key**. The suggested user from the SSH bundle is prefilled. The
+private key (Ed25519 or RSA, OpenSSH/PKCS#1/PKCS#8) is parsed and used to sign
+the SSH userauth request inside the browser, so it never reaches the server; a
+passphrase protected key or an ECDSA key is rejected with a hint. Images
+without cloud-init/guest-agent cannot report an address. The same panel
 has an **SSH address** editor (IP, port, user): set it once and the ssh command,
 WebSSH and readiness check use that endpoint (`Clear` returns to automatic
 detection). Only the guest owner or an administrator can change it.
 
-WebSSH logs in with a password typed in the browser (the SSH session is
-negotiated end-to-end in the browser, the server only forwards the encrypted
-stream). The bundled client negotiates RSA host keys with `rsa-sha2-256`
+WebSSH authenticates in the browser with a password or a private key (the SSH
+session is negotiated end-to-end in the browser, the server only forwards the
+encrypted stream). Passphrase protected keys and ECDSA keys are not supported
+yet; use a password or an unencrypted Ed25519/RSA key. The bundled client negotiates RSA host keys with `rsa-sha2-256`
 (RFC 8332) and legacy `ssh-rsa`, so it also works with modern OpenSSH servers
 that disabled SHA-1 `ssh-rsa` (OpenSSH 8.8+). Servers that only publish ECDSA or
 Ed25519 host keys are not supported yet; add an RSA host key when WebSSH must be
@@ -202,15 +303,23 @@ host with a `Not allowed at this time` banner until the penalty expires.
 - **Create guest** (Guest instances / Dashboard) builds a guest from a disk or
   ISO. Its last wizard step is **Cloud-init** (hostname, initial user, OpenSSH
   public keys); template and clone fields are not shown.
-- **Instantiate Template** (Automation Center → Guest Templates → select a template → **Actions**)
-  takes the image, CPU, memory, clone-mode defaults and initial user from the
-  template, and only asks for the guest name, clone mode, hostname, initial
-  user and SSH keys.
+- **Instantiate Template** (Automation Center → Guest Templates → select a
+  template → **Actions → Instantiate Template**, or the **Create instance**
+  button in its detail dialog)
+  takes the image, CPU, memory, clone-mode defaults, minimum disk and initial
+  user from the template, and only asks for the guest name, clone mode,
+  hostname, initial user and SSH keys. The cloned disk is grown to the
+  template's minimum disk; an image larger than that minimum is not shrunk.
 
-Both call the v1 API, wait for SSH readiness and report the address without
-leaving the browser.
+Both call the v1 API. **Create guest** waits for SSH readiness and reports the
+address without leaving the browser. **Instantiate Template** runs as a
+background task: submission opens the Task Center with the task details, and
+the task links to the created guest.
 
 ## Related documentation
+
+- [Architecture guide (中文)](architecture.md) — modules, request flows, persistence,
+  and deployment topology.
 
 - [startctl CLI guide (中文)](cli.md)
 - [README](../README.md)

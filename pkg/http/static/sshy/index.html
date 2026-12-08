@@ -17,9 +17,14 @@
 		var wsproxyURL = proto + "://" + host + ":" + port + "/ext/ws/proxy/" + target
 		document.title = "SSHy - " + target
 	</script>
-	<link rel="stylesheet" href="/static/sshy/css/xterm.css" async/>
-	<script type="text/javascript" src="/static/sshy/js/combinedJS.comb.js" async></script>
-	<script type="text/javascript" src="/static/sshy/js/ls-keyfix.js" async></script>
+	<link rel="stylesheet" href="/static/sshy/css/xterm.css"/>
+	<link rel="stylesheet" href="/static/sshy/css/ls-login.css"/>
+	<!-- defer keeps the load order: SSHy bundle, LightStar input fix, key
+	     authentication module, login card. -->
+	<script type="text/javascript" defer src="/static/sshy/js/combinedJS.comb.js"></script>
+	<script type="text/javascript" defer src="/static/sshy/js/ls-keyfix.js"></script>
+	<script type="text/javascript" defer src="/static/sshy/js/ls-sshkey.js"></script>
+	<script type="text/javascript" defer src="/static/sshy/js/ls-authkey.js"></script>
 	<title>SSHy</title>
 </head>
 <body>

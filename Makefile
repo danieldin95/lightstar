@@ -39,7 +39,7 @@ env:
 	gofmt -w -s ./pkg ./cmd
 
 ## light star
-.PHONY: lightstar startctl image test test-e2e test-automation scenario test-all
+.PHONY: lightstar startctl image test test-e2e test-automation test-dashboard test-webssh scenario test-all
 
 lightstar: env
 	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/lightstar ./cmd/lightstar
@@ -99,12 +99,19 @@ test: ## execute the unit test
 	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/storage
 	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/compute
 	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/http/client
+	go test -v -mod=vendor ./pkg/task ./pkg/http/api ./cmd/startctl
 
 test-e2e: startctl ## run the CLI scenario against LIGHTSTAR_URL (see tests/README.md)
 	tests/scenario.sh
 
 test-automation: startctl ## automation API feature tests (see tests/README.md)
 	tests/automation.sh
+
+test-dashboard: ## Dashboard browser checks (Node.js 22+ and Chrome/Chromium)
+	node tests/dashboard-tasks.mjs
+
+test-webssh: ## WebSSH key login parser/signature checks (Node.js 20+)
+	node tests/sshy-auth.mjs
 
 scenario: test-e2e ## alias of test-e2e
 

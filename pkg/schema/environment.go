@@ -1,12 +1,12 @@
 package schema
 
 // Secret is an encrypted credential used to bootstrap a project inside a
-// guest. Phase 1 supports auto-generated SSH deploy keys only; the private
-// key never leaves the server unencrypted and is never returned by the API.
+// guest. Generated deploy keys include an encrypted private key; imported
+// login public keys contain no private credential. APIs return public data.
 type Secret struct {
 	Id          string `json:"id"`
 	Name        string `json:"name"`
-	Type        string `json:"type"` // ssh_deploy_key
+	Type        string `json:"type"` // ssh_deploy_key | ssh_public_key
 	PublicKey   string `json:"publicKey"`
 	Fingerprint string `json:"fingerprint"`
 	CreatedAt   string `json:"createdAt"`

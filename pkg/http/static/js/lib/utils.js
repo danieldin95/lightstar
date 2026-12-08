@@ -68,6 +68,33 @@ export class Utils {
         return ''
     }
 
+    // Template sizing is stored canonically (memory in MiB, minimum disk as a
+    // free-form string such as "10GiB"). The Dashboard edits and shows both in
+    // GB so users do not have to deal with MiB/GiB conversions.
+    static memInG(mib) {
+        const value = Number(mib);
+        if (!Number.isFinite(value) || value <= 0) {
+            return "0G";
+        }
+        return `${+(value / 1024).toFixed(2)}G`;
+    }
+
+    static diskInG(size) {
+        const text = String(size === undefined || size === null ? "" : size).trim();
+        if (!text) {
+            return "";
+        }
+        // Accepts "10", "10G", "10GB", "10GiB", "10240MiB", "1TiB".
+        const match = /^([0-9]+(?:\.[0-9]+)?)\s*([KMGT]?)(?:i?B)?$/i.exec(text);
+        if (!match) {
+            return text;
+        }
+        const factors = {K: 1 / 1024 / 1024, M: 1 / 1024, G: 1, T: 1024};
+        const number = parseFloat(match[1]);
+        const unit = (match[2] || "G").toUpperCase();
+        return `${+(number * factors[unit]).toFixed(2)}G`;
+    }
+
     static basename(str) {
         let idx = str.lastIndexOf('/');
         idx = idx > -1 ? idx : str.lastIndexOf('\\');

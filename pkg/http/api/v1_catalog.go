@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/storage"
@@ -46,11 +47,14 @@ func requireAdmin(w http.ResponseWriter, r *http.Request) (schema.User, bool) {
 	return user, true
 }
 
-// templateWithDefaults keeps templates created before interfaces were stored
-// usable in the UI and by the instantiator.
-func templateWithDefaults(template schema.Template) schema.Template {
+// templateForResponse includes legacy defaults and protection from current
+// references without persisting automatic protection as a manual setting.
+func templateForResponse(template schema.Template) schema.Template {
 	if len(template.Interfaces) == 0 {
 		template.Interfaces = []schema.Interface{{Source: "virbr0", Model: "virtio"}}
+	}
+	if _, used := templateInUse(template.Name); used {
+		template.Protected = true
 	}
 	return template
 }
@@ -93,12 +97,18 @@ func storePath(datastore, file string) (string, error) {
 }
 
 func templateInUse(name string) (string, bool) {
-	if service.SERVICE.Meta == nil {
-		return "", false
+	if service.SERVICE.Meta != nil {
+		for _, meta := range service.SERVICE.Meta.List() {
+			if meta.Labels[TemplateLabel] == name {
+				return "guest " + meta.Name, true
+			}
+		}
 	}
-	for _, meta := range service.SERVICE.Meta.List() {
-		if meta.Labels[TemplateLabel] == name {
-			return meta.Name, true
+	if service.SERVICE.Environments != nil {
+		for _, environment := range service.SERVICE.Environments.List("") {
+			if environment.Template == name {
+				return "environment " + environment.Name, true
+			}
 		}
 	}
 	return "", false
@@ -271,9 +281,18 @@ func (Catalog) TemplateCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Image = strings.TrimSpace(req.Image)
+	req.MinDisk = strings.TrimSpace(req.MinDisk)
 	if !service.ValidCatalogName(req.Name) {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_name", "a valid template name is required")
 		return
+	}
+	// Validate the human readable minimum disk here so instantiation never
+	// fails on a stored value it cannot parse.
+	if req.MinDisk != "" {
+		if _, err := libstar.ParseSizeBytes(req.MinDisk); err != nil {
+			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_min_disk", "minimum disk must be a size such as 10GiB")
+			return
+		}
 	}
 	if service.SERVICE.Images == nil {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_image", "image "+req.Image+" does not exist")
@@ -355,7 +374,7 @@ func (Catalog) Templates(w http.ResponseWriter, r *http.Request) {
 	}
 	items := service.SERVICE.Templates.List()
 	for i := range items {
-		items[i] = templateWithDefaults(items[i])
+		items[i] = templateForResponse(items[i])
 	}
 	ResponseJson(w, schema.ListTemplate{Items: items, Total: len(items)})
 }
@@ -375,7 +394,7 @@ func (Catalog) TemplateGet(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "template not found")
 		return
 	}
-	ResponseJson(w, templateWithDefaults(template))
+	ResponseJson(w, templateForResponse(template))
 }
 
 func (Catalog) TemplateDelete(w http.ResponseWriter, r *http.Request) {
@@ -397,8 +416,8 @@ func (Catalog) TemplateDelete(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusConflict, "protected", "template is protected; pass force=true")
 		return
 	}
-	if guest, used := templateInUse(name); used && !force {
-		ErrorJson(w, http.StatusConflict, "in_use", "template is used by guest "+guest)
+	if reference, used := templateInUse(name); used && !force {
+		ErrorJson(w, http.StatusConflict, "in_use", "template is used by "+reference)
 		return
 	}
 	if _, err := service.SERVICE.Templates.Del(name); err != nil {

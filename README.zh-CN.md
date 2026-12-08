@@ -11,10 +11,23 @@ Linux 网桥。
 客户机、注入 deploy key、首次启动克隆 git 仓库"的项目环境。
 
 所有项目文档及其英文版本见[文档索引](docs/README.md)。
+模块职责、请求链路、持久化与部署拓扑见[架构说明](docs/architecture.md)。
 
 版本 **1.0.0** 以文件和目录的形式管理本地数据存储与客户机镜像。虚拟机、快照
 和虚拟网络仍由 libvirt 管理。已有的编号目录存储池会被就地导入，并保留其 UUID
 和磁盘路径。参见[容器与迁移指南](docker/README.zh-CN.md)。
+
+<!-- TOC -->
+## 目录
+
+- [截图](#截图)
+- [使用 Docker Compose 运行](#使用-docker-compose-运行)
+  - [升级](#升级)
+- [Dashboard 与 CLI](#dashboard-与-cli)
+- [自动化与项目环境](#自动化与项目环境)
+- [测试](#测试)
+- [仓库目录结构](#仓库目录结构)
+<!-- /TOC -->
 
 ## 截图
 
@@ -82,9 +95,10 @@ LightStar 在 Dashboard API 之外提供版本化的自动化 API（`/api/v1`）
   的模板。
 - **SSH 接入**：`startctl guest ssh <guest>` 输出 ssh 命令、`~/.ssh/config`
   片段和 WebSSH 地址；`startctl guest portmap add` 通过用户态代理转发客户机
-  TCP 端口（默认只绑回环；配置 `--public:host` 或 `LIGHTSTAR_PUBLIC_HOST`
-  后对外）。没有 cloud-init 的镜像可用 `startctl guest address set` 手工录入
-  SSH 地址后接入。
+  TCP 端口（默认绑 `0.0.0.0`，即所有网卡）。可用 `--bind` 或 Dashboard 的
+  “绑定地址”选择 `127.0.0.1`（仅本机）或某个宿主网卡地址；`--public:host` 或
+  `LIGHTSTAR_PUBLIC_HOST` 只改变返回的连接地址。没有 cloud-init 的镜像可用
+  `startctl guest address set` 手工录入 SSH 地址后接入。
 - **项目环境**：生成 deploy key，把公钥加到 git 仓库，然后基于实例模板创建环境。
   Dashboard 在 **自动化中心 → 项目环境 / 部署密钥** 中管理两者。
 
@@ -106,9 +120,14 @@ startctl environment create app-dev --template ubuntu \
 ```
 
 首次启动时 cloud-init 会注入用户公钥与 deploy key，把仓库克隆到客户机（可选
-执行 `--post-create`），随后删除 deploy key，客户机即可通过 SSH 访问。WebSSH
-在浏览器内完成加密的 SSH 会话，服务端只转发字节，并且只允许连接到当前登录
-用户有权访问的客户机地址。
+执行 `--post-create`），随后删除 deploy key，客户机即可通过 SSH 访问。这些
+步骤在环境任务结束之后才在客户机内完成，因此可用
+`startctl environment log app-dev --follow`（或 Dashboard 的
+**查看详情 → 查看引导日志**）跟踪克隆与创建后命令的输出、阶段与退出码；失败时
+命令以非 0 退出。日志来自宿主侧保留的串口控制台文件
+（`<guest>/console.log`），不依赖客户机内的 agent 或 SSH。WebSSH
+在浏览器内完成加密的 SSH 会话（支持密码或私钥登录），服务端只转发字节，并且
+只允许连接到当前登录用户有权访问的客户机地址。
 
 服务端依赖：`git`、`ssh-keygen`（openssh-client）以及用于 cloud-init seed 的
 `genisoimage`（或 `mkisofs`/`xorriso`），容器镜像已包含。客户机镜像需要
@@ -117,7 +136,6 @@ cloud-init 与 sshd（若包管理器可用，bootstrap 会通过 cloud-init 安
 设计与完整路线见[产品路线图](docs/product-roadmap.md)，命令参考见
 [startctl CLI 指南](docs/cli.md)。
 
-## 测试
 ## 测试
 
 使用 Go 1.23 或更新版本构建和测试。使用 `go test ./...` 运行 Go 测试。端到端
@@ -130,5 +148,31 @@ LIGHTSTAR_PASSWORD=<password> make test-e2e
 
 参见[场景配置与覆盖范围](tests/README.zh-CN.md)。场景脚本位于
 `tests/scenarios/`，入口为 `tests/scenario.sh`。
+
+## 仓库目录结构
+
+```text
+lightstar/
+├── cmd/
+│   ├── lightstar/       # 服务端入口
+│   └── startctl/        # HTTP 命令行客户端
+├── pkg/                 # 后端模块与公共数据模型
+│   └── http/
+│       ├── api/         # 资源管理与自动化 API
+│       ├── client/      # Go HTTP 客户端
+│       └── static/      # Dashboard、控制台与 WebSSH 资源
+├── docs/                # 架构、Dashboard、CLI 与产品路线图
+├── docker/              # 镜像、Compose 与容器入口脚本
+├── dist/                # 原生安装资源与 systemd 单元
+├── deploy/k8s/          # Kubernetes 部署示例
+├── tests/               # 端到端场景与测试说明
+├── misc/                # 示例、Ansible playbook 与截图
+├── vendor/              # 随仓库提供的 Go 依赖
+├── Makefile             # 构建、打包与测试入口
+└── go.mod               # Go 模块与依赖定义
+```
+
+各后端包的职责见[源码目录与模块职责](docs/architecture.md#2-源码目录与模块职责)。
+Go 单元测试与对应包放在一起，端到端场景位于 `tests/scenarios/`。
 
 LightStar 基于 [GPL-3.0](LICENSE) 许可证发布。

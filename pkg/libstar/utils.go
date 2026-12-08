@@ -125,6 +125,49 @@ func ToBytes(v, u string) uint64 {
 	}
 }
 
+// ParseSizeBytes parses a human readable size into bytes. It accepts the
+// integer+unit pairs used by ToBytes as well as catalogue-style values such as
+// "10GiB", "10G", "10 GB", "10240MiB", "1.5TiB" or a bare "10" (GiB).
+func ParseSizeBytes(text string) (uint64, error) {
+	s := strings.ToUpper(strings.TrimSpace(text))
+	if s == "" {
+		return 0, fmt.Errorf("size is empty")
+	}
+	end := 0
+	for end < len(s) && (s[end] == '.' || (s[end] >= '0' && s[end] <= '9')) {
+		end++
+	}
+	numberText := s[:end]
+	unit := strings.TrimSpace(s[end:])
+	if numberText == "" {
+		return 0, fmt.Errorf("invalid size %q", text)
+	}
+	value, err := strconv.ParseFloat(numberText, 64)
+	if err != nil || value <= 0 {
+		return 0, fmt.Errorf("invalid size %q", text)
+	}
+	var factor float64
+	switch unit {
+	case "", "G", "GB", "GIB":
+		factor = 1 << 30
+	case "B", "BYTE", "BYTES":
+		factor = 1
+	case "K", "KB", "KIB":
+		factor = 1 << 10
+	case "M", "MB", "MIB":
+		factor = 1 << 20
+	case "T", "TB", "TIB":
+		factor = 1 << 40
+	default:
+		return 0, fmt.Errorf("invalid size unit in %q", text)
+	}
+	bytes := value * factor
+	if bytes < 1 || bytes >= float64(uint64(1)<<63) {
+		return 0, fmt.Errorf("size %q is out of range", text)
+	}
+	return uint64(bytes), nil
+}
+
 func ToKiB(v, u string) uint64 {
 	value, _ := strconv.Atoi(v)
 	switch u {

@@ -1,6 +1,7 @@
 import {Widget} from "../widget.js";
 import {CheckboxWid} from "../../lib/checkbox.js";
 import {I18N} from "../../lib/i18n.js";
+import {hideModal} from "../../lib/modal.js";
 import {Toast} from "../../lib/toast.js";
 import {ConfirmActionWid} from "../common/confirmaction.js";
 import {renderTableActions} from "../common/tableactions.js";
@@ -22,11 +23,24 @@ export class AutomationPage extends Widget {
 
     render() {
         this.actions = this.tableActions();
+        // Every automation record can be inspected: one selected row exposes
+        // "View details", and clicking anywhere on a row opens the same dialog.
+        this.actions.unshift({
+            label: "view details",
+            icon: "bi-eye",
+            enabled: (items) => items.length === 1,
+            run: ([item]) => this.openDetail(item),
+        });
         this.view = $(this.template());
         $(this.parent).html(this.view);
-        if (!this.actions.length) {
-            return;
-        }
+        this.q("[data-detail-close]").on("click", () => hideModal(this.q("#detailModal")));
+        this.q("[data-detail-actions]").on("click", "[data-detail-action]", (event) => {
+            const action = (this.detailActionItems || [])[Number(event.currentTarget.dataset.detailAction)];
+            if (action) {
+                this.runDetailAction(action);
+            }
+        });
+        this.q("[data-table]").on("click", "tr[data-detail]", (event) => this.rowClicked(event));
         this.selection = new CheckboxWid({
             one: this.parent + " [data-select-row]",
             all: this.parent + " [data-select-all]",
@@ -45,6 +59,100 @@ export class AutomationPage extends Widget {
 
     tableActions() {
         return [];
+    }
+
+    // Escape untrusted API data before it becomes part of an HTML template.
+    esc(value) {
+        return $("<div>").text(value == null ? "" : String(value)).html();
+    }
+
+    timestamp(value) {
+        return this.esc(String(value || "").replace("T", " ")
+            .replace(/(\.\d+)?(Z|[+-]\d\d:\d\d)$/, ""));
+    }
+
+    openDetail(item) {
+        if (!item) {
+            return;
+        }
+        this.detailItem = item;
+        this.detailActionItems = this.detailActions(item) || [];
+        this.q("[data-detail-title]").text(this.detailTitle(item));
+        this.q("[data-detail-content]").html(this.detailBody(item));
+        this.renderDetailActions();
+        this.q("#detailModal").modal("show");
+    }
+
+    // Detail dialogs can offer one-click follow-up actions (for example
+    // instantiating a template) beside "Close".
+    renderDetailActions() {
+        const container = this.q("[data-detail-actions]");
+        container.empty();
+        for (const [index, action] of this.detailActionItems.entries()) {
+            const button = $("<button>", {
+                type: "button",
+                "class": `btn btn-outline-${action.tone || "info"} btn-sm`,
+                "data-detail-action": index,
+            });
+            button.append($("<i>", {"class": `bi ${action.icon || "bi-gear"}`, "aria-hidden": "true"}));
+            button.append(document.createTextNode(I18N.i(action.label)));
+            container.append(button);
+        }
+    }
+
+    runDetailAction(action) {
+        const modal = this.q("#detailModal");
+        if (action.close === false) {
+            action.run(this.detailItem);
+            return;
+        }
+        // Let the detail dialog finish hiding before opening another modal;
+        // stacked Bootstrap modals leave their backdrop behind.
+        modal.off("hidden.bs.modal.detailaction").one("hidden.bs.modal.detailaction", () => {
+            action.run(this.detailItem);
+        });
+        hideModal(modal);
+    }
+
+    detailTitle() {
+        return I18N.i("details");
+    }
+
+    detailFields() {
+        return [];
+    }
+
+    detailActions() {
+        return [];
+    }
+
+    detailExtra() {
+        return "";
+    }
+
+    detailBody(item) {
+        const fields = this.detailFields(item) || [];
+        const list = fields.length ? `
+            <dl class="row mb-0 detail-fields">${fields.map(([label, value]) => `
+                <dt class="col-sm-4 col-lg-3">${I18N.i(label)}</dt>
+                <dd class="col-sm-8 col-lg-9">${value}</dd>`).join("")}
+            </dl>` : "";
+        return list + (this.detailExtra(item) || "");
+    }
+
+    // Rows opt in by rendering data-detail with their index in this.items.
+    rowClicked(event) {
+        if ($(event.target).closest("input, button, a, select, textarea, label").length) {
+            return;
+        }
+        const selection = window.getSelection ? window.getSelection() : null;
+        if (selection && !selection.isCollapsed && selection.toString().trim()) {
+            return;
+        }
+        const item = this.items[Number(event.currentTarget.dataset.detail)];
+        if (item) {
+            this.openDetail(item);
+        }
     }
 
     removalAction({success, canForce = false, key = "name", label = "delete", icon = "bi-trash", divider = false}) {
@@ -82,7 +190,15 @@ export class AutomationPage extends Widget {
         });
     }
 
-    layout({icon, title, description, createLabel, extraButtons, head, table, modals}) {
+    // Pages that keep refresh beside their own filters render it through this
+    // helper instead of the default right-aligned toolbar column.
+    refreshButton() {
+        return `<button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
+            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>${I18N.i("refresh")}
+        </button>`;
+    }
+
+    layout({icon, title, description, createLabel, extraButtons, head, table, modals, toolbarRefresh = true}) {
         return `
         <div class="card shadow automation-page">
             <div class="card-header">
@@ -105,11 +221,7 @@ export class AutomationPage extends Widget {
                         ${this.actions.length ? renderTableActions(this.actions) : ""}
                         ${extraButtons || ""}
                     </div>
-                    <div class="col-auto list-toolbar-right">
-                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
-                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>${I18N.i("refresh")}
-                        </button>
-                    </div>
+                    ${toolbarRefresh ? `<div class="col-auto list-toolbar-right">${this.refreshButton()}</div>` : ""}
                 </div>
                 <div class="card-body-tbl">
                     <table class="table table-striped">
@@ -126,6 +238,25 @@ export class AutomationPage extends Widget {
             <div id="modals">
                 <div id="createDialogModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
                 <div id="confirmActionModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
+                <div id="detailModal" class="modal fade detail-modal" tabindex="-1" role="dialog"
+                     aria-labelledby="detailModalTitle" aria-hidden="true">
+                    <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h5 class="modal-title" id="detailModalTitle" data-detail-title></h5>
+                            </div>
+                            <div class="modal-body">
+                                <div data-detail-content></div>
+                            </div>
+                            <div class="modal-footer">
+                                <div class="mr-auto" data-detail-actions></div>
+                                <button type="button" class="btn btn-outline-dark btn-sm" data-detail-close>
+                                    <i class="bi bi-x-lg" aria-hidden="true"></i>${I18N.i("close")}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
                 ${modals || ""}
             </div>
         </div>`;

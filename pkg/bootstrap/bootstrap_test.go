@@ -57,7 +57,9 @@ func TestUserDataIncludesDeployKeyAndClone(t *testing.T) {
 	for _, want := range []string{
 		"lightstar_deploy_key", "0600", "git@github.com:acme/app.git",
 		"--branch", "main", "make setup", "known_hosts",
-		"StrictHostKeyChecking=yes", "rm -f /home/ubuntu/.ssh/lightstar_deploy_key",
+		"StrictHostKeyChecking=yes", "trap", "rm -f", "/home/ubuntu/.ssh/lightstar_deploy_key",
+		DefaultLogPath, ConsoleMarker + " start", "mark clone running", "mark post-create running",
+		"/dev/ttyS0", "exec > >(tee -a ",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Fatalf("user-data missing %q:\n%s", want, flat)
@@ -76,6 +78,185 @@ func TestUserDataPublicRepo(t *testing.T) {
 	}
 	if !strings.Contains(flat, "git clone --depth 1") {
 		t.Fatalf("clone missing:\n%s", flat)
+	}
+}
+
+func TestUserDataMultilinePostCommands(t *testing.T) {
+	for _, tc := range []struct {
+		name, commands, want string
+		fail, missingRepo    bool
+	}{
+		{"ordered", "printf 'first\\n' > result\nprintf 'second\\n' >> result", "first\nsecond\n", false, false},
+		{"windows newlines", "printf 'first\\n' > result\r\nprintf 'second\\n' >> result", "first\nsecond\n", false, false},
+		{"shared variables", "MESSAGE='hello world'\nprintf '%s\\n' \"$MESSAGE\" > result", "hello world\n", false, false},
+		{"quotes", "printf '%s\\n' \"it's ready\" > result", "it's ready\n", false, false},
+		{"stop first failure", "false\nprintf 'must not run\\n' > result", "", true, false},
+		{"stop middle failure", "printf 'before\\n' > result\nfalse\nprintf 'must not run\\n' >> result", "before\n", true, false},
+		{"missing directory", "printf 'must not run\\n' > result", "", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			repo := filepath.Join(dir, "project with space's")
+			if !tc.missingRepo {
+				if err := os.Mkdir(repo, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			logPath := filepath.Join(dir, "bootstrap.log")
+			data, err := UserData(Config{User: "ubuntu", RepoURL: "https://example.com/repo.git", RepoPath: repo,
+				PostCreate: tc.commands, DeployKey: "test-deploy-key", LogPath: logPath})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config struct {
+				Commands [][]string `yaml:"runcmd"`
+			}
+			if err := yaml.Unmarshal([]byte(data), &config); err != nil {
+				t.Fatal(err)
+			}
+			if len(config.Commands) != 1 || len(config.Commands[0]) != 3 {
+				t.Fatalf("runcmd = %+v", config.Commands)
+			}
+			// Execute the generated shell and quoting. Replace host setup and
+			// cloning with no-ops; post commands run in a temporary directory.
+			shim := `install() { return 0; }
+su() { case "$4" in *"git clone"*) return 0;; *) /bin/sh -c "$4";; esac; }
+rm() { printf '%s\n' "$2" > "$POST_TEST_CLEANUP"; }
+`
+			command := config.Commands[0]
+			cmd := exec.Command(command[0], command[1], shim+command[2])
+			cmd.Dir = dir
+			cleanup := filepath.Join(dir, "key-cleanup")
+			cmd.Env = append(os.Environ(), "POST_TEST_CLEANUP="+cleanup)
+			out, err := cmd.CombinedOutput()
+			if (err != nil) != tc.fail {
+				t.Fatalf("post commands: %v\n%s", err, out)
+			}
+			logText, readLogErr := os.ReadFile(logPath)
+			if readLogErr != nil {
+				t.Fatalf("bootstrap log was not written: %v", readLogErr)
+			}
+			status, transcript, cut := ParseConsole(string(logText))
+			if cut || !strings.Contains(transcript, ConsoleMarker+" start") {
+				t.Fatalf("console transcript = %q truncated=%v", transcript, cut)
+			}
+			if tc.fail {
+				if status.State != "failed" || status.Stage != "post-create" || status.ExitCode == 0 {
+					t.Fatalf("failed bootstrap status = %+v (%q)", status, transcript)
+				}
+			} else if status.State != "done" || status.Stage != "post-create" {
+				t.Fatalf("completed bootstrap status = %+v (%q)", status, transcript)
+			}
+			result, readErr := os.ReadFile(filepath.Join(repo, "result"))
+			if tc.want == "" {
+				if !os.IsNotExist(readErr) {
+					t.Fatalf("later command ran after failure: %q, %v", result, readErr)
+				}
+				if _, err := os.Stat(filepath.Join(dir, "result")); !os.IsNotExist(err) {
+					t.Fatal("command ran outside the project directory")
+				}
+			} else if readErr != nil || string(result) != tc.want {
+				t.Fatalf("result = %q, %v; want %q", result, readErr, tc.want)
+			}
+			removed, err := os.ReadFile(cleanup)
+			if err != nil || strings.TrimSpace(string(removed)) != "/home/ubuntu/.ssh/lightstar_deploy_key" {
+				t.Fatalf("temporary deploy key was not cleaned up: %q, %v", removed, err)
+			}
+		})
+	}
+}
+
+func TestUserDataLogCapturesPostCreateOutput(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	if err := os.Mkdir(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, "bootstrap.log")
+	data, err := UserData(Config{User: "ubuntu", RepoURL: "https://example.com/repo.git", RepoPath: repo,
+		PostCreate: "echo hello-from-post\necho warn-line >&2", LogPath: logPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := runScript(t, data, dir, `install() { return 0; }
+su() { case "$4" in *"git clone"*) return 0;; *) /bin/sh -c "$4";; esac; }
+`)
+	logText, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"hello-from-post", "warn-line", ConsoleMarker + " start", ConsoleMarker + " end"} {
+		if !strings.Contains(string(logText), want) {
+			t.Fatalf("bootstrap log missing %q: %q", want, logText)
+		}
+	}
+	status, transcript, cut := ParseConsole(string(logText))
+	if cut || status.State != "done" || status.Stage != "post-create" {
+		t.Fatalf("status = %+v truncated=%v (%q); script = %s", status, cut, transcript, script)
+	}
+}
+
+// runScript executes the generated runcmd entry with the given shell shim
+// prepended and returns the combined output.
+func runScript(t *testing.T, userData, dir, shim string) string {
+	t.Helper()
+	var config struct {
+		Commands [][]string `yaml:"runcmd"`
+	}
+	if err := yaml.Unmarshal([]byte(userData), &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Commands) != 1 || len(config.Commands[0]) != 3 {
+		t.Fatalf("runcmd = %+v", config.Commands)
+	}
+	command := config.Commands[0]
+	cmd := exec.Command(command[0], command[1], shim+command[2])
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bootstrap script: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+func TestParseConsole(t *testing.T) {
+	boot := "Linux version 5.15.0\n" +
+		ConsoleMarker + " start 2026-12-08T06:00:00Z\n" +
+		"Cloning into '/home/ubuntu/repo'...\n" +
+		ConsoleMarker + " stage=clone state=running rc=0 at=2026-12-08T06:00:00Z\n" +
+		ConsoleMarker + " stage=post-create state=running rc=0 at=2026-12-08T06:00:20Z\n" +
+		"make: ok\n" +
+		ConsoleMarker + " stage=post-create state=done rc=0 at=2026-12-08T06:00:40Z\n" +
+		ConsoleMarker + " end 2026-12-08T06:00:40Z\n"
+	status, transcript, cut := ParseConsole(boot)
+	if cut || status.State != "done" || status.Stage != "post-create" || status.ExitCode != 0 {
+		t.Fatalf("status = %+v truncated=%v", status, cut)
+	}
+	if !strings.HasPrefix(transcript, ConsoleMarker+" start") || strings.Contains(transcript, "Linux version") {
+		t.Fatalf("transcript = %q", transcript)
+	}
+	if !strings.Contains(transcript, "make: ok") {
+		t.Fatalf("transcript lost command output: %q", transcript)
+	}
+
+	failed := ConsoleMarker + " start 2026-12-08T06:00:00Z\n" +
+		ConsoleMarker + " stage=post-create state=failed rc=2 at=2026-12-08T06:01:00Z\n"
+	status, _, _ = ParseConsole(failed)
+	if status.State != "failed" || status.Stage != "post-create" || status.ExitCode != 2 {
+		t.Fatalf("failed status = %+v", status)
+	}
+
+	// A tail window that lost the start marker reports truncation.
+	window := ConsoleMarker + " stage=clone state=running rc=0 at=2026-12-08T06:00:00Z\n"
+	status, transcript, cut = ParseConsole(window)
+	if !cut || status.State != "running" || status.Stage != "clone" || !strings.Contains(transcript, "state=running") {
+		t.Fatalf("window status = %+v truncated=%v (%q)", status, cut, transcript)
+	}
+
+	// Kernel noise with no bootstrap marker yet means "not started".
+	status, transcript, cut = ParseConsole("Booting...\nlogin: \n")
+	if status.State != "pending" || cut || transcript != "" {
+		t.Fatalf("pending status = %+v truncated=%v (%q)", status, cut, transcript)
 	}
 }
 
