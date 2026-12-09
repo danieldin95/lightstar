@@ -128,6 +128,37 @@ func TestV1TokenLifecycle(t *testing.T) {
 	}
 }
 
+func TestV1TokenSelf(t *testing.T) {
+	password := v1Fixture(t)
+	router := v1Router()
+	token := createToken(t, router, password, `{"name":"ci","scopes":["instance:rw","secret:r"],"expires":"1h"}`)
+
+	req := httptest.NewRequest("GET", "http://lightstar/api/v1/token/self", nil)
+	req.Header.Set("Authorization", "Bearer "+token.Token)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("token self = %d %s", w.Code, w.Body.String())
+	}
+	var self schema.ListToken
+	if err := json.Unmarshal(w.Body.Bytes(), &self); err != nil {
+		t.Fatal(err)
+	}
+	if self.Name != "ci" || self.User != "admin" || len(self.Scopes) != 2 {
+		t.Fatalf("token self = %+v", self)
+	}
+	if strings.Contains(w.Body.String(), token.Token) || strings.Contains(w.Body.String(), "hash") {
+		t.Fatalf("token self leaked secret material: %s", w.Body.String())
+	}
+
+	// Session/Basic identities are not tokens.
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("GET", "http://lightstar/api/v1/token/self", "admin", password, ""))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("token self without bearer = %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestV1TokenRequiresAdmin(t *testing.T) {
 	password := v1Fixture(t)
 	router := v1Router()

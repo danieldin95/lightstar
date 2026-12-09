@@ -48,7 +48,7 @@ func (c *commands) health() int {
 
 func (c *commands) token(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, "usage: startctl token create|list|delete ...\n")
+		fmt.Fprint(os.Stderr, "usage: startctl token create|list|whoami|delete ...\n")
 		return 2
 	}
 	switch args[0] {
@@ -56,6 +56,8 @@ func (c *commands) token(args []string) int {
 		return c.tokenCreate(args[1:])
 	case "list":
 		return c.tokenList()
+	case "whoami":
+		return c.tokenWhoami()
 	case "delete":
 		if len(args) != 2 {
 			fmt.Fprint(os.Stderr, "usage: startctl token delete <id>\n")
@@ -174,6 +176,38 @@ func (c *commands) tokenList() int {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", item.Id, item.Name, item.User, strings.Join(item.Scopes, ","), expires)
 	}
 	_ = w.Flush()
+	return 0
+}
+
+// tokenWhoami prints what the current bearer token may do. It is the only
+// token command a scoped (non-admin) token can run.
+func (c *commands) tokenWhoami() int {
+	raw, err := c.client.Get("/api/v1/token/self")
+	if err != nil {
+		return c.fail(err)
+	}
+	if c.json {
+		fmt.Println(string(raw))
+		return 0
+	}
+	var info struct {
+		Name      string   `json:"name"`
+		User      string   `json:"user"`
+		Scopes    []string `json:"scopes"`
+		CreatedAt string   `json:"createdAt"`
+		Expires   string   `json:"expires"`
+	}
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return c.fail(err)
+	}
+	expires := info.Expires
+	if expires == "" {
+		expires = "-"
+	}
+	fmt.Printf("name     %s\n", info.Name)
+	fmt.Printf("user     %s\n", info.User)
+	fmt.Printf("scopes   %s\n", strings.Join(info.Scopes, ","))
+	fmt.Printf("expires  %s\n", expires)
 	return 0
 }
 

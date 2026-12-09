@@ -466,7 +466,8 @@ startctl --json guest show demo-vm | jq -r '.state'
 
 ## 10. API Token、健康检查与任务
 
-面向 CI 与自动化的 v1 接口；原有命令保持兼容，新增命令如下。
+面向 CI 与自动化的 v1 接口；原有命令保持兼容，新增命令如下。按任务串联的完整
+流程见[自动化工作流实战](automation.md)。
 
 ### 创建与使用 Token
 
@@ -478,9 +479,10 @@ startctl --token "$LIGHTSTAR_TOKEN" health
 ```
 
 - 也可以使用全局参数 `--token`；设置后不再需要密码或会话。
-- scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`admin`。
-- scope 强制点：实例写接口需要 `instance:rw`；镜像注册/删除需要 `image:rw`；模板创建/删除需要 `template:rw`；Token 管理与 deploy-key secret 仍要求管理员且具备 `admin` scope。`admin` scope 覆盖全部资源。
-- 镜像/模板的读接口对已认证身份开放；`template:r`、`image:r` 目前不改变读取权限，保留给未来的按资源读取隔离。
+- scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`secret:r`、`secret:rw`、`admin`。
+- scope 强制点：实例写接口需要 `instance:rw`；镜像注册/删除需要 `image:rw`；模板创建/删除需要 `template:rw`；deploy-key secret 的读取需要 `secret:r`，创建/删除需要 `secret:rw`；Token 管理仍要求管理员且具备 `admin` scope。`admin` scope 覆盖全部资源。
+- 镜像/模板的读接口对已认证身份开放；`template:r`、`image:r` 目前不改变读取权限，保留给未来的按资源读取隔离。secret 的读接口要求 `secret:r` 或 `secret:rw`。
+- `token whoami` 读取当前 Token 的名称、owner、scope 与过期时间（`GET /api/v1/token/self`），非管理员 Token 也能用，便于 CI 自检。
 - `token list` 只显示元信息（不含明文与哈希）；`token delete <id>` 立即吊销，吊销后携带该 token 的请求返回 401。
 
 ### 健康检查
@@ -578,6 +580,7 @@ startctl environment delete app-dev
 - REST API 可加 `?async=true`：立即返回 202 与 `taskId`，使用 `GET /api/v1/task/{id}` 或 `startctl task show <taskId>` 查看 `environment.create` 的目标、阶段、进度和错误。Dashboard 的 New Environment 使用此模式；不加参数的同步 API 和现有 CLI 创建流程保持兼容。
 - 兼容旧调用：仍可用 `--image/--cpu/--mem`，但新用法应使用 `--template`（两者不能同时传）。
 - deploy key 由服务端生成并以 AES-GCM 加密保存在 `secrets.json`（主密钥为 `secret.key`）；API 只返回公钥，私钥不外泄。
+- Deploy Key 的读（列表/下载公钥）需要 `secret:r`，创建/删除需要 `secret:rw`；`admin` scope 覆盖两者。这样 CI Token 不必拿 `admin` 也能管理自己的 deploy key。
 - cloud-init 在首次启动时写入 deployment key、`known_hosts` 并克隆仓库，随后删除私钥；`--post-create` 在仓库目录内执行。
 - `--post-create` 支持多行，Bash/zsh 示例：`--post-create $'sudo apt install -y make\nmake test'`。各行在同一 shell 中以初始用户依次执行，失败即停止；临时 Deploy Key 在成功或失败退出时都会清理。
 - `environment ... --wait` / `environment wait` 以 SSH 可达为就绪标准；克隆完成与否不在 ready 中体现，用 `environment log` 查看克隆与 `--post-create` 的实际输出（`GET /api/v1/environment/{name}/log`）。

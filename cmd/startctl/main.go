@@ -124,6 +124,7 @@ Commands:
   token create <name> [--scope <scope>] [--expires <duration>]
                                  create an API token; the secret is printed once
   token list                     list API tokens
+  token whoami                   show the scopes and expiry of the current token
   token delete <id>              revoke an API token
 
   image register <name> --datastore <ds> --file <file> [--os-family <f>] [--user <u>]

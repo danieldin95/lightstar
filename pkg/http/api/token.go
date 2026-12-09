@@ -16,6 +16,7 @@ type Token struct{}
 func (Token) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/token", Token{}.Post).Methods("POST")
 	router.HandleFunc("/api/v1/token", Token{}.List).Methods("GET")
+	router.HandleFunc("/api/v1/token/self", Token{}.Self).Methods("GET")
 	router.HandleFunc("/api/v1/token/{id}", Token{}.Delete).Methods("DELETE")
 }
 
@@ -103,6 +104,32 @@ func (Token) List(w http.ResponseWriter, r *http.Request) {
 		Items []schema.ListToken `json:"items"`
 		Total int                `json:"total"`
 	}{Items: items, Total: len(items)})
+}
+
+// Self describes the calling API token: name, owner, scopes and expiry. It is
+// the only token endpoint a non-admin token can read, so a CI job can check
+// what it is allowed to do without an administrator round trip.
+func (Token) Self(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if user.Token == "" {
+		ErrorJson(w, http.StatusBadRequest, "not_a_token",
+			"this endpoint needs bearer token authentication")
+		return
+	}
+	token := schema.ListToken{Name: user.Token, User: user.Name, Scopes: append([]string{}, user.Scopes...)}
+	if service.SERVICE.Tokens != nil {
+		for _, item := range service.SERVICE.Tokens.List(user.Name) {
+			if item.Name == user.Token {
+				token = item
+				break
+			}
+		}
+	}
+	ResponseJson(w, token)
 }
 
 // Delete revokes a token by id.

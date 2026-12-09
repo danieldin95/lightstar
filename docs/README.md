@@ -25,6 +25,7 @@ lightstar/
 │   ├── architecture.md                # 当前实现的架构、模块与关键流程
 │   ├── images/architecture.svg        # 总体架构图（SVG 源文件）
 │   ├── cli.md                         # startctl 命令、认证与自动化示例
+│   ├── automation.md                  # 自动化工作流实战（CLI 命令清单）
 │   ├── dashboard.md                   # Dashboard 英文指南
 │   ├── dashboard.zh-CN.md             # Dashboard 中文指南
 │   └── product-roadmap.md             # 产品方向、阶段目标与后续规划
@@ -32,6 +33,7 @@ lightstar/
 ├── dist/README*.md                    # 原生二进制安装
 ├── deploy/k8s/README*.md              # Kubernetes 部署示例
 ├── tests/README*.md                   # 端到端测试配置与覆盖范围
+├── python/README.md                   # Python SDK（自动化 API 客户端）
 ├── misc/example/                     # KVM、NFS 与嵌套虚拟化示例
 ├── misc/playbook/readme*.md           # Ansible 部署与升级
 └── pkg/hoster/README*.md              # hoster 包说明
@@ -49,6 +51,8 @@ lightstar/
 | 架构说明 | [docs/architecture.md](architecture.md) | 无英文版本（仅有中文） |
 | Dashboard 指南 | [docs/dashboard.zh-CN.md](dashboard.zh-CN.md) | [docs/dashboard.md](dashboard.md) |
 | startctl CLI 指南 | [docs/cli.md](cli.md) | 无英文版本（仅有中文） |
+| 自动化工作流实战 | [docs/automation.md](automation.md) | 无英文版本（仅有中文） |
+| Python SDK | [python/README.md](../python/README.md) | 无英文版本（仅有中文） |
 | 产品路线图 | [docs/product-roadmap.md](product-roadmap.md) | 无英文版本（仅有中文） |
 | 容器与迁移指南 | [docker/README.zh-CN.md](../docker/README.zh-CN.md) | [docker/README.md](../docker/README.md) |
 | 二进制安装指南 | [dist/README.zh-CN.md](../dist/README.zh-CN.md) | [dist/README.md](../dist/README.md) |

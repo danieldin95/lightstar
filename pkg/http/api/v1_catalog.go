@@ -34,31 +34,19 @@ func (Catalog) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/template/{name}", Catalog{}.TemplateDelete).Methods("DELETE")
 }
 
-func requireAdmin(w http.ResponseWriter, r *http.Request) (schema.User, bool) {
+// requireScope authorises access to a global automation resource. The identity
+// must be an administrator and, when it is an API token, carry one of scopes:
+// the admin scope covers every resource, otherwise the resource read or write
+// scope decides. Session and Basic identities keep their role-based access.
+func requireScope(w http.ResponseWriter, r *http.Request, scopes ...string) (schema.User, bool) {
 	user, ok := GetUser(r)
 	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return schema.User{}, false
 	}
-	if !IsAdmin(user) || !HasScope(user, service.ScopeAdmin) {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role and admin scope required")
-		return schema.User{}, false
-	}
-	return user, true
-}
-
-// requireCatalogScope authorises a catalogue write. Images and templates are
-// global, so the identity keeps the administrator requirement; an API token
-// must additionally carry the resource write scope (image:rw or template:rw),
-// while the admin scope still covers every resource.
-func requireCatalogScope(w http.ResponseWriter, r *http.Request, scope string) (schema.User, bool) {
-	user, ok := GetUser(r)
-	if !ok {
-		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
-		return schema.User{}, false
-	}
-	if !IsAdmin(user) || !HasScope(user, scope) {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role and "+scope+" scope required")
+	if !IsAdmin(user) || !HasAnyScope(user, scopes...) {
+		ErrorJson(w, http.StatusForbidden, "forbidden",
+			"administrator role and "+strings.Join(scopes, " or ")+" scope required")
 		return schema.User{}, false
 	}
 	return user, true
@@ -154,7 +142,7 @@ type imageRequest struct {
 
 // ImageCreate registers an existing datastore file as an image.
 func (Catalog) ImageCreate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireCatalogScope(w, r, service.ScopeImageRW); !ok {
+	if _, ok := requireScope(w, r, service.ScopeImageRW); !ok {
 		return
 	}
 	req := imageRequest{}
@@ -250,7 +238,7 @@ func (Catalog) ImageGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (Catalog) ImageDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireCatalogScope(w, r, service.ScopeImageRW); !ok {
+	if _, ok := requireScope(w, r, service.ScopeImageRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -288,7 +276,7 @@ type templateRequest struct {
 
 // TemplateCreate registers a template on top of an image.
 func (Catalog) TemplateCreate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireCatalogScope(w, r, service.ScopeTemplateRW); !ok {
+	if _, ok := requireScope(w, r, service.ScopeTemplateRW); !ok {
 		return
 	}
 	req := templateRequest{}
@@ -415,7 +403,7 @@ func (Catalog) TemplateGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (Catalog) TemplateDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireCatalogScope(w, r, service.ScopeTemplateRW); !ok {
+	if _, ok := requireScope(w, r, service.ScopeTemplateRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")

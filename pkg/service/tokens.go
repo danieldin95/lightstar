@@ -26,6 +26,8 @@ const (
 	ScopeTemplateRW = "template:rw"
 	ScopeImageR     = "image:r"
 	ScopeImageRW    = "image:rw"
+	ScopeSecretR    = "secret:r"
+	ScopeSecretRW   = "secret:rw"
 )
 
 // TokenPlainPrefix marks API tokens so a leaked value is easy to recognise.
@@ -41,6 +43,8 @@ var tokenScopes = map[string]struct{}{
 	ScopeTemplateRW: {},
 	ScopeImageR:     {},
 	ScopeImageRW:    {},
+	ScopeSecretR:    {},
+	ScopeSecretRW:   {},
 }
 
 // Tokens persists API tokens by the sha256 of the plaintext value. The

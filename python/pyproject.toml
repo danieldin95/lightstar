@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lightstar-sdk"
+version = "1.0.0"
+description = "Dependency free Python client for the LightStar automation API"
+readme = "README.md"
+requires-python = ">=3.8"
+license = {text = "GPL-3.0-or-later"}
+authors = [{name = "LightStar"}]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://github.com/danieldin95/lightstar"
+
+[tool.setuptools]
+packages = ["lightstar"]
+
+[tool.setuptools.package-dir]
+lightstar = "lightstar"

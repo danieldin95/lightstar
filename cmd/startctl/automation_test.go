@@ -52,6 +52,29 @@ func TestRunTokenListWithToken(t *testing.T) {
 	}
 }
 
+func TestRunTokenWhoami(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/token/self" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer lst_test" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"ci","user":"admin","scopes":["instance:rw","secret:r"],"expires":"2026-12-10T00:00:00Z"}`))
+	}))
+	defer srv.Close()
+
+	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "token", "whoami"}); code != 0 {
+		t.Fatalf("token whoami exit = %d", code)
+	}
+	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "--json", "token", "whoami"}); code != 0 {
+		t.Fatalf("token whoami --json exit = %d", code)
+	}
+}
+
 func TestRunCatalogListWithToken(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer lst_test" {

@@ -87,6 +87,53 @@ func TestSecretUnsupportedType(t *testing.T) {
 	}
 }
 
+func TestSecretScopeEnforcement(t *testing.T) {
+	password := automationFixture(t)
+	router := v1Router()
+	rw := createToken(t, router, password, `{"name":"rw","scopes":["secret:rw"]}`)
+	ro := createToken(t, router, password, `{"name":"ro","scopes":["secret:r"]}`)
+	tpl := createToken(t, router, password, `{"name":"tpl","scopes":["template:rw"]}`)
+
+	do := func(method, target string, token createdToken, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token.Token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	// secret:rw creates, lists, reads the public half and deletes deploy keys.
+	if w := do("POST", "http://lightstar/api/v1/secret", rw,
+		`{"name":"ci-key","type":"ssh_deploy_key"}`); w.Code != http.StatusCreated {
+		t.Fatalf("secret:rw create = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("GET", "http://lightstar/api/v1/secret", rw, ""); w.Code != http.StatusOK {
+		t.Fatalf("secret:rw list = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("GET", "http://lightstar/api/v1/secret/ci-key/public-key", rw, ""); w.Code != http.StatusOK {
+		t.Fatalf("secret:rw public key = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("DELETE", "http://lightstar/api/v1/secret/ci-key", rw, ""); w.Code != http.StatusOK {
+		t.Fatalf("secret:rw delete = %d %s", w.Code, w.Body.String())
+	}
+
+	// secret:r reads but never writes.
+	if w := do("POST", "http://lightstar/api/v1/secret", ro, `{"name":"ro-key"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("secret:r create = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("GET", "http://lightstar/api/v1/secret", ro, ""); w.Code != http.StatusOK {
+		t.Fatalf("secret:r list = %d %s", w.Code, w.Body.String())
+	}
+
+	// Other resource scopes do not reach the secret store.
+	if w := do("POST", "http://lightstar/api/v1/secret", tpl, `{"name":"x"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("template:rw create secret = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("GET", "http://lightstar/api/v1/secret", tpl, ""); w.Code != http.StatusForbidden {
+		t.Fatalf("template:rw list secrets = %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestEnvironmentValidation(t *testing.T) {
 	password := automationFixture(t)
 	router := v1Router()

@@ -1,0 +1,521 @@
+"""A small, dependency free client for the LightStar automation API.
+
+The client talks to the ``/api/v1`` surface (and the few legacy ``/api``
+endpoints the v1 API reuses for guest lifecycle) with the Python standard
+library only, so it can be copied into a CI image without extra packages.
+
+    from lightstar import LightStar
+
+    ls = LightStar("https://127.0.0.1:10010", token="lst_...")
+    ls.health()
+    ls.guest_create("ci-1", template="ubuntu", start=True,
+                    ssh_keys=[open("id_ed25519.pub").read()])
+    ls.guest_wait("ci-1", timeout=180)
+    print(ls.guest_ssh("ci-1")["command"])
+
+Authentication is either a bearer token (recommended) or HTTP Basic with a
+user name and password; the API returns the same JSON envelopes for both.
+"""
+
+import base64
+import json
+import ssl
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from .errors import LightStarError, LightStarTimeout
+
+__all__ = ["LightStar", "LightStarError", "LightStarTimeout"]
+
+
+def _quote(value):
+    return urllib.parse.quote(str(value), safe="")
+
+
+def _truthy(value):
+    return value is True or str(value).lower() in ("1", "true", "yes")
+
+
+class LightStar:
+    """Client for one LightStar server.
+
+    :param url: base URL, for example ``https://127.0.0.1:10010``
+    :param token: API token plaintext (``lst_...``)
+    :param user: login name for HTTP Basic when no token is given
+    :param password: login password for HTTP Basic
+    :param verify: verify the TLS certificate (default False, matching the
+        self-signed certificate a default install uses)
+    :param timeout: per-request timeout in seconds
+    """
+
+    def __init__(self, url, token=None, user=None, password=None,
+                 verify=False, timeout=30):
+        self.url = url.rstrip("/")
+        self.token = token
+        self.user = user
+        self.password = password
+        self.timeout = timeout
+        self._context = (ssl.create_default_context() if verify
+                         else ssl._create_unverified_context())
+
+    # ------------------------------------------------------------ transport ---
+
+    def _auth_headers(self):
+        if self.token:
+            return {"Authorization": "Bearer " + self.token}
+        if self.user is not None:
+            raw = ("%s:%s" % (self.user, self.password or "")).encode("utf-8")
+            return {"Authorization": "Basic " + base64.b64encode(raw).decode("ascii")}
+        return {}
+
+    def _error(self, status, payload):
+        code, message = "http_error", ""
+        try:
+            document = json.loads(payload)
+            error = document.get("error") or {}
+            code = error.get("code") or code
+            message = error.get("message") or ""
+        except Exception:
+            message = payload.decode("utf-8", "replace").strip()[:300]
+        return LightStarError(status, code, message)
+
+    def request(self, method, path, body=None, headers=None, auth=True, raw=False):
+        """Perform one HTTP request and decode the JSON answer.
+
+        ``raw=True`` returns the payload as text (used for public keys). A
+        non-2xx answer raises :class:`LightStarError` carrying the v1 error
+        envelope.
+        """
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+        request = urllib.request.Request(self.url + path, data=data, method=method.upper())
+        request.add_header("Accept", "application/json")
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
+        if auth:
+            for key, value in self._auth_headers().items():
+                request.add_header(key, value)
+        for key, value in (headers or {}).items():
+            request.add_header(key, value)
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout,
+                                         context=self._context) as response:
+                payload = response.read()
+        except urllib.error.HTTPError as exc:
+            raise self._error(exc.code, exc.read()) from None
+        except urllib.error.URLError as exc:
+            raise LightStarError(0, "connection_error", str(exc.reason)) from None
+        if raw:
+            return payload.decode("utf-8", "replace")
+        if not payload:
+            return None
+        try:
+            return json.loads(payload)
+        except ValueError:
+            return payload.decode("utf-8", "replace")
+
+    # --------------------------------------------------------------- health ---
+
+    def health(self):
+        """Public liveness probe (``GET /api/health``)."""
+        return self.request("GET", "/api/health", auth=False)
+
+    def v1_health(self):
+        """Authenticated health with libvirt state and token count."""
+        return self.request("GET", "/api/v1/health")
+
+    # --------------------------------------------------------------- tokens ---
+
+    def token_create(self, name, scopes=None, expires=None):
+        """Create a token; the plaintext is returned exactly once."""
+        body = {"name": name}
+        if scopes is not None:
+            body["scopes"] = list(scopes)
+        if expires:
+            body["expires"] = expires
+        return self.request("POST", "/api/v1/token", body)
+
+    def token_self(self):
+        """Describe the calling token (``GET /api/v1/token/self``)."""
+        return self.request("GET", "/api/v1/token/self")
+
+    def tokens(self):
+        return self.request("GET", "/api/v1/token")
+
+    def token_delete(self, token_id):
+        return self.request("DELETE", "/api/v1/token/" + _quote(token_id))
+
+    # --------------------------------------------------------------- images ---
+
+    def images(self):
+        return self.request("GET", "/api/v1/image")
+
+    def image(self, name):
+        return self.request("GET", "/api/v1/image/" + _quote(name))
+
+    def image_register(self, name, datastore, file, os_family=None, user=None,
+                       sha256=None):
+        """Register an existing datastore file as an image."""
+        body = {"name": name, "datastore": datastore, "file": file}
+        if os_family:
+            body["osFamily"] = os_family
+        if user:
+            body["defaultUser"] = user
+        if sha256:
+            body["sha256"] = sha256
+        return self.request("POST", "/api/v1/image", body)
+
+    def image_delete(self, name, force=False):
+        path = "/api/v1/image/" + _quote(name)
+        if force:
+            path += "?force=true"
+        return self.request("DELETE", path)
+
+    # ------------------------------------------------------------ templates ---
+
+    def templates(self):
+        return self.request("GET", "/api/v1/template")
+
+    def template(self, name):
+        return self.request("GET", "/api/v1/template/" + _quote(name))
+
+    def template_create(self, name, image, network=None, version=None, cpu=None,
+                        mem=None, user=None, os_family=None, min_disk=None,
+                        protected=False, interfaces=None):
+        """Create a guest template on top of a registered image."""
+        body = {"name": name, "image": image}
+        if network and not interfaces:
+            interfaces = [{"source": network, "model": "virtio"}]
+        if interfaces:
+            body["interfaces"] = interfaces
+        if version:
+            body["version"] = version
+        if cpu is not None:
+            body["defaultCpu"] = int(cpu)
+        if mem is not None:
+            body["defaultMem"] = int(mem)
+        if user:
+            body["defaultUser"] = user
+        if os_family:
+            body["osFamily"] = os_family
+        if min_disk:
+            body["minDisk"] = min_disk
+        if protected:
+            body["protected"] = True
+        return self.request("POST", "/api/v1/template", body)
+
+    def template_delete(self, name, force=False):
+        path = "/api/v1/template/" + _quote(name)
+        if force:
+            path += "?force=true"
+        return self.request("DELETE", path)
+
+    # --------------------------------------------------------------- guests ---
+
+    def guests(self, label=None):
+        path = "/api/v1/instance"
+        if label:
+            path += "?label=" + urllib.parse.quote(label)
+        return self.request("GET", path)
+
+    def guest(self, name):
+        return self.request("GET", "/api/v1/instance/by-name/" + _quote(name))
+
+    def guest_by_id(self, guest_id):
+        """Full instance record from the legacy ``/api/instance/{id}`` view."""
+        return self.request("GET", "/api/instance/" + _quote(guest_id))
+
+    def guest_status(self, guest):
+        return self.request("GET", "/api/v1/instance/%s/status" % _quote(guest))
+
+    def guest_create(self, name, template=None, image=None, clone=None,
+                     start=None, labels=None, cloud_init=None, disks=None,
+                     cpu=None, mem=None, ssh_keys=None, user=None,
+                     hostname=None, user_data=None, seed_iso=None,
+                     idempotency_key=None):
+        """Create a guest from a template (preferred) or an image.
+
+        ``start`` accepts a bool and is sent as the ``"true"``/``"false"``
+        string the API expects. ``cloud_init`` may be given directly or
+        derived from ``ssh_keys``/``user``/``hostname``.
+        """
+        body = {"name": name}
+        if template:
+            body["template"] = template
+        if image:
+            body["image"] = image
+        if clone:
+            body["clone"] = clone
+        if start is not None:
+            body["start"] = "true" if _truthy(start) else "false"
+        if labels:
+            body["labels"] = dict(labels)
+        if disks:
+            body["disks"] = disks
+        if cpu is not None:
+            body["maxCpu"] = int(cpu)
+        if mem is not None:
+            body["maxMem"] = int(mem)
+        init = dict(cloud_init or {})
+        if ssh_keys:
+            init["sshKeys"] = list(ssh_keys)
+        if user:
+            init["user"] = user
+        if hostname:
+            init["hostname"] = hostname
+        if user_data:
+            init["userData"] = user_data
+        if seed_iso:
+            init["seedIso"] = seed_iso
+        if init:
+            body["cloudInit"] = init
+        headers = {}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+        return self.request("POST", "/api/v1/instance", body, headers)
+
+    def guest_wait(self, guest, timeout=300, interval=2):
+        """Block until the guest is SSH-ready and return its status."""
+        deadline = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < deadline:
+            last = self.guest_status(guest)
+            if isinstance(last, dict) and _truthy(last.get("ready")):
+                return last
+            time.sleep(interval)
+        raise LightStarTimeout("guest %s did not become SSH-ready" % guest, last)
+
+    def guest_start(self, guest):
+        return self.request("PUT", "/api/instance/%s/start" % _quote(guest))
+
+    def guest_stop(self, guest):
+        return self.request("PUT", "/api/instance/%s/destroy" % _quote(guest))
+
+    def guest_delete(self, guest, force=True):
+        """Remove a guest; ``force`` stops it first (destroy then delete)."""
+        if force:
+            self.guest_stop(guest)
+        return self.request("DELETE", "/api/instance/" + _quote(guest))
+
+    def guest_ssh(self, guest):
+        return self.request("GET", "/api/v1/instance/%s/ssh" % _quote(guest))
+
+    def guest_address_set(self, guest, host, port=22, user=None):
+        body = {"host": host, "port": int(port)}
+        if user:
+            body["user"] = user
+        return self.request("PUT", "/api/v1/instance/%s/ssh/address" % _quote(guest), body)
+
+    def guest_address_clear(self, guest):
+        return self.request("DELETE", "/api/v1/instance/%s/ssh/address" % _quote(guest))
+
+    def portmaps(self, guest):
+        return self.request("GET", "/api/v1/instance/%s/portmap" % _quote(guest))
+
+    def portmap_add(self, guest, guest_port=22, protocol="tcp", bind=None):
+        body = {"guestPort": int(guest_port), "protocol": protocol}
+        if bind:
+            body["bind"] = bind
+        return self.request("POST", "/api/v1/instance/%s/portmap" % _quote(guest), body)
+
+    def portmap_remove(self, guest, mapping_id):
+        return self.request(
+            "DELETE",
+            "/api/v1/instance/%s/portmap/%s" % (_quote(guest), _quote(mapping_id)),
+        )
+
+    # -------------------------------------------------------------- secrets ---
+
+    def secrets(self):
+        return self.request("GET", "/api/v1/secret")
+
+    def secret_create(self, name, type="ssh_deploy_key", public_key=None):
+        body = {"name": name, "type": type}
+        if public_key:
+            body["publicKey"] = public_key
+        return self.request("POST", "/api/v1/secret", body)
+
+    def secret_public_key(self, name):
+        """Download the public half of a deploy key as text."""
+        return self.request("GET", "/api/v1/secret/%s/public-key" % _quote(name), raw=True)
+
+    def secret_delete(self, name, force=False):
+        path = "/api/v1/secret/" + _quote(name)
+        if force:
+            path += "?force=true"
+        return self.request("DELETE", path)
+
+    # --------------------------------------------------------- environments ---
+
+    def environments(self):
+        return self.request("GET", "/api/v1/environment")
+
+    def environment(self, name):
+        return self.request("GET", "/api/v1/environment/" + _quote(name))
+
+    def environment_preflight(self, url, ref=None, secret_ref=None):
+        body = {"url": url}
+        if ref:
+            body["ref"] = ref
+        if secret_ref:
+            body["secretRef"] = secret_ref
+        return self.request("POST", "/api/v1/environment/preflight", body)
+
+    def environment_create(self, name, project_url, template=None, image=None,
+                           ref=None, secret=None, ssh_keys=None, path=None,
+                           post_create=None, cpu=None, mem=None, wait=False,
+                           timeout=300, async_=False):
+        """Create a project environment (guest + clone + optional postCreate).
+
+        With ``wait=True`` the call blocks until the environment guest is
+        SSH-ready and returns that SSH bundle. ``async_=True`` asks the server
+        for a task id instead (``202`` + ``taskId``).
+        """
+        body = {"name": name, "project": {"url": project_url}}
+        project = body["project"]
+        if ref:
+            project["ref"] = ref
+        if path:
+            project["path"] = path
+        if post_create:
+            project["postCreate"] = post_create
+        if secret:
+            project["auth"] = {"type": "ssh_deploy_key", "secretRef": secret}
+        if template:
+            body["template"] = template
+        if image:
+            body["image"] = image
+            resources = {}
+            if cpu is not None:
+                resources["cpu"] = int(cpu)
+            if mem is not None:
+                resources["mem"] = int(mem)
+            if resources:
+                body["resources"] = resources
+        if ssh_keys:
+            body["sshKeys"] = list(ssh_keys)
+        path_query = "?async=true" if async_ else ""
+        created = self.request("POST", "/api/v1/environment" + path_query, body)
+        if wait and not async_:
+            self.environment_wait(name, timeout=timeout)
+            return self.environment_ssh(name)
+        return created
+
+    def environment_wait(self, name, timeout=300, interval=3):
+        """Block until the environment guest is SSH-ready."""
+        deadline = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < deadline:
+            last = self.environment_ssh(name)
+            if isinstance(last, dict) and _truthy(last.get("ready")):
+                return last
+            time.sleep(interval)
+        raise LightStarTimeout("environment %s did not become SSH-ready" % name, last)
+
+    def environment_ssh(self, name):
+        return self.request("GET", "/api/v1/environment/%s/ssh" % _quote(name))
+
+    def environment_log(self, name):
+        return self.request("GET", "/api/v1/environment/%s/log" % _quote(name))
+
+    def environment_log_follow(self, name, timeout=600, interval=3):
+        """Poll the bootstrap transcript until it reaches done or failed."""
+        deadline = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < deadline:
+            last = self.environment_log(name)
+            state = ((last or {}).get("bootstrap") or {}).get("state")
+            if state in ("done", "failed"):
+                return last
+            time.sleep(interval)
+        raise LightStarTimeout("environment %s bootstrap did not finish" % name, last)
+
+    def environment_delete(self, name):
+        return self.request("DELETE", "/api/v1/environment/" + _quote(name))
+
+    # ----------------------------------------------------------------- audit ---
+
+    def audit(self, q=None, limit=None, offset=None):
+        """Query the audit rail (``GET /api/audit``)."""
+        query = []
+        if q:
+            query.append("q=" + urllib.parse.quote(str(q)))
+        if limit is not None:
+            query.append("limit=" + str(int(limit)))
+        if offset is not None:
+            query.append("offset=" + str(int(offset)))
+        path = "/api/audit"
+        if query:
+            path += "?" + "&".join(query)
+        return self.request("GET", path)
+
+    # ---------------------------------------------------------------- tasks ---
+
+    def tasks(self):
+        return self.request("GET", "/api/v1/task")
+
+    def task(self, task_id):
+        return self.request("GET", "/api/v1/task/" + _quote(task_id))
+
+    def task_delete(self, task_id, with_instances=False):
+        path = "/api/v1/task/" + _quote(task_id)
+        if with_instances:
+            path += "?withInstances=true"
+        return self.request("DELETE", path)
+
+    def batch_create(self, name_prefix, count, template=None, image=None,
+                     start=None, labels=None, cloud_init=None):
+        """Start a batch create task; returns ``{"taskId", ...}``."""
+        body = {"namePrefix": name_prefix, "count": int(count)}
+        if template:
+            body["template"] = template
+        if image:
+            body["image"] = image
+        if start is not None:
+            body["start"] = "true" if _truthy(start) else "false"
+        if labels:
+            body["labels"] = dict(labels)
+        if cloud_init:
+            body["cloudInit"] = cloud_init
+        return self.request("POST", "/api/v1/instance/batch", body)
+
+    def wait_task(self, task_id, timeout=600, interval=2):
+        """Block until a background task leaves pending/running."""
+        deadline = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < deadline:
+            last = self.task(task_id)
+            if isinstance(last, dict) and last.get("state") not in ("pending", "running"):
+                return last
+            time.sleep(interval)
+        raise LightStarTimeout("task %s did not finish" % task_id, last)
+
+    # --------------------------------------------------------------- events ---
+
+    def events(self):
+        """Yield server-sent events from ``GET /api/v1/events``.
+
+        The generator owns the connection; close it (or break) to disconnect.
+        """
+        request = urllib.request.Request(self.url + "/api/v1/events", method="GET")
+        for key, value in self._auth_headers().items():
+            request.add_header(key, value)
+        response = urllib.request.urlopen(request, timeout=self.timeout,
+                                          context=self._context)
+        try:
+            for line in response:
+                line = line.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                payload = line[len("data:"):].strip()
+                if not payload:
+                    continue
+                try:
+                    yield json.loads(payload)
+                except ValueError:
+                    yield payload
+        finally:
+            response.close()

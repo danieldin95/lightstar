@@ -285,8 +285,10 @@ SSH 信息 API 还支持为没有 cloud-init 的实例登记手工地址。WebSS
 认证入口支持 Bearer Token、Cookie 会话与 HTTP Basic。用户有 `admin`、`guest`
 两种角色；普通用户受路由规则与实例分配限制，v1 Token 还受到 scope 和有效期约束。
 scope 在具体 handler 内判定：实例写接口要 `instance:rw`，镜像注册/删除要
-`image:rw`，模板创建/删除要 `template:rw`，Token 管理与 deploy-key secret 要
-`admin` scope；`admin` scope 覆盖全部资源，镜像/模板读取对已认证身份开放。
+`image:rw`，模板创建/删除要 `template:rw`，deploy-key secret 读取要 `secret:r`、
+创建/删除要 `secret:rw`，Token 管理要 `admin` scope；`admin` scope 覆盖全部资源，
+镜像/模板读取对已认证身份开放。`GET /api/v1/token/self` 返回调用方 Token 的名称、
+owner、scope 与有效期，供 CI 自检。
 密码凭据使用哈希保存，Token 明文仅在创建时返回，会话关联认证版本，使账号权限或
 密码变更能够使旧会话失效。具体规则见[Dashboard 权限说明](dashboard.zh-CN.md)。
 

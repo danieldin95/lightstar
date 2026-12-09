@@ -10,6 +10,8 @@ const SCOPES = [
     "template:rw",
     "image:r",
     "image:rw",
+    "secret:r",
+    "secret:rw",
     "admin",
 ];
 

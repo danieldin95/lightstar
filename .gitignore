@@ -24,3 +24,7 @@ build/
 
 # Local Go build cache used by the agent harness
 .gocache/
+
+# Python SDK
+__pycache__/
+*.py[cod]

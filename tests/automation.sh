@@ -772,6 +772,7 @@ source "$ROOT/tests/scenarios/automation/instance.sh"
 source "$ROOT/tests/scenarios/automation/ssh.sh"
 source "$ROOT/tests/scenarios/automation/environment.sh"
 source "$ROOT/tests/scenarios/automation/cli.sh"
+source "$ROOT/tests/scenarios/automation/sdk.sh"
 source "$ROOT/tests/scenarios/automation/gaps.sh"
 
 scenario_health
@@ -781,6 +782,7 @@ scenario_instance
 scenario_ssh
 scenario_environment
 scenario_cli
+scenario_sdk
 scenario_gaps
 
 # ---------------------------------------------------------------- summary ---

@@ -145,6 +145,16 @@ func HasScope(user schema.User, scope string) bool {
 	return false
 }
 
+// HasAnyScope reports whether the identity may use at least one of scopes.
+func HasAnyScope(user schema.User, scopes ...string) bool {
+	for _, scope := range scopes {
+		if HasScope(user, scope) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsAdmin reports whether the identity is an administrator.
 func IsAdmin(user schema.User) bool {
 	return user.Type == "admin"

@@ -55,7 +55,7 @@ type secretRequest struct {
 // SecretCreate generates a deploy key or imports a login public key. Only
 // public material is returned; generated private keys remain on the server.
 func (EnvV1) SecretCreate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAdmin(w, r); !ok {
+	if _, ok := requireScope(w, r, service.ScopeSecretRW); !ok {
 		return
 	}
 	req := secretRequest{}
@@ -92,7 +92,7 @@ func (EnvV1) SecretCreate(w http.ResponseWriter, r *http.Request) {
 
 // SecretPublicKey downloads only the public half of either key type.
 func (EnvV1) SecretPublicKey(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAdmin(w, r); !ok {
+	if _, ok := requireScope(w, r, service.ScopeSecretR, service.ScopeSecretRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -114,7 +114,7 @@ func (EnvV1) SecretPublicKey(w http.ResponseWriter, r *http.Request) {
 
 // Secrets lists generated deploy keys and imported login public keys.
 func (EnvV1) Secrets(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAdmin(w, r); !ok {
+	if _, ok := requireScope(w, r, service.ScopeSecretR, service.ScopeSecretRW); !ok {
 		return
 	}
 	if service.SERVICE.Secrets == nil {
@@ -139,7 +139,7 @@ func secretInUse(name string) (string, bool) {
 
 // SecretDelete removes a deploy key unless an environment still references it.
 func (EnvV1) SecretDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAdmin(w, r); !ok {
+	if _, ok := requireScope(w, r, service.ScopeSecretRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
