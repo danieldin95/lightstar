@@ -14,6 +14,55 @@ export class ImageCatalogApi extends V1Api {
         const suffix = "/image/" + encodeURIComponent(name) + (force ? "?force=true" : "");
         this.deleteJSON(suffix, done, fail);
     }
+
+    // Upload a local file as multipart/form-data. Metadata travels in the query
+    // string so the body is the raw file stream.
+    upload(query, file, done, fail, progress) {
+        const params = new URLSearchParams();
+        for (const [key, value] of Object.entries(query || {})) {
+            if (value) {
+                params.set(key, value);
+            }
+        }
+        const suffix = "/image/upload" + (params.toString() ? "?" + params.toString() : "");
+        const form = new FormData();
+        form.append("file", file);
+        $.ajax({
+            url: this.url(suffix),
+            type: "POST",
+            data: form,
+            dataType: "json",
+            contentType: false,
+            processData: false,
+            xhr: () => {
+                const xhr = $.ajaxSettings.xhr();
+                if (progress && xhr.upload) {
+                    xhr.upload.addEventListener("progress", (event) => {
+                        if (event.lengthComputable) {
+                            progress(event.loaded, event.total);
+                        }
+                    }, false);
+                }
+                return xhr;
+            },
+        }).done(done).fail((e) => {
+            fail(e, V1Api.reason(e));
+        });
+    }
+
+    // Report whether a remote image URL is reachable before downloading it.
+    preflight(url, done, fail) {
+        this.postJSON("/image/preflight", {url}, done, fail);
+    }
+
+    // Submit an asynchronous URL download; poll task() for progress.
+    download(data, done, fail) {
+        this.postJSON("/image/download", data, done, fail);
+    }
+
+    task(id, done, fail) {
+        this.getJSON("/task/" + encodeURIComponent(id), done, fail);
+    }
 }
 
 // Template catalogue: image + default CPU/memory/user.

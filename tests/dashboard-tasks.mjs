@@ -816,6 +816,18 @@ try {
             $('[data-detail-content]').text().includes('<img') && $('[data-detail-content] img').length === 0 && !window.injected`);
         await click('[data-detail-close]');
         await waitFor("!$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning");
+        await click('#uploadImage');
+        await waitFor("$('#uploadImageModal').hasClass('show') && !$('#uploadImageModal').data('bs.modal')._isTransitioning");
+        await check('image upload dialog offers local and URL sources', `
+            $('#uploadImageModal [name=source]').val() === 'local' &&
+            !$('#uploadImageModal [data-source=local]').hasClass('d-none') &&
+            $('#uploadImageModal [data-source=url]').hasClass('d-none')`);
+        await evaluate("$('#uploadImageModal [name=source]').val('url').trigger('change')");
+        await check('image upload dialog switches to the remote URL source', `
+            !$('#uploadImageModal [data-source=url]').hasClass('d-none') &&
+            $('#uploadImageModal [data-source=local]').hasClass('d-none')`);
+        await click('#uploadImageModal [name=cancel-btn]');
+        await waitFor("!$('#uploadImageModal').hasClass('show')");
         await openRowStep('tokens', 2);
         await check('token row click shows scopes, expiry and usage', `
             $('[data-detail-title]').text() === '访问令牌详情' &&

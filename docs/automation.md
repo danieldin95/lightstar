@@ -201,7 +201,9 @@ startctl --url "$LS" --token "$TOKEN" image upload ubuntu-24.04 \
 REST：`POST /api/v1/image/upload?datastore=...&name=...&file=...`，请求体是
 `multipart/form-data` 的 `file` 字段。文件边收边写到目标目录，不需要先 scp；
 只接受目录型数据存储，文件已存在返回 409，`sha256` 不匹配返回 422
-`checksum_mismatch`，失败不会留下半成品。完成后直接注册为镜像。
+`checksum_mismatch`，失败不会留下半成品。完成后直接注册为镜像。Dashboard 的
+Image Library 也有 “Upload Image” 按钮：本地文件走同一个 upload 接口，远程 URL
+会先 preflight 再提交异步下载。
 
 ### 6.2 URL 预检
 
