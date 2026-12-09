@@ -822,6 +822,14 @@ try {
             const style = getComputedStyle(document.querySelector('#uploadImage'));
             return style.color === 'rgb(251, 191, 36)' && style.borderTopColor === 'rgba(251, 191, 36, 0.55)';
         })()`);
+        await check('image upload file picker is readable on the dark dialog', `(() => {
+            const input = document.querySelector('#uploadLocal');
+            const style = getComputedStyle(input);
+            const button = getComputedStyle(input, '::file-selector-button');
+            return style.color === 'rgb(219, 228, 240)' &&
+                button.color === 'rgb(232, 238, 248)' &&
+                button.backgroundColor === 'rgba(148, 163, 184, 0.12)';
+        })()`);
         await check('image upload dialog offers local and URL sources', `
             $('#uploadImageModal [name=source]').val() === 'local' &&
             !$('#uploadImageModal [data-source=local]').hasClass('d-none') &&

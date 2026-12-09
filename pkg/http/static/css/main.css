@@ -4929,3 +4929,45 @@ select {
     border-color: rgba(251, 191, 36, .28);
     background: transparent;
 }
+
+/* Image library upload: the native file picker needs dark-theme colours too.
+   ::file-selector-button is the standard hook, ::-webkit-file-upload-button
+   keeps older Chromium/WebKit builds in sync. */
+.automation-page input[type="file"] {
+    color: #dbe4f0;
+}
+
+.automation-page input[type="file"]::-webkit-file-upload-button {
+    margin-right: .6rem;
+    padding: .25rem .65rem;
+    border: 1px solid rgba(148, 163, 184, .45);
+    border-radius: 6px;
+    background: rgba(148, 163, 184, .12);
+    color: #e8eef8;
+    cursor: pointer;
+}
+
+.automation-page input[type="file"]::file-selector-button {
+    margin-right: .6rem;
+    padding: .25rem .65rem;
+    border: 1px solid rgba(148, 163, 184, .45);
+    border-radius: 6px;
+    background: rgba(148, 163, 184, .12);
+    color: #e8eef8;
+    cursor: pointer;
+}
+
+.automation-page input[type="file"]::-webkit-file-upload-button:hover {
+    background: rgba(56, 189, 248, .18);
+    border-color: rgba(56, 189, 248, .55);
+}
+
+.automation-page input[type="file"]::file-selector-button:hover {
+    background: rgba(56, 189, 248, .18);
+    border-color: rgba(56, 189, 248, .55);
+}
+
+.automation-page input[type="file"]:focus {
+    outline: 2px solid var(--accent, #38bdf8);
+    outline-offset: 2px;
+}
