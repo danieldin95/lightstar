@@ -18,7 +18,9 @@ user name and password; the API returns the same JSON envelopes for both.
 """
 
 import base64
+import http.client
 import json
+import os
 import ssl
 import time
 import urllib.error
@@ -168,11 +170,108 @@ class LightStar:
             body["sha256"] = sha256
         return self.request("POST", "/api/v1/image", body)
 
-    def image_delete(self, name, force=False):
+
+    def _connection(self, parts):
+        if parts.scheme == "https":
+            return http.client.HTTPSConnection(parts.hostname, parts.port or 443,
+                                               timeout=self.timeout, context=self._context)
+        return http.client.HTTPConnection(parts.hostname, parts.port or 80,
+                                          timeout=self.timeout)
+
+    def _upload_file(self, path, local):
+        """Stream a local file as multipart/form-data and decode the answer."""
+        boundary = "----lightstar" + os.urandom(16).hex()
+        filename = os.path.basename(local)
+        head = (
+            "--%s\r\n"
+            "Content-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
+            "Content-Type: application/octet-stream\r\n\r\n" % (boundary, filename)
+        ).encode("utf-8")
+        tail = ("\r\n--%s--\r\n" % boundary).encode("utf-8")
+        size = os.path.getsize(local)
+        parts = urllib.parse.urlsplit(self.url + path)
+        target = parts.path + ("?" + parts.query if parts.query else "")
+        connection = self._connection(parts)
+        try:
+            connection.putrequest("POST", target)
+            connection.putheader("Accept", "application/json")
+            connection.putheader("Content-Type", "multipart/form-data; boundary=" + boundary)
+            connection.putheader("Content-Length", str(len(head) + size + len(tail)))
+            for key, value in self._auth_headers().items():
+                connection.putheader(key, value)
+            connection.endheaders()
+            connection.send(head)
+            with open(local, "rb") as handle:
+                while True:
+                    chunk = handle.read(1 << 20)
+                    if not chunk:
+                        break
+                    connection.send(chunk)
+            connection.send(tail)
+            response = connection.getresponse()
+            payload = response.read()
+        except OSError as exc:
+            raise LightStarError(0, "connection_error", str(exc)) from None
+        finally:
+            connection.close()
+        if response.status < 200 or response.status >= 300:
+            raise self._error(response.status, payload)
+        return json.loads(payload) if payload else None
+
+    def image_delete(self, name, force=False, purge=False):
         path = "/api/v1/image/" + _quote(name)
+        query = []
         if force:
-            path += "?force=true"
+            query.append("force=true")
+        if purge:
+            query.append("purge=true")
+        if query:
+            path += "?" + "&".join(query)
         return self.request("DELETE", path)
+
+    def image_preflight(self, url):
+        """Check a remote image URL without downloading it."""
+        return self.request("POST", "/api/v1/image/preflight", {"url": url})
+
+    def image_upload(self, name, path, datastore, file=None, os_family=None,
+                     user=None, sha256=None):
+        """Stream a local file into the datastore and register it as an image."""
+        params = {"name": name, "datastore": datastore}
+        if file:
+            params["file"] = file
+        if os_family:
+            params["osFamily"] = os_family
+        if user:
+            params["defaultUser"] = user
+        if sha256:
+            params["sha256"] = sha256
+        query = urllib.parse.urlencode(params)
+        return self._upload_file("/api/v1/image/upload?" + query, path)
+
+    def image_download(self, name, url, datastore, file=None, sha256=None,
+                       os_family=None, user=None, wait=False, timeout=600):
+        """Download a remote image in the background.
+
+        With ``wait=True`` the call blocks until the task finishes and returns
+        the registered image; a failed task raises :class:`LightStarError`.
+        """
+        body = {"name": name, "url": url, "datastore": datastore}
+        if file:
+            body["file"] = file
+        if sha256:
+            body["sha256"] = sha256
+        if os_family:
+            body["osFamily"] = os_family
+        if user:
+            body["defaultUser"] = user
+        started = self.request("POST", "/api/v1/image/download", body)
+        if not wait:
+            return started
+        task = self.wait_task(started["taskId"], timeout=timeout)
+        if task.get("state") == "failed":
+            raise LightStarError(422, task.get("errorCode") or "task_failed",
+                                 task.get("error") or "image download failed")
+        return self.image(name)
 
     # ------------------------------------------------------------ templates ---
 

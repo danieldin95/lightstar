@@ -4,18 +4,26 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"text/tabwriter"
+	"time"
 )
 
 func (c *commands) image(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, "usage: startctl image register|list|delete ...\n")
+		fmt.Fprint(os.Stderr, "usage: startctl image register|upload|download|preflight|list|delete ...\n")
 		return 2
 	}
 	switch args[0] {
 	case "register":
 		return c.imageRegister(args[1:])
+	case "upload":
+		return c.imageUpload(args[1:])
+	case "download":
+		return c.imageDownload(args[1:])
+	case "preflight":
+		return c.imagePreflight(args[1:])
 	case "list":
 		return c.imageList()
 	case "delete":
@@ -60,6 +68,15 @@ func (c *commands) imageRegister(args []string) int {
 		fmt.Println(string(raw))
 		return 0
 	}
+	return c.printImage(raw)
+}
+
+// printImage renders one image record for register/upload/download output.
+func (c *commands) printImage(raw []byte) int {
+	if c.json {
+		fmt.Println(string(raw))
+		return 0
+	}
 	var image struct {
 		Name      string `json:"name"`
 		Datastore string `json:"datastore"`
@@ -78,6 +95,174 @@ func (c *commands) imageRegister(args []string) int {
 	fmt.Printf("size       %s\n", humanBytes(image.Size))
 	fmt.Printf("sha256     %s\n", image.Sha256)
 	return 0
+}
+
+// imageUpload streams a local file into a directory datastore and registers it.
+func (c *commands) imageUpload(args []string) int {
+	if len(args) == 0 {
+		return c.missing("image upload <name> --datastore <ds> --local <path>")
+	}
+	name := args[0]
+	fs := flag.NewFlagSet("image upload", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	datastore := fs.String("datastore", "", "")
+	local := fs.String("local", "", "")
+	file := fs.String("file", "", "")
+	osFamily := fs.String("os-family", "", "")
+	user := fs.String("user", "", "")
+	sha := fs.String("sha256", "", "")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return 2
+	}
+	if *datastore == "" || *local == "" {
+		return c.missing("image upload <name> --datastore <ds> --local <path>")
+	}
+	query := url.Values{}
+	query.Set("name", name)
+	query.Set("datastore", *datastore)
+	query.Set("file", *file)
+	query.Set("osFamily", *osFamily)
+	query.Set("defaultUser", *user)
+	query.Set("sha256", *sha)
+	raw, err := c.client.upload("/api/v1/image/upload?"+query.Encode(), *local)
+	if err != nil {
+		return c.fail(err)
+	}
+	return c.printImage(raw)
+}
+
+// imagePreflight reports whether a remote image URL is reachable.
+func (c *commands) imagePreflight(args []string) int {
+	fs := flag.NewFlagSet("image preflight", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	target := fs.String("url", "", "")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *target == "" {
+		return c.missing("image preflight --url <url>")
+	}
+	raw, err := c.client.Post("/api/v1/image/preflight", map[string]string{"url": *target})
+	if err != nil {
+		return c.fail(err)
+	}
+	if c.json {
+		fmt.Println(string(raw))
+	} else {
+		var probe struct {
+			Reachable     bool   `json:"reachable"`
+			Status        int    `json:"status"`
+			ContentLength int64  `json:"contentLength"`
+			ContentType   string `json:"contentType"`
+			Filename      string `json:"filename"`
+			Error         string `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &probe); err != nil {
+			return c.fail(err)
+		}
+		fmt.Printf("reachable  %v\n", probe.Reachable)
+		fmt.Printf("status     %d\n", probe.Status)
+		if probe.ContentLength > 0 {
+			fmt.Printf("size       %s\n", humanBytes(uint64(probe.ContentLength)))
+		}
+		if probe.ContentType != "" {
+			fmt.Printf("type       %s\n", probe.ContentType)
+		}
+		if probe.Filename != "" {
+			fmt.Printf("filename   %s\n", probe.Filename)
+		}
+		if probe.Error != "" {
+			fmt.Printf("error      %s\n", probe.Error)
+		}
+		if !probe.Reachable {
+			return 1
+		}
+	}
+	return 0
+}
+
+// imageDownload submits an asynchronous URL download and optionally waits.
+func (c *commands) imageDownload(args []string) int {
+	if len(args) == 0 {
+		return c.missing("image download <name> --url <url> --datastore <ds>")
+	}
+	name := args[0]
+	fs := flag.NewFlagSet("image download", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	target := fs.String("url", "", "")
+	datastore := fs.String("datastore", "", "")
+	file := fs.String("file", "", "")
+	osFamily := fs.String("os-family", "", "")
+	user := fs.String("user", "", "")
+	sha := fs.String("sha256", "", "")
+	wait := fs.Bool("wait", false, "")
+	timeout := fs.Int("timeout", 3600, "")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return 2
+	}
+	if *target == "" || *datastore == "" {
+		return c.missing("image download <name> --url <url> --datastore <ds>")
+	}
+	body := map[string]string{
+		"name":        name,
+		"url":         *target,
+		"datastore":   *datastore,
+		"file":        *file,
+		"osFamily":    *osFamily,
+		"defaultUser": *user,
+		"sha256":      *sha,
+	}
+	raw, err := c.client.Post("/api/v1/image/download", body)
+	if err != nil {
+		return c.fail(err)
+	}
+	var started struct {
+		TaskID string `json:"taskId"`
+		Name   string `json:"name"`
+	}
+	if err := json.Unmarshal(raw, &started); err != nil {
+		return c.fail(err)
+	}
+	if c.json {
+		fmt.Println(string(raw))
+	} else {
+		fmt.Printf("task       %s\n", started.TaskID)
+		fmt.Printf("name       %s\n", started.Name)
+		fmt.Printf("state      running\n")
+	}
+	if !*wait {
+		return 0
+	}
+	deadline := time.Now().Add(time.Duration(*timeout) * time.Second)
+	for time.Now().Before(deadline) {
+		status, err := c.client.Get("/api/v1/task/" + started.TaskID)
+		if err != nil {
+			return c.fail(err)
+		}
+		var item struct {
+			State     string `json:"state"`
+			Progress  int    `json:"progress"`
+			Error     string `json:"error"`
+			ErrorCode string `json:"errorCode"`
+		}
+		if err := json.Unmarshal(status, &item); err != nil {
+			return c.fail(err)
+		}
+		if item.State == "done" {
+			if c.json {
+				return 0
+			}
+			image, err := c.client.Get("/api/v1/image/" + name)
+			if err != nil {
+				return c.fail(err)
+			}
+			return c.printImage(image)
+		}
+		if item.State == "failed" {
+			fmt.Fprintf(os.Stderr, "download failed: %s %s\n", item.ErrorCode, item.Error)
+			return 1
+		}
+		time.Sleep(2 * time.Second)
+	}
+	fmt.Fprintln(os.Stderr, "download did not finish before timeout")
+	return 1
 }
 
 func (c *commands) imageList() int {
@@ -112,13 +297,25 @@ func (c *commands) imageList() int {
 
 func (c *commands) imageDelete(args []string) int {
 	if len(args) == 0 {
-		return c.missing("image delete <name> [--force]")
+		return c.missing("image delete <name> [--force] [--purge]")
 	}
-	path := "/api/v1/image/" + args[0]
-	if len(args) == 2 && args[1] == "--force" {
-		path += "?force=true"
-	} else if len(args) != 1 {
-		return c.missing("image delete <name> [--force]")
+	fs := flag.NewFlagSet("image delete", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	force := fs.Bool("force", false, "")
+	purge := fs.Bool("purge", false, "")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return c.missing("image delete <name> [--force] [--purge]")
+	}
+	query := url.Values{}
+	if *force {
+		query.Set("force", "true")
+	}
+	if *purge {
+		query.Set("purge", "true")
+	}
+	path := "/api/v1/image/" + url.PathEscape(args[0])
+	if len(query) > 0 {
+		path += "?" + query.Encode()
 	}
 	raw, err := c.client.Delete(path)
 	if err != nil {

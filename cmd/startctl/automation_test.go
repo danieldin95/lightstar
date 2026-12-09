@@ -75,6 +75,43 @@ func TestRunTokenWhoami(t *testing.T) {
 	}
 }
 
+func TestRunImagePreflight(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/image/preflight" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"reachable":false,"status":0,"error":"connection refused"}`))
+	}))
+	defer srv.Close()
+	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "image", "preflight",
+		"--url", "http://127.0.0.1:1/x.raw"}); code != 1 {
+		t.Fatalf("unreachable preflight exit = %d", code)
+	}
+}
+
+func TestRunImageDownloadWait(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/image/download" && r.Method == "POST":
+			_, _ = w.Write([]byte(`{"taskId":"t1","name":"dl","state":"running"}`))
+		case r.URL.Path == "/api/v1/task/t1":
+			_, _ = w.Write([]byte(`{"id":"t1","state":"done","progress":100}`))
+		case r.URL.Path == "/api/v1/image/dl":
+			_, _ = w.Write([]byte(`{"name":"dl","datastore":"ds","file":"dl.raw","format":"raw","size":10}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "image", "download",
+		"dl", "--url", "http://127.0.0.1:1/dl.raw", "--datastore", "ds", "--wait"}); code != 0 {
+		t.Fatalf("download wait exit = %d", code)
+	}
+}
+
 func TestRunCatalogListWithToken(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer lst_test" {

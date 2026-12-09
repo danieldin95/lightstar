@@ -262,6 +262,69 @@ class ClientTests(unittest.TestCase):
             with self.assertRaises(LightStarTimeout):
                 ls.environment_log_follow("app", timeout=0.05, interval=0.01)
 
+    def test_image_preflight(self):
+        with FakeServer() as srv:
+            srv.route("POST", "/api/v1/image/preflight",
+                      (200, {"reachable": True, "status": 200, "contentLength": 10}))
+            ls = LightStar(srv.url, token="lst_test")
+            probe = ls.image_preflight("https://mirror.example/base.qcow2")
+            self.assertTrue(probe["reachable"])
+            self.assertEqual(json.loads(srv.last()["body"])["url"],
+                             "https://mirror.example/base.qcow2")
+
+    def test_image_upload_streams_file(self):
+        with FakeServer() as srv:
+            srv.route("POST", "/api/v1/image/upload", (201, {"name": "up", "file": "up.raw"}))
+            ls = LightStar(srv.url, token="lst_test")
+            local = os.path.join(self._tmpdir(), "up.raw")
+            with open(local, "wb") as handle:
+                handle.write(b"image-bytes")
+            image = ls.image_upload("up", local, "ds1", file="up.raw", os_family="linux")
+            self.assertEqual(image["name"], "up")
+            call = srv.last()
+            self.assertIn("datastore=ds1", call["path"])
+            self.assertIn(b"filename=\"up.raw\"", call["body"])
+            self.assertIn(b"image-bytes", call["body"])
+            self.assertIn("multipart/form-data", call["headers"].get("Content-Type", ""))
+
+    def test_image_download_wait(self):
+        with FakeServer() as srv:
+            srv.route("POST", "/api/v1/image/download",
+                      (202, {"taskId": "t1", "name": "dl", "state": "running"}))
+            srv.route("GET", "/api/v1/task/t1", (200, {"id": "t1", "state": "done"}))
+            srv.route("GET", "/api/v1/image/dl",
+                      (200, {"name": "dl", "datastore": "ds1", "file": "dl.raw"}))
+            ls = LightStar(srv.url, token="lst_test")
+            image = ls.image_download("dl", "https://mirror.example/dl.raw", "ds1",
+                                      wait=True, timeout=5)
+            self.assertEqual(image["name"], "dl")
+
+    def test_image_download_failure(self):
+        with FakeServer() as srv:
+            srv.route("POST", "/api/v1/image/download",
+                      (202, {"taskId": "t2", "name": "bad", "state": "running"}))
+            srv.route("GET", "/api/v1/task/t2",
+                      (200, {"id": "t2", "state": "failed",
+                             "errorCode": "checksum_mismatch", "error": "sha256"}))
+            ls = LightStar(srv.url, token="lst_test")
+            with self.assertRaises(LightStarError) as ctx:
+                ls.image_download("bad", "https://mirror.example/bad.raw", "ds1",
+                                  wait=True, timeout=5)
+            self.assertEqual(ctx.exception.code, "checksum_mismatch")
+
+    def test_image_delete_purge(self):
+        with FakeServer() as srv:
+            srv.route("DELETE", "/api/v1/image/up", (200, {"message": "deleted"}))
+            ls = LightStar(srv.url, token="lst_test")
+            ls.image_delete("up", force=True, purge=True)
+            params = urllib.parse.parse_qs(urllib.parse.urlsplit(srv.last()["path"]).query)
+            self.assertEqual(params["force"], ["true"])
+            self.assertEqual(params["purge"], ["true"])
+
+    def _tmpdir(self):
+        import tempfile
+        return tempfile.mkdtemp(prefix="lightstar-sdk-")
+
 
 if __name__ == "__main__":
     unittest.main()

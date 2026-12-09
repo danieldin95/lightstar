@@ -500,6 +500,19 @@ startctl image register ubuntu-24.04 --datastore datastore@01 --file ubuntu.qcow
   --os-family ubuntu --user ubuntu
 startctl image list
 
+# 把本地文件流式上传到数据存储并注册（不用先 scp）
+startctl image upload ubuntu-24.04 --datastore datastore@01 --local ./ubuntu.qcow2
+
+# 先探测远程 URL 是否可达（HEAD，失败回退 GET 只读响应头；不可达退出码 1）
+startctl image preflight --url https://mirror.example/ubuntu.qcow2
+
+# 提交异步下载：202 + taskId，用 task show 看进度，--wait 等到完成并打印镜像
+startctl image download ubuntu-24.04 --url https://mirror.example/ubuntu.qcow2 \
+  --datastore datastore@01 --file ubuntu.qcow2 --wait
+
+# 注销记录；--purge 同时删除数据存储里的文件
+startctl image delete ubuntu-24.04 --purge
+
 # 基于镜像创建模板（默认 CPU/内存/初始用户，可加保护）
 startctl template create ubuntu --image ubuntu-24.04 --network virbr0 --cpu 2 --mem 2048 --protected
 startctl template list

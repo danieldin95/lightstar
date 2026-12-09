@@ -89,6 +89,31 @@ ls.guest_delete("ci-1", force=True)
 
 ## 常用场景
 
+### 镜像上传与远程下载
+
+```python
+# 本地文件流式上传（multipart，分块读写，不占内存）
+ls.image_upload("ubuntu-24.04", "./ubuntu-24.04-server-cloudimg-amd64.img",
+                datastore="datastore@01", os_family="ubuntu", user="ubuntu")
+
+# 先探测 URL，再决定是否下载
+probe = ls.image_preflight("https://mirror.example/ubuntu-24.04.qcow2")
+if probe["reachable"]:
+    image = ls.image_download("ubuntu-24.04",
+                              "https://mirror.example/ubuntu-24.04.qcow2",
+                              "datastore@01", wait=True, timeout=1800)
+    print(image["sha256"])
+else:
+    print("unreachable:", probe.get("error"))
+
+# 删除记录并清理数据存储文件
+ls.image_delete("ubuntu-24.04", purge=True)
+```
+
+`image_download(wait=False)` 返回 `{"taskId", ...}`，可自行轮询 `wait_task`；
+`wait=True` 时任务失败会抛出 `LightStarError`，`code` 为 `url_unreachable`、
+`checksum_mismatch` 等。
+
 ### 项目环境：Deploy Key + 克隆
 
 ```python
@@ -199,7 +224,10 @@ except LightStarTimeout as err:
 | --- | --- | --- |
 | `images()` / `image(name)` | `GET /api/v1/image[/{name}]` | 列表 / 详情 |
 | `image_register(name, datastore, file, os_family=None, user=None, sha256=None)` | `POST /api/v1/image` | 校验格式与 sha256 |
-| `image_delete(name, force=False)` | `DELETE /api/v1/image/{name}` | `force` 忽略 in-use |
+| `image_upload(name, path, datastore, file=None, os_family=None, user=None, sha256=None)` | `POST /api/v1/image/upload` | 流式上传本地文件 |
+| `image_preflight(url)` | `POST /api/v1/image/preflight` | 探测远程 URL 是否可达 |
+| `image_download(name, url, datastore, file=None, sha256=None, wait=False, timeout=600)` | `POST /api/v1/image/download` | 异步下载；`wait=True` 等到完成 |
+| `image_delete(name, force=False, purge=False)` | `DELETE /api/v1/image/{name}` | `purge` 同时删除数据存储文件 |
 | `templates()` / `template(name)` | `GET /api/v1/template[/{name}]` | 列表 / 详情 |
 | `template_create(name, image, network=None, version=None, cpu=None, mem=None, user=None, os_family=None, min_disk=None, protected=False, interfaces=None)` | `POST /api/v1/template` | 建模板 |
 | `template_delete(name, force=False)` | `DELETE /api/v1/template/{name}` | 受保护需 `force` |

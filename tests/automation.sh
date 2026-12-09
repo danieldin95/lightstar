@@ -28,6 +28,7 @@ INSECURE="${LIGHTSTAR_INSECURE:-1}"
 TIMEOUT="${LIGHTSTAR_TIMEOUT:-60}"
 STARTCTL="${LIGHTSTAR_STARTCTL:-$ROOT/build/startctl}"
 TEST_IMAGE="${LIGHTSTAR_TEST_IMAGE:-}"
+IMAGE_URL="${LIGHTSTAR_TEST_IMAGE_URL:-}"
 GIT_URL="${LIGHTSTAR_TEST_GIT_URL:-}"
 SECRET="${LIGHTSTAR_TEST_SECRET:-}"
 BRIDGE="${LIGHTSTAR_TEST_BRIDGE:-virbr0}"
@@ -51,6 +52,8 @@ Options (flags win over the environment):
   --token TOKEN        pre-issued bearer token; skips session login
                                                       (LIGHTSTAR_TOKEN)
   --image DS:FILE      datastore image to register    (LIGHTSTAR_TEST_IMAGE)
+  --image-url URL      remote image for the upload    (LIGHTSTAR_TEST_IMAGE_URL)
+                       download check
   --git-url URL        public git repo for env tests  (LIGHTSTAR_TEST_GIT_URL)
   --secret NAME        existing deploy-key secret for the env happy path
                                                       (LIGHTSTAR_TEST_SECRET)
@@ -71,6 +74,7 @@ Environment only:
   LIGHTSTAR_TEST_CLOUD_USER cloud-init login user (default ubuntu)
   LIGHTSTAR_TEST_OS_FAMILY  guest family; "linux" selects virtio NICs (default linux)
   LIGHTSTAR_TEST_SECRET     same as --secret
+  LIGHTSTAR_TEST_IMAGE_URL  same as --image-url
   LIGHTSTAR_SKIP_BOOT=1     same as --skip-boot
   LIGHTSTAR_VERIFY_CLONE=1  same as --verify-clone
   LIGHTSTAR_INSECURE=0      same as --no-insecure
@@ -90,6 +94,7 @@ while [[ $# -gt 0 ]]; do
         --password) PASSWORD="${2:?--password needs a value}"; shift 2 ;;
         --token) BEARER="${2:?--token needs a value}"; shift 2 ;;
         --image) TEST_IMAGE="${2:?--image needs a value}"; shift 2 ;;
+        --image-url) IMAGE_URL="${2:?--image-url needs a value}"; shift 2 ;;
         --git-url) GIT_URL="${2:?--git-url needs a value}"; shift 2 ;;
         --secret) SECRET="${2:?--secret needs a value}"; shift 2 ;;
         --bridge) BRIDGE="${2:?--bridge needs a value}"; shift 2 ;;
@@ -141,6 +146,7 @@ SUFFIX="$(date +%m%d%H%M%S)"
 GUESTS=""
 TPL_NAMES=""
 IMAGE_NAMES=""
+PURGE_IMAGES=""
 ENV_NAMES=""
 SECRET_NAMES=""
 TOKEN_IDS=""
@@ -204,6 +210,7 @@ module_end() {
 track_guest() { [[ -n "$1" ]] && GUESTS="$GUESTS $1"; }
 track_template() { [[ -n "$1" ]] && TPL_NAMES="$TPL_NAMES $1"; }
 track_image() { [[ -n "$1" ]] && IMAGE_NAMES="$IMAGE_NAMES $1"; }
+track_purge_image() { [[ -n "$1" ]] && PURGE_IMAGES="$PURGE_IMAGES $1"; }
 track_env() { [[ -n "$1" ]] && ENV_NAMES="$ENV_NAMES $1"; }
 track_secret() { [[ -n "$1" ]] && SECRET_NAMES="$SECRET_NAMES $1"; }
 track_token() { [[ -n "$1" ]] && TOKEN_IDS="$TOKEN_IDS $1"; }
@@ -250,6 +257,26 @@ _http() {
 api() {
     local method=$1 path=$2 data=${3:-} mode=${4:-$AUTH_MODE}
     _http "$method" "$path" "$data" "$mode"
+}
+
+# api_upload <path> <local-file> posts multipart/form-data (image upload).
+api_upload() {
+    local path=$1 file=$2
+    local args=(-sS --max-time "$TIMEOUT" -o "$BODY" -w '%{http_code} %{content_type}')
+    [[ "$INSECURE" == 1 ]] && args+=(-k)
+    if [[ "$AUTH_MODE" == bearer && -n "$BEARER" ]]; then
+        args+=(-H "Authorization: Bearer $BEARER")
+    else
+        args+=(-b "$COOKIE" -c "$COOKIE")
+    fi
+    args+=(-F "file=@${file}")
+    : >"$BODY"
+    local out
+    if out=$(curl "${args[@]}" "${URL}${path}" 2>"$ERR"); then :; else out="000 "; fi
+    HTTP_CODE=${out%% *}
+    HTTP_CT=${out#* }
+    verbose_log "POST" "$path" "[multipart ${file}]"
+    return 0
 }
 
 # api_public is deliberately unauthenticated (no cookie jar, no bearer).
@@ -651,6 +678,7 @@ cleanup() {
         say "keep: guests       ${GUESTS:-none}"
         say "keep: templates    ${TPL_NAMES:-none}"
         say "keep: images       ${IMAGE_NAMES:-none}"
+        say "keep: uploads      ${PURGE_IMAGES:-none}"
         say "keep: environments ${ENV_NAMES:-none}"
         say "keep: secrets      ${SECRET_NAMES:-none}"
         say "keep: tokens       ${TOKEN_IDS:-none}"
@@ -676,6 +704,9 @@ cleanup() {
     for item in $GUESTS; do guest_delete "$item"; done
     for item in $TPL_NAMES; do
         api DELETE "/api/v1/template/${item}?force=true" "" >/dev/null 2>&1 || true
+    done
+    for item in $PURGE_IMAGES; do
+        api DELETE "/api/v1/image/${item}?force=true&purge=true" "" >/dev/null 2>&1 || true
     done
     for item in $IMAGE_NAMES; do
         api DELETE "/api/v1/image/${item}?force=true" "" >/dev/null 2>&1 || true
@@ -771,12 +802,14 @@ source "$ROOT/tests/scenarios/automation/token.sh"
 source "$ROOT/tests/scenarios/automation/instance.sh"
 source "$ROOT/tests/scenarios/automation/ssh.sh"
 source "$ROOT/tests/scenarios/automation/environment.sh"
+source "$ROOT/tests/scenarios/automation/upload.sh"
 source "$ROOT/tests/scenarios/automation/cli.sh"
 source "$ROOT/tests/scenarios/automation/sdk.sh"
 source "$ROOT/tests/scenarios/automation/gaps.sh"
 
 scenario_health
 scenario_catalog
+scenario_upload
 scenario_token
 scenario_instance
 scenario_ssh

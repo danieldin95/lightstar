@@ -129,8 +129,16 @@ Commands:
 
   image register <name> --datastore <ds> --file <file> [--os-family <f>] [--user <u>]
                                  register an existing datastore file as an image
+  image upload <name> --datastore <ds> --local <path> [--file <ds-name>]
+        [--os-family <f>] [--user <u>] [--sha256 <sum>]
+                                 stream a local file into the datastore and register it
+  image download <name> --url <url> --datastore <ds> [--file <ds-name>]
+        [--sha256 <sum>] [--os-family <f>] [--user <u>] [--wait] [--timeout <s>]
+                                 download a remote image in the background
+  image preflight --url <url>    check that a remote image URL is reachable
   image list                     list registered images
-  image delete <name> [--force]  forget an image (the file is kept)
+  image delete <name> [--force] [--purge]
+                                 forget an image; --purge also removes the file
   template create <name> --image <image> [--network <bridge>] [--version <v>] [--cpu <n>] [--mem <MiB>] [--user <u>] [--protected]
                                  create a guest template on top of an image
   template list                  list templates

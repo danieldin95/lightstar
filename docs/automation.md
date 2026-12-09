@@ -19,7 +19,8 @@ startctl --url "$LS" --token "$TOKEN" health
 
 ```bash
 startctl --url "$LS" --password "$LIGHTSTAR_PASSWORD" \
-  token create ci --scope instance:rw,image:rw,template:rw --expires 72h
+  token create ci --scope instance:rw --scope image:rw --scope template:rw \
+  --expires 72h
 # 明文只显示一次；随后所有命令都可以只带 --token
 startctl --url "$LS" --token "$TOKEN" token whoami
 ```
@@ -161,7 +162,9 @@ curl -N -H "Authorization: Bearer $TOKEN" "$LS/api/v1/events"
 | 读取镜像/模板 | 已认证身份即可（`image:r`/`template:r` 暂无额外限制） |
 
 `admin` scope 覆盖全部资源。Token 管理本身仍然只对管理员开放，其余能力都可以用
-最小 scope 组合出来，例如 CI Token：`instance:rw,image:rw,template:rw,secret:rw`。
+最小 scope 组合出来，例如 CI Token 用
+`--scope instance:rw --scope image:rw --scope template:rw --scope secret:rw`
+签出。
 
 ## 5. 错误与排查
 
@@ -182,7 +185,61 @@ curl -N -H "Authorization: Bearer $TOKEN" "$LS/api/v1/events"
 4. 环境失败先看 `environment log`，`project_unreachable` 多半是 Deploy Key 或网络；
 5. 端口映射连不上，确认 `bind`、`hostPort` 与访问端是否在同一网络。
 
-## 6. 与测试套件的对应关系
+## 6. 镜像上传与远程下载
+
+除了注册数据存储里已有的文件，还可以把本地文件流式上传，或者先探测 URL 再异步
+下载。
+
+### 6.1 本地文件上传
+
+```bash
+startctl --url "$LS" --token "$TOKEN" image upload ubuntu-24.04 \
+  --datastore datastore@01 --local ./ubuntu-24.04-server-cloudimg-amd64.img \
+  --os-family ubuntu --user ubuntu
+```
+
+REST：`POST /api/v1/image/upload?datastore=...&name=...&file=...`，请求体是
+`multipart/form-data` 的 `file` 字段。文件边收边写到目标目录，不需要先 scp；
+只接受目录型数据存储，文件已存在返回 409，`sha256` 不匹配返回 422
+`checksum_mismatch`，失败不会留下半成品。完成后直接注册为镜像。
+
+### 6.2 URL 预检
+
+```bash
+startctl --url "$LS" --token "$TOKEN" image preflight \
+  --url https://mirror.example/ubuntu-24.04.qcow2
+```
+
+REST：`POST /api/v1/image/preflight` `{"url"}` →
+`{"reachable","status","contentLength","contentType","filename","error"}`。先用 HEAD
+探测，服务端不支持 HEAD 时回退到只读响应头的 GET；只允许 `http(s)://`，其它
+scheme 返回 422 `invalid_url`。不可达时 CLI 退出码为 1，可直接作为 CI 门禁。
+
+### 6.3 异步下载
+
+```bash
+startctl --url "$LS" --token "$TOKEN" image download ubuntu-24.04 \
+  --url https://mirror.example/ubuntu-24.04.qcow2 \
+  --datastore datastore@01 --file ubuntu-24.04.qcow2 --wait
+```
+
+REST：`POST /api/v1/image/download` → 202 `{"taskId","name","state"}`。提交前会做一次
+与 preflight 相同的探测，不可达直接 422 `url_unreachable`；下载在后台任务
+（`op=image.download`）里进行，进度用 `startctl task show <id>` 或
+`GET /api/v1/task/{id}` 查看；下载完成会校验 `sha256`、落盘并注册镜像，失败会删除
+临时文件并把 `state=failed`、`errorCode` 写回任务。`--wait` 等价于轮询到
+done/failed，失败退出码 1。
+
+### 6.4 清理
+
+```bash
+startctl --url "$LS" --token "$TOKEN" image delete ubuntu-24.04 --purge
+```
+
+默认只注销记录、保留文件；`--purge` 同时删除数据存储里的文件（若还有其它镜像记录
+指向同一文件则跳过删除）。
+
+## 7. 与测试套件的对应关系
 
 `tests/automation.sh` 的模块与本文的对应：
 
@@ -195,12 +252,13 @@ curl -N -H "Authorization: Bearer $TOKEN" "$LS/api/v1/events"
 | `ssh` | SSH bundle、手工地址、端口映射与真实 TCP 连通性 |
 | `environment` | Deploy Key、preflight 校验、环境 happy path 与引导日志 |
 | `cli` | 上述能力的 `startctl` 透传 |
+| `upload` | 本地文件上传、URL 预检与异步 URL 下载（`--image-url`） |
 | `sdk` | `python/lightstar` 对同一服务的健康、目录、实例、环境、任务、audit 与错误映射冒烟 |
 | `gaps` | 设计未实现接口探测（记为 SKIP） |
 
 需要可执行、可断言的版本时用 `tests/automation.sh`；需要给用户看的流程时用本文。
 
-## 7. Python SDK
+## 8. Python SDK
 
 需要把这些流程嵌进 Python 服务或 CI 脚本时，用 `python/lightstar`（只用标准库，
 Python 3.8+）：

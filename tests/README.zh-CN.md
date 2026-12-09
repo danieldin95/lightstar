@@ -32,6 +32,7 @@ libvirt 支撑的运行中 LightStar 服务器。它检查命令结果，并通�
 | `ssh.sh` | SSH bundle、手动地址、端口映射与真实 TCP 连通性、WebSSH 字段 |
 | `environment.sh` | Deploy Key Secret、环境校验/预检与环境 happy path |
 | `cli.sh` | startctl 透传：token、镜像、模板、客户机、端口映射、Secret、环境 |
+| `upload.sh` | 本地 multipart 上传镜像、URL 预检与异步 URL 下载（需 `--image-url`） |
 | `sdk.sh` | 用 `python/lightstar`（`sdk_check.py`）对同一服务与夹具做冒烟 |
 | `gaps.sh` | 探测设计但未实现的接口并记为 SKIP |
 
@@ -77,6 +78,7 @@ tests/automation.sh --skip-boot --token "$LIGHTSTAR_TOKEN"
 | `--password` | `LIGHTSTAR_PASSWORD` | 无 | 登录密码（未使用 `--token` 时必填） |
 | `--token` | `LIGHTSTAR_TOKEN` | 无 | 已有 Bearer Token，跳过会话登录；`instance:rw,image:rw,template:rw,secret:rw` 可跑全部模块，`admin` scope 的 Token 同样可用。缺少 scope 被拒的检查记为 SKIP |
 | `--image` | `LIGHTSTAR_TEST_IMAGE` | 无 | 注册为夹具的镜像，格式 `datastore@NN:相对路径` |
+| `--image-url` | `LIGHTSTAR_TEST_IMAGE_URL` | 无 | 上传模块的 URL 预检与异步下载 happy path 使用的可达远端文件；未设置时跳过 |
 | `--git-url` | `LIGHTSTAR_TEST_GIT_URL` | 无 | 环境 happy path 使用的可克隆 git 地址 |
 | `--secret` | `LIGHTSTAR_TEST_SECRET` | 无 | 复用已有 deploy-key Secret 克隆私有仓库；跳过该 Secret 的 CRUD 与清理（只读使用） |
 | `--bridge` | `LIGHTSTAR_TEST_BRIDGE` | `virbr0` | 写入模板 `interfaces` 的网桥 |
@@ -116,6 +118,7 @@ LightStar 宿主机上（默认只绑定 `127.0.0.1`）。
 | Dashboard 自动化界面 | `health` | `container/automation.js`、`widget/automation/*`、`api/automationapi.js`、`images/automation.svg` 为公开 200；`/static/sshy` 下的 WebSSH 资源需会话/Token 才返回 200，匿名访问 WebSSH 页面返回 401 |
 | WebSSH 私钥登录 | 独立 Node 用例 | Ed25519/RSA 私钥解析（OpenSSH、PKCS#1、PKCS#8）、RFC 8032 向量、RSA 签名与 OpenSSL 逐字节一致（`rsa-sha2-256`/`ssh-rsa`）、独立解析生成的 userauth 报文并按 `session-id + request` 验签、拒绝公钥/带口令/ECDSA 密钥、页面加载登录卡片资源 |
 | startctl 透传 | `cli` | `version`、`health`、`token create/list/delete`、`image list`、`template create --network`/list/delete、`guest create --template/--label/--ssh-key`、show/list/wait/ssh/portmap add/list/remove、remove --force、`secret create/list/delete`、`environment list/show/ssh`（有 git 夹具时含 create/delete） |
+| 镜像上传与下载 | `upload` | 本地文件 multipart 上传到夹具数据存储（201、sha256/格式校验、重复 409、校验和不匹配 422 且不留文件），URL 预检（不可达 `reachable=false`，非 HTTP 422 `invalid_url`），异步下载任务（202 `taskId`；有 `--image-url` 时 `done` 且注册镜像，否则 422 `url_unreachable`），以及 `?purge=true` 删除数据存储文件 |
 | Python SDK | `sdk` | `python/lightstar` 对同一服务与夹具运行：健康检查、认证健康、token self（接口未部署时 SKIP）、夹具镜像/模板/实例列表、实例状态与 SSH bundle、环境/任务列表、audit 查询、v1 错误信封映射（404 `not_found`）；缺少 `python3` 或 `python/lightstar` 时整模块 SKIP |
 | v0.9 未实现能力 | `gaps` | TTL 续期、janitor/`POST /api/v1/gc`、forensics、`GET /metrics`、`DELETE /api/v1/instance?label=...`、在线快照：各探测一次并始终记 SKIP，附实际 HTTP 状态 |
 

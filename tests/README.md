@@ -34,6 +34,7 @@ and share fixtures through the entry (`IMAGE_NAME`, `TPL_NAME`, `VM_NAME`,
 | `ssh.sh` | SSH bundle, manual address, port mappings and real TCP reachability, WebSSH fields |
 | `environment.sh` | Deploy-key secrets, environment validation/preflight and the environment happy path |
 | `cli.sh` | startctl passthrough for tokens, images, templates, guests, port maps, secrets and environments |
+| `upload.sh` | Local multipart image upload, URL preflight and asynchronous URL download (with `--image-url`) |
 | `sdk.sh` | Runs `python/lightstar` against the same server and fixtures (`sdk_check.py`) |
 | `gaps.sh` | Probes designed-but-unimplemented endpoints and reports them as SKIP |
 
@@ -82,6 +83,7 @@ Flags win over the environment.
 | `--password` | `LIGHTSTAR_PASSWORD` | unset | Login password (required unless `--token`) |
 | `--token` | `LIGHTSTAR_TOKEN` | unset | Pre-issued bearer token; skips session login. `instance:rw,image:rw,template:rw,secret:rw` covers every module; the full suite also works with an `admin`-scope token. Checks rejected for a missing scope are reported as SKIP |
 | `--image` | `LIGHTSTAR_TEST_IMAGE` | unset | `datastore@NN:relative/file` image to register as the fixture |
+| `--image-url` | `LIGHTSTAR_TEST_IMAGE_URL` | unset | Reachable remote file for the upload module's URL preflight + async download happy path (skip when unset) |
 | `--git-url` | `LIGHTSTAR_TEST_GIT_URL` | unset | Public/clonable git URL for the environment happy path |
 | `--secret` | `LIGHTSTAR_TEST_SECRET` | unset | Pre-existing deploy-key secret to clone a private repository; its CRUD checks and cleanup are skipped (the secret is only used) |
 | `--bridge` | `LIGHTSTAR_TEST_BRIDGE` | `virbr0` | Bridge written into the template `interfaces` |
@@ -126,6 +128,7 @@ Template reference protection is covered by `go test -mod=vendor ./pkg/http/api 
 | Dashboard automation UI | `health` | `container/automation.js`, `widget/automation/*`, `api/automationapi.js`, `images/automation.svg` are public 200; the WebSSH assets under `/static/sshy` are served 200 with a session/token and the anonymous WebSSH page is rejected with 401 |
 | WebSSH private key login | standalone Node case | Ed25519/RSA key parsing (OpenSSH, PKCS#1, PKCS#8), RFC 8032 vectors, RSA signatures identical to OpenSSL for `rsa-sha2-256`/`ssh-rsa`, generated userauth packet parsed independently and verified over `session-id + request`, public/encrypted/ECDSA keys rejected, page loads the login card assets |
 | startctl passthrough | `cli` | `version`, `health`, `token create/list/delete`, `image register/list/delete`, `template create --network`/list/delete, `guest create --template/--label/--ssh-key`, show/list/wait/ssh/address set+show+clear/portmap add/list/remove, remove --force, `task list`, `secret create/list/delete`, `environment list/show/ssh/wait` (+create/delete with a git fixture) |
+| Image upload + download | `upload` | Local file uploaded as multipart into the fixture datastore (201, sha256/format verified, duplicate 409, checksum mismatch 422 without leaving a file), URL preflight (`reachable=false` on an unreachable URL, 422 `invalid_url` for non-HTTP), asynchronous download task (`202 taskId`, `done` + registered image with `--image-url`, 422 `url_unreachable` otherwise), and `?purge=true` removal of the stored file |
 | Python SDK | `sdk` | `python/lightstar` runs against the same server/fixtures: health, authenticated health, token self (SKIP until the endpoint is deployed), image/template/guest list against the fixtures, guest status + SSH bundle, environment/task lists, audit query, and the v1 error envelope mapping (404 `not_found`); the module SKIPs when `python3` or `python/lightstar` is missing |
 | Not implemented in v0.9 | `gaps` | TTL renew, janitor/`POST /api/v1/gc`, forensics, `GET /metrics`, `DELETE /api/v1/instance?label=...`, live snapshots: probed once, always reported as SKIP with the observed HTTP status |
 

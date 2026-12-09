@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,9 @@ type Catalog struct{}
 func (Catalog) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/image", Catalog{}.Images).Methods("GET")
 	router.HandleFunc("/api/v1/image", Catalog{}.ImageCreate).Methods("POST")
+	router.HandleFunc("/api/v1/image/preflight", Catalog{}.ImagePreflight).Methods("POST")
+	router.HandleFunc("/api/v1/image/upload", Catalog{}.ImageUpload).Methods("POST")
+	router.HandleFunc("/api/v1/image/download", Catalog{}.ImageDownload).Methods("POST")
 	router.HandleFunc("/api/v1/image/{name}", Catalog{}.ImageGet).Methods("GET")
 	router.HandleFunc("/api/v1/image/{name}", Catalog{}.ImageDelete).Methods("DELETE")
 	router.HandleFunc("/api/v1/template", Catalog{}.Templates).Methods("GET")
@@ -66,39 +70,7 @@ func templateForResponse(template schema.Template) schema.Template {
 
 // storePath validates a datastore-relative file and returns its real path.
 func storePath(datastore, file string) (string, error) {
-	file = strings.TrimSpace(file)
-	if file == "" {
-		return "", fmt.Errorf("file is required")
-	}
-	if filepath.IsAbs(file) {
-		return "", fmt.Errorf("file must be relative to the datastore")
-	}
-	relative := filepath.Clean(file)
-	if relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("file must stay inside the datastore")
-	}
-	pool, err := storage.LookupPoolByUUIDOrName(strings.TrimSpace(datastore))
-	if err != nil {
-		return "", fmt.Errorf("datastore %q: %w", datastore, err)
-	}
-	if !pool.IsDirectory() {
-		return "", fmt.Errorf("datastore %q is not a directory datastore", datastore)
-	}
-	root, err := pool.TargetPath()
-	if err != nil {
-		return "", err
-	}
-	full := filepath.Join(root, relative)
-	within, err := filepath.Rel(root, full)
-	if err != nil || within == ".." || strings.HasPrefix(within, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("file must stay inside the datastore")
-	}
-	if info, err := os.Stat(full); err != nil {
-		return "", err
-	} else if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%q is not a regular file", file)
-	}
-	return full, nil
+	return imageDatastoreFile(datastore, file)
 }
 
 func templateInUse(name string) (string, bool) {
@@ -164,28 +136,39 @@ func (Catalog) ImageCreate(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusBadRequest, "invalid_file", err.Error())
 		return
 	}
+	image, status, code, err := registerImage(req, path, "")
+	if err != nil {
+		ErrorJson(w, status, code, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, image)
+}
+
+// registerImage validates an existing datastore file and records it as an
+// image. sum may be precomputed by the upload/download path; an empty sum makes
+// the helper hash the file itself.
+func registerImage(req imageRequest, path, sum string) (schema.Image, int, string, error) {
 	format, err := storage.DetectImageFormat(path)
 	if err != nil {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_image", err.Error())
-		return
+		return schema.Image{}, http.StatusUnprocessableEntity, "invalid_image", err
 	}
 	stat, err := os.Stat(path)
 	if err != nil {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_image", err.Error())
-		return
+		return schema.Image{}, http.StatusUnprocessableEntity, "invalid_image", err
 	}
-	sum, err := storage.ImageSHA256(path)
-	if err != nil {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_image", err.Error())
-		return
+	if sum == "" {
+		sum, err = storage.ImageSHA256(path)
+		if err != nil {
+			return schema.Image{}, http.StatusUnprocessableEntity, "invalid_image", err
+		}
 	}
 	if req.Sha256 != "" && !strings.EqualFold(req.Sha256, sum) {
-		ErrorJson(w, http.StatusUnprocessableEntity, "checksum_mismatch", "sha256 does not match the file")
-		return
+		return schema.Image{}, http.StatusUnprocessableEntity, "checksum_mismatch",
+			fmt.Errorf("sha256 does not match the file")
 	}
 	if _, exists := service.SERVICE.Images.Get(req.Name); exists {
-		ErrorJson(w, http.StatusConflict, "already_exists", "image "+req.Name+" already exists")
-		return
+		return schema.Image{}, http.StatusConflict, "already_exists",
+			fmt.Errorf("image %s already exists", req.Name)
 	}
 	image := schema.Image{
 		Name:        req.Name,
@@ -199,10 +182,9 @@ func (Catalog) ImageCreate(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:   time.Now().Format(time.RFC3339),
 	}
 	if err := service.SERVICE.Images.Add(image); err != nil {
-		ErrorJson(w, http.StatusConflict, "already_exists", err.Error())
-		return
+		return schema.Image{}, http.StatusConflict, "already_exists", err
 	}
-	writeJSON(w, http.StatusCreated, image)
+	return image, 0, "", nil
 }
 
 // Images lists registered images.
@@ -246,7 +228,8 @@ func (Catalog) ImageDelete(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "image not found")
 		return
 	}
-	if _, exists := service.SERVICE.Images.Get(name); !exists {
+	image, exists := service.SERVICE.Images.Get(name)
+	if !exists {
 		ErrorJson(w, http.StatusNotFound, "not_found", "image not found")
 		return
 	}
@@ -257,6 +240,15 @@ func (Catalog) ImageDelete(w http.ResponseWriter, r *http.Request) {
 	if _, err := service.SERVICE.Images.Del(name); err != nil {
 		ErrorJson(w, http.StatusInternalServerError, "catalog", err.Error())
 		return
+	}
+	// purge also removes the datastore file, unless another image record still
+	// points at it. Uploads and downloads use it to clean up after themselves.
+	if queryBool(r, "purge") && !imageFileShared(image) {
+		if path, err := storePath(image.Datastore, image.File); err == nil {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				libstar.Error("image purge %s: %v", path, err)
+			}
+		}
 	}
 	ResponseJson(w, map[string]string{"message": "deleted"})
 }
