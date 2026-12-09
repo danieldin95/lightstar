@@ -159,6 +159,18 @@ export class PortMapApi extends V1Api {
     }
 }
 
+// Host-side serial console transcript of one guest. A zero bytes value asks
+// for the server's default tail.
+export class GuestConsoleLogApi extends V1Api {
+    get(uuid, bytes, done, fail) {
+        let suffix = "/instance/" + encodeURIComponent(uuid) + "/console-log";
+        if (bytes) {
+            suffix += "?bytes=" + encodeURIComponent(bytes);
+        }
+        this.getJSON(suffix, done, fail);
+    }
+}
+
 // SSH deploy keys used to clone private repositories.
 export class DeployKeyApi extends V1Api {
     publicKeyURL(name) {

@@ -112,7 +112,19 @@ func (v Volume) Delete(w http.ResponseWriter, r *http.Request) {
 		}
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil {
+			http.Error(w, "volume not found", http.StatusNotFound)
+			return
+		}
+		if info.IsDir() {
+			if err := removeDirectoryVolume(path); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			ResponseMsg(w, 0, "")
+			return
+		}
+		if !info.Mode().IsRegular() {
 			http.Error(w, "volume not found", http.StatusNotFound)
 			return
 		}
@@ -137,6 +149,14 @@ func (v Volume) Delete(w http.ResponseWriter, r *http.Request) {
 		path, err := vol.GetPath()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if vol.IsDirectory() {
+			if err := removeDirectoryVolume(path); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			ResponseMsg(w, 0, "")
 			return
 		}
 		if err := ensureUnusedImage(path, "", ""); err != nil {

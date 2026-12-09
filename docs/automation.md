@@ -215,7 +215,9 @@ startctl --url "$LS" --token "$TOKEN" image preflight \
 REST：`POST /api/v1/image/preflight` `{"url"}` →
 `{"reachable","status","contentLength","contentType","filename","error"}`。先用 HEAD
 探测，服务端不支持 HEAD 时回退到只读响应头的 GET；只允许 `http(s)://`，其它
-scheme 返回 422 `invalid_url`。不可达时 CLI 退出码为 1，可直接作为 CI 门禁。
+scheme 返回 422 `invalid_url`。服务器会拒绝回环、链路本地（例如云元数据
+`169.254.169.254`）和组播地址，返回 422 `url_not_allowed`；私网地址允许，方便用
+内网镜像源。不可达时 CLI 退出码为 1，可直接作为 CI 门禁。
 
 ### 6.3 异步下载
 
@@ -229,8 +231,10 @@ REST：`POST /api/v1/image/download` → 202 `{"taskId","name","state"}`。提�
 与 preflight 相同的探测，不可达直接 422 `url_unreachable`；下载在后台任务
 （`op=image.download`）里进行，进度用 `startctl task show <id>` 或
 `GET /api/v1/task/{id}` 查看；下载完成会校验 `sha256`、落盘并注册镜像，失败会删除
-临时文件并把 `state=failed`、`errorCode` 写回任务。`--wait` 等价于轮询到
-done/failed，失败退出码 1。
+临时文件并把 `state=failed`、`errorCode` 写回任务。下载落盘不会覆盖同名文件：
+并发提交同一个 `file` 时只有先完成的一方注册成功，另一方任务失败并返回
+`already_exists`，已注册的文件不会被覆盖或删除；注册失败时也只在没有镜像引用
+该文件时才清理。`--wait` 等价于轮询到 done/failed，失败退出码 1。
 
 ### 6.4 清理
 

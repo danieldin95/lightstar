@@ -103,6 +103,47 @@ func deleteImage(path string) error {
 	return os.Remove(path)
 }
 
+// ensureUnusedDirectory rejects removing a directory while any file inside it
+// is still attached to a guest, backs one of its disks or is captured in one of
+// its snapshots. Directories hold the per-guest trees, so the check walks the
+// whole tree instead of looking at a single path.
+func ensureUnusedDirectory(path string) error {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		child := filepath.Join(path, entry.Name())
+		info, err := os.Lstat(child)
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			if err := ensureUnusedDirectory(child); err != nil {
+				return err
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%q cannot be removed safely", entry.Name())
+		}
+		if err := ensureUnusedImage(child, "", ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeDirectoryVolume deletes a datastore directory together with its unused
+// contents. The guest reference check runs first so a folder can never take a
+// disk that is still in use with it.
+func removeDirectoryVolume(path string) error {
+	if err := ensureUnusedDirectory(path); err != nil {
+		return err
+	}
+	return storage.RemoveDirectoryAll(path)
+}
+
 func ensureUnusedImage(path, ignoreGuest, ignoreDevice string) error {
 	hyper, err := compute.GetHyper()
 	if err != nil {

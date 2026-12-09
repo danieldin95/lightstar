@@ -30,6 +30,7 @@ func (ins Instance) Router(router *mux.Router) {
 	router.HandleFunc("/api/instance", ins.Get).Methods("GET")
 	router.HandleFunc("/api/instance", ins.Post).Methods("POST")
 	router.HandleFunc("/api/instance/stats", ins.Stats).Methods("GET")
+	router.HandleFunc("/api/instance/usage", ins.Usage).Methods("GET")
 	router.HandleFunc("/api/instance/{id}", ins.Get).Methods("GET")
 	router.HandleFunc("/api/instance/{id}/shutdown", ins.Shutdown).Methods("PUT")
 	router.HandleFunc("/api/instance/{id}/start", ins.Start).Methods("PUT")
@@ -792,9 +793,12 @@ var deleteInstance = func(dom *compute.Domain) (int, error) {
 		libstar.Info("Instance.Delete: dropped port mappings for %s", xml.Name)
 	}
 	pools, _ := storage.ListPools()
-	for _, pool := range pools {
-		if dir, err := pool.GuestDirectory(xml.Name, false); err == nil {
-			_ = os.Remove(dir)
+	for i := range pools {
+		// The guest directory also holds the console transcript and the
+		// cloud-init seed, so removing the empty folder is not enough: whatever
+		// is left behind would show up in the datastore browser forever.
+		if err := pools[i].RemoveGuestDirectory(xml.Name); err != nil {
+			libstar.Warn("Instance.Delete: guest directory %s: %v", xml.Name, err)
 		}
 	}
 	return 0, nil

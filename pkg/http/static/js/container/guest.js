@@ -12,11 +12,17 @@ import {InstanceRemoveWid} from "../widget/instance/instanceremove.js";
 import {GraphicsCreateWid} from "../widget/graphics/graphicscreate.js";
 import {TitleSetWid} from "../widget/instance/titleset.js";
 import {SshInfoWid} from "../widget/instance/sshinfo.js";
+import {ConsoleLogWid} from "../widget/instance/consolelog.js";
 import {SnapshotCreateWid} from "../widget/snapshot/snapshotcreate.js";
 import {DiskRemoveWid} from "../widget/disk/diskremove.js";
 import {DiskApi} from "../api/diskapi.js";
 import {InterfaceApi} from "../api/interfaceapi.js";
 import {Role} from "../lib/role.js";
+import {I18N} from "../lib/i18n.js";
+import {clampPercent, formatKiB, percentText, usageTone} from "../lib/usage.js";
+
+// USAGE_MS matches the sampling period of the server side guest sampler.
+const USAGE_MS = 30000;
 
 export class Guest extends Container {
     // {
@@ -81,6 +87,7 @@ export class Guest extends Container {
                 ctl.title(Utils.toJSON(e.form));
             });
         new SshInfoWid({id: this.id('#sshModal'), uuid: this.uuid});
+        new ConsoleLogWid({id: this.id('#consoleLogModal'), uuid: this.uuid, name: data.name});
         if (isAdmin) {
             new InstanceRemoveWid({id: this.id('#removeModal'), name: this.name, uuid: this.uuid })
                 .onsubmit((e) => {
@@ -176,6 +183,74 @@ export class Guest extends Container {
                 document.body.focus();
             }
         });
+        this.watchUsage(data);
+    }
+
+    // watchUsage fills the overview tiles with the sampled CPU and memory usage
+    // and keeps them live while the page stays open. The daemon samples libvirt
+    // in the background, so each poll is one API request.
+    watchUsage(data) {
+        this.inst = data || {};
+        if (this.usageTimer) {
+            window.clearInterval(this.usageTimer);
+            this.usageTimer = 0;
+        }
+        this.refreshUsage();
+        this.usageTimer = window.setInterval(() => {
+            if (!this.view || this.view.length === 0 || !document.body.contains(this.view[0])) {
+                window.clearInterval(this.usageTimer);
+                this.usageTimer = 0;
+                return;
+            }
+            this.refreshUsage();
+        }, USAGE_MS);
+    }
+
+    refreshUsage() {
+        new InstanceApi({silent: true}).usage((e) => {
+            let resp = e.resp || {};
+            let items = Array.isArray(resp.items) ? resp.items : [];
+            this.updateUsage(items.find((item) => item && item.name === this.name) || null);
+        }, () => {
+            // A failed poll keeps the values already on screen; the tiles still
+            // show "--" until the first successful sample.
+        });
+    }
+
+    updateUsage(usage) {
+        let view = this.view;
+        if (!view) {
+            return;
+        }
+        let cpuPct = 0, memPct = 0;
+        let cpuText = "--", memText = "--";
+        if (usage) {
+            let maxCpu = Number(this.inst.maxCpu) || 0;
+            let cores = Number(usage.vcpu) > 0 ? Number(usage.vcpu) : maxCpu;
+            cpuPct = clampPercent(usage.cpu);
+            // The CPU rate is relative to the guest's vCPUs, so the cores in
+            // use follow from the percentage.
+            cpuText = percentText(cpuPct);
+            if (cores > 0) {
+                cpuText += ` · ${(cores * cpuPct / 100).toFixed(1)} / ${cores} ${I18N.i("cores")}`;
+            }
+            let used = Number(usage.memUsed) || 0;
+            let total = Number(usage.memTotal) || 0;
+            memPct = total > 0 ? clampPercent(used / total * 100) : 0;
+            if (total > 0) {
+                memText = used > 0
+                    ? `${formatKiB(used)} ${I18N.i("used")} · ${percentText(memPct)}`
+                    : `${I18N.i("used")} -- / ${formatKiB(total)}`;
+            }
+        }
+        view.find("[data-cpu-usage]").text(cpuText);
+        view.find("[data-mem-usage]").text(memText);
+        view.find("[data-cpu-meter]")
+            .css("width", `${cpuPct.toFixed(1)}%`)
+            .attr("class", `res-meter-fill ${usageTone(cpuPct)}`);
+        view.find("[data-mem-meter]")
+            .css("width", `${memPct.toFixed(1)}%`)
+            .attr("class", `res-meter-fill ${usageTone(memPct)}`);
     }
 
     template(v) {
@@ -189,10 +264,6 @@ export class Guest extends Container {
         let dumpUrl = Api.path(`/api/instance/${v.uuid}?format=xml`);
         let os = Utils.os();
         let localUrl = Api.path(`/api/instance/${v.uuid}/graphics?format=vv&os=${os}`);
-        let memPct = 0;
-        if (v.maxMem > 0 && v.memory > 0) {
-            memPct = Math.min(100, Math.round(v.memory / v.maxMem * 100));
-        }
 
         return this.compile(`
         <div id="instance" data="{{uuid}}" name="{{name}}">
@@ -265,6 +336,8 @@ export class Guest extends Container {
                                     data-toggle="modal" data-target="#settingModal"><i class="bi bi-sliders" aria-hidden="true"></i>{{'setting spec' | i}}</a>
                                 <a id="title" class="dropdown-item" href="javascript:void(0)" 
                                     data-toggle="modal" data-target="#settingTitleModal"><i class="bi bi-card-text" aria-hidden="true"></i>{{'setting title' | i}}</a>
+                                <a id="console-log" class="dropdown-item" href="javascript:void(0)"
+                                    data-toggle="modal" data-target="#consoleLogModal"><i class="bi bi-journal-text" aria-hidden="true"></i>{{'console log' | i}}</a>
                                 <a id="dumpxml" class="dropdown-item" href="${dumpUrl}"><i class="bi bi-file-earmark-code" aria-hidden="true"></i>{{'dump xml' | i}}</a>
                                 <div class="dropdown-divider${adminOnly}"></div>
                                 <a id="remove" class="dropdown-item${adminOnly}" href="javascript:void(0)"
@@ -294,16 +367,17 @@ export class Guest extends Container {
                                 <div class="res-metric">
                                     <span class="res-metric-label">{{'processor' | i}}</span>
                                     <span class="res-metric-value">{{maxCpu}} <small>{{'cores' | i}}</small></span>
-                                    <span class="res-metric-sub" title="{{'model | number | time' | i}}">
-                                        {{cpuMode | prettyCpuMode}} · {{cpuTime}}ms
+                                    <span class="res-metric-sub" data-cpu-usage title="{{'cpu usage' | i}}">--</span>
+                                    <span class="res-meter">
+                                        <span class="res-meter-fill" data-cpu-meter></span>
                                     </span>
                                 </div>
                                 <div class="res-metric">
                                     <span class="res-metric-label">{{'memory' | i}}</span>
                                     <span class="res-metric-value">{{maxMem | prettyKiB}}</span>
-                                    <span class="res-metric-sub">{{memory | prettyKiB}} {{'used' | i}}</span>
+                                    <span class="res-metric-sub" data-mem-usage>--</span>
                                     <span class="res-meter">
-                                        <span class="res-meter-fill" style="width: ${memPct}%"></span>
+                                        <span class="res-meter-fill" data-mem-meter></span>
                                     </span>
                                 </div>
                                 <div class="res-metric">
@@ -316,6 +390,10 @@ export class Guest extends Container {
                                 <div class="res-fact">
                                     <dt>{{'uuid' | i}}</dt>
                                     <dd class="res-code">{{uuid}}</dd>
+                                </div>
+                                <div class="res-fact">
+                                    <dt>{{'cpu mode' | i}}</dt>
+                                    <dd>{{cpuMode | prettyCpuMode}}</dd>
                                 </div>
                                 <div class="res-fact">
                                     <dt>{{'title' | i}}</dt>
@@ -504,6 +582,11 @@ export class Guest extends Container {
                 </div>
             </div>
             <div id="sshModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered modal-lg" role="document"></div>
+            </div>
+            <!-- Serial console transcript for boot diagnostics -->
+            <div id="consoleLogModal" class="modal fade detail-modal" tabindex="-1" role="dialog"
+                 aria-labelledby="consoleLogTitle" aria-hidden="true">
                 <div class="modal-dialog modal-dialog-centered modal-lg" role="document"></div>
             </div>
             <!-- Remove confirm -->

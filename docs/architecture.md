@@ -72,7 +72,7 @@ lightstar/
 │   ├── autostart/       # 宿主网络恢复、资源启动顺序与恢复进度
 │   ├── task/            # 后台任务状态与 tasks.json
 │   ├── event/           # 内存事件总线与最近事件缓冲
-│   ├── metrics/         # 宿主机 CPU / 物理网卡历史采样
+│   ├── metrics/         # 宿主机 CPU/网卡历史与客户机 CPU/内存采样
 │   ├── portmap/         # 客户机 TCP 端口的用户态转发
 │   ├── proxy/           # TCP / WebSocket 代理工具
 │   ├── libstar/         # 日志、序列化、HTTP、systemd 通知等公共工具
@@ -258,6 +258,9 @@ Linked clone 依赖源镜像作为 backing file，迁移时必须保留依赖链
 状态 API 优先通过 guest agent 获取 IP，回退到 DHCP 租约，探测 TCP 22 端口。
 当前 `ready` 表示实例运行、已发现 IP 且 SSH TCP 可达；它不确认用户认证成功，也
 不确认 Git 克隆或 `postCreate` 已执行完毕；需要确认时读取引导日志（见 5.2 第 7 步）。
+客户机详情页的「控制台日志」和 `GET /api/v1/instance/{id}/console-log` 读取同一个
+宿主侧 console.log 尾段（默认 128 KiB，可用 `?bytes=` 调整），但不解析引导阶段，
+主要用于排查客户机启动失败；只有客户机所有者或管理员可以读取。
 
 SSH 信息 API 还支持为没有 cloud-init 的实例登记手工地址。WebSSH 在浏览器中
 处理 SSH 协议（密码或私钥登录：Ed25519/RSA 私钥在浏览器内解析并签名，只把公钥
@@ -327,7 +330,9 @@ SSH 接入需要 sshd，guest agent 可改善地址发现。
 ## 8. 可观测性与当前边界
 
 `pkg/metrics` 每 30 秒采样宿主 CPU 与物理网卡速率，在内存中保留 24 小时，供
-`/api/hyper/history` 查询。事件由内存总线分发，通过 SSE 输出最近事件和后续通知；
+`/api/hyper/history` 查询；同一周期内用一次 `virsh domstats` 采集全部活动客户机
+的 CPU 时间和 balloon 内存，供 `/api/instance/usage` 查询（客户机只保留最新值，
+不保留历史）。事件由内存总线分发，通过 SSE 输出最近事件和后续通知；
 它们用于提示客户端重新读取资源状态，不是持久化消息日志。
 
 任务记录写入 `tasks.json`，可在重启后查询既有记录，但执行中的 goroutine 不会
@@ -335,9 +340,9 @@ SSH 接入需要 sshd，guest agent 可改善地址发现。
 并不构成可并发写入的高可用部署。
 
 路线图中的 TTL 自动回收、配额、多租户和 Prometheus 等能力，不能仅根据规划
-文字视为已实现。跨节点调度也不在当前实现中；当前宿主历史指标与未来的每 VM
-指标应区分。后续设计以[产品路线图](product-roadmap.md)为依据，现状以代码与
-测试为依据。
+文字视为已实现。跨节点调度也不在当前实现中；宿主指标有 24 小时历史，客户机
+指标只有最新采样值，也没有接入 Prometheus 等外部时序系统。后续设计以
+[产品路线图](product-roadmap.md)为依据，现状以代码与测试为依据。
 
 ## 9. 开发与验证入口
 

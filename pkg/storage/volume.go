@@ -32,9 +32,15 @@ type StorageVolume struct {
 	Name string
 	Path string
 	file bool
+	dir  bool
 }
 
 func (v *StorageVolume) Free() error { return nil }
+
+// IsDirectory reports whether the volume is a directory inside a filesystem
+// datastore. Guest disks live in their own directory, which is listed as a
+// volume so it can be inspected and cleaned from the datastore browser.
+func (v *StorageVolume) IsDirectory() bool { return v.dir }
 
 func (v *StorageVolume) run(args ...string) (string, error) {
 	h, err := GetHyper()
@@ -65,6 +71,9 @@ func (v *StorageVolume) GetXMLDesc(_ uint32) (string, error) {
 }
 
 func (v *StorageVolume) Delete(_ uint32) error {
+	if v.dir {
+		return RemoveDirectoryAll(v.Path)
+	}
 	if v.file {
 		return os.Remove(v.Path)
 	}
@@ -194,6 +203,12 @@ func (pol *Pool) LookupStorageVolByName(name string) (*StorageVolume, error) {
 		stat, err := os.Lstat(path)
 		if err != nil {
 			return nil, err
+		}
+		// A per-guest directory is a volume too: the guest disks, its console
+		// log and the cloud-init seed all live in it. Reporting "not a regular
+		// volume" made such a directory impossible to clean from the browser.
+		if stat.IsDir() {
+			return &StorageVolume{Pool: pol.Name, Name: name, Path: path, dir: true}, nil
 		}
 		if !stat.Mode().IsRegular() {
 			return nil, fmt.Errorf("%q is not a regular volume", name)

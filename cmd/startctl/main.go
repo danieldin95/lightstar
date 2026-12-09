@@ -77,6 +77,7 @@ Commands:
   guest cpu <id|name> <count> [mode]
   guest memory <id|name> <MiB>
   guest stats
+  guest usage                    show sampled CPU and memory usage per guest
   guest xml|console|viewer <id|name>
   guest disk list <guest>
   guest disk add <guest> <size> <slot> [bus]   e.g. 512MiB or 2GiB
@@ -386,6 +387,8 @@ func (c *commands) guest(args []string) int {
 		return c.guestAction(args[0], args[1], args[2:])
 	case "stats":
 		return c.get("/api/instance/stats")
+	case "usage":
+		return c.get("/api/instance/usage")
 	case "title", "cpu", "memory", "xml", "console", "viewer", "autostart":
 		return c.guestDetail(args)
 	case "disk", "interface", "graphics", "snapshot":

@@ -34,7 +34,7 @@ and share fixtures through the entry (`IMAGE_NAME`, `TPL_NAME`, `VM_NAME`,
 | `ssh.sh` | SSH bundle, manual address, port mappings and real TCP reachability, WebSSH fields |
 | `environment.sh` | Deploy-key secrets, environment validation/preflight and the environment happy path |
 | `cli.sh` | startctl passthrough for tokens, images, templates, guests, port maps, secrets and environments |
-| `upload.sh` | Local multipart image upload, URL preflight and asynchronous URL download (with `--image-url`) |
+| `upload.sh` | Local multipart image upload, URL preflight (including the loopback/link-local address policy) and asynchronous URL download (with `--image-url`) |
 | `sdk.sh` | Runs `python/lightstar` against the same server and fixtures (`sdk_check.py`) |
 | `gaps.sh` | Probes designed-but-unimplemented endpoints and reports them as SKIP |
 
@@ -181,6 +181,7 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-dashboard
 | GitHub/Gerrit environment input | A GitHub URL detects the provider and derives `/home/<user>/<repo>` with no key; a Gerrit SSH URL detects Gerrit, selects an existing deploy key and derives its path; hints describe each provider |
 | Project access test | Test access sends the URL, ref and selected deploy key to the preflight endpoint; a reachable repository shows a success hint and a failure shows the escaped service reason inline |
 | Template instantiate task | Missing guest name stays in the dialog; one `instance.create` task is submitted with template and cloud-init; the Task Center opens with the guest target and the completed task links to the created guest |
+| Guest console log | Actions → Console log on the guest detail page shows the host-side serial transcript with state, size, update time and the truncation notice; log text is escaped and the dialog closes cleanly |
 | Deploy/login key management | Distinct key types; viewing/copying existing keys, actual `.pub` downloads, file import saved with a toast and without reopening the key, retained input after errors and deletion, generated keys still opening once; credential selectors exclude public-only keys, login fields merge keys without duplicates |
 | Navigation count bounds | English/Chinese at 390/768/1024/1440px with 0, 9, 99, 100, 999, 1000, nine digits and the maximum safe integer; badges stay on one line without overflow, show 99+ above 99 and retain exact title/aria-label values |
 | Combined state and keyword filters | Case-insensitive search includes instance names; unmatched filters show an empty-state message |

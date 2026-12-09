@@ -231,6 +231,7 @@ startctl guest create clone-vm --disk-source datastore@01:/template.qcow2
 | `guest cpu <guest> <count> [mode]` | 修改 vCPU 数量和模式，省略模式时使用 `host-passthrough` |
 | `guest memory <guest> <MiB>` | 修改内存配置 |
 | `guest stats` | 查询虚拟机统计信息 |
+| `guest usage` | 查询各客户机的 CPU 与内存使用率（与服务端后台采样一致，30 秒一次） |
 | `guest remove <guest>` | 删除已停止的虚拟机及其自有磁盘 |
 | `guest remove <guest> --force` | 先尝试强制停止，再删除 |
 
@@ -503,7 +504,8 @@ startctl image list
 # 把本地文件流式上传到数据存储并注册（不用先 scp）
 startctl image upload ubuntu-24.04 --datastore datastore@01 --local ./ubuntu.qcow2
 
-# 先探测远程 URL 是否可达（HEAD，失败回退 GET 只读响应头；不可达退出码 1）
+# 先探测远程 URL 是否可达（HEAD，失败回退 GET 只读响应头；不可达退出码 1；
+# 回环/链路本地/组播地址返回 422 url_not_allowed，私网镜像源仍允许）
 startctl image preflight --url https://mirror.example/ubuntu.qcow2
 
 # 提交异步下载：202 + taskId，用 task show 看进度，--wait 等到完成并打印镜像

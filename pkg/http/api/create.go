@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -47,10 +46,10 @@ var createInstance = func(conf *schema.Instance) (*compute.Domain, compute.Domai
 	defined := false
 	defer func() {
 		if !defined {
-			for _, file := range created {
-				_ = os.Remove(file)
-			}
-			_ = os.Remove(guestDir)
+			// Everything created for the guest lives in its directory, so the
+			// whole tree can go: the disks, the cloud-init seed and the empty
+			// console log.
+			_ = pool.RemoveGuestDirectory(conf.Name)
 		}
 	}()
 	xmlObj, err := Instance2XML(conf, guestDir, &created)

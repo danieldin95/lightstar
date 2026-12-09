@@ -78,18 +78,32 @@ scenario_upload() {
     expect_code "rejected upload is not registered" 404
 
     # ---------------------------------------------------------- preflight ---
-    api POST /api/v1/image/preflight '{"url":"http://127.0.0.1:1/lt-missing-'"${SUFFIX}"'.raw"}'
+    # .invalid never resolves, so this exercises the "unreachable" branch rather
+    # than the address policy below.
+    api POST /api/v1/image/preflight '{"url":"http://lt-missing-'"${SUFFIX}"'.invalid/lt-missing-'"${SUFFIX}"'.raw"}'
     expect_code "preflight an unreachable URL" 200
     expect_json "unreachable URL is reported as not reachable" reachable false
+
+    api POST /api/v1/image/preflight '{"url":"http://127.0.0.1:1/lt-local-'"${SUFFIX}"'.raw"}'
+    expect_code "preflight rejects a loopback URL" 422
+    expect_json "loopback URL uses url_not_allowed" error.code url_not_allowed
+
+    api POST /api/v1/image/preflight '{"url":"http://169.254.169.254/latest/meta-data"}'
+    expect_code "preflight rejects the metadata address" 422
+    expect_json "metadata URL uses url_not_allowed" error.code url_not_allowed
 
     api POST /api/v1/image/preflight '{"url":"file:///etc/passwd"}'
     expect_code "preflight rejects a non-HTTP URL" 422
     expect_json "non-HTTP URL uses invalid_url" error.code invalid_url
 
     # ------------------------------------------------- async download fail ---
-    api POST /api/v1/image/download "{\"name\":\"lt-dl-${SUFFIX}\",\"url\":\"http://127.0.0.1:1/lt-missing-${SUFFIX}.raw\",\"datastore\":\"${IMAGE_DS}\",\"file\":\"lt-dl-${SUFFIX}.raw\"}"
+    api POST /api/v1/image/download "{\"name\":\"lt-dl-${SUFFIX}\",\"url\":\"http://lt-missing-${SUFFIX}.invalid/lt-missing-${SUFFIX}.raw\",\"datastore\":\"${IMAGE_DS}\",\"file\":\"lt-dl-${SUFFIX}.raw\"}"
     expect_code "download an unreachable URL is rejected" 422
     expect_json "unreachable download uses url_unreachable" error.code url_unreachable
+
+    api POST /api/v1/image/download "{\"name\":\"lt-local-${SUFFIX}\",\"url\":\"http://127.0.0.1:1/lt-local-${SUFFIX}.raw\",\"datastore\":\"${IMAGE_DS}\",\"file\":\"lt-local-${SUFFIX}.raw\"}"
+    expect_code "download rejects a loopback URL" 422
+    expect_json "loopback download uses url_not_allowed" error.code url_not_allowed
 
     # ------------------------------------------------ async download happy ---
     if [[ -z "$IMAGE_URL" ]]; then

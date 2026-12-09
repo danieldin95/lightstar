@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -138,4 +139,39 @@ func (p *Pool) GuestDirectory(guest string, create bool) (string, error) {
 		}
 	}
 	return directoryPath(dir)
+}
+
+// RemoveDirectoryAll deletes a directory tree inside a datastore. The caller is
+// responsible for verifying that nothing in the tree is still used by a guest;
+// this only refuses to follow anything that is not really a directory.
+func RemoveDirectoryAll(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%q is not a directory", filepath.Base(path))
+	}
+	return os.RemoveAll(path)
+}
+
+// RemoveGuestDirectory deletes the per-guest directory of a guest that is gone.
+// It removes the whole tree so the console transcript and the cloud-init seed,
+// which are not registered as guest disks, do not leak a directory that the
+// datastore browser then refuses to clean. A missing directory is not an error.
+func (p *Pool) RemoveGuestDirectory(guest string) error {
+	if !ValidFileName(guest) {
+		return fmt.Errorf("invalid guest name %q", guest)
+	}
+	root, err := p.TargetPath()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(root, guest)
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return RemoveDirectoryAll(dir)
 }

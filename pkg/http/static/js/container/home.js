@@ -2,6 +2,7 @@ import {Container} from "./container.js"
 import {SystemWid} from "../widget/index/system.js";
 import {StaticsWid} from "../widget/index/statics.js";
 import {PerformanceWid} from "../widget/index/performance.js";
+import {GuestUsageWid} from "../widget/index/guestusage.js";
 import {DatastoreWid} from "../widget/index/datastore.js";
 import {I18N} from "../lib/i18n.js";
 import {InstanceCreateWid} from "../widget/instance/instancecreate.js";
@@ -35,6 +36,11 @@ export class Home extends Container {
         let sts = new StaticsWid({
             id: this.id('#dash-statics'),
         });
+        // Guest usage is scoped to the guests the signed-in user owns, so it is
+        // shown to guests as well.
+        let usage = new GuestUsageWid({
+            id: this.id('#dash-usage'),
+        });
         let perf = isAdmin ? new PerformanceWid({
             id: this.id('#dash-performance'),
         }) : null;
@@ -62,6 +68,7 @@ export class Home extends Container {
         };
         let refresh = () => {
             sts.refresh(() => stamp());
+            usage.refresh();
             if (ds) {
                 ds.refresh();
             }
@@ -213,6 +220,10 @@ export class Home extends Container {
             </section>
             <!-- DatastoreWid: capacity and free space per datastore -->
             <section id="dash-datastore" class="dash-panels dash-datastore${adminHidden}">
+                <div class="dash-panel-skeleton"></div>
+            </section>
+            <!-- GuestUsageWid: CPU and memory usage per running guest -->
+            <section id="dash-usage" class="dash-panels dash-usage">
                 <div class="dash-panel-skeleton"></div>
             </section>
             <!-- PerformanceWid: CPU and physical NIC history -->

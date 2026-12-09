@@ -147,6 +147,7 @@ func TestImageUploadChecksum(t *testing.T) {
 
 func TestImagePreflight(t *testing.T) {
 	password := automationFixture(t)
+	allowLoopbackImageURLs(t)
 	router := v1Router()
 
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +196,7 @@ func TestImagePreflight(t *testing.T) {
 
 func TestImageDownload(t *testing.T) {
 	password := automationFixture(t)
+	allowLoopbackImageURLs(t)
 	task.Reset()
 	dir := withImageDatastore(t)
 	router := v1Router()

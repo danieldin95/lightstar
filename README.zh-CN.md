@@ -7,8 +7,9 @@ Dashboard、REST API 和 `startctl` 命令行客户端管理虚拟机、虚拟�
 Linux 网桥。
 
 除虚拟机管理外，它还提供面向 CI 的自动化能力：客户机模板与镜像、限权 API
-令牌、后台任务、SSH 接入（浏览器 WebSSH 与用户态端口映射），以及"从镜像创建
-客户机、注入 deploy key、首次启动克隆 git 仓库"的项目环境。
+令牌、后台任务、SSH 接入（浏览器 WebSSH 与用户态端口映射）、"从镜像创建
+客户机、注入 deploy key、首次启动克隆 git 仓库"的项目环境，以及同一套自动化
+API 的 Python SDK。
 
 所有项目文档及其英文版本见[文档索引](docs/README.md)。
 模块职责、请求链路、持久化与部署拓扑见[架构说明](docs/architecture.md)。
@@ -25,6 +26,11 @@ Linux 网桥。
   - [升级](#升级)
 - [Dashboard 与 CLI](#dashboard-与-cli)
 - [自动化与项目环境](#自动化与项目环境)
+  - [可自动化的能力](#可自动化的能力)
+  - [Token 与 scope](#token-与-scope)
+  - [端到端示例](#端到端示例)
+  - [首次启动、日志与清理](#首次启动日志与清理)
+  - [服务端依赖](#服务端依赖)
 - [测试](#测试)
 - [仓库目录结构](#仓库目录结构)
 <!-- /TOC -->
@@ -81,60 +87,119 @@ Web Dashboard 管理客户机生命周期与设备、快照、存储、虚拟网
 `startctl` 在 shell 中提供相同的管理功能，并且包含在容器镜像中。认证、命令、
 脚本和故障排查见 [startctl CLI 指南](docs/cli.md)。
 
-Dashboard 还包含 **自动化中心**（实例模板、镜像库、访问令牌、任务中心），每个
-客户机详情页也提供 SSH 接入面板。
+Dashboard 还包含 **自动化中心**（实例模板、镜像库、访问令牌、项目环境、部署密钥、
+任务中心），每个客户机详情页也提供 SSH 接入面板。
 
 ## 自动化与项目环境
 
-LightStar 在 Dashboard API 之外提供版本化的自动化 API（`/api/v1`），面向 CI
-流水线与开发工作站：
+LightStar 在 Dashboard API 之外提供版本化的自动化 API（`/api/v1`）。同一套能力
+也可以通过 `startctl` 和 Python SDK（`python/lightstar`）调用，Dashboard 的自动化
+中心同样基于它实现：CI 任务可以注册镜像、按模板创建客户机、等待 SSH 就绪、转发
+端口，并在结束后删除全部资源，全程不依赖 Dashboard。
 
-- **API 令牌**：`startctl token create ci --scope instance:rw --expires 24h`，
-  之后用 `--token` 或 `LIGHTSTAR_TOKEN`。
-- **镜像与模板**：注册已有的 qcow2/raw 文件，并创建带默认 CPU、内存和初始用户
-  的模板。
-- **SSH 接入**：`startctl guest ssh <guest>` 输出 ssh 命令、`~/.ssh/config`
-  片段和 WebSSH 地址；`startctl guest portmap add` 通过用户态代理转发客户机
-  TCP 端口（默认绑 `0.0.0.0`，即所有网卡）。可用 `--bind` 或 Dashboard 的
-  “绑定地址”选择 `127.0.0.1`（仅本机）或某个宿主网卡地址；`--public:host` 或
-  `LIGHTSTAR_PUBLIC_HOST` 只改变返回的连接地址。没有 cloud-init 的镜像可用
-  `startctl guest address set` 手工录入 SSH 地址后接入。
-- **项目环境**：生成 deploy key，把公钥加到 git 仓库，然后基于实例模板创建环境。
-  Dashboard 在 **自动化中心 → 项目环境 / 部署密钥** 中管理两者。
+### 可自动化的能力
+
+| 能力 | 说明 | 入口 |
+| --- | --- | --- |
+| 镜像库 | 把数据存储中已有的 qcow2/raw 文件注册为镜像，识别格式并记录 sha256 | `startctl image ...`、`/api/v1/image` |
+| 实例模板 | 固化镜像、CPU/内存、网卡与初始用户；被实例或环境引用时自动受保护 | `startctl template ...`、`/api/v1/template` |
+| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销 | `startctl token ...`、`/api/v1/token` |
+| 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试与等待 SSH | `startctl guest ...`、`/api/v1/instance` |
+| SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发与 WebSSH | `startctl guest ssh`、`startctl guest portmap`、`/api/v1/instance/{id}/ssh` |
+| 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `startctl environment ...`、`/api/v1/environment` |
+| 任务与事件 | 批量与异步创建的持久化后台任务，以及 SSE 事件流 | `startctl task ...`、`/api/v1/task`、`/api/v1/events` |
+
+### Token 与 scope
+
+Token 由管理员创建，明文只在创建时返回一次。`--expires` 接受 Go duration
+（`24h`）或 RFC3339 时间；不指定 scope 时默认为 `instance:rw`。
+
+| scope | 授予 |
+| --- | --- |
+| `admin` | 全部自动化资源，以及 Token 的创建、列表与吊销 |
+| `instance:rw` | 创建、修改、删除客户机与环境、端口映射和任务记录 |
+| `instance:r` | 只读客户机 Token，适合不允许写操作的 CI 巡检 |
+| `image:rw`、`template:rw` | 注册/删除镜像，创建/删除模板 |
+| `image:r`、`template:r` | 读取镜像与模板 |
+| `secret:r`、`secret:rw` | 列出 Deploy Key 并下载公钥 / 创建与删除 Deploy Key |
+
+scope 可组合，CI Token 通常用重复的 `--scope` 一次签出多个：
 
 ```bash
-# 1) 服务端生成 deploy key（私钥不会离开服务器）
+startctl token create ci --scope instance:rw --scope image:rw \
+  --scope template:rw --scope secret:rw --expires 720h
+```
+
+`startctl token whoami`（或 `GET /api/v1/token/self`）输出当前 Token 的名称、
+owner、scope 与过期时间，是排查 403 最快的方式。客户机、镜像和模板的读接口只要
+求已认证身份（客户机仍受 owner 限制）；Deploy Key 的读接口需要 `secret:r` 或
+`secret:rw`。带 `:r` 的 scope 用于签发“不能写”的 Token。
+
+### 端到端示例
+
+```bash
+# 每台宿主一次：管理员签出 CI Token
+startctl token create ci --scope instance:rw --scope image:rw \
+  --scope template:rw --scope secret:rw --expires 720h
+export LIGHTSTAR_TOKEN=...        # 也可以每条命令带 --token
+
+# 每个镜像一次：注册文件并建模板
+startctl image register ubuntu-24.04 --datastore datastore@01 \
+  --file ubuntu-24.04-server-cloudimg-amd64.img --os-family ubuntu --user ubuntu
+startctl template create ubuntu --image ubuntu-24.04 --network virbr0 \
+  --cpu 2 --mem 2048 --min-disk 10GiB --protected
+
+# 每个仓库一次：服务端生成 deploy key（私钥不会离开服务器）
 startctl secret create gh-deploy
 # 把输出的公钥加到仓库的 Deploy Keys
 
-# 2) 注册镜像与模板（每个镜像一次）
-startctl image register ubuntu-24.04 --datastore datastore@01 --file ubuntu.qcow2 --user ubuntu
-startctl template create ubuntu --image ubuntu-24.04 --protected
-
-# 3) CI：限权令牌 + 注入用户公钥的环境，等待 SSH 就绪
-startctl token create ci --scope instance:rw --expires 24h
-export LIGHTSTAR_TOKEN=...
+# 每个任务：注入用户公钥建环境，等待 SSH 就绪
 startctl environment create app-dev --template ubuntu \
   --project-url git@github.com:acme/app.git --ref main \
   --secret gh-deploy --ssh-key ~/.ssh/id_ed25519.pub --wait
+
+# 跟踪克隆与创建后命令的输出
+startctl environment log app-dev --follow
 ```
+
+不需要仓库时，
+`startctl guest create ci-123-1 --template ubuntu --clone linked --start --wait`
+完成同样的等待：轮询 `/api/v1/instance/{id}/status`，直到客户机 running、
+拿到 IP 且 SSH 端口可达。`startctl guest ssh <guest>` 输出 ssh 命令、
+`~/.ssh/config` 片段和 WebSSH 地址；
+`startctl guest portmap add <guest> --guest-port 22` 通过用户态代理转发客户机
+端口，`--bind` 选择监听地址（`127.0.0.1` 仅本机），服务端的 `--public:host`
+或 `LIGHTSTAR_PUBLIC_HOST` 只改变对外公布的连接地址。没有 cloud-init 的镜像
+可用 `startctl guest address set` 手工录入 SSH 地址后接入。
+
+### 首次启动、日志与清理
 
 首次启动时 cloud-init 会注入用户公钥与 deploy key，把仓库克隆到客户机（可选
 执行 `--post-create`），随后删除 deploy key，客户机即可通过 SSH 访问。这些
 步骤在环境任务结束之后才在客户机内完成，因此可用
 `startctl environment log app-dev --follow`（或 Dashboard 的
-**查看详情 → 查看引导日志**）跟踪克隆与创建后命令的输出、阶段与退出码；失败时
-命令以非 0 退出。日志来自宿主侧保留的串口控制台文件
-（`<guest>/console.log`），不依赖客户机内的 agent 或 SSH。WebSSH
-在浏览器内完成加密的 SSH 会话（支持密码或私钥登录），服务端只转发字节，并且
-只允许连接到当前登录用户有权访问的客户机地址。
+**查看详情 → 查看引导日志**）跟踪克隆与创建后命令的输出、阶段
+（`clone`、`post-create`、`done`）与退出码；日志来自宿主侧保留的串口控制台
+文件（`<guest>/console.log`），不依赖客户机内的 agent 或 SSH，失败时命令以非
+0 退出。WebSSH 在浏览器内完成加密的 SSH 会话（支持密码或私钥登录），服务端只
+转发字节，并且只允许连接到当前登录用户有权访问的客户机地址。
 
-服务端依赖：`git`、`ssh-keygen`（openssh-client）以及用于 cloud-init seed 的
+耗时操作会记录到**任务中心**：批量创建与 `?async=true` 请求返回 `202` 和
+`taskId`，用 `startctl task show` 轮询。任务记录在重启后保留，而
+`Idempotency-Key` 幂等缓存（24 小时）和事件流只存在于进程内。
+`DELETE /api/v1/task/{id}?withInstances=true` 会同时删除该任务已创建的客户机。
+
+### 服务端依赖
+
+`git`、`ssh-keygen`（openssh-client）以及用于 cloud-init seed 的
 `genisoimage`（或 `mkisofs`/`xorriso`），容器镜像已包含。客户机镜像需要
 cloud-init 与 sshd（若包管理器可用，bootstrap 会通过 cloud-init 安装 `git`）。
 
-设计与完整路线见[产品路线图](docs/product-roadmap.md)，命令参考见
-[startctl CLI 指南](docs/cli.md)。
+完整命令清单、scope 矩阵、错误码表和排查顺序见
+[自动化工作流实战](docs/automation.md)；命令参考见
+[startctl CLI 指南](docs/cli.md)；SDK 用法见 [Python SDK](python/README.md)；
+端到端套件为 `tests/automation.sh`（`make test-automation`）。设计与分阶段
+路线见[产品路线图](docs/product-roadmap.md)。
 
 ## 测试
 
@@ -149,6 +214,11 @@ LIGHTSTAR_PASSWORD=<password> make test-e2e
 参见[场景配置与覆盖范围](tests/README.zh-CN.md)。场景脚本位于
 `tests/scenarios/`，入口为 `tests/scenario.sh`。
 
+`make test-automation` 运行 `/api/v1` 自动化套件（`tests/automation.sh`，模块在
+`tests/scenarios/automation/`），`make test-python` 运行 Python SDK 测试。两者
+分别见 [tests/README.zh-CN.md](tests/README.zh-CN.md) 和
+[python/README.md](python/README.md)。
+
 ## 仓库目录结构
 
 ```text
@@ -161,11 +231,12 @@ lightstar/
 │       ├── api/         # 资源管理与自动化 API
 │       ├── client/      # Go HTTP 客户端
 │       └── static/      # Dashboard、控制台与 WebSSH 资源
-├── docs/                # 架构、Dashboard、CLI 与产品路线图
+├── docs/                # 架构、Dashboard、CLI、自动化与产品路线图
 ├── docker/              # 镜像、Compose 与容器入口脚本
 ├── dist/                # 原生安装资源与 systemd 单元
 ├── deploy/k8s/          # Kubernetes 部署示例
-├── tests/               # 端到端场景与测试说明
+├── tests/               # 端到端场景、自动化套件与测试说明
+├── python/              # 自动化 API 的 Python SDK
 ├── misc/                # 示例、Ansible playbook 与截图
 ├── vendor/              # 随仓库提供的 Go 依赖
 ├── Makefile             # 构建、打包与测试入口
@@ -173,6 +244,7 @@ lightstar/
 ```
 
 各后端包的职责见[源码目录与模块职责](docs/architecture.md#2-源码目录与模块职责)。
-Go 单元测试与对应包放在一起，端到端场景位于 `tests/scenarios/`。
+Go 单元测试与对应包放在一起，端到端场景位于 `tests/scenarios/`，自动化套件位于
+`tests/scenarios/automation/`。
 
 LightStar 基于 [GPL-3.0](LICENSE) 许可证发布。

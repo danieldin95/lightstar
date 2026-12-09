@@ -89,10 +89,11 @@ var HISTORY = &Sampler{
 
 var once sync.Once
 
-// Start launches the background sampler once.
+// Start launches the background samplers once.
 func Start() {
 	once.Do(func() {
 		go HISTORY.loop()
+		go GUESTS.loop()
 	})
 }
 

@@ -40,8 +40,9 @@ lightstar/
 ```
 
 首次阅读建议从项目总览进入，再读[架构说明](architecture.md)，根据使用方式选择
-[Dashboard 指南](dashboard.zh-CN.md)或 [CLI 指南](cli.md)。部署和测试文档分布在
-对应目录，链接见下表；产品路线图包含规划内容，当前架构以架构说明和代码为准。
+[Dashboard 指南](dashboard.zh-CN.md)或 [CLI 指南](cli.md)。要把 LightStar 接进
+CI，直接从[自动化工作流实战](automation.md)开始。部署和测试文档分布在对应目录，
+链接见下表；产品路线图包含规划内容，当前架构以架构说明和代码为准。
 
 ## 项目文档
 

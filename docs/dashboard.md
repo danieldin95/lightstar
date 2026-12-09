@@ -12,6 +12,7 @@ REST API, so permissions and ownership rules described here apply to both.
 
 - [Screenshots](#screenshots)
 - [Overview](#overview)
+- [Resource monitoring](#resource-monitoring)
 - [Zones and remote nodes](#zones-and-remote-nodes)
 - [Roles and user management](#roles-and-user-management)
 - [Audit log](#audit-log)
@@ -53,6 +54,33 @@ currently visible.
 Navigation count badges have a fixed width: 0–99 display exactly and larger
 counts display `99+`, with the full count on hover. Labels stay on one line,
 with ellipsis when space is limited and the full name on hover.
+
+## Resource monitoring
+
+The monitoring cards on the Dashboard cover both the host and its guests:
+
+- **Host resources**: processor and memory ring gauges read from the host's
+  `/proc` and `/sys`.
+- **Performance**: host CPU usage and the receive/transmit rates of the selected
+  physical NIC over a 2h or 24h window. Samples are taken every 30 seconds, kept
+  in memory for 24 hours, and aggregated into 5 minute buckets for the 24h view.
+- **Guest usage**: CPU and memory usage of every running guest, busiest first,
+  refreshed every 30 seconds. The guest detail page shows the same numbers in
+  its overview panel: the processor tile adds the live usage and the cores in
+  use, and the memory tile replaces the configured value with the memory the
+  guest actually uses.
+
+Guest usage is sampled in the background by the daemon: one
+`virsh domstats --list-active --state --cpu-total --balloon --vcpu` call every
+30 seconds covers every active guest, so opening or refreshing the Dashboard
+never talks to libvirt and does not slow down as guests are added. The CPU
+percentage is relative to the guest's own vCPUs, so 100% means every vCPU is
+busy; the summary is weighted by the vCPU count. Memory prefers the
+guest-reported `balloon.available`, falls back to `balloon.unused`, and then to
+the qemu process RSS; when none is available the panel shows `--`. Stopped
+guests are not sampled and therefore not listed, and guests only see the
+instances assigned to them. The same data is available from
+`startctl guest usage`.
 
 ## Zones and remote nodes
 
@@ -172,7 +200,7 @@ Dashboard:
 | Module | What it does |
 | --- | --- |
 | **Guest Templates** | List guest templates, create one from a registered image (name, version, default CPU, memory in GB, minimum disk in GB, initial user, network interfaces, protected flag), instantiate a selected template as a background task, and delete unused templates. The template's minimum disk grows the cloned guest disk; an image that is already larger keeps its own size. Templates referenced by guests or environments automatically show Protected and reject ordinary deletion. Automatic protection clears when all references are removed; manual protection remains. Explicit administrator force deletion is still available. |
-| **Image Library** | Register a qcow2/raw file that already lives in a datastore; the API detects the format, records the size and SHA-256, and refuses to remove an image that a template still uses. |
+| **Image Library** | Register a qcow2/raw file that already lives in a datastore, or use **Upload Image** to stream a local file into the datastore or download a remote image from a URL. The API detects the format, records the size and SHA-256, and refuses to remove an image that a template still uses. |
 | **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory, clone mode and initial user, so those fields are not duplicated; the dialog only asks for the project, deploy key and the user's SSH keys. GitHub, Gerrit and other Git URLs are detected automatically: the guest path is derived from the repository name and initial user, an existing deploy key is selected for SSH URLs, and provider-specific guidance is shown. **Test access** runs the same repository preflight with the selected key before creation and reports reachability inline. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. |
 | **Deploy Keys** | Generate repository deploy keys or import SSH login public keys by pasting a key or choosing a `.pub` file. View, copy and download any public key later; see its type and fingerprint, and delete unused records. |
 | **Access Tokens** | Create scoped tokens for CI (`instance:rw`, `template:r`, `admin`, ...), see when each token expires, and revoke it immediately. The secret is shown only once, with a copy button. |
@@ -273,6 +301,17 @@ mapping listens on all interfaces (`0.0.0.0`) by default; pick loopback
 (`127.0.0.1`) or one specific host address when it should stay local.
 `LIGHTSTAR_PUBLIC_HOST` (or `--public:host`) only changes the address returned
 in commands and URLs; it does not move the listener.
+
+The guest detail page also has **Actions → Console log**, which opens the
+host-side serial console transcript (`<guest dir>/console.log`). The dialog
+shows the guest state, transcript size and update time, follows new output while
+the guest is running, and can copy or download the text. It is the quickest way
+to see why a guest did not boot or why SSH is unreachable, because the graphical
+console only shows the current screen. `GET /api/v1/instance/{id}/console-log`
+returns the same tail (128 KiB by default through `?bytes=N`, 4 MiB maximum),
+and guests created before console capture was enabled answer
+`409 console_log_unavailable`. Only the guest owner or an administrator can read
+it.
 
 WebSSH opens a login card for the guest's Linux account: pick **Password** or
 **Private key**. The suggested user from the SSH bundle is prefilled. The

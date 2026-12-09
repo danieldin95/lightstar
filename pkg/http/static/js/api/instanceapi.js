@@ -283,4 +283,27 @@ export class InstanceApi extends Api {
             Alert.danger(this.tasks,`GET ${url}: ${e.responseText}`);
         });
     }
+
+    // usage loads the CPU and memory usage sampled in the background by the
+    // server for the guests the signed-in user can see.
+    usage(data, func, fail) {
+        if (typeof data == 'function') {
+            fail = func;
+            func = data;
+            data = {};
+        }
+        let url = this.url('usage');
+
+        $.GET(url, {format: 'schema'}, (resp, status) => {
+            func({data, resp});
+        }).fail((e) => {
+            if (fail) {
+                fail(e);
+            }
+            if (this.silent) {
+                return;
+            }
+            Alert.danger(this.tasks,`GET ${url}: ${e.responseText}`);
+        });
+    }
 }

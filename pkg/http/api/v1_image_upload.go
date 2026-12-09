@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,7 +36,67 @@ const (
 var (
 	errImageFileExists = errors.New("file already exists in the datastore")
 	errImageBadURL     = errors.New("url must be an absolute http or https address")
+	// A remote image is fetched by the server itself, so addresses that only
+	// make sense from inside the host are refused: loopback, link-local (the
+	// 169.254.169.254 metadata endpoint), unspecified and multicast. Private
+	// ranges stay allowed because an internal mirror is a valid image source.
+	errImageBlockedURL = errors.New("url must not point at a loopback, link-local or multicast address")
 )
+
+// imageURLAllowLoopback lets tests point the downloader at an httptest server.
+var imageURLAllowLoopback = false
+
+// imageURLAddressAllowed reports whether the server may connect to ip while
+// fetching a remote image.
+func imageURLAddressAllowed(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return imageURLAllowLoopback
+	}
+	return ip.IsGlobalUnicast() && !ip.IsLinkLocalUnicast()
+}
+
+// imageURLDialContext resolves the host itself, so every connection -- including
+// each redirect hop -- is checked before it is made. Dialing the checked address
+// (instead of letting the transport resolve again) also defeats DNS rebinding.
+func imageURLDialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error
+	for _, candidate := range ips {
+		if !imageURLAddressAllowed(candidate.IP) {
+			lastErr = fmt.Errorf("%w: %s", errImageBlockedURL, candidate.IP)
+			continue
+		}
+		conn, err := imageURLDialer.DialContext(ctx, network, net.JoinHostPort(candidate.IP.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("%w: %s", errImageBlockedURL, host)
+	}
+	return nil, lastErr
+}
+
+var imageURLDialer = &net.Dialer{Timeout: 15 * time.Second}
+
+// imageURLTransport is shared by the probe and the download client. Proxies are
+// not used: with one, the proxy would fetch the target and the address check
+// above would never run.
+var imageURLTransport = &http.Transport{
+	Proxy:       nil,
+	DialContext: imageURLDialContext,
+}
 
 // imageDatastoreRoot resolves a directory datastore to its absolute root. It is
 // a variable so tests can point the handlers at a temporary directory without
@@ -114,6 +176,44 @@ func imageDatastoreFile(datastore, file string) (string, error) {
 	return full, nil
 }
 
+// commitImageFile moves a fully written temporary file to its target without
+// replacing a file that appeared while the transfer was running: os.Link fails
+// with fs.ErrExist instead of overwriting, so two concurrent uploads or
+// downloads of the same file cannot destroy each other's bytes. The caller keeps
+// ownership of temp and removes it afterwards.
+func commitImageFile(temp, target string) error {
+	if err := os.Link(temp, target); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return errImageFileExists
+		}
+		return err
+	}
+	return nil
+}
+
+// removeUnusedImageFile deletes a datastore file this request created but could
+// not register, unless an image record already points at the same path.
+func removeUnusedImageFile(datastore, file, path string) {
+	if imagePathReferenced(datastore, file) {
+		return
+	}
+	_ = os.Remove(path)
+}
+
+// imagePathReferenced reports whether any registered image uses datastore/file.
+func imagePathReferenced(datastore, file string) bool {
+	if service.SERVICE.Images == nil {
+		return false
+	}
+	wanted := filepath.ToSlash(filepath.Clean(file))
+	for _, other := range service.SERVICE.Images.List() {
+		if other.Datastore == datastore && filepath.ToSlash(filepath.Clean(other.File)) == wanted {
+			return true
+		}
+	}
+	return false
+}
+
 // imageProbe is the answer of the URL reachability check.
 type imageProbe struct {
 	Reachable     bool   `json:"reachable"`
@@ -126,7 +226,7 @@ type imageProbe struct {
 	Error         string `json:"error,omitempty"`
 }
 
-var imageProbeClient = &http.Client{Timeout: imageProbeTimeout}
+var imageProbeClient = &http.Client{Timeout: imageProbeTimeout, Transport: imageURLTransport}
 
 // probeImageURL checks a remote image without downloading it. HEAD is tried
 // first; servers that do not implement HEAD fall back to a streaming GET whose
@@ -155,6 +255,9 @@ func probeImageURL(ctx context.Context, target string) (imageProbe, error) {
 		resp, err = call(http.MethodGet)
 	}
 	if err != nil {
+		if errors.Is(err, errImageBlockedURL) {
+			return probe, err
+		}
 		probe.Error = err.Error()
 		return probe, nil
 	}
@@ -189,6 +292,10 @@ func (Catalog) ImagePreflight(w http.ResponseWriter, r *http.Request) {
 	probe, err := probeImageURL(ctx, req.URL)
 	if errors.Is(err, errImageBadURL) {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_url", err.Error())
+		return
+	}
+	if errors.Is(err, errImageBlockedURL) {
+		ErrorJson(w, http.StatusUnprocessableEntity, "url_not_allowed", err.Error())
 		return
 	}
 	ResponseJson(w, probe)
@@ -299,14 +406,19 @@ func (Catalog) ImageUpload(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusBadRequest, "invalid_file", "a file part is required")
 		return
 	}
-	if err := os.Rename(temp.Name(), target); err != nil {
+	if err := commitImageFile(temp.Name(), target); err != nil {
 		removeUploadTemp(temp)
+		if errors.Is(err, errImageFileExists) {
+			ErrorJson(w, http.StatusConflict, "already_exists", "file "+req.File+" already exists in the datastore")
+			return
+		}
 		ErrorJson(w, http.StatusInternalServerError, "upload", err.Error())
 		return
 	}
+	removeUploadTemp(temp)
 	image, status, code, err := registerImage(req, target, sum)
 	if err != nil {
-		_ = os.Remove(target)
+		removeUnusedImageFile(req.Datastore, req.File, target)
 		ErrorJson(w, status, code, err.Error())
 		return
 	}
@@ -380,6 +492,10 @@ func (Catalog) ImageDownload(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_url", err.Error())
 		return
 	}
+	if errors.Is(err, errImageBlockedURL) {
+		ErrorJson(w, http.StatusUnprocessableEntity, "url_not_allowed", err.Error())
+		return
+	}
 	if !probe.Reachable {
 		detail := probe.Error
 		if detail == "" {
@@ -403,7 +519,7 @@ func (Catalog) ImageDownload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-var imageDownloadClient = &http.Client{Timeout: imageDownloadWindow}
+var imageDownloadClient = &http.Client{Timeout: imageDownloadWindow, Transport: imageURLTransport}
 
 // downloadImage streams a URL into the datastore and registers the image. It
 // reports progress and the final state through the task registry.
@@ -426,6 +542,10 @@ func downloadImage(taskID string, req imageDownloadRequest, target string) {
 	resp, err := imageDownloadClient.Get(req.URL)
 	if err != nil {
 		temp.Close()
+		if errors.Is(err, errImageBlockedURL) {
+			fail("url_not_allowed", err.Error())
+			return
+		}
 		fail("url_unreachable", err.Error())
 		return
 	}
@@ -453,7 +573,11 @@ func downloadImage(taskID string, req imageDownloadRequest, target string) {
 		fail("checksum_mismatch", "sha256 does not match the downloaded file")
 		return
 	}
-	if err := os.Rename(temp.Name(), target); err != nil {
+	if err := commitImageFile(temp.Name(), target); err != nil {
+		if errors.Is(err, errImageFileExists) {
+			fail("already_exists", "file "+req.File+" already exists in the datastore")
+			return
+		}
 		fail("upload", err.Error())
 		return
 	}
@@ -466,7 +590,7 @@ func downloadImage(taskID string, req imageDownloadRequest, target string) {
 		Sha256:      req.Sha256,
 	}, target, sum)
 	if err != nil {
-		_ = os.Remove(target)
+		removeUnusedImageFile(req.Datastore, req.File, target)
 		fail(code, fmt.Sprintf("%d %s", status, err))
 		return
 	}

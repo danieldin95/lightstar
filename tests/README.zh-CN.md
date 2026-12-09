@@ -32,7 +32,7 @@ libvirt 支撑的运行中 LightStar 服务器。它检查命令结果，并通�
 | `ssh.sh` | SSH bundle、手动地址、端口映射与真实 TCP 连通性、WebSSH 字段 |
 | `environment.sh` | Deploy Key Secret、环境校验/预检与环境 happy path |
 | `cli.sh` | startctl 透传：token、镜像、模板、客户机、端口映射、Secret、环境 |
-| `upload.sh` | 本地 multipart 上传镜像、URL 预检与异步 URL 下载（需 `--image-url`） |
+| `upload.sh` | 本地 multipart 上传镜像、URL 预检（含回环/链路本地地址策略）与异步 URL 下载（需 `--image-url`） |
 | `sdk.sh` | 用 `python/lightstar`（`sdk_check.py`）对同一服务与夹具做冒烟 |
 | `gaps.sh` | 探测设计但未实现的接口并记为 SKIP |
 
@@ -169,6 +169,7 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-dashboard
 | GitHub/Gerrit 环境输入 | GitHub 地址自动识别平台并生成 `/home/<用户>/<仓库>`，无需密钥；Gerrit SSH 地址自动识别 Gerrit、选择已有部署密钥并生成路径；提示随平台变化 |
 | 项目访问测试 | 测试访问会把地址、ref 和所选部署密钥提交到预检接口；可访问时显示成功提示，失败时就地显示转义后的服务端原因 |
 | 模板实例化后台任务 | 未填虚拟机名时停留在对话框；只提交一次带模板和 cloud-init 的 `instance.create` 任务；跳转任务中心并显示目标虚拟机，完成后链接到新建虚拟机 |
+| 客户机控制台日志 | 客户机详情页的“操作 → 控制台日志”显示宿主侧串口日志、状态、大小、更新时间和截断提示；日志按文本转义渲染，关闭后停止轮询 |
 | 部署密钥与公钥管理 | 区分两类记录；已有公钥查看/复制/真实 `.pub` 下载；文件导入后仅提示不重复打开、错误保留输入、删除；生成的密钥仍打开一次；项目环境筛除公钥认证条目，登录公钥合并去重 |
 | 导航数量边界 | 中英文、390/768/1024/1440px 下验证 0、9、99、100、999、1000、九位数和最大安全整数；徽标不换行、不溢出，超过 99 显示 99+，title/aria-label 保留原值 |
 | 状态与关键词组合筛选 | 按状态筛选；关键词不区分大小写，支持实例名；无匹配时显示提示 |

@@ -8,9 +8,9 @@ a web Dashboard, REST API, and the `startctl` command line client.
 
 Beyond VM management it ships an automation surface built for CI: guest
 templates and images, scoped API tokens, background tasks, SSH access with
-browser WebSSH and user-space port mappings, and project environments that
-create a guest from an image, inject an SSH deploy key and clone a git
-repository on first boot.
+browser WebSSH and user-space port mappings, project environments that create a
+guest from an image, inject an SSH deploy key and clone a git repository on
+first boot, and a standard-library Python SDK for the same API.
 
 All project documentation and their Chinese versions are listed in the
 [documentation index](docs/README.md) (简体中文).
@@ -31,6 +31,11 @@ retaining their UUIDs and disk paths. See the
   - [Upgrade](#upgrade)
 - [Dashboard and CLI](#dashboard-and-cli)
 - [Automation and project environments](#automation-and-project-environments)
+  - [What you can automate](#what-you-can-automate)
+  - [Token scopes](#token-scopes)
+  - [End-to-end example](#end-to-end-example)
+  - [First boot, logs, and cleanup](#first-boot-logs-and-cleanup)
+  - [Server prerequisites](#server-prerequisites)
 - [Test](#test)
 - [Repository structure](#repository-structure)
 <!-- /TOC -->
@@ -94,67 +99,130 @@ in the container image. See the [startctl CLI guide (中文)](docs/cli.md) for
 authentication, commands, scripting, and troubleshooting.
 
 The Dashboard also has an **Automation Center** with **Guest Templates**, an
-**Image Library**, **Access Tokens** and a **Task Center**, plus an SSH panel on
-every guest.
+**Image Library**, **Access Tokens**, **Project Environments**, **Deploy Keys**
+and a **Task Center**, plus an SSH panel on every guest.
 
 ## Automation and project environments
 
 LightStar exposes a versioned automation API (`/api/v1`) next to the Dashboard
-API. It is designed for CI pipelines and developer workstations:
+API. The same surface is available from `startctl` and the Python SDK
+(`python/lightstar`), and the Dashboard's Automation Center is built on it, so
+a CI job can register an image, create a guest from a template, wait for SSH,
+forward a port, and delete everything again without touching the Dashboard.
 
-- **API tokens** — `startctl token create ci --scope instance:rw --expires 24h`,
-  then use `--token` or `LIGHTSTAR_TOKEN`.
-- **Images and templates** — register an existing qcow2/raw file and create
-  templates with default CPU, memory and initial user.
-- **SSH access** — `startctl guest ssh <guest>` prints the ssh command, a
-  `~/.ssh/config` snippet and a WebSSH URL; `startctl guest portmap add`
-  forwards a guest TCP port through a user-space proxy (all interfaces by
-  default). Pick the local bind address with `--bind` or the Dashboard
-  selector (`127.0.0.1` for loopback-only, or a host address); `--public:host`
-  or `LIGHTSTAR_PUBLIC_HOST` only changes the returned connect address. Images
-  without cloud-init can record a manual SSH address with `startctl guest
-  address set`.
-- **Project environments** — generate a deploy key, add its public half to the
-  git repository, then create an environment from a guest template. The Dashboard
-  manages both under **Automation Center → Project Environments / Deploy Keys**.
+### What you can automate
+
+| Capability | What it does | Entry points |
+| --- | --- | --- |
+| Image library | Register an existing qcow2/raw datastore file, detect its format and record its sha256 | `startctl image ...`, `/api/v1/image` |
+| Guest templates | Image, CPU/memory, NIC and initial-user defaults; protected while guests or environments reference it | `startctl template ...`, `/api/v1/template` |
+| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation | `startctl token ...`, `/api/v1/token` |
+| Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries, wait for SSH | `startctl guest ...`, `/api/v1/instance` |
+| SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding, WebSSH | `startctl guest ssh` / `startctl guest portmap`, `/api/v1/instance/{id}/ssh` |
+| Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `startctl environment ...`, `/api/v1/environment` |
+| Tasks and events | Persisted background tasks for batch and async creates, plus an SSE event stream | `startctl task ...`, `/api/v1/task`, `/api/v1/events` |
+
+### Token scopes
+
+Tokens are created by an administrator and the plaintext value is returned only
+once. `--expires` accepts a Go duration (`24h`) or an RFC3339 timestamp, and a
+token without a scope defaults to `instance:rw`.
+
+| Scope | Grants |
+| --- | --- |
+| `admin` | Every automation resource, plus token creation, listing and revocation |
+| `instance:rw` | Create, change and delete guests and environments, port mappings and task records |
+| `instance:r` | Read-only guest token for CI jobs that must not write |
+| `image:rw`, `template:rw` | Register and delete images, create and delete templates |
+| `image:r`, `template:r` | Read images and templates |
+| `secret:r`, `secret:rw` | List deploy keys and download public keys / create and delete them |
+
+Scopes compose, so a CI token usually asks for several with repeated flags:
 
 ```bash
-# 1) server-side deploy key (the private part never leaves the server)
+startctl token create ci --scope instance:rw --scope image:rw \
+  --scope template:rw --scope secret:rw --expires 720h
+```
+
+`startctl token whoami` (or `GET /api/v1/token/self`) reports the name, owner,
+scopes and expiry of the current token and is the quickest way to diagnose a
+`403`. Guest, image and template reads are open to any authenticated identity
+(guests stay owner-scoped), while deploy-key reads need `secret:r` or
+`secret:rw`; the `:r` scopes let a token be issued that cannot write.
+
+### End-to-end example
+
+```bash
+# once per host: sign the CI token as an administrator
+startctl token create ci --scope instance:rw --scope image:rw \
+  --scope template:rw --scope secret:rw --expires 720h
+export LIGHTSTAR_TOKEN=...        # or pass --token on every call
+
+# once per image: register the file and build a template
+startctl image register ubuntu-24.04 --datastore datastore@01 \
+  --file ubuntu-24.04-server-cloudimg-amd64.img --os-family ubuntu --user ubuntu
+startctl template create ubuntu --image ubuntu-24.04 --network virbr0 \
+  --cpu 2 --mem 2048 --min-disk 10GiB --protected
+
+# once per repository: a server-side deploy key (the private half stays on the server)
 startctl secret create gh-deploy
 # add the printed public key to the repository Deploy Keys
 
-# 2) register an image and a template (once per image)
-startctl image register ubuntu-24.04 --datastore datastore@01 --file ubuntu.qcow2 --user ubuntu
-startctl template create ubuntu --image ubuntu-24.04 --protected
-
-# 3) CI: scoped token + environment with the user's SSH key, wait for SSH
-startctl token create ci --scope instance:rw --expires 24h
-export LIGHTSTAR_TOKEN=...
+# per job: an environment with the user's SSH key, waiting until SSH answers
 startctl environment create app-dev --template ubuntu \
   --project-url git@github.com:acme/app.git --ref main \
   --secret gh-deploy --ssh-key ~/.ssh/id_ed25519.pub --wait
+
+# follow the clone and post-create transcript
+startctl environment log app-dev --follow
 ```
 
+For a plain guest without a repository,
+`startctl guest create ci-123-1 --template ubuntu --clone linked --start --wait`
+does the same wait: it polls `/api/v1/instance/{id}/status` until the guest is
+running, has an IP address and its SSH port answers.
+
+`startctl guest ssh <guest>` prints the ssh command, a `~/.ssh/config` snippet
+and a WebSSH URL, and `startctl guest portmap add <guest> --guest-port 22`
+forwards a guest port through a user-space proxy. `--bind` selects the
+listening address (`127.0.0.1` for loopback-only), while the server's
+`--public:host` or `LIGHTSTAR_PUBLIC_HOST` only changes the advertised connect
+address. Images without cloud-init can record a manual SSH address with
+`startctl guest address set`.
+
+### First boot, logs, and cleanup
+
 On first boot cloud-init injects the user's public keys and the deploy key,
-clones the repository into the guest (optionally running `--post-create`),
-removes the deploy key, and the guest becomes reachable over SSH. Because that
-work continues after the environment task finishes, `startctl environment log
+clones the repository into the guest, runs `--post-create` when given, removes
+the deploy key, and the guest becomes reachable over SSH. Because that work
+continues after the environment task finishes, `startctl environment log
 app-dev --follow` (or **View details → View bootstrap log** in the Dashboard)
-streams the clone and post-create output with its stage and exit code; it reads
-the host-side serial console log (`<guest dir>/console.log`) and exits
-non-zero when the bootstrap fails. WebSSH runs
-the encrypted SSH session in the browser (password or private-key login); the
-server only tunnels bytes and restricts the tunnel to guest addresses the
-signed-in user can access.
+streams the transcript with its stage (`clone`, `post-create`, `done`) and exit
+code; it reads the host-side serial console log (`<guest dir>/console.log`) and
+exits non-zero when the bootstrap fails. WebSSH runs the encrypted SSH session
+in the browser (password or private-key login); the server only tunnels bytes
+and restricts the tunnel to guest addresses the signed-in user can access.
 
-Server prerequisites: `git`, `ssh-keygen` (openssh-client) and `genisoimage`
-(or `mkisofs`/`xorriso`) for cloud-init seeds; the container image includes
-them. Guest images need cloud-init and sshd (the bootstrap installs `git`
-through cloud-init when the package manager is available).
+Long-running work is tracked in the **Task Center**: batch creation and
+`?async=true` requests answer `202` with a `taskId`, and `startctl task show`
+polls it. Task records survive a restart, while the `Idempotency-Key` cache
+(24 hours) and the event stream are process-local.
+`DELETE /api/v1/task/{id}?withInstances=true` also removes the guests a
+finished task created.
 
-The design, API surface and phased roadmap are in the
-[product roadmap](docs/product-roadmap.md). Command reference:
-[startctl CLI guide (中文)](docs/cli.md).
+### Server prerequisites
+
+`git`, `ssh-keygen` (openssh-client) and `genisoimage` (or
+`mkisofs`/`xorriso`) for cloud-init seeds; the container image includes them.
+Guest images need cloud-init and sshd (the bootstrap installs `git` through
+cloud-init when the package manager is available).
+
+The full command walkthrough, scope matrix, error-code table and
+troubleshooting order are in the [automation guide (中文)](docs/automation.md);
+the command reference is the [startctl CLI guide (中文)](docs/cli.md), the SDK
+is documented in [python/README.md](python/README.md), and the end-to-end suite
+is `tests/automation.sh` / `make test-automation`. The design and phased
+roadmap are in the [product roadmap](docs/product-roadmap.md).
 
 ## Test
 
@@ -170,6 +238,12 @@ See [scenario setup and coverage](tests/README.md)
 ([中文](tests/README.zh-CN.md)). The scenario scripts are
 under `tests/scenarios/`, with `tests/scenario.sh` as the entry point.
 
+`make test-automation` runs the `/api/v1` automation suite
+(`tests/automation.sh`, modules under `tests/scenarios/automation/`) against the
+same kind of running server, and `make test-python` runs the Python SDK tests.
+Both are described in [tests/README.md](tests/README.md) and
+[python/README.md](python/README.md).
+
 ## Repository structure
 
 ```text
@@ -182,11 +256,12 @@ lightstar/
 │       ├── api/         # Resource and automation APIs
 │       ├── client/      # Go HTTP client
 │       └── static/      # Dashboard, console, and WebSSH assets
-├── docs/                # Architecture, Dashboard, CLI, and roadmap
+├── docs/                # Architecture, Dashboard, CLI, automation, and roadmap
 ├── docker/              # Images, Compose, and container entry points
 ├── dist/                # Native installation resources and systemd unit
 ├── deploy/k8s/          # Kubernetes deployment examples
-├── tests/               # End-to-end scenarios and test guides
+├── tests/               # End-to-end scenarios, automation suite, and test guides
+├── python/              # Python SDK for the automation API
 ├── misc/                # Examples, playbooks, and screenshots
 ├── vendor/              # Vendored Go dependencies
 ├── Makefile             # Build, packaging, and test commands
@@ -195,6 +270,7 @@ lightstar/
 
 The [architecture guide](docs/architecture.md#2-源码目录与模块职责) describes the
 individual packages. Go unit tests live alongside their packages; end-to-end
-scenarios live under `tests/scenarios/`.
+scenarios live under `tests/scenarios/`, with the automation suite in
+`tests/scenarios/automation/`.
 
 LightStar is licensed under [GPL-3.0](LICENSE).

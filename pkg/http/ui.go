@@ -29,6 +29,9 @@ func (ui UI) Index(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ui UI) Home(w http.ResponseWriter, r *http.Request) {
+	// The page loads the module graph from /static; revalidate it so a
+	// Dashboard upgrade is visible on the next load.
+	w.Header().Set("Cache-Control", "no-cache")
 	index := schema.Index{}
 	deft := service.SERVICE.Zone.Get("default")
 	if deft != nil && deft.Url != "" {
@@ -45,6 +48,7 @@ func (ui UI) Home(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ui UI) Console(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-cache")
 	uuid := api.GetQueryOne(r, "id")
 	if uuid == "" {
 		http.Error(w, "Not found instance", http.StatusNotFound)
@@ -57,6 +61,7 @@ func (ui UI) Console(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ui UI) Lite(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-cache")
 	uuid := api.GetQueryOne(r, "id")
 	if uuid == "" {
 		http.Error(w, "Not found instance", http.StatusNotFound)
@@ -89,6 +94,7 @@ func (l Login) Router(router *mux.Router) {
 }
 
 func (l Login) Login(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-cache")
 	data := struct {
 		Error string
 	}{}

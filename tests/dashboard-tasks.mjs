@@ -85,6 +85,7 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
     <link rel="stylesheet" href="/static/css/modal.css"></head>
     <body><main id="tasks" style="padding:24px"></main>
     <script src="/static/asset/jquery-1.12.4.js"></script>
+    <script src="/static/asset/ui/1.12.1/jquery-ui.js"></script>
     <script src="/static/asset/popper.js/1.12.9/umd/popper.js"></script>
     <script src="/static/asset/bootstrap/4.0.0/js/bootstrap.js"></script>
     <script src="/static/asset/template-web.js"></script>
@@ -98,6 +99,7 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
         import {TemplatesPage} from '/static/js/widget/automation/templatespage.js';
         import {ImagesPage} from '/static/js/widget/automation/imagespage.js';
         import {TokensPage} from '/static/js/widget/automation/tokenspage.js';
+        import {Guest} from '/static/js/container/guest.js';
         const locale = new URLSearchParams(location.search).get('lang') || 'zh-CN';
         const dictionary = await (await fetch('/static/i18n/' + locale + '.json')).json();
         $.i18n = (key, value) => (dictionary[key] || key).replace('$1', value);
@@ -130,6 +132,9 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
             window.detailPage = new TokensPage({parent: '#tasks'});
         } else if (params.get('page') === 'environments') {
             window.detailPage = new EnvironmentsPage({parent: '#tasks'});
+        } else if (params.has('guest')) {
+            document.body.insertAdjacentHTML('afterbegin', '<hyper role="admin"></hyper>');
+            window.guestPage = new Guest({parent: '#tasks', uuid: 'uuid-1'});
         } else if (params.has('navigation')) {
             document.querySelector('#tasks').remove();
             document.body.insertAdjacentHTML('afterbegin', '<div id="navigation"></div>');
@@ -280,6 +285,30 @@ const server = createServer(async (req, res) => {
         };
         if (!isList && detailDelay) setTimeout(reply, detailDelay);
         else reply();
+        return;
+    }
+    if (pathname === '/host/edge/api/instance/uuid-1' && req.method === 'GET') {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            name: 'ci-1', uuid: 'uuid-1', state: 'running', maxCpu: 2, maxMem: 2097152,
+            memory: 1048576, cpuMode: 'host-passthrough', cpuTime: 1234, arch: 'x86_64',
+            type: 'kvm', title: 'CI guest',
+        }));
+        return;
+    }
+    if (/^\/host\/edge\/api\/instance\/uuid-1\/(disk|interface|graphics|snapshot)$/.test(pathname)) {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({items: []}));
+        return;
+    }
+    if (pathname === '/host/edge/api/v1/instance/uuid-1/console-log') {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            name: 'ci-1', uuid: 'uuid-1', state: 'running', size: 2048, limit: 131072,
+            truncated: true, updatedAt: '2026-12-09T06:00:00Z', checkedAt: '2026-12-09T06:00:01Z',
+            log: 'Linux version 5.15.0\ncloud-init: finished\nlogin: <img src=x onerror="window.injected=true">\n',
+        }));
+        return;
+    }
+    if (pathname === '/ui/lite') {
+        res.writeHead(200, {'Content-Type': 'text/html'}).end('<!doctype html><title>lite</title>');
         return;
     }
     if (pathname.startsWith("/static/")) {
@@ -904,6 +933,25 @@ try {
             $('[data-task-detail]').text().includes('虚拟机已创建') &&
             $('[data-task-detail] a').attr('href').includes('/guest/ui-guest') &&
             $('[data-task-detail] a').attr('href').includes('node=edge')`);
+
+        // Guest detail page: Actions → Console log opens the host-side serial
+        // transcript, which is the diagnostic users need when a guest never
+        // reaches SSH.
+        await send('Page.navigate', {url: url.replace('/?lang=', '/?guest=1&lang=')}, sessionId);
+        await waitFor("window.guestPage && $('#tasks #instance #consoleLogModal').length === 1");
+        await click('#console-log');
+        await waitFor("$('#consoleLogModal').hasClass('show') && !$('#consoleLogModal').data('bs.modal')._isTransitioning");
+        await waitFor("$('#consoleLogModal [data-console-content]').text().includes('login:')");
+        await check('guest console log dialog renders the serial transcript as text', `
+            $('#consoleLogModal [data-console-title]').text().includes('控制台日志') &&
+            $('#consoleLogModal [data-console-title]').text().includes('ci-1') &&
+            $('#consoleLogModal [data-console-content]').text().includes('Linux version 5.15.0') &&
+            $('#consoleLogModal [data-console-content]').text().includes('<img') &&
+            $('#consoleLogModal [data-console-content] img').length === 0 && !window.injected &&
+            $('#consoleLogModal [data-console-status]').text().includes('运行中') &&
+            $('#consoleLogModal [data-console-status]').text().includes('仅显示最近的输出')`);
+        await click('#consoleLogModal [data-console-close]');
+        await waitFor("!$('#consoleLogModal').hasClass('show') && !$('#consoleLogModal').data('bs.modal')._isTransitioning");
     }
     assert(calls.every((path) => path.startsWith("/host/edge/api/v1/task")));
     console.log("All Dashboard browser checks passed.");

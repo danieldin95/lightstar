@@ -1649,6 +1649,20 @@ select {
     height: 100%;
     border-radius: 2px;
     background: #38bdf8;
+    transition: width .3s ease, background-color .3s ease;
+}
+
+/* Usage meters share the dashboard tone scale (see lib/usage.js). */
+.res-meter-fill.ok {
+    background: #38bdf8;
+}
+
+.res-meter-fill.warn {
+    background: #fbbf24;
+}
+
+.res-meter-fill.crit {
+    background: #f87171;
 }
 
 .res-facts {
@@ -2333,6 +2347,159 @@ select {
     font-size: .78rem;
 }
 
+/* guest usage ------------------------------------------------------------ */
+.gu-body {
+    gap: .8rem;
+}
+
+.gu-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: .6rem;
+}
+
+.gu-stat {
+    display: flex;
+    flex-direction: column;
+    gap: .12rem;
+    min-width: 0;
+    padding: .5rem .6rem;
+    border-radius: 8px;
+    background: rgba(148, 163, 184, .06);
+}
+
+.gu-stat-value {
+    font-size: 1.02rem;
+    font-weight: 600;
+    color: #e8eef8;
+    font-variant-numeric: tabular-nums;
+}
+
+.gu-stat-label {
+    font-size: .66rem;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: #7c8fa8;
+}
+
+.gu-stat-sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: .7rem;
+    color: #8ea1ba;
+}
+
+.gu-table-wrap {
+    overflow-x: auto;
+}
+
+.gu-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .76rem;
+}
+
+.gu-table th {
+    padding: .3rem .45rem;
+    border-bottom: 1px solid rgba(148, 163, 184, .14);
+    color: #7c8fa8;
+    font-size: .66rem;
+    font-weight: 600;
+    letter-spacing: .07em;
+    text-align: left;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.gu-table td {
+    padding: .36rem .45rem;
+    border-bottom: 1px solid rgba(148, 163, 184, .08);
+    color: #cbd8ea;
+    vertical-align: middle;
+}
+
+.gu-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.gu-table tbody tr:hover td {
+    background: rgba(148, 163, 184, .05);
+}
+
+.gu-name {
+    color: #9fd0ff;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.gu-name:hover {
+    color: #cbe6ff;
+    text-decoration: underline;
+}
+
+.gu-num {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.gu-cell {
+    min-width: 132px;
+}
+
+.gu-value {
+    display: block;
+    color: #dbe6f5;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.gu-meter {
+    display: block;
+    height: 4px;
+    margin-top: .25rem;
+    border-radius: 2px;
+    background: rgba(148, 163, 184, .16);
+    overflow: hidden;
+}
+
+.gu-meter-fill {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    background: #38bdf8;
+}
+
+.gu-meter-fill.ok {
+    background: #38bdf8;
+}
+
+.gu-meter-fill.warn {
+    background: #fbbf24;
+}
+
+.gu-meter-fill.crit {
+    background: #f87171;
+}
+
+.gu-placeholder {
+    padding: .9rem .45rem;
+    color: #6b7f99;
+    text-align: center;
+}
+
+.gu-placeholder.is-error {
+    color: #fca5a5;
+}
+
+@media (max-width: 768px) {
+    /* Keep the two usage bars readable on a phone; the state chip is the
+       least useful column there. */
+    .gu-col-state {
+        display: none;
+    }
+}
+
 /* performance charts ----------------------------------------------------- */
 .perf-controls {
     display: flex;
@@ -2891,7 +3058,7 @@ select {
     word-break: break-all;
 }
 
-/* Guest bootstrap transcript (clone + post-create commands). */
+/* Guest console transcripts (project bootstrap and serial console log). */
 .bootstrap-log {
     max-height: 22rem;
     min-height: 6rem;
