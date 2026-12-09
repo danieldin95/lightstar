@@ -207,6 +207,7 @@
   - `POST /api/v1/token`（管理员，Basic 或已有 session）：`{"name":"ci-runner","scope":["instance:rw","template:r"],"expires":"168h"}` → `{"id","token","name","scope","expiresAt"}`；`token` 只在响应中出现一次，落盘只存哈希。
   - `GET /api/v1/token`（管理员）列出元信息；`DELETE /api/v1/token/{id}` 立即吊销。
   - 认证中间件顺序：`Bearer` → `session cookie` → `Basic`；`scope` 在权限规则之前判定。
+  - scope 判定：`instance:rw`（实例写）、`image:rw`（镜像注册/删除）、`template:rw`（模板创建/删除）、`admin`（Token 管理与 deploy-key secret，并覆盖全部资源）；镜像/模板读取对已认证身份开放。
   - 审计中的 `user` 记为 `token:<name>`，与真人操作可区分。
 - **health/version**：
   - `GET /api/health`（免认证）：`{"status":"ok","version":"1.0.0"}`，仅用于 liveness。
@@ -598,7 +599,7 @@ type Environment struct {
 **实现边界（与设计的差异，后续阶段收敛）**：
 
 - 幂等缓存是进程内的，重启后丢失；资源级去重仍由 name 唯一性兜底。
-- Token 目前只有管理员可创建；scope 校验已覆盖实例写接口，模板/镜像 scope 预留给 M3。
+- Token 目前只有管理员可创建；scope 校验覆盖实例写接口（`instance:rw`）、镜像写接口（`image:rw`）和模板写接口（`template:rw`），deploy-key secret 仍要求 `admin` scope；`template:r`/`image:r` 暂不限制读取（读接口对已认证身份开放）。
 - 实例 metadata 使用 `instances.json` 侧车文件，尚未同步 libvirt `<metadata>`（避免改动 libvirt XML 语义，M7/M9 再评估）。
 - 事件不持久化、不跨 zone；批量任务串行执行（队列并发度在 M6 调整）。
 - `startctl` 尚未新增 `guest wait`/`forensics` 等命令，属于 M4/M7。

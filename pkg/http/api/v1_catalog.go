@@ -47,6 +47,23 @@ func requireAdmin(w http.ResponseWriter, r *http.Request) (schema.User, bool) {
 	return user, true
 }
 
+// requireCatalogScope authorises a catalogue write. Images and templates are
+// global, so the identity keeps the administrator requirement; an API token
+// must additionally carry the resource write scope (image:rw or template:rw),
+// while the admin scope still covers every resource.
+func requireCatalogScope(w http.ResponseWriter, r *http.Request, scope string) (schema.User, bool) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return schema.User{}, false
+	}
+	if !IsAdmin(user) || !HasScope(user, scope) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role and "+scope+" scope required")
+		return schema.User{}, false
+	}
+	return user, true
+}
+
 // templateForResponse includes legacy defaults and protection from current
 // references without persisting automatic protection as a manual setting.
 func templateForResponse(template schema.Template) schema.Template {
@@ -137,7 +154,7 @@ type imageRequest struct {
 
 // ImageCreate registers an existing datastore file as an image.
 func (Catalog) ImageCreate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAdmin(w, r); !ok {
+	if _, ok := requireCatalogScope(w, r, service.ScopeImageRW); !ok {
 		return
 	}
 	req := imageRequest{}
@@ -233,7 +250,7 @@ func (Catalog) ImageGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (Catalog) ImageDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAdmin(w, r); !ok {
+	if _, ok := requireCatalogScope(w, r, service.ScopeImageRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -271,7 +288,7 @@ type templateRequest struct {
 
 // TemplateCreate registers a template on top of an image.
 func (Catalog) TemplateCreate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAdmin(w, r); !ok {
+	if _, ok := requireCatalogScope(w, r, service.ScopeTemplateRW); !ok {
 		return
 	}
 	req := templateRequest{}
@@ -398,7 +415,7 @@ func (Catalog) TemplateGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (Catalog) TemplateDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAdmin(w, r); !ok {
+	if _, ok := requireCatalogScope(w, r, service.ScopeTemplateRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")

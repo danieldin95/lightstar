@@ -440,6 +440,13 @@ expect_code() {
     if [[ "$HTTP_CODE" == "$expected" ]]; then ok "$label"; else bad "$label" "HTTP $HTTP_CODE (wanted $expected) $(head -c 300 "$BODY")"; fi
 }
 
+# scope_denied is true when the last request was rejected because the bearer
+# token lacks the scope the endpoint requires. Such checks SKIP instead of
+# FAIL: the API behaved as designed, the run token is just less privileged.
+scope_denied() {
+    [[ "$HTTP_CODE" == 403 ]] && grep -q "scope required" "$BODY" 2>/dev/null
+}
+
 expect_json() {
     local label=$1 field=$2 expected=$3 actual
     actual=$(json_get "$field")

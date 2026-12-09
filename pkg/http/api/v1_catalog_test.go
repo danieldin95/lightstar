@@ -275,6 +275,62 @@ func TestCatalogAdminOnly(t *testing.T) {
 	}
 }
 
+func TestCatalogScopeEnforcement(t *testing.T) {
+	password := automationFixture(t)
+	router := v1Router()
+	seedImage(t, "ubuntu-24.04")
+
+	adminToken := createToken(t, router, password, `{"name":"all","scopes":["admin"]}`)
+	tplToken := createToken(t, router, password, `{"name":"tpl","scopes":["template:rw"]}`)
+	imgToken := createToken(t, router, password, `{"name":"img","scopes":["image:rw"]}`)
+	readToken := createToken(t, router, password, `{"name":"read","scopes":["template:r","image:r"]}`)
+
+	do := func(method, target string, token createdToken, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token.Token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	// template:rw may manage templates and nothing else.
+	if w := do("POST", "http://lightstar/api/v1/template", tplToken, `{"name":"tpl-ok","image":"ubuntu-24.04"}`); w.Code != http.StatusCreated {
+		t.Fatalf("template:rw create template = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("POST", "http://lightstar/api/v1/image", tplToken, `{"name":"x"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("template:rw create image = %d %s", w.Code, w.Body.String())
+	} else if !strings.Contains(w.Body.String(), "image:rw scope required") {
+		t.Fatalf("template:rw create image message = %s", w.Body.String())
+	}
+	if w := do("DELETE", "http://lightstar/api/v1/template/tpl-ok", tplToken, ""); w.Code != http.StatusOK {
+		t.Fatalf("template:rw delete template = %d %s", w.Code, w.Body.String())
+	}
+
+	// image:rw may reach image endpoints but not template ones.
+	if w := do("POST", "http://lightstar/api/v1/template", imgToken, `{"name":"tpl-ko","image":"ubuntu-24.04"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("image:rw create template = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("POST", "http://lightstar/api/v1/image", imgToken, `{"name":"bad"}`); w.Code == http.StatusForbidden {
+		t.Fatalf("image:rw create image was denied: %s", w.Body.String())
+	}
+
+	// Read scopes do not grant writes, and reads stay open to any identity.
+	if w := do("POST", "http://lightstar/api/v1/template", readToken, `{"name":"tpl-read","image":"ubuntu-24.04"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("template:r create template = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("GET", "http://lightstar/api/v1/template", readToken, ""); w.Code != http.StatusOK {
+		t.Fatalf("template:r list templates = %d %s", w.Code, w.Body.String())
+	}
+
+	// The admin scope still covers both resources.
+	if w := do("POST", "http://lightstar/api/v1/template", adminToken, `{"name":"tpl-admin","image":"ubuntu-24.04"}`); w.Code != http.StatusCreated {
+		t.Fatalf("admin token create template = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("DELETE", "http://lightstar/api/v1/template/tpl-admin", adminToken, ""); w.Code != http.StatusOK {
+		t.Fatalf("admin token delete template = %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestApplyTemplate(t *testing.T) {
 	automationFixture(t)
 	seedImage(t, "ubuntu-24.04")

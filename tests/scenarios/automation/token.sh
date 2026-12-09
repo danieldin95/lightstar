@@ -88,6 +88,47 @@ scenario_token() {
     api_token DELETE "$token_admin" "/api/v1/token/${child_id}"
     expect_code "admin-scope token can revoke a token" 200
 
+    # Resource scopes: template:rw manages templates, image:rw manages images;
+    # neither may manage tokens or the other resource.
+    if [[ -n "$IMAGE_NAME" ]]; then
+        local name_tpl="lt-toktpl-${SUFFIX}"
+        api POST /api/v1/token "{\"name\":\"${name_tpl}\",\"scopes\":[\"template:rw\"]}"
+        expect_code "create template:rw token" 201
+        local token_tpl id_tpl
+        token_tpl=$(json_get token)
+        id_tpl=$(json_get id)
+        track_token "$id_tpl"
+        local tpl_tok="lt-toktpl-tpl-${SUFFIX}"
+        api_token POST "$token_tpl" /api/v1/template "{\"name\":\"${tpl_tok}\",\"image\":\"${IMAGE_NAME}\"}"
+        if expect_code "template:rw token can create a template" 201; then
+            track_template "$tpl_tok"
+            api_token DELETE "$token_tpl" "/api/v1/template/${tpl_tok}?force=true"
+            expect_code "template:rw token can delete a template" 200
+        fi
+        api_token POST "$token_tpl" /api/v1/image "{\"name\":\"lt-toktpl-img-${SUFFIX}\",\"datastore\":\"${IMAGE_DS}\",\"file\":\"${IMAGE_FILE}\"}"
+        expect_code "template:rw token cannot register an image" 403
+        api_token POST "$token_tpl" /api/v1/token "{\"name\":\"lt-toktpl-denied-${SUFFIX}\"}"
+        expect_code "template:rw token cannot create a token" 403
+
+        api POST /api/v1/token "{\"name\":\"lt-tokimg-${SUFFIX}\",\"scopes\":[\"image:rw\"]}"
+        expect_code "create image:rw token" 201
+        local token_img id_img
+        token_img=$(json_get token)
+        id_img=$(json_get id)
+        track_token "$id_img"
+        api_token POST "$token_img" /api/v1/template "{\"name\":\"lt-tokimg-tpl-${SUFFIX}\",\"image\":\"${IMAGE_NAME}\"}"
+        expect_code "image:rw token cannot create a template" 403
+        local img_tok="lt-tokimg-img-${SUFFIX}"
+        api_token POST "$token_img" /api/v1/image "{\"name\":\"${img_tok}\",\"datastore\":\"${IMAGE_DS}\",\"file\":\"${IMAGE_FILE}\",\"sha256\":\"${IMAGE_SHA}\"}"
+        if expect_code "image:rw token can register an image" 201; then
+            track_image "$img_tok"
+            api_token DELETE "$token_img" "/api/v1/image/${img_tok}"
+            expect_code "image:rw token can delete an image" 200
+        fi
+    else
+        skip "template:rw / image:rw token checks (no image fixture)"
+    fi
+
     # Error contract for malformed token requests.
     api POST /api/v1/token "{\"name\":\"lt-tokbad-${SUFFIX}\",\"scopes\":[\"bogus:scope\"]}"
     expect_code "unknown token scope returns 422" 422

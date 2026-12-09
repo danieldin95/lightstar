@@ -478,7 +478,9 @@ startctl --token "$LIGHTSTAR_TOKEN" health
 ```
 
 - 也可以使用全局参数 `--token`；设置后不再需要密码或会话。
-- scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`admin`。token 管理要求管理员且具备 `admin` scope。
+- scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`admin`。
+- scope 强制点：实例写接口需要 `instance:rw`；镜像注册/删除需要 `image:rw`；模板创建/删除需要 `template:rw`；Token 管理与 deploy-key secret 仍要求管理员且具备 `admin` scope。`admin` scope 覆盖全部资源。
+- 镜像/模板的读接口对已认证身份开放；`template:r`、`image:r` 目前不改变读取权限，保留给未来的按资源读取隔离。
 - `token list` 只显示元信息（不含明文与哈希）；`token delete <id>` 立即吊销，吊销后携带该 token 的请求返回 401。
 
 ### 健康检查

@@ -63,7 +63,7 @@ scenario_cli() {
         expect_key "startctl image list returns items" items
         if [[ -n "$IMAGE_NAME" ]]; then expect_listed "startctl image list shows the fixture image" name "$IMAGE_NAME"; fi
     fi
-    if [[ -n "$TEST_IMAGE" && "$AUTH_MODE" == cookie ]]; then
+    if [[ -n "$TEST_IMAGE" && -n "$IMAGE_NAME" && "$IMAGE_CREATED" == 1 ]]; then
         local cli_img="lt-cli-img-${SUFFIX}" cli_ds cli_file
         cli_ds="${TEST_IMAGE%%:*}"
         cli_file="${TEST_IMAGE#*:}"
@@ -74,15 +74,15 @@ scenario_cli() {
             cli_ok "startctl image delete --force" image delete "$cli_img" --force
         fi
     else
-        skip "startctl image register/delete (needs LIGHTSTAR_TEST_IMAGE and session admin)"
+        skip "startctl image register/delete (needs LIGHTSTAR_TEST_IMAGE and image:rw or admin scope)"
     fi
 
     # --------------------------------------------------------- templates ---
     local cli_tpl="lt-cli-tpl-${SUFFIX}"
     if [[ -z "$IMAGE_NAME" ]]; then
         skip "startctl template create --network (no image fixture)"
-    elif [[ "$AUTH_MODE" != cookie ]]; then
-        skip "startctl template create --network (needs session admin)"
+    elif [[ -z "$TPL_NAME" ]]; then
+        skip "startctl template create --network (no template write scope)"
     else
         if cli_ok "startctl template create --network" template create "$cli_tpl" --image "$IMAGE_NAME" --network "$BRIDGE" --cpu 1 --mem 512; then
             track_template "$cli_tpl"

@@ -50,6 +50,9 @@ scenario_catalog() {
             api POST /api/v1/image "{\"name\":\"${IMAGE_NAME}\",\"datastore\":\"${ds}\",\"file\":\"${file}\",\"sha256\":\"${IMAGE_SHA}\"}"
             expect_code "image registers again with the correct sha256" 201
             if [[ "$HTTP_CODE" == 201 ]]; then IMAGE_CREATED=1; else IMAGE_NAME=""; fi
+        elif scope_denied; then
+            skip "image registration (run token lacks the image:rw scope)"
+            IMAGE_NAME=""
         else
             bad "register image ${IMAGE_NAME}" "HTTP $HTTP_CODE $(head -c 300 "$BODY")"
         fi
@@ -92,7 +95,11 @@ scenario_catalog() {
     TPL_NAME="lt-tpl-${SUFFIX}"
     api POST /api/v1/template "{\"name\":\"${TPL_NAME}\",\"image\":\"${IMAGE_NAME}\",\"defaultCpu\":1,\"defaultMem\":512,\"defaultUser\":\"${CLOUD_USER}\",\"osFamily\":\"${OS_FAMILY}\",\"minDisk\":\"10GiB\",\"protected\":true,\"interfaces\":[{\"source\":\"${BRIDGE}\",\"model\":\"virtio\"}]}"
     if [[ "$HTTP_CODE" != 201 ]]; then
-        bad "create guest template ${TPL_NAME}" "HTTP $HTTP_CODE $(head -c 300 "$BODY")"
+        if scope_denied; then
+            skip "template CRUD checks (run token lacks the template:rw scope)"
+        else
+            bad "create guest template ${TPL_NAME}" "HTTP $HTTP_CODE $(head -c 300 "$BODY")"
+        fi
         TPL_NAME=""
         module_end
         return

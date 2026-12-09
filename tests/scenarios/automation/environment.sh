@@ -6,15 +6,9 @@
 # cloud-init). The happy path needs a template, a reachable git URL and a
 # booted guest, so it SKIPs when those fixtures/options are absent.
 
-scenario_environment() {
-    module_begin "environment"
-
-    # ---------------------------------------------------------- secrets ---
-    SECRET_NAME="lt-key-${SUFFIX}"
-    api POST /api/v1/secret "{\"name\":\"lt-key-bad-${SUFFIX}\",\"type\":\"pat\"}"
-    expect_code "secret of an unsupported type is rejected" 422
-    expect_json "unsupported secret type uses invalid_type" error.code invalid_type
-
+# _secret_checks exercises the deploy-key secret API. It runs only when the run
+# identity may manage secrets; deploy-key secrets require the admin scope.
+_secret_checks() {
     api POST /api/v1/secret "{\"name\":\"${SECRET_NAME}\",\"type\":\"ssh_deploy_key\"}"
     expect_code "create a deploy-key secret" 201
     expect_json "secret echoes its name" name "$SECRET_NAME"
@@ -37,6 +31,22 @@ scenario_environment() {
     expect_body_lacks "secret list contains no private key material" "PRIVATE KEY"
     api DELETE "/api/v1/secret/lt-missing-${SUFFIX}"
     expect_code "delete unknown secret returns 404" 404
+}
+
+scenario_environment() {
+    module_begin "environment"
+
+    # ---------------------------------------------------------- secrets ---
+    SECRET_NAME="lt-key-${SUFFIX}"
+    api POST /api/v1/secret "{\"name\":\"lt-key-bad-${SUFFIX}\",\"type\":\"pat\"}"
+    if scope_denied; then
+        skip "deploy-key secret checks (deploy-key secrets require an admin-scope token)"
+        SECRET_NAME=""
+    else
+        expect_code "secret of an unsupported type is rejected" 422
+        expect_json "unsupported secret type uses invalid_type" error.code invalid_type
+        _secret_checks
+    fi
 
     # ------------------------------------------------------ validations ---
     local probe_tpl="${TPL_NAME:-lt-none-${SUFFIX}}"
@@ -82,19 +92,26 @@ scenario_environment() {
 
     ENV_NAME="lt-env-${SUFFIX}"
     local repo_path="/home/${CLOUD_USER}/repo"
-    local body_auth body_plain
-    body_auth=$(printf '{"name":"%s","template":"%s","project":{"url":"%s","path":"%s","auth":{"type":"ssh_deploy_key","secretRef":"%s"}},"sshKeys":["%s"]}' \
-        "$ENV_NAME" "$TPL_NAME" "$GIT_URL" "$repo_path" "$SECRET_NAME" "$SSH_PUB")
+    local body_auth="" body_plain
+    if [[ -n "$SECRET_NAME" ]]; then
+        body_auth=$(printf '{"name":"%s","template":"%s","project":{"url":"%s","path":"%s","auth":{"type":"ssh_deploy_key","secretRef":"%s"}},"sshKeys":["%s"]}' \
+            "$ENV_NAME" "$TPL_NAME" "$GIT_URL" "$repo_path" "$SECRET_NAME" "$SSH_PUB")
+    fi
     body_plain=$(printf '{"name":"%s","template":"%s","project":{"url":"%s","path":"%s"},"sshKeys":["%s"]}' \
         "$ENV_NAME" "$TPL_NAME" "$GIT_URL" "$repo_path" "$SSH_PUB")
 
     local env_auth_ref=0
-    api POST /api/v1/environment "$body_auth"
-    if [[ "$HTTP_CODE" == 201 ]]; then
-        env_auth_ref=1
-    elif [[ "$HTTP_CODE" == 422 ]]; then
-        # The git fixture may not accept a deploy key (e.g. it is served over
-        # ssh and the generated key is not registered); retry without auth.
+    if [[ -n "$body_auth" ]]; then
+        api POST /api/v1/environment "$body_auth"
+        if [[ "$HTTP_CODE" == 201 ]]; then
+            env_auth_ref=1
+        elif [[ "$HTTP_CODE" == 422 ]]; then
+            # The git fixture may not accept a deploy key (e.g. it is served
+            # over ssh and the generated key is not registered); retry without
+            # auth.
+            api POST /api/v1/environment "$body_plain"
+        fi
+    else
         api POST /api/v1/environment "$body_plain"
     fi
     if [[ "$HTTP_CODE" != 201 ]]; then
@@ -201,8 +218,12 @@ scenario_environment() {
     expect_code "deleted environment returns 404" 404
     api GET "/api/v1/instance/by-name/${env_guest}"
     expect_code "environment guest was removed with the environment" 404
-    api DELETE "/api/v1/secret/${SECRET_NAME}"
-    expect_code "delete the deploy-key secret after the environment is gone" 200
+    if [[ -n "$SECRET_NAME" ]]; then
+        api DELETE "/api/v1/secret/${SECRET_NAME}"
+        expect_code "delete the deploy-key secret after the environment is gone" 200
+    else
+        skip "delete the deploy-key secret (the run token cannot manage secrets)"
+    fi
     ENV_NAME=""
 
     module_end

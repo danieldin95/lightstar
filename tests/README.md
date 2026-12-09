@@ -79,7 +79,7 @@ Flags win over the environment.
 | `--url` | `LIGHTSTAR_URL` | `https://127.0.0.1:10010` | Server base URL |
 | `--user` | `LIGHTSTAR_USER` | `admin` | Login name |
 | `--password` | `LIGHTSTAR_PASSWORD` | unset | Login password (required unless `--token`) |
-| `--token` | `LIGHTSTAR_TOKEN` | unset | Pre-issued bearer token; skips session login. Use an `admin`-scope token for the full suite |
+| `--token` | `LIGHTSTAR_TOKEN` | unset | Pre-issued bearer token; skips session login. `instance:rw,image:rw,template:rw` covers everything except deploy-key secrets; the full suite wants an `admin`-scope token. Checks rejected for a missing scope are reported as SKIP |
 | `--image` | `LIGHTSTAR_TEST_IMAGE` | unset | `datastore@NN:relative/file` image to register as the fixture |
 | `--git-url` | `LIGHTSTAR_TEST_GIT_URL` | unset | Public/clonable git URL for the environment happy path |
 | `--bridge` | `LIGHTSTAR_TEST_BRIDGE` | `virbr0` | Bridge written into the template `interfaces` |
@@ -113,7 +113,7 @@ Template reference protection is covered by `go test -mod=vendor ./pkg/http/api 
 
 | Capability | Module(s) | Main checks |
 | --- | --- | --- |
-| M1 API token + v1 contract | `health`, `token`, `gaps` | Public `/api/health`; auth `/api/v1/health`; error envelope; token create/list/revoke, `lst_` prefix, default `instance:rw` scope, `instance:r` cannot create, admin-scope token can manage tokens, invalid scope/expiry, 1s expiry, invalid bearer never falls back to the cookie, `token:<name>` audit identity; designed-but-absent endpoints are probed as SKIP |
+| M1 API token + v1 contract | `health`, `token`, `gaps` | Public `/api/health`; auth `/api/v1/health`; error envelope; token create/list/revoke, `lst_` prefix, default `instance:rw` scope, `instance:r` cannot create, admin-scope token can manage tokens, `template:rw`/`image:rw` tokens manage only their resource and cannot mint tokens, invalid scope/expiry, 1s expiry, invalid bearer never falls back to the cookie, `token:<name>` audit identity; designed-but-absent endpoints are probed as SKIP |
 | M2 labels, idempotency, by-name, batch | `instance` | User labels + system label filtering (`?label=k=v,k2`, invalid selector 400), by-name 200/404, `Idempotency-Key` replay + 409 on a different body, batch count bounds 0/51, 202 task, progress/items polling, task list/404, batch guests exist by name |
 | M3 images + templates | `catalog` | Image register/get/list/delete, duplicate 409, missing/absolute file 400, wrong sha256 422 `checksum_mismatch`, correct sha 201; template CRUD, defaults (v1/2 vCPU/2048 MiB), `interfaces` persisted + model default + >8/empty-source 422, protected delete 409/force 200, image in-use 409 |
 | M4 cloud-init + guest agent | `instance` | Create with linked clone, `cloudInit.sshKeys`/hostname/user, real SSH login with the generated key, `guestAgent` reported by status, invalid SSH key 422 |
@@ -220,7 +220,8 @@ SKIP so the coverage gap is explicit in the report:
 
 Known implementation boundaries (documented in `docs/product-roadmap.md` §5.10)
 are not treated as failures: idempotency is process-local, token scopes are only
-enforced by the token/instance APIs (template/image scopes are reserved), events
+enforced for writes (instance:rw, image:rw, template:rw; reads stay open and
+deploy-key secrets require admin), events
 are in-process (task records persist in `tasks.json`), port mappings do not survive a service restart, and
 unauthenticated `/api/v1` routes can be short-circuited by the HTTP middleware
 with a plain 401 instead of the v1 error envelope (the suite reports the

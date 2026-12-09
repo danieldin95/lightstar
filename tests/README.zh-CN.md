@@ -74,7 +74,7 @@ tests/automation.sh --skip-boot --token "$LIGHTSTAR_TOKEN"
 | `--url` | `LIGHTSTAR_URL` | `https://127.0.0.1:10010` | 服务地址 |
 | `--user` | `LIGHTSTAR_USER` | `admin` | 登录用户 |
 | `--password` | `LIGHTSTAR_PASSWORD` | 无 | 登录密码（未使用 `--token` 时必填） |
-| `--token` | `LIGHTSTAR_TOKEN` | 无 | 已有 Bearer Token，跳过会话登录；完整运行建议使用 `admin` scope 的 Token |
+| `--token` | `LIGHTSTAR_TOKEN` | 无 | 已有 Bearer Token，跳过会话登录；`instance:rw,image:rw,template:rw` 可跑除 deploy-key secret 外的全部检查，完整运行使用 `admin` scope 的 Token。缺少 scope 被拒的检查记为 SKIP |
 | `--image` | `LIGHTSTAR_TEST_IMAGE` | 无 | 注册为夹具的镜像，格式 `datastore@NN:相对路径` |
 | `--git-url` | `LIGHTSTAR_TEST_GIT_URL` | 无 | 环境 happy path 使用的可克隆 git 地址 |
 | `--bridge` | `LIGHTSTAR_TEST_BRIDGE` | `virbr0` | 写入模板 `interfaces` 的网桥 |
@@ -103,7 +103,7 @@ LightStar 宿主机上（默认只绑定 `127.0.0.1`）。
 
 | 能力 | 模块 | 主要检查 |
 | --- | --- | --- |
-| M1 API Token 与 v1 契约 | `health`、`token`、`gaps` | 公有 `/api/health`；认证 `/api/v1/health`；错误信封；Token 创建/列表/吊销、`lst_` 前缀、默认 `instance:rw`、`instance:r` 不能建机、admin scope 可管理 Token、非法 scope/过期时间、1 秒过期、非法 Bearer 不回退 cookie、`token:<name>` 审计身份；设计未实现接口探测后记 SKIP |
+| M1 API Token 与 v1 契约 | `health`、`token`、`gaps` | 公有 `/api/health`；认证 `/api/v1/health`；错误信封；Token 创建/列表/吊销、`lst_` 前缀、默认 `instance:rw`、`instance:r` 不能建机、admin scope 可管理 Token、`template:rw`/`image:rw` Token 只能管理各自资源且不能创建 Token、非法 scope/过期时间、1 秒过期、非法 Bearer 不回退 cookie、`token:<name>` 审计身份；设计未实现接口探测后记 SKIP |
 | M2 标签、幂等、按名、批量 | `instance` | 用户标签与系统标签过滤（`?label=k=v,k2`，非法选择器 400）、按名 200/404、`Idempotency-Key` 重放与不同 body 409、批量 0/51 台 400、202 任务、进度/items 轮询、任务列表/404、批量客户机按名存在 |
 | M3 镜像与模板 | `catalog` | 镜像注册/详情/列表/删除、重复 409、缺失/绝对路径 400、错误 sha256 422 `checksum_mismatch`、正确 sha 201；模板 CRUD、默认值（v1/2 vCPU/2048 MiB）、`interfaces` 持久化与 model 默认、>8 或空 source 422、protected 删除 409/force 200、镜像被引用 409 |
 | M4 cloud-init 与 guest agent | `instance` | linked clone 创建、`cloudInit.sshKeys`/hostname/user、用生成的密钥真实 SSH 登录、status 上报 `guestAgent`、非法 SSH key 422 |
@@ -201,7 +201,8 @@ Deploy Key 在失败后仍会被清理。
 - 在线快照（离线快照仍由旧 `/api` 接口提供）
 
 `docs/product-roadmap.md` §5.10 记录的实现边界不作为失败：幂等缓存仅在进程内、
-Token scope 目前只在 Token/实例接口强制（模板/镜像 scope 预留）、事件不持久化
+Token scope 只对写接口强制（`instance:rw`、`image:rw`、`template:rw`；读取开放，
+deploy-key secret 仍要求 admin）、事件不持久化
 （任务记录通过 `tasks.json` 持久化）、端口映射在服务重启后需重建；未认证的 `/api/v1` 路由可能被 HTTP
 中间件以纯文本 401 提前拦截而不是 v1 错误信封（此时套件把信封检查记为 SKIP）。
 
