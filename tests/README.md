@@ -82,6 +82,7 @@ Flags win over the environment.
 | `--token` | `LIGHTSTAR_TOKEN` | unset | Pre-issued bearer token; skips session login. `instance:rw,image:rw,template:rw` covers everything except deploy-key secrets; the full suite wants an `admin`-scope token. Checks rejected for a missing scope are reported as SKIP |
 | `--image` | `LIGHTSTAR_TEST_IMAGE` | unset | `datastore@NN:relative/file` image to register as the fixture |
 | `--git-url` | `LIGHTSTAR_TEST_GIT_URL` | unset | Public/clonable git URL for the environment happy path |
+| `--secret` | `LIGHTSTAR_TEST_SECRET` | unset | Pre-existing deploy-key secret to clone a private repository; its CRUD checks and cleanup are skipped (the secret is only used) |
 | `--bridge` | `LIGHTSTAR_TEST_BRIDGE` | `virbr0` | Bridge written into the template `interfaces` |
 | `--os-family` | `LIGHTSTAR_TEST_OS_FAMILY` | `linux` | Template `osFamily`; `linux` selects the virtio NIC model (the default branch forces rtl8139) |
 | `--timeout` | `LIGHTSTAR_TIMEOUT` | `60` | Per-request and status-poll timeout (seconds) |

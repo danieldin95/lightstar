@@ -37,15 +37,25 @@ scenario_environment() {
     module_begin "environment"
 
     # ---------------------------------------------------------- secrets ---
-    SECRET_NAME="lt-key-${SUFFIX}"
-    api POST /api/v1/secret "{\"name\":\"lt-key-bad-${SUFFIX}\",\"type\":\"pat\"}"
-    if scope_denied; then
-        skip "deploy-key secret checks (deploy-key secrets require an admin-scope token)"
-        SECRET_NAME=""
+    # SECRET_OWNED marks a deploy-key secret this run created (it is deleted at
+    # the end); a pre-existing secret supplied with --secret is only used.
+    SECRET_NAME=""
+    SECRET_OWNED=0
+    if [[ -n "$SECRET" ]]; then
+        SECRET_NAME="$SECRET"
+        skip "deploy-key secret CRUD (using the pre-existing secret ${SECRET_NAME})"
     else
-        expect_code "secret of an unsupported type is rejected" 422
-        expect_json "unsupported secret type uses invalid_type" error.code invalid_type
-        _secret_checks
+        SECRET_NAME="lt-key-${SUFFIX}"
+        api POST /api/v1/secret "{\"name\":\"lt-key-bad-${SUFFIX}\",\"type\":\"pat\"}"
+        if scope_denied; then
+            skip "deploy-key secret checks (deploy-key secrets require an admin-scope token)"
+            SECRET_NAME=""
+        else
+            expect_code "secret of an unsupported type is rejected" 422
+            expect_json "unsupported secret type uses invalid_type" error.code invalid_type
+            _secret_checks
+            SECRET_OWNED=1
+        fi
     fi
 
     # ------------------------------------------------------ validations ---
@@ -105,10 +115,11 @@ scenario_environment() {
         api POST /api/v1/environment "$body_auth"
         if [[ "$HTTP_CODE" == 201 ]]; then
             env_auth_ref=1
-        elif [[ "$HTTP_CODE" == 422 ]]; then
-            # The git fixture may not accept a deploy key (e.g. it is served
-            # over ssh and the generated key is not registered); retry without
-            # auth.
+        elif [[ "$HTTP_CODE" == 422 && "$SECRET_OWNED" == 1 ]]; then
+            # The git fixture may not accept the key this run generated (e.g. it
+            # is served over ssh and the key is not registered); retry without
+            # auth. A pre-existing --secret is authoritative, so its failure is
+            # reported instead of silently falling back.
             api POST /api/v1/environment "$body_plain"
         fi
     else
@@ -155,10 +166,12 @@ scenario_environment() {
     expect_present "environment SSH bundle reports state" state
     expect_present "environment SSH bundle reports a user" user
 
-    if [[ "$env_auth_ref" == 1 ]]; then
+    if [[ "$env_auth_ref" == 1 && "$SECRET_OWNED" == 1 ]]; then
         api DELETE "/api/v1/secret/${SECRET_NAME}"
         expect_code "secret referenced by an environment cannot be deleted" 409
         expect_json "secret in-use uses the in_use code" error.code in_use
+    elif [[ "$env_auth_ref" == 1 ]]; then
+        skip "secret-in-use protection (--secret was supplied; the secret is not managed by this run)"
     else
         skip "secret-in-use protection (environment was created without deploy-key auth)"
     fi
@@ -218,9 +231,11 @@ scenario_environment() {
     expect_code "deleted environment returns 404" 404
     api GET "/api/v1/instance/by-name/${env_guest}"
     expect_code "environment guest was removed with the environment" 404
-    if [[ -n "$SECRET_NAME" ]]; then
+    if [[ "$SECRET_OWNED" == 1 ]]; then
         api DELETE "/api/v1/secret/${SECRET_NAME}"
         expect_code "delete the deploy-key secret after the environment is gone" 200
+    elif [[ -n "$SECRET_NAME" ]]; then
+        skip "delete the deploy-key secret (pre-existing ${SECRET_NAME} is kept)"
     else
         skip "delete the deploy-key secret (the run token cannot manage secrets)"
     fi

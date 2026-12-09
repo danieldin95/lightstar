@@ -77,6 +77,7 @@ tests/automation.sh --skip-boot --token "$LIGHTSTAR_TOKEN"
 | `--token` | `LIGHTSTAR_TOKEN` | 无 | 已有 Bearer Token，跳过会话登录；`instance:rw,image:rw,template:rw` 可跑除 deploy-key secret 外的全部检查，完整运行使用 `admin` scope 的 Token。缺少 scope 被拒的检查记为 SKIP |
 | `--image` | `LIGHTSTAR_TEST_IMAGE` | 无 | 注册为夹具的镜像，格式 `datastore@NN:相对路径` |
 | `--git-url` | `LIGHTSTAR_TEST_GIT_URL` | 无 | 环境 happy path 使用的可克隆 git 地址 |
+| `--secret` | `LIGHTSTAR_TEST_SECRET` | 无 | 复用已有 deploy-key Secret 克隆私有仓库；跳过该 Secret 的 CRUD 与清理（只读使用） |
 | `--bridge` | `LIGHTSTAR_TEST_BRIDGE` | `virbr0` | 写入模板 `interfaces` 的网桥 |
 | `--os-family` | `LIGHTSTAR_TEST_OS_FAMILY` | `linux` | 模板 `osFamily`；`linux` 才会使用 virtio 网卡（其它分支会强制 rtl8139） |
 | `--timeout` | `LIGHTSTAR_TIMEOUT` | `60` | 单请求与状态轮询超时（秒） |

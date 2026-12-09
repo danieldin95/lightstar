@@ -29,6 +29,7 @@ TIMEOUT="${LIGHTSTAR_TIMEOUT:-60}"
 STARTCTL="${LIGHTSTAR_STARTCTL:-$ROOT/build/startctl}"
 TEST_IMAGE="${LIGHTSTAR_TEST_IMAGE:-}"
 GIT_URL="${LIGHTSTAR_TEST_GIT_URL:-}"
+SECRET="${LIGHTSTAR_TEST_SECRET:-}"
 BRIDGE="${LIGHTSTAR_TEST_BRIDGE:-virbr0}"
 CLOUD_USER="${LIGHTSTAR_TEST_CLOUD_USER:-ubuntu}"
 OS_FAMILY="${LIGHTSTAR_TEST_OS_FAMILY:-linux}"
@@ -51,6 +52,8 @@ Options (flags win over the environment):
                                                       (LIGHTSTAR_TOKEN)
   --image DS:FILE      datastore image to register    (LIGHTSTAR_TEST_IMAGE)
   --git-url URL        public git repo for env tests  (LIGHTSTAR_TEST_GIT_URL)
+  --secret NAME        existing deploy-key secret for the env happy path
+                                                      (LIGHTSTAR_TEST_SECRET)
   --bridge NAME        template NIC bridge            (LIGHTSTAR_TEST_BRIDGE)
   --os-family NAME     template guest family          (LIGHTSTAR_TEST_OS_FAMILY)
   --timeout SECONDS    per-request / poll timeout     (LIGHTSTAR_TIMEOUT)
@@ -67,6 +70,7 @@ Environment only:
   LIGHTSTAR_STARTCTL        startctl binary (default build/startctl)
   LIGHTSTAR_TEST_CLOUD_USER cloud-init login user (default ubuntu)
   LIGHTSTAR_TEST_OS_FAMILY  guest family; "linux" selects virtio NICs (default linux)
+  LIGHTSTAR_TEST_SECRET     same as --secret
   LIGHTSTAR_SKIP_BOOT=1     same as --skip-boot
   LIGHTSTAR_VERIFY_CLONE=1  same as --verify-clone
   LIGHTSTAR_INSECURE=0      same as --no-insecure
@@ -87,6 +91,7 @@ while [[ $# -gt 0 ]]; do
         --token) BEARER="${2:?--token needs a value}"; shift 2 ;;
         --image) TEST_IMAGE="${2:?--image needs a value}"; shift 2 ;;
         --git-url) GIT_URL="${2:?--git-url needs a value}"; shift 2 ;;
+        --secret) SECRET="${2:?--secret needs a value}"; shift 2 ;;
         --bridge) BRIDGE="${2:?--bridge needs a value}"; shift 2 ;;
         --os-family) OS_FAMILY="${2:?--os-family needs a value}"; shift 2 ;;
         --timeout) TIMEOUT="${2:?--timeout needs a value}"; shift 2 ;;

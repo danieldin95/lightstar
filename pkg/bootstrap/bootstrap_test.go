@@ -59,11 +59,16 @@ func TestUserDataIncludesDeployKeyAndClone(t *testing.T) {
 		"--branch", "main", "make setup", "known_hosts",
 		"StrictHostKeyChecking=yes", "trap", "rm -f", "/home/ubuntu/.ssh/lightstar_deploy_key",
 		DefaultLogPath, ConsoleMarker + " start", "mark clone running", "mark post-create running",
-		"/dev/ttyS0", "exec > >(tee -a ", ">/dev/null",
+		"/dev/ttyS0", "exec > >(tee -a ", ">/dev/null", StagingDir,
 	} {
 		if !strings.Contains(flat, want) {
 			t.Fatalf("user-data missing %q:\n%s", want, flat)
 		}
+	}
+	// cloud-init writes these files before it creates the login user on stock
+	// cloud images, so write_files must not name that user as the owner.
+	if strings.Contains(string(data), "owner:") {
+		t.Fatalf("write_files must not set owner:\n%s", data)
 	}
 }
 

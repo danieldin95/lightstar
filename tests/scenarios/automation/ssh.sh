@@ -70,7 +70,21 @@ scenario_ssh() {
         module_end
         return
     fi
-    api POST "/api/v1/instance/${VM_UUID}/portmap" '{"guestPort":22,"protocol":"tcp"}'
+    # A suite that runs on the LightStar host can reach a loopback-bound
+    # mapping directly. From another machine the mapping must bind 0.0.0.0 and
+    # the TCP check has to use the server address from --url.
+    local probe_host="127.0.0.1" bind_json="" url_host
+    url_host="${URL#*://}"; url_host="${url_host%%/*}"
+    if [[ "$url_host" == \[* ]]; then
+        url_host="${url_host%%]*}"; url_host="${url_host#[}"
+    else
+        url_host="${url_host%%:*}"
+    fi
+    if [[ "$url_host" != "127.0.0.1" && "$url_host" != "localhost" && "$url_host" != "::1" ]]; then
+        bind_json=',"bind":"0.0.0.0"'
+        probe_host="$url_host"
+    fi
+    api POST "/api/v1/instance/${VM_UUID}/portmap" "{\"guestPort\":22,\"protocol\":\"tcp\"${bind_json}}"
     if [[ "$HTTP_CODE" != 201 ]]; then
         bad "create port mapping" "HTTP $HTTP_CODE $(head -c 300 "$BODY")"
         module_end
@@ -98,12 +112,13 @@ scenario_ssh() {
     expect_contains "SSH bundle command uses the mapped port" "$(json_get command)" "$host_port"
     expect_contains "SSH config snippet uses the mapped port" "$(json_get configSnippet)" "Port ${host_port}"
 
-    if python3 - "$host_port" <<'PY'
+    if python3 - "$probe_host" "$host_port" <<'PY'
 import socket, sys, time
-port = int(sys.argv[1])
+host = sys.argv[1]
+port = int(sys.argv[2])
 for _ in range(10):
     try:
-        sock = socket.create_connection(("127.0.0.1", port), timeout=2)
+        sock = socket.create_connection((host, port), timeout=2)
         sock.close()
         sys.exit(0)
     except OSError:
@@ -113,7 +128,7 @@ PY
     then
         ok "mapped port accepts a real TCP connection"
     else
-        bad "mapped port accepts a real TCP connection" "127.0.0.1:${host_port} refused"
+        bad "mapped port accepts a real TCP connection" "${probe_host}:${host_port} refused"
     fi
 
     api DELETE "/api/v1/instance/${VM_UUID}/portmap/${map_id}"

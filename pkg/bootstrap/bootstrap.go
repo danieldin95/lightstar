@@ -35,6 +35,11 @@ const (
 	DefaultLogPath = "/var/log/lightstar-bootstrap.log"
 	// ConsoleMarker prefixes every line the API parses out of the console.
 	ConsoleMarker = "== lightstar-bootstrap"
+	// StagingDir holds the deploy key and known_hosts until the runcmd stage
+	// installs them for the login user. cloud-init writes regular files before
+	// it creates the login user on stock cloud images, so an `owner:` pointing
+	// at that user fails and the file is dropped.
+	StagingDir = "/var/lib/lightstar-bootstrap"
 )
 
 // runGit is injectable so preflight tests do not touch the network.
@@ -111,6 +116,8 @@ func UserData(cfg Config) (string, error) {
 	}
 	keyPath := path.Join(sshDir, "lightstar_deploy_key")
 	knownPath := path.Join(sshDir, "known_hosts")
+	keyStage := path.Join(StagingDir, "deploy_key")
+	knownStage := path.Join(StagingDir, "known_hosts")
 
 	writeFiles := make([]interface{}, 0, 2)
 	logPath := strings.TrimSpace(cfg.LogPath)
@@ -140,11 +147,20 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		fmt.Sprintf("install -d -m 0700 -o %s -g %s %s", user, user, shellQuote(sshDir)),
 		fmt.Sprintf("install -d -o %s -g %s %s", user, user, shellQuote(path.Dir(repoPath))),
 	}
+	// The exit trap closes the transcript even when a stage fails early, and
+	// removes the temporary deploy key and the staged credentials.
+	cleanup := "mark_end"
+	if cfg.DeployKey != "" {
+		cleanup = "rm -f " + shellQuote(keyPath) + " " + shellQuote(keyStage) +
+			" " + shellQuote(knownStage) + "; mark_end"
+	}
+	script = append(script, "trap "+shellQuote(cleanup)+" EXIT")
 	gitEnv := ""
 	if cfg.DeployKey != "" {
+		// Stage as root; the runcmd stage installs the files for the user once
+		// cloud-init has created the account.
 		writeFiles = append(writeFiles, map[string]interface{}{
-			"path":        keyPath,
-			"owner":       user + ":" + user,
+			"path":        keyStage,
 			"permissions": "0600",
 			"content":     cfg.DeployKey,
 		})
@@ -152,8 +168,7 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		if cfg.KnownHosts != "" {
 			hostCheck = "yes"
 			writeFiles = append(writeFiles, map[string]interface{}{
-				"path":        knownPath,
-				"owner":       user + ":" + user,
+				"path":        knownStage,
 				"permissions": "0600",
 				"content":     cfg.KnownHosts,
 			})
@@ -161,6 +176,14 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		gitEnv = "GIT_SSH_COMMAND=" + shellQuote("ssh -i "+keyPath+
 			" -o IdentitiesOnly=yes -o StrictHostKeyChecking="+hostCheck+
 			" -o UserKnownHostsFile="+knownPath)
+	}
+	if cfg.DeployKey != "" {
+		script = append(script,
+			fmt.Sprintf("install -m 0600 -o %s -g %s %s %s", user, user, shellQuote(keyStage), shellQuote(keyPath)))
+	}
+	if cfg.KnownHosts != "" {
+		script = append(script,
+			fmt.Sprintf("install -m 0600 -o %s -g %s %s %s", user, user, shellQuote(knownStage), shellQuote(knownPath)))
 	}
 	clone := "git clone --depth 1"
 	if ref := strings.TrimSpace(cfg.Ref); ref != "" {
@@ -170,13 +193,6 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 	if gitEnv != "" {
 		clone = gitEnv + " " + clone
 	}
-	// The exit trap closes the transcript even when a stage fails early, and
-	// removes the temporary deploy key.
-	cleanup := "mark_end"
-	if cfg.DeployKey != "" {
-		cleanup = "rm -f " + shellQuote(keyPath) + "; mark_end"
-	}
-	script = append(script, "trap "+shellQuote(cleanup)+" EXIT")
 	script = append(script, "mark clone running")
 	script = append(script,
 		"su - "+user+" -c "+shellQuote(clone)+" || { rc=$?; mark clone failed $rc; exit $rc; }")
