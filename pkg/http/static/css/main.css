@@ -4901,3 +4901,31 @@ select {
     width: 1.35rem;
     height: 1.35rem;
 }
+
+/* Image library upload ---------------------------------------------------- */
+/* The secondary "Upload Image" action sits next to the primary register
+   button; keep its outline readable on the dark dashboard and use the amber
+   accent that matches the page mark. */
+.automation-page .btn-outline-amber {
+    color: #fbbf24;
+    border-color: rgba(251, 191, 36, .55);
+    background: transparent;
+}
+
+.automation-page .btn-outline-amber:hover,
+.automation-page .btn-outline-amber:focus {
+    color: #0b1220;
+    background: #fbbf24;
+    border-color: #fbbf24;
+}
+
+.automation-page .btn-outline-amber:focus {
+    box-shadow: 0 0 0 .2rem rgba(251, 191, 36, .25);
+}
+
+.automation-page .btn-outline-amber:disabled,
+.automation-page .btn-outline-amber.disabled {
+    color: rgba(251, 191, 36, .45);
+    border-color: rgba(251, 191, 36, .28);
+    background: transparent;
+}

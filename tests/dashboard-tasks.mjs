@@ -818,6 +818,10 @@ try {
         await waitFor("!$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning");
         await click('#uploadImage');
         await waitFor("$('#uploadImageModal').hasClass('show') && !$('#uploadImageModal').data('bs.modal')._isTransitioning");
+        await check('image upload button uses the amber outline on the dark toolbar', `(() => {
+            const style = getComputedStyle(document.querySelector('#uploadImage'));
+            return style.color === 'rgb(251, 191, 36)' && style.borderTopColor === 'rgba(251, 191, 36, 0.55)';
+        })()`);
         await check('image upload dialog offers local and URL sources', `
             $('#uploadImageModal [name=source]').val() === 'local' &&
             !$('#uploadImageModal [data-source=local]').hasClass('d-none') &&
