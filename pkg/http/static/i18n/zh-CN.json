@@ -828,5 +828,6 @@
   "dhcp range hint": "可选；留空保留桥地址并自动生成其余地址",
   "edit network": "编辑网络",
   "bridge not editable": "网桥名称不可修改",
-  "network restart hint": "保存会重启活动网络，已连接的客户机可能短暂断网。"
+  "network restart hint": "保存会重启活动网络，已连接的客户机可能短暂断网。",
+  "usage trend": "使用率趋势"
 }

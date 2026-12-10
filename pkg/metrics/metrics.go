@@ -110,6 +110,7 @@ func Start() {
 	once.Do(func() {
 		go HISTORY.loop()
 		go GUESTS.loop()
+		go DATASTORES.loop()
 	})
 }
 

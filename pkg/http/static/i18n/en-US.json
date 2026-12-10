@@ -828,5 +828,6 @@
   "dhcp range hint": "Optional; empty reserves the bridge address and generates the rest",
   "edit network": "Edit network",
   "bridge not editable": "The bridge name cannot be changed",
-  "network restart hint": "Saving restarts an active network; connected guests may lose connectivity briefly."
+  "network restart hint": "Saving restarts an active network; connected guests may lose connectivity briefly.",
+  "usage trend": "Usage trend"
 }

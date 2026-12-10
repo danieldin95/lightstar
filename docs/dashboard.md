@@ -47,6 +47,10 @@ Local datastores
 
 ![Local datastores](../misc/images/datastores.png)
 
+The datastore overview shows capacity, allocation and free space. A usage
+trend window on the left samples the pool capacity every 30 seconds for the
+last hour; clicking it opens the same series with axes and a hover tooltip.
+
 ## Overview
 
 The Dashboard supports guest lifecycle and devices, snapshots, virtual

@@ -5,6 +5,11 @@ import {PoolCtl as PoolController} from "../controller/poolctl.js";
 import {Api} from "../api/api.js";
 import {VolumeRemoveWid} from "../widget/volume/volumeremove.js";
 import {VolumeApi} from "../api/volumeapi.js";
+import {I18N} from "../lib/i18n.js";
+import {formatClock} from "../lib/time.js";
+import {bindChartHover, lineChart, sparkline} from "../lib/linechart.js";
+import {formatBytes, escapeHtml} from "../widget/datastore/usagecard.js";
+import {hideModal} from "../lib/modal.js";
 
 
 export class Pool extends Container {
@@ -61,6 +66,136 @@ export class Pool extends Container {
             upload: '#uploadStoreModal',
         });
 
+        // Live usage trend: the sampler records every datastore's capacity.
+        this.view.on('click', '[data-ds-spark]', () => this.openZoom());
+        this.watchStats();
+    }
+
+    watchStats() {
+        if (this.statsTimer) {
+            window.clearInterval(this.statsTimer);
+            this.statsTimer = 0;
+        }
+        this.refreshStats();
+        this.statsTimer = window.setInterval(() => {
+            if (!this.view || this.view.length === 0 || !document.body.contains(this.view[0])) {
+                window.clearInterval(this.statsTimer);
+                this.statsTimer = 0;
+                return;
+            }
+            this.refreshStats();
+        }, 30000);
+    }
+
+    refreshStats() {
+        new DataStoreApi({uuids: this.uuid}).stats((e) => {
+            this.updateStats(e.resp || {});
+        }, () => {
+            // A failed poll keeps the values already on screen.
+        });
+    }
+
+    updateStats(resp) {
+        this.stats = resp;
+        this.statsName = resp.name || "";
+        let points = Array.isArray(resp.points) ? resp.points : [];
+        let target = this.view.find("[data-ds-spark-plot]");
+        target.html(sparkline(points, this.usageSeries(), {
+            width: 340,
+            height: 150,
+            yMax: 100,
+            start: resp.start,
+            end: resp.end,
+            yFormat: (v) => `${Math.round(v)}%`,
+        }));
+        this.view.find("[data-ds-used]").text(formatBytes(Number(resp.used) || 0));
+        this.view.find("[data-ds-pct]").text(`${(Number(resp.pct) || 0).toFixed(1)}%`);
+        if (this.zoom) {
+            this.renderZoom();
+        }
+    }
+
+    usageSeries() {
+        return [{key: "pct", color: "#38bdf8", axis: "left", label: I18N.i("used")}];
+    }
+
+    openZoom() {
+        if (!this.stats || !Array.isArray(this.stats.points) || this.stats.points.length === 0 || this.zoom) {
+            return;
+        }
+        let modal = $(this.zoomTemplate());
+        modal.on("click", "[data-ds-close]", () => hideModal(modal));
+        modal.on("hidden.bs.modal.dsstats", () => {
+            if (this.zoom === modal) {
+                this.zoom = null;
+            }
+            modal.remove();
+        });
+        this.zoom = modal;
+        modal.appendTo(document.body);
+        modal.modal("show");
+        this.renderZoom();
+    }
+
+    zoomTemplate() {
+        return `
+            <div class="modal fade gu-zoom-modal" tabindex="-1" role="dialog" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered modal-lg gu-zoom-dialog" role="document">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h5 class="modal-title">${escapeHtml(I18N.i("usage trend"))} · ${escapeHtml(this.statsName || "")}</h5>
+                            <button type="button" class="close" data-ds-close aria-label="${escapeHtml(I18N.i("close"))}">
+                                <span aria-hidden="true">&times;</span>
+                            </button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="gu-zoom-meta" data-ds-zoom-meta></div>
+                            <div data-ds-zoom-chart></div>
+                            <p class="gu-chart-hint">${escapeHtml(I18N.i("hover a point for its values"))}</p>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-outline-dark btn-sm" data-ds-close>${escapeHtml(I18N.i("close"))}</button>
+                        </div>
+                    </div>
+                </div>
+            </div>`;
+    }
+
+    renderZoom() {
+        if (!this.zoom || !this.stats) {
+            return;
+        }
+        let points = Array.isArray(this.stats.points) ? this.stats.points : [];
+        let opts = {
+            width: 1080,
+            height: 430,
+            yMax: 100,
+            start: this.stats.start,
+            end: this.stats.end,
+            yFormat: (v) => `${Math.round(v)}%`,
+            xTicks: 12,
+            hover: true,
+            empty: I18N.i("no data"),
+            tip: (point) => this.tipHTML(point),
+        };
+        let target = this.zoom.find("[data-ds-zoom-chart]");
+        target.html(lineChart(points, this.usageSeries(), opts));
+        bindChartHover(target.find(".line-chart-frame")[0], points, this.usageSeries(), opts);
+        let meta = `<span><i class="perf-dot rx"></i>${escapeHtml(I18N.i("capacity"))} ` +
+            `<b>${escapeHtml(formatBytes(Number(this.stats.capacity) || 0))}</b></span>` +
+            `<span><i class="perf-dot tx"></i>${escapeHtml(I18N.i("used"))} ` +
+            `<b>${escapeHtml(formatBytes(Number(this.stats.used) || 0))}</b></span>` +
+            `<span>${escapeHtml(this.stats.name || "-")}</span>`;
+        this.zoom.find("[data-ds-zoom-meta]").html(meta);
+    }
+
+    tipHTML(point) {
+        let pct = Number(point.pct) || 0;
+        let used = Number(point.used) || 0;
+        return `<div class="line-chart-tip-time">${escapeHtml(formatClock(Number(point.t)))}</div>` +
+            `<div class="line-chart-tip-row"><i style="background:#38bdf8"></i>` +
+            `<span>${escapeHtml(I18N.i("used"))}</span>` +
+            `<b>${escapeHtml(formatBytes(used))} · ${pct.toFixed(1)}%</b></div>`;
     }
 
     template(v) {
@@ -109,8 +244,23 @@ export class Pool extends Container {
                         <button id="refresh" type="button" class="btn btn-outline-dark btn-sm"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}</button>
                     </div>
                 </div>
-                <div class="card-body-tbl">
-                    <div class="res-overview">
+                <div class="card-body-tbl row mr-auto ml-auto pt-2 pb-2 pr-1 pl-1">
+                    <div class="col-sm-12 col-md-5 col-lg-4">
+                        <div class="ds-console">
+                            <div class="ds-console-head">
+                                <span class="ds-console-title">{{'usage trend' | i}}</span>
+                                <span class="gu-range">{{'last hour' | i}}</span>
+                            </div>
+                            <button type="button" class="ds-spark" data-ds-spark
+                                    title="{{'click the trend for the chart with axes' | i}}"
+                                    aria-label="{{'usage trend' | i}}">
+                                <span data-ds-spark-plot><span class="ds-spark-empty">{{'loading' | i}}</span></span>
+                            </button>
+                            <p class="gu-chart-hint">{{'click the trend for the chart with axes' | i}}</p>
+                        </div>
+                    </div>
+                    <div class="col-sm-12 col-md-7 col-lg-8">
+                        <div class="res-overview">
                         <div class="res-head">
                             <span class="res-name" title="{{name}}">{{name}}</span>
                             <span class="res-state st-{{state}}">{{state}}</span>
@@ -143,6 +293,7 @@ export class Pool extends Container {
                                 <dd class="res-code">{{if source}}{{source}}{{else}}-{{/if}}</dd>
                             </div>
                         </dl>
+                        </div>
                     </div>
                 </div>
             </div>

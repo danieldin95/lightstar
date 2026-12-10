@@ -1627,7 +1627,8 @@ select {
 
 /* The one hour bridge trend sits in the left column as a mini window, like the
    guest console; the tile row keeps the current rates. */
-.net-console {
+.net-console,
+.ds-console {
     max-width: 100%;
     padding: .55rem .65rem .35rem;
     border: 1px solid var(--card-border);
@@ -1635,7 +1636,8 @@ select {
     background: rgba(15, 23, 42, .35);
 }
 
-.net-console-head {
+.net-console-head,
+.ds-console-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1643,13 +1645,15 @@ select {
     margin-bottom: .35rem;
 }
 
-.net-console-title {
+.net-console-title,
+.ds-console-title {
     color: #a9bcd4;
     font-size: .72rem;
     font-weight: 600;
 }
 
-.net-console .net-spark {
+.net-console .net-spark,
+.ds-console .ds-spark {
     margin: 0;
     padding: 0;
     border: 0;
@@ -1657,11 +1661,14 @@ select {
 }
 
 .net-console .line-spark,
-.net-console .net-spark-empty {
+.net-console .net-spark-empty,
+.ds-console .line-spark,
+.ds-console .ds-spark-empty {
     height: 150px;
 }
 
-.net-spark {
+.net-spark,
+.ds-spark {
     display: block;
     width: 100%;
     padding: 0;
@@ -1670,13 +1677,15 @@ select {
     cursor: zoom-in;
 }
 
-.net-spark:focus-visible {
+.net-spark:focus-visible,
+.ds-spark:focus-visible {
     outline: 2px solid rgba(56, 189, 248, .55);
     outline-offset: 2px;
     border-radius: 6px;
 }
 
-.net-spark-empty {
+.net-spark-empty,
+.ds-spark-empty {
     display: flex;
     align-items: center;
     justify-content: center;

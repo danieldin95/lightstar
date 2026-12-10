@@ -109,6 +109,9 @@ func cachePolicy(path string) (time.Duration, time.Duration, bool) {
 		return softList, hardList, true
 	case strings.HasPrefix(path, "/api/network"):
 		return softNet, hardNet, true
+	case strings.HasPrefix(path, "/api/datastore/") && strings.HasSuffix(path, "/stats"):
+		// The datastore page polls the live capacity and usage trend.
+		return 0, 0, false
 	case strings.HasPrefix(path, "/api/datastore"):
 		return softNet, hardNet, true
 	case strings.HasPrefix(path, "/api/hyper"):

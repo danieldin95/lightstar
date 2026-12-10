@@ -34,6 +34,22 @@ export class DataStoreApi extends Api {
         });
     }
 
+    stats(data, func, fail) {
+        if (typeof data == 'function') {
+            fail = func;
+            func = data;
+            data = {};
+        }
+        let url = this.url(this.uuids[0]) + "/stats";
+        $.GET(url, (resp) => {
+            func({data, resp});
+        }).fail((e) => {
+            if (fail) {
+                fail(e);
+            }
+        });
+    }
+
     start(uuid) { this.putAction(uuid, "start"); }
     destroy(uuid) { this.putAction(uuid, "destroy"); }
     refresh(uuid) { this.putAction(uuid, "refresh"); }

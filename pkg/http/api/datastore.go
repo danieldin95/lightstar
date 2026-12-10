@@ -2,11 +2,13 @@ package api
 
 import (
 	"github.com/danieldin95/lightstar/pkg/libstar"
+	"github.com/danieldin95/lightstar/pkg/metrics"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/storage"
 	"github.com/gorilla/mux"
 	"net/http"
 	"sort"
+	"time"
 )
 
 type DataStore struct {
@@ -50,11 +52,67 @@ func (store DataStore) Router(router *mux.Router) {
 	router.HandleFunc("/api/datastore/{id}", store.Get).Methods("GET")
 	router.HandleFunc("/api/datastore/{id}/start", store.Start).Methods("PUT")
 	router.HandleFunc("/api/datastore/{id}/destroy", store.Destroy).Methods("PUT")
+	router.HandleFunc("/api/datastore/{id}/stats", store.Stats).Methods("GET")
 	router.HandleFunc("/api/datastore/{id}/refresh", store.Refresh).Methods("PUT")
 	router.HandleFunc("/api/datastore/{id}/autostart", store.Autostart).Methods("PUT")
 	router.HandleFunc("/api/datastore/{id}/clean", store.Clean).Methods("PUT")
 	router.HandleFunc("/api/datastore/{id}/remove", store.Remove).Methods("PUT")
 	router.HandleFunc("/api/datastore/{id}", store.Delete).Methods("DELETE")
+}
+
+type dataStoreStats struct {
+	Name      string                   `json:"name"`
+	Capacity  uint64                   `json:"capacity"`
+	Used      uint64                   `json:"used"`
+	Available uint64                   `json:"available"`
+	Pct       float64                  `json:"pct"`
+	At        int64                    `json:"at"`
+	Start     int64                    `json:"start"`
+	End       int64                    `json:"end"`
+	Step      int                      `json:"step"`
+	Points    []metrics.DatastorePoint `json:"points"`
+}
+
+// Stats returns the current usage and the last hour of one datastore.
+func (store DataStore) Stats(w http.ResponseWriter, r *http.Request) {
+	uuid, ok := GetArg(r, "id")
+	if !ok {
+		http.Error(w, "invalid datastore", http.StatusBadRequest)
+		return
+	}
+	pool, err := storage.LookupPoolByUUIDOrName(uuid)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	defer pool.Free()
+	now := time.Now().Unix()
+	usage, found := metrics.DATASTORES.Lookup(pool.Name)
+	if !found {
+		info, err := pool.GetInfo()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		used := info.Allocation
+		if used == 0 && info.Capacity > 0 && info.Available <= info.Capacity {
+			used = info.Capacity - info.Available
+		}
+		usage = metrics.DatastoreUsage{
+			Name: pool.Name, Capacity: info.Capacity,
+			Allocation: used, Available: info.Available, At: now,
+		}
+	}
+	pct := 0.0
+	if usage.Capacity > 0 {
+		pct = float64(usage.Allocation) / float64(usage.Capacity) * 100
+	}
+	start := now - 3600
+	ResponseJson(w, dataStoreStats{
+		Name: pool.Name, Capacity: usage.Capacity, Used: usage.Allocation,
+		Available: usage.Available, Pct: pct, At: now, Start: start, End: now,
+		Step: 30, Points: metrics.DATASTORES.History(pool.Name, start),
+	})
 }
 
 func (store DataStore) Get(w http.ResponseWriter, r *http.Request) {
