@@ -10,6 +10,7 @@ import {formatClock} from "../lib/time.js";
 import {bindChartHover, formatRate, lineChart, sparkline} from "../lib/linechart.js";
 import {escapeHtml} from "../widget/datastore/usagecard.js";
 import {hideModal} from "../lib/modal.js";
+import {usageTone} from "../lib/usage.js";
 
 export class Network extends Container {
     // {
@@ -119,10 +120,20 @@ export class Network extends Container {
         let active = Number(ports.active) || 0;
         let used = Number(leases.used) || 0;
         let pool = Number(leases.pool) || 0;
+        let portPct = total > 0 ? Math.min(100, active / total * 100) : 0;
+        let leasePct = pool > 0 ? Math.min(100, used / pool * 100) : 0;
         this.view.find("[data-net-ports]").text(String(total));
-        this.view.find("[data-net-ports-sub]").text(total > 0 ? `${active} ${I18N.i("active")}` : "");
+        this.view.find("[data-net-ports-sub]").text(
+            total > 0 ? `${active} ${I18N.i("active")} · ${portPct.toFixed(0)}%` : "");
         this.view.find("[data-net-leases]").text(String(used));
-        this.view.find("[data-net-leases-sub]").text(pool > 0 ? `${I18N.i("address pool")} ${pool}` : "");
+        this.view.find("[data-net-leases-sub]").text(
+            pool > 0 ? `${I18N.i("address pool")} ${pool} · ${leasePct.toFixed(1)}%` : "");
+        this.view.find("[data-net-ports-meter]")
+            .css("width", `${portPct.toFixed(1)}%`)
+            .attr("class", "res-meter-fill ok");
+        this.view.find("[data-net-leases-meter]")
+            .css("width", `${leasePct.toFixed(1)}%`)
+            .attr("class", `res-meter-fill ${usageTone(leasePct)}`);
         this.view.find("[data-net-rx]").text(formatRate(resp.rx));
         this.view.find("[data-net-tx]").text(formatRate(resp.tx));
         this.renderSpark();
@@ -332,11 +343,17 @@ export class Network extends Container {
                                 <span class="res-metric-label">{{'virtual ports' | i}}</span>
                                 <span class="res-metric-value" data-net-ports>--</span>
                                 <span class="res-metric-sub" data-net-ports-sub></span>
+                                <span class="res-meter">
+                                    <span class="res-meter-fill ok" data-net-ports-meter></span>
+                                </span>
                             </div>
                             <div class="res-metric">
                                 <span class="res-metric-label">{{'dhcp lease' | i}}</span>
                                 <span class="res-metric-value" data-net-leases>--</span>
                                 <span class="res-metric-sub" data-net-leases-sub></span>
+                                <span class="res-meter">
+                                    <span class="res-meter-fill" data-net-leases-meter></span>
+                                </span>
                             </div>
                             <div class="res-metric">
                                 <span class="res-metric-label">{{'bridge traffic' | i}}</span>

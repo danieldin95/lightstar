@@ -1294,6 +1294,10 @@ try {
             $('[data-net-leases-sub]').text().includes('253') &&
             $('[data-net-rx]').text() === '2.00 MiB/s' &&
             $('[data-net-tx]').text() === '1.00 MiB/s'`);
+        await check('the network cards show guest-style meters', `
+            parseFloat($('[data-net-ports-meter]').css('width')) > 70 &&
+            parseFloat($('[data-net-leases-meter]').css('width')) > 0 &&
+            $('[data-net-leases-meter]').attr('class').includes('res-meter-fill')`);
         await check('the bridge trend sits in the left mini window', `
             $('.net-console .net-spark').length === 1 && $('.net-traffic').length === 0 &&
             $('.net-spark').width() < 600 &&
