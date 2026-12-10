@@ -7,16 +7,22 @@ import (
 	"testing"
 )
 
-// TestUndefineSnapshotMetadata pins the two undefine shapes: guest removal must
-// ask libvirt to drop snapshot metadata, otherwise libvirt refuses to undefine
-// a guest that still owns snapshots, while a plain undefine stays as it is.
-func TestUndefineSnapshotMetadata(t *testing.T) {
+// removalFixture installs a virsh stand-in for a guest named "demo" that owns
+// the snapshots s1 and s2, and returns the domain plus the call log. Every
+// snapshot-delete and undefine is recorded; DOMAIN_TEST_FAIL names a snapshot
+// whose deletion must fail.
+func removalFixture(t *testing.T) (*Domain, string) {
+	t.Helper()
 	dir := t.TempDir()
-	log := filepath.Join(dir, "undefine-args")
+	log := filepath.Join(dir, "calls")
 	script := `#!/bin/sh
 if [ "$1" = "--connect" ]; then shift 2; fi
 case "$1" in
-undefine) printf '%s\n' "$*" >> "$DOMAIN_TEST_LOG" ;;
+snapshot-list) printf 's1\ns2\n' ;;
+snapshot-delete|undefine)
+  printf '%s\n' "$*" >> "$DOMAIN_TEST_LOG"
+  if [ -n "${DOMAIN_TEST_FAIL:-}" ] && [ "$3" = "$DOMAIN_TEST_FAIL" ]; then exit 1; fi
+  ;;
 esac
 exit 0
 `
@@ -29,20 +35,51 @@ exit 0
 	if err != nil {
 		t.Fatal(err)
 	}
-	dom := &Domain{Name: "demo", UUID: "uuid-demo", hyper: hyper}
+	return &Domain{Name: "demo", UUID: "uuid-demo", hyper: hyper}, log
+}
+
+// TestDropSnapshotsThenUndefine pins guest removal to the per-snapshot form.
+// `undefine --snapshots-metadata` kills libvirt 5.3 with a NULL callback, so it
+// must not come back.
+func TestDropSnapshotsThenUndefine(t *testing.T) {
+	dom, log := removalFixture(t)
+	if err := dom.DropSnapshots(); err != nil {
+		t.Fatalf("drop snapshots: %v", err)
+	}
 	if err := dom.Undefine(); err != nil {
 		t.Fatalf("undefine: %v", err)
-	}
-	if err := dom.UndefineDropSnapshots(); err != nil {
-		t.Fatalf("undefine with snapshots: %v", err)
 	}
 	data, err := os.ReadFile(log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "undefine demo\nundefine demo --snapshots-metadata"
+	want := "snapshot-delete demo s1 --metadata\n" +
+		"snapshot-delete demo s2 --metadata\n" +
+		"undefine demo"
 	if got := strings.TrimSpace(string(data)); got != want {
-		t.Fatalf("undefine args = %q, want %q", got, want)
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+	if strings.Contains(string(data), "--snapshots-metadata") {
+		t.Fatal("removal used undefine --snapshots-metadata, which crashes libvirt 5.3")
+	}
+}
+
+// TestDropSnapshotsStopsOnFailure checks the caller can stop before undefining
+// anything when a snapshot cannot be released.
+func TestDropSnapshotsStopsOnFailure(t *testing.T) {
+	dom, log := removalFixture(t)
+	t.Setenv("DOMAIN_TEST_FAIL", "s2")
+	err := dom.DropSnapshots()
+	if err == nil || !strings.Contains(err.Error(), `snapshot "s2"`) {
+		t.Fatalf("drop snapshots = %v, want a failure for s2", err)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "snapshot-delete demo s1 --metadata\nsnapshot-delete demo s2 --metadata"
+	if got := strings.TrimSpace(string(data)); got != want {
+		t.Fatalf("calls = %q, want %q", got, want)
 	}
 }
 

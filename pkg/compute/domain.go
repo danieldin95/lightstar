@@ -362,16 +362,24 @@ func (d *Domain) Undefine() error {
 	return err
 }
 
-// UndefineDropSnapshots removes the persistent definition together with any
-// snapshot metadata. libvirt refuses a plain undefine while the guest still
-// owns snapshots ("cannot delete inactive domain with snapshots"), so removing
-// a guest has to ask for the metadata to go. Snapshot data kept in external
-// files stays on the host for the caller to remove with the guest storage.
-// Reconfiguration never undefines (see reDefine), so it cannot lose snapshots
-// this way.
-func (d *Domain) UndefineDropSnapshots() error {
-	_, err := d.run("undefine", d.domainRef(), "--snapshots-metadata")
-	return err
+// DropSnapshots deletes the metadata of every snapshot the guest owns. It
+// removes them one by one instead of asking undefine for
+// --snapshots-metadata: libvirt 5.3 dereferences a NULL callback on that path
+// and kills the daemon (fixed in 5.4), while deleting a single snapshot has
+// always worked. The snapshot contents stay on disk and go away with the guest
+// images the caller removes afterwards, which is why a metadata-only delete is
+// enough.
+func (d *Domain) DropSnapshots() error {
+	snapshots, err := d.ListAllSnapshots(0)
+	if err != nil {
+		return err
+	}
+	for i := range snapshots {
+		if err := snapshots[i].DeleteMetadata(); err != nil {
+			return fmt.Errorf("snapshot %q: %w", snapshots[i].Name, err)
+		}
+	}
+	return nil
 }
 
 func (d *Domain) IsAutostart() (bool, error) {
@@ -473,6 +481,14 @@ func (s *DomainSnapshot) RevertToSnapshot(_ int) error {
 
 func (s *DomainSnapshot) Delete(_ int) error {
 	_, err := s.run("snapshot-delete", s.Domain, s.Name)
+	return err
+}
+
+// DeleteMetadata drops the snapshot from libvirt without touching the snapshot
+// contents. It is the per-snapshot form of the removal that undefine
+// --snapshots-metadata performs, and the only one libvirt 5.3 survives.
+func (s *DomainSnapshot) DeleteMetadata() error {
+	_, err := s.run("snapshot-delete", s.Domain, s.Name, "--metadata")
 	return err
 }
 
