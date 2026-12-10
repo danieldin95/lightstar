@@ -445,6 +445,22 @@ const server = createServer(async (req, res) => {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({message: 'lab success'}));
         return;
     }
+    if (pathname === '/host/edge/api/network/net-1/stats') {
+        const base = Math.floor(Date.now() / 1000) - 3600;
+        const points = [];
+        for (let i = 0; i <= 120; i++) {
+            points.push({t: base + i * 30, rx: 2 * 1024 * 1024, tx: 1024 * 1024,
+                cpu: 0, diskRead: 0, diskWrite: 0});
+        }
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            uuid: 'net-1', name: 'lab', bridge: 'ltbrlab', state: 'active',
+            ports: {total: 5, active: 4},
+            leases: {used: 3, pool: 253},
+            rx: 2 * 1024 * 1024, tx: 1024 * 1024,
+            start: base, end: base + 3600, step: 30, points,
+        }));
+        return;
+    }
     if (pathname === '/host/edge/api/network' || pathname === '/host/edge/api/network/net-1') {
         if (pathname.endsWith('/net-1') && req.method === 'PUT') {
             let body = '';
@@ -1270,6 +1286,39 @@ try {
         // the update payload.
         await send('Page.navigate', {url: url.replace('/?lang=', '/?network-detail=1&lang=')}, sessionId);
         await waitFor("window.networkPage && $('#network').length === 1");
+        await waitFor("$('[data-net-ports]').text() === '5'");
+        await check('network overview shows port, lease and bridge traffic statistics', `
+            $('[data-net-ports]').text() === '5' &&
+            $('[data-net-ports-sub]').text().includes('4') &&
+            $('[data-net-leases]').text() === '3' &&
+            $('[data-net-leases-sub]').text().includes('253') &&
+            $('[data-net-rx]').text() === '2.00 MiB/s' &&
+            $('[data-net-tx]').text() === '1.00 MiB/s'`);
+        await check('the overview draws the one hour bridge traffic trend', `
+            $('.net-spark .line-spark path.line-spark-line').length === 2 &&
+            document.querySelector('.net-spark .line-spark').textContent === ''`);
+        await click('.net-spark');
+        await waitFor("$('.gu-zoom-modal').hasClass('show') && $('.gu-zoom-modal .line-chart').length === 1");
+        await check('clicking the trend opens the bridge chart with axes', `
+            $('.gu-zoom-modal .modal-title').text().includes('网桥流量') &&
+            document.querySelector('.gu-zoom-modal .line-chart').getAttribute('viewBox') === '0 0 1080 430' &&
+            $('.gu-zoom-modal .line-chart text').length >= 10 &&
+            $('.gu-zoom-modal path.line-chart-line').length === 2`);
+        await evaluate(`(() => {
+            const frame = document.querySelector('.gu-zoom-modal .line-chart-frame');
+            const svg = frame.querySelector('svg');
+            const rect = svg.getBoundingClientRect();
+            frame.dispatchEvent(new PointerEvent('pointermove', {
+                clientX: rect.left + rect.width * 0.6, clientY: rect.top + 40, bubbles: true,
+            }));
+        })()`);
+        await check('hovering the bridge chart shows its coordinates', `
+            $('.gu-zoom-modal .line-chart-tip').css('display') !== 'none' &&
+            $('.gu-zoom-modal .line-chart-tip').text().includes('接收') &&
+            $('.gu-zoom-modal .line-chart-tip').text().includes('2.00 MiB/s') &&
+            /[+-]\\d\\d:\\d\\d/.test($('.gu-zoom-modal .line-chart-tip').text())`);
+        await click('.gu-zoom-modal [data-net-close]');
+        await waitFor("$('.gu-zoom-modal').length === 0 && $('.modal-backdrop').length === 0");
         await check('network page shows the DNS servers and domain', `
             $('#network .res-facts').text().includes('8.8.8.8, 1.1.1.1') &&
             $('#network .res-facts').text().includes('lab.local')`);

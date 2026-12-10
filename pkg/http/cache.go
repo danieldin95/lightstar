@@ -96,6 +96,9 @@ func cachePolicy(path string) (time.Duration, time.Duration, bool) {
 		// Small in-memory query; the chart auto-refreshes and must see the
 		// current window end instead of a stale one.
 		return 0, 0, false
+	case strings.HasPrefix(path, "/api/network/") && strings.HasSuffix(path, "/stats"):
+		// The network page polls the live port, lease and traffic series.
+		return 0, 0, false
 	case strings.HasPrefix(path, "/api/instance/usage"):
 		// The guest usage chart slides with "now" as well, and both the
 		// sampled snapshot and the 1h series are in-memory reads.

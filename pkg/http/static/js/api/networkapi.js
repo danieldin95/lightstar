@@ -28,6 +28,24 @@ export class NetworkApi extends Api {
         return super.url('/network');
     }
 
+    // stats loads the live port, lease and bridge traffic statistics of one
+    // network for the detail overview.
+    stats(data, func, fail) {
+        if (typeof data == 'function') {
+            fail = func;
+            func = data;
+            data = {};
+        }
+        let url = this.url(this.uuids[0]) + "/stats";
+        $.GET(url, (resp) => {
+            func({data, resp});
+        }).fail((e) => {
+            if (fail) {
+                fail(e);
+            }
+        });
+    }
+
     // payload turns the form fields into the API body: one range object per
     // line, and the DNS servers as a list. An empty range asks the server to
     // generate one after the bridge address.

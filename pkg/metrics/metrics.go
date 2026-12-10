@@ -70,20 +70,24 @@ type sample struct {
 	tx        map[string]float64
 	diskRead  float64
 	diskWrite float64
+	// Bridge (virtual network) rates, keyed by the bridge interface name.
+	vrx map[string]float64
+	vtx map[string]float64
 }
 
 // Sampler keeps a rolling window of host CPU and physical NIC rates. It reads
 // /proc/stat and /sys/class/net, so it works in the client container as well.
 type Sampler struct {
-	mu       sync.RWMutex
-	samples  []sample
-	names    []string
-	lastCPU  cpuTimes
-	lastNet  map[string]netCounters
-	lastAt   time.Time
-	hasLast  bool
-	sysClass string
-	procStat string
+	mu         sync.RWMutex
+	samples    []sample
+	names      []string
+	lastCPU    cpuTimes
+	lastNet    map[string]netCounters
+	lastBridge map[string]netCounters
+	lastAt     time.Time
+	hasLast    bool
+	sysClass   string
+	procStat   string
 }
 
 // HISTORY is the process-wide sampler, started by Start.
@@ -129,9 +133,11 @@ func (s *Sampler) prime() {
 	}
 	names := physicalNICs(s.sysClass)
 	net := readCounters(s.sysClass, names)
+	bridges := bridgeNICs(s.sysClass)
 	s.mu.Lock()
 	s.lastCPU = cpu
 	s.lastNet = net
+	s.lastBridge = readCounters(s.sysClass, bridges)
 	s.lastAt = time.Now()
 	s.hasLast = true
 	s.names = names
@@ -145,6 +151,8 @@ func (s *Sampler) sampleAt(now time.Time) {
 	}
 	names := physicalNICs(s.sysClass)
 	net := readCounters(s.sysClass, names)
+	bridges := bridgeNICs(s.sysClass)
+	bridgeNet := readCounters(s.sysClass, bridges)
 	// Read the guest sampler before taking this sampler's lock, so the two
 	// samplers never nest their locks.
 	diskRead, diskWrite := guestDiskRate()
@@ -154,6 +162,7 @@ func (s *Sampler) sampleAt(now time.Time) {
 	if !s.hasLast {
 		s.lastCPU = cpu
 		s.lastNet = net
+		s.lastBridge = bridgeNet
 		s.lastAt = now
 		s.hasLast = true
 		s.names = names
@@ -170,12 +179,20 @@ func (s *Sampler) sampleAt(now time.Time) {
 		tx:        make(map[string]float64, len(names)),
 		diskRead:  diskRead,
 		diskWrite: diskWrite,
+		vrx:       make(map[string]float64, len(bridges)),
+		vtx:       make(map[string]float64, len(bridges)),
 	}
 	for _, name := range names {
 		prev := s.lastNet[name]
 		cur := net[name]
 		sm.rx[name] = rate(prev.rx, cur.rx, seconds)
 		sm.tx[name] = rate(prev.tx, cur.tx, seconds)
+	}
+	for _, name := range bridges {
+		prev := s.lastBridge[name]
+		cur := bridgeNet[name]
+		sm.vrx[name] = rate(prev.rx, cur.rx, seconds)
+		sm.vtx[name] = rate(prev.tx, cur.tx, seconds)
 	}
 	s.samples = append(s.samples, sm)
 	cutoff := now.Add(-Retention).Unix()
@@ -189,7 +206,23 @@ func (s *Sampler) sampleAt(now time.Time) {
 	s.names = names
 	s.lastCPU = cpu
 	s.lastNet = net
+	s.lastBridge = bridgeNet
 	s.lastAt = now
+}
+
+// Bridge returns the retained rx/tx rates of one bridge interface since the
+// given unix time. The network page uses it for the bridge traffic trend.
+func (s *Sampler) Bridge(name string, since int64) []Point {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	points := make([]Point, 0, 128)
+	for _, sm := range s.samples {
+		if sm.at < since {
+			continue
+		}
+		points = append(points, Point{Time: sm.at, RX: sm.vrx[name], TX: sm.vtx[name]})
+	}
+	return points
 }
 
 // Query returns the chart series for range ("2h" or "24h") and interface
@@ -414,6 +447,28 @@ func physicalNICs(root string) []string {
 		}
 		// A VF has a physfn link; the PF carries the host traffic we chart.
 		if _, err := os.Stat(filepath.Join(base, "device", "physfn")); err == nil {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// bridgeNICs lists the Linux bridge interfaces (virtual network bridges such as
+// virbr0). Their counters carry the traffic of every guest port on the bridge.
+func bridgeNICs(root string) []string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "lo" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, name, "bridge")); err != nil {
 			continue
 		}
 		names = append(names, name)

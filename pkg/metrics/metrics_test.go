@@ -164,6 +164,40 @@ func TestQuery24hAggregates(t *testing.T) {
 	}
 }
 
+func TestBridgeNICs(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"virbr0", "br0"} {
+		if err := os.MkdirAll(filepath.Join(root, name, "bridge"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "em1", "device"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "lo"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	got := bridgeNICs(root)
+	if len(got) != 2 || got[0] != "br0" || got[1] != "virbr0" {
+		t.Fatalf("bridgeNICs = %v, want [br0 virbr0]", got)
+	}
+}
+
+func TestBridgeSeries(t *testing.T) {
+	now := time.Now().Unix()
+	s := &Sampler{samples: []sample{
+		{at: now - 60, vrx: map[string]float64{"virbr0": 100}, vtx: map[string]float64{"virbr0": 200}},
+		{at: now - 30, vrx: map[string]float64{"virbr0": 300}, vtx: map[string]float64{"virbr0": 400}},
+	}}
+	points := s.Bridge("virbr0", now-45)
+	if len(points) != 1 || points[0].Time != now-30 || points[0].RX != 300 || points[0].TX != 400 {
+		t.Fatalf("bridge series = %+v", points)
+	}
+	if points := s.Bridge("missing", now-60); len(points) != 2 || points[0].RX != 0 {
+		t.Fatalf("missing bridge = %+v", points)
+	}
+}
+
 func TestQueryRejectsUnknownRange(t *testing.T) {
 	s := &Sampler{}
 	if _, err := s.Query("7d", ""); err == nil {

@@ -5,6 +5,11 @@ import {CollapseWid} from "../widget/collapse.js";
 import {NetworkCtl as NetworkController} from "../controller/networkctl.js";
 import {NetworkEditWid} from "../widget/network/networkedit.js";
 import {Utils} from "../lib/utils.js";
+import {I18N} from "../lib/i18n.js";
+import {formatClock} from "../lib/time.js";
+import {bindChartHover, formatRate, lineChart, sparkline} from "../lib/linechart.js";
+import {escapeHtml} from "../widget/datastore/usagecard.js";
+import {hideModal} from "../lib/modal.js";
 
 export class Network extends Container {
     // {
@@ -17,6 +22,9 @@ export class Network extends Container {
         this.default = props.default || 'lease';
         this.uuid = props.uuid;
         this.current = "#network";
+        this.stats = null;
+        this.statsTimer = 0;
+        this.zoom = null;
 
         this.render();
     }
@@ -65,6 +73,162 @@ export class Network extends Container {
             });
         });
         $(this.id('#edit')).on('click', () => editor.open(data));
+
+        // Live statistics: port and lease counts plus the bridge traffic trend.
+        this.view.on('click', '[data-net-spark]', () => this.openZoom());
+        this.watchStats(data);
+    }
+
+    // watchStats keeps the overview statistics live while the page stays open.
+    // The daemon samples the bridge counters in the background, so a refresh is
+    // one API request.
+    watchStats(data) {
+        this.statsName = data.name || "";
+        if (this.statsTimer) {
+            window.clearInterval(this.statsTimer);
+            this.statsTimer = 0;
+        }
+        this.refreshStats();
+        this.statsTimer = window.setInterval(() => {
+            if (!this.view || this.view.length === 0 || !document.body.contains(this.view[0])) {
+                window.clearInterval(this.statsTimer);
+                this.statsTimer = 0;
+                if (this.zoom) {
+                    hideModal(this.zoom);
+                    this.zoom = null;
+                }
+                return;
+            }
+            this.refreshStats();
+        }, 30000);
+    }
+
+    refreshStats() {
+        new NetworkApi({uuids: this.uuid}).stats((e) => {
+            this.updateStats(e.resp || {});
+        }, () => {
+            // A failed poll keeps the values already on screen.
+        });
+    }
+
+    updateStats(resp) {
+        this.stats = resp;
+        let ports = resp.ports || {};
+        let leases = resp.leases || {};
+        let total = Number(ports.total) || 0;
+        let active = Number(ports.active) || 0;
+        let used = Number(leases.used) || 0;
+        let pool = Number(leases.pool) || 0;
+        this.view.find("[data-net-ports]").text(String(total));
+        this.view.find("[data-net-ports-sub]").text(total > 0 ? `${active} ${I18N.i("active")}` : "");
+        this.view.find("[data-net-leases]").text(String(used));
+        this.view.find("[data-net-leases-sub]").text(pool > 0 ? `${I18N.i("address pool")} ${pool}` : "");
+        this.view.find("[data-net-rx]").text(formatRate(resp.rx));
+        this.view.find("[data-net-tx]").text(formatRate(resp.tx));
+        this.renderSpark();
+        if (this.zoom) {
+            this.renderZoom();
+        }
+    }
+
+    trafficSeries() {
+        return [
+            {key: "rx", color: "#34d399", axis: "left", label: I18N.i("receive")},
+            {key: "tx", color: "#fbbf24", axis: "left", label: I18N.i("transmit"), dash: "5 4"},
+        ];
+    }
+
+    renderSpark() {
+        let points = Array.isArray(this.stats.points) ? this.stats.points : [];
+        let target = this.view.find("[data-net-spark-plot]");
+        target.html(sparkline(points, this.trafficSeries(), {
+            width: 640,
+            height: 48,
+            start: this.stats.start,
+            end: this.stats.end,
+            yNice: "rate",
+        }));
+    }
+
+    // openZoom opens the bridge traffic trend as a full chart with axes.
+    openZoom() {
+        if (!this.stats || !Array.isArray(this.stats.points) || this.stats.points.length === 0 || this.zoom) {
+            return;
+        }
+        let modal = $(this.zoomTemplate());
+        modal.on("click", "[data-net-close]", () => hideModal(modal));
+        modal.on("hidden.bs.modal.netstats", () => {
+            if (this.zoom === modal) {
+                this.zoom = null;
+            }
+            modal.remove();
+        });
+        this.zoom = modal;
+        modal.appendTo(document.body);
+        modal.modal("show");
+        this.renderZoom();
+    }
+
+    zoomTemplate() {
+        return `
+            <div class="modal fade gu-zoom-modal" tabindex="-1" role="dialog" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered modal-lg gu-zoom-dialog" role="document">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h5 class="modal-title">${escapeHtml(I18N.i("bridge traffic"))} · ${escapeHtml(this.statsName || "")}</h5>
+                            <button type="button" class="close" data-net-close aria-label="${escapeHtml(I18N.i("close"))}">
+                                <span aria-hidden="true">&times;</span>
+                            </button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="gu-zoom-meta" data-net-zoom-meta></div>
+                            <div data-net-zoom-chart></div>
+                            <p class="gu-chart-hint">${escapeHtml(I18N.i("hover a point for its values"))}</p>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-outline-dark btn-sm" data-net-close>${escapeHtml(I18N.i("close"))}</button>
+                        </div>
+                    </div>
+                </div>
+            </div>`;
+    }
+
+    renderZoom() {
+        if (!this.zoom || !this.stats) {
+            return;
+        }
+        let points = Array.isArray(this.stats.points) ? this.stats.points : [];
+        let opts = {
+            width: 1080,
+            height: 430,
+            start: this.stats.start,
+            end: this.stats.end,
+            yFormat: formatRate,
+            yNice: "rate",
+            xTicks: 12,
+            hover: true,
+            empty: I18N.i("no data"),
+            tip: (point) => this.tipHTML(point),
+        };
+        let target = this.zoom.find("[data-net-zoom-chart]");
+        target.html(lineChart(points, this.trafficSeries(), opts));
+        bindChartHover(target.find(".line-chart-frame")[0], points, this.trafficSeries(), opts);
+        let meta = `<span><i class="perf-dot rx"></i>${escapeHtml(I18N.i("receive"))} ` +
+            `<b>${escapeHtml(formatRate(this.stats.rx))}</b></span>` +
+            `<span><i class="perf-dot tx"></i>${escapeHtml(I18N.i("transmit"))} ` +
+            `<b>${escapeHtml(formatRate(this.stats.tx))}</b></span>` +
+            `<span>${escapeHtml(this.stats.bridge || "-")}</span>`;
+        this.zoom.find("[data-net-zoom-meta]").html(meta);
+    }
+
+    tipHTML(point) {
+        let rows = [
+            ["#34d399", I18N.i("receive"), formatRate(point.rx)],
+            ["#fbbf24", I18N.i("transmit"), formatRate(point.tx)],
+        ].map(([color, label, value]) => `<div class="line-chart-tip-row">` +
+            `<i style="background:${color}"></i><span>${escapeHtml(label)}</span>` +
+            `<b>${escapeHtml(value)}</b></div>`).join("");
+        return `<div class="line-chart-tip-time">${escapeHtml(formatClock(Number(point.t)))}</div>${rows}`;
     }
 
     template(v) {
@@ -147,6 +311,35 @@ export class Network extends Container {
                                 <span class="res-metric-sub">{{if netmask}}{{netmask}}{{else}}-{{/if}}</span>
                             </div>
                         </div>
+                        <!-- Live statistics: ports, DHCP leases and bridge traffic -->
+                        <div class="res-metrics res-metrics-stats">
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'virtual ports' | i}}</span>
+                                <span class="res-metric-value" data-net-ports>--</span>
+                                <span class="res-metric-sub" data-net-ports-sub></span>
+                            </div>
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'dhcp lease' | i}}</span>
+                                <span class="res-metric-value" data-net-leases>--</span>
+                                <span class="res-metric-sub" data-net-leases-sub></span>
+                            </div>
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'bridge traffic' | i}}</span>
+                                <span class="res-metric-value res-io" title="{{'receive' | i}}">
+                                    <i class="perf-dot rx"></i><span data-net-rx>--</span>
+                                </span>
+                                <span class="res-metric-sub res-io" title="{{'transmit' | i}}">
+                                    <i class="perf-dot tx"></i><span data-net-tx>--</span>
+                                </span>
+                            </div>
+                        </div>
+                        <div class="net-traffic">
+                            <button type="button" class="net-spark" data-net-spark
+                                    aria-label="{{'bridge traffic' | i}}">
+                                <span data-net-spark-plot><span class="net-spark-empty">{{'loading' | i}}</span></span>
+                            </button>
+                        </div>
+                        <p class="gu-chart-hint">{{'click the trend for the chart with axes' | i}}</p>
                         <dl class="res-facts">
                             <div class="res-fact">
                                 <dt>{{'uuid' | i}}</dt>

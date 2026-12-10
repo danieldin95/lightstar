@@ -1,13 +1,17 @@
 package api
 
 import (
-	"github.com/danieldin95/lightstar/pkg/libstar"
-	"github.com/danieldin95/lightstar/pkg/network"
-	"github.com/danieldin95/lightstar/pkg/schema"
-	"github.com/gorilla/mux"
+	"encoding/binary"
 	"net"
 	"net/http"
 	"sort"
+	"time"
+
+	"github.com/danieldin95/lightstar/pkg/libstar"
+	"github.com/danieldin95/lightstar/pkg/metrics"
+	"github.com/danieldin95/lightstar/pkg/network"
+	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/gorilla/mux"
 )
 
 type Network struct {
@@ -24,9 +28,134 @@ func IsUniCast(address string) bool {
 	return true
 }
 
+// networkPortStats is the sampled port count of one virtual network.
+type networkPortStats struct {
+	Total  int `json:"total"`
+	Active int `json:"active"`
+}
+
+// networkLeaseStats is the DHCP lease usage of one virtual network. Pool is
+// the number of addresses in the DHCP range; zero means unknown.
+type networkLeaseStats struct {
+	Used int `json:"used"`
+	Pool int `json:"pool"`
+}
+
+// networkStats is the payload of GET /api/network/{id}/stats: the port and
+// lease counts plus the last hour of bridge traffic.
+type networkStats struct {
+	UUID   string            `json:"uuid"`
+	Name   string            `json:"name"`
+	Bridge string            `json:"bridge"`
+	State  string            `json:"state"`
+	Ports  networkPortStats  `json:"ports"`
+	Leases networkLeaseStats `json:"leases"`
+	RX     float64           `json:"rx"`
+	TX     float64           `json:"tx"`
+	Start  int64             `json:"start"`
+	End    int64             `json:"end"`
+	Step   int               `json:"step"`
+	Points []metrics.Point   `json:"points"`
+}
+
+// Stats returns the live statistics of one virtual network. The network page
+// polls it while it is open, like the guest usage card.
+func (nw Network) Stats(w http.ResponseWriter, r *http.Request) {
+	uuid, ok := GetArg(r, "id")
+	if !ok {
+		http.Error(w, "missing network id", http.StatusBadRequest)
+		return
+	}
+	obj, err := network.LookupNetwork(uuid)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	item := network.NewNetwork(*obj)
+	_ = obj.Free()
+
+	user, _ := GetUser(r)
+	used := 0
+	if leases, err := network.LookupLeases(uuid); err == nil {
+		used = len(leases)
+	}
+	end := time.Now().Unix()
+	start := end - int64(time.Hour.Seconds())
+	points := metrics.HISTORY.Bridge(item.Bridge, start)
+	if points == nil {
+		points = []metrics.Point{}
+	}
+	rx, tx := 0.0, 0.0
+	if len(points) > 0 {
+		last := points[len(points)-1]
+		rx, tx = last.RX, last.TX
+	}
+	ResponseJson(w, networkStats{
+		UUID:   uuid,
+		Name:   item.Name,
+		Bridge: item.Bridge,
+		State:  item.State,
+		Ports:  networkPortCount(&user, item.Bridge),
+		Leases: networkLeaseStats{Used: used, Pool: leasePoolSize(item.Range)},
+		RX:     rx,
+		TX:     tx,
+		Start:  start,
+		End:    end,
+		Step:   int(metrics.Interval.Seconds()),
+		Points: points,
+	})
+}
+
+// networkPortCount counts the guest interfaces that use one network. The
+// interface source is the bridge name, and a port is active when the guest
+// side has a host device attached.
+func networkPortCount(user *schema.User, bridge string) networkPortStats {
+	ports := networkPortStats{}
+	if bridge == "" {
+		return ports
+	}
+	domains := schema.ListInstance{Items: make([]schema.Instance, 0, 32)}
+	Instance{}.GetByUser(user, "", &domains)
+	for _, dom := range domains.Items {
+		for _, port := range dom.Interfaces {
+			if port.Source != bridge {
+				continue
+			}
+			ports.Total++
+			if port.Device != "" {
+				ports.Active++
+			}
+		}
+	}
+	return ports
+}
+
+// leasePoolSize returns the address count of the first DHCP range.
+func leasePoolSize(ranges []schema.Range) int {
+	if len(ranges) == 0 {
+		return 0
+	}
+	start := net.ParseIP(ranges[0].Start).To4()
+	end := net.ParseIP(ranges[0].End).To4()
+	if start == nil || end == nil {
+		return 0
+	}
+	first := binary.BigEndian.Uint32(start)
+	last := binary.BigEndian.Uint32(end)
+	if last < first {
+		return 0
+	}
+	size := last - first + 1
+	if size > 1<<20 { // a huge pool is not useful as a usage denominator
+		return 0
+	}
+	return int(size)
+}
+
 func (net Network) Router(router *mux.Router) {
 	router.HandleFunc("/api/network", net.Get).Methods("GET")
 	router.HandleFunc("/api/network/{id}", net.Get).Methods("GET")
+	router.HandleFunc("/api/network/{id}/stats", net.Stats).Methods("GET")
 	router.HandleFunc("/api/network", net.Post).Methods("POST")
 	router.HandleFunc("/api/network/{id}", net.Put).Methods("PUT")
 	router.HandleFunc("/api/network/{id}/start", net.Start).Methods("PUT")

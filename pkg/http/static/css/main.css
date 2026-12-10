@@ -1506,14 +1506,15 @@ select {
 }
 
 #instance .header .card-body,
-#network .header .card-body,
+#network #header .card-body,
 #datastore .header .card-body {
     min-height: 200px;
 }
 
-/* The guest overview stacks on narrow screens; let it grow instead of
-   being clipped by the global card-body max-height. */
-#instance .header .card-body {
+/* The guest and network overviews stack their panels; let them grow instead
+   of being clipped by the global card-body max-height. */
+#instance .header .card-body,
+#network #header .card-body {
     max-height: none;
 }
 
@@ -1617,6 +1618,43 @@ select {
     .res-metrics-4 {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+}
+
+/* Network overview statistics: a second tile row and the bridge traffic trend. */
+.res-metrics-stats {
+    margin-top: .6rem;
+}
+
+.net-traffic {
+    margin-top: .5rem;
+}
+
+.net-spark {
+    display: block;
+    width: 100%;
+    height: 48px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: zoom-in;
+}
+
+.net-spark:focus-visible {
+    outline: 2px solid rgba(56, 189, 248, .55);
+    outline-offset: 2px;
+    border-radius: 6px;
+}
+
+.net-spark .line-spark {
+    height: 48px;
+}
+
+.net-spark-empty {
+    display: flex;
+    align-items: center;
+    height: 48px;
+    color: #6b7f99;
+    font-size: .72rem;
 }
 
 .res-metric {
