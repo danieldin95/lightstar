@@ -21,6 +21,7 @@ import {InterfaceApi} from "../api/interfaceapi.js";
 import {Role} from "../lib/role.js";
 import {I18N} from "../lib/i18n.js";
 import {clampPercent, formatKiB, percentText, usageTone} from "../lib/usage.js";
+import {formatRate} from "../lib/linechart.js";
 
 // USAGE_MS matches the sampling period of the server side guest sampler.
 const USAGE_MS = 30000;
@@ -226,6 +227,7 @@ export class Guest extends Container {
         }
         let cpuPct = 0, memPct = 0;
         let cpuText = "--", memText = "--";
+        let readText = "--", writeText = "--";
         if (usage) {
             let maxCpu = Number(this.inst.maxCpu) || 0;
             let cores = Number(usage.vcpu) > 0 ? Number(usage.vcpu) : maxCpu;
@@ -244,9 +246,13 @@ export class Guest extends Container {
                     ? `${formatKiB(used)} ${I18N.i("used")} · ${percentText(memPct)}`
                     : `${I18N.i("used")} -- / ${formatKiB(total)}`;
             }
+            readText = formatRate(usage.diskRead);
+            writeText = formatRate(usage.diskWrite);
         }
         view.find("[data-cpu-usage]").text(cpuText);
         view.find("[data-mem-usage]").text(memText);
+        view.find("[data-disk-read]").text(readText);
+        view.find("[data-disk-write]").text(writeText);
         view.find("[data-cpu-meter]")
             .css("width", `${cpuPct.toFixed(1)}%`)
             .attr("class", `res-meter-fill ${usageTone(cpuPct)}`);
@@ -371,7 +377,7 @@ export class Guest extends Container {
                                 <span class="res-name" title="{{name}}">{{name}}</span>
                                 <span class="res-state st-{{state}}">{{state}}</span>
                             </div>
-                            <div class="res-metrics">
+                            <div class="res-metrics res-metrics-4">
                                 <div class="res-metric">
                                     <span class="res-metric-label">{{'processor' | i}}</span>
                                     <span class="res-metric-value">{{maxCpu}} <small>{{'cores' | i}}</small></span>
@@ -386,6 +392,15 @@ export class Guest extends Container {
                                     <span class="res-metric-sub" data-mem-usage>--</span>
                                     <span class="res-meter">
                                         <span class="res-meter-fill" data-mem-meter></span>
+                                    </span>
+                                </div>
+                                <div class="res-metric">
+                                    <span class="res-metric-label">{{'disk i/o' | i}}</span>
+                                    <span class="res-metric-value res-io" title="{{'disk read' | i}}">
+                                        <i class="perf-dot read"></i><span data-disk-read>--</span>
+                                    </span>
+                                    <span class="res-metric-sub res-io" title="{{'disk write' | i}}">
+                                        <i class="perf-dot write"></i><span data-disk-write>--</span>
                                     </span>
                                 </div>
                                 <div class="res-metric">

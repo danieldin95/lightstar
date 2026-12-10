@@ -231,7 +231,7 @@ startctl guest create clone-vm --disk-source datastore@01:/template.qcow2
 | `guest cpu <guest> <count> [mode]` | 修改 vCPU 数量和模式，省略模式时使用 `host-passthrough` |
 | `guest memory <guest> <MiB>` | 修改内存配置 |
 | `guest stats` | 查询虚拟机统计信息 |
-| `guest usage` | 查询各客户机的 CPU 与内存使用率（与服务端后台采样一致，30 秒一次） |
+| `guest usage` | 查询各客户机的 CPU、内存与磁盘吞吐（与服务端后台采样一致，30 秒一次） |
 | `guest remove <guest>` | 删除已停止的虚拟机及其自有磁盘 |
 | `guest remove <guest> --force` | 先尝试强制停止，再删除 |
 

@@ -68,16 +68,20 @@ func TestQueryPerNICAndAll(t *testing.T) {
 	s := &Sampler{
 		samples: []sample{
 			{
-				at:  now - 60,
-				cpu: 10,
-				rx:  map[string]float64{"em1": 100, "p2p1": 50},
-				tx:  map[string]float64{"em1": 200, "p2p1": 60},
+				at:        now - 60,
+				cpu:       10,
+				rx:        map[string]float64{"em1": 100, "p2p1": 50},
+				tx:        map[string]float64{"em1": 200, "p2p1": 60},
+				diskRead:  1000,
+				diskWrite: 2000,
 			},
 			{
-				at:  now - 30,
-				cpu: 20,
-				rx:  map[string]float64{"em1": 300, "p2p1": 70},
-				tx:  map[string]float64{"em1": 400, "p2p1": 80},
+				at:        now - 30,
+				cpu:       20,
+				rx:        map[string]float64{"em1": 300, "p2p1": 70},
+				tx:        map[string]float64{"em1": 400, "p2p1": 80},
+				diskRead:  3000,
+				diskWrite: 4000,
 			},
 		},
 		names: []string{"em1", "p2p1"},
@@ -97,6 +101,9 @@ func TestQueryPerNICAndAll(t *testing.T) {
 	}
 	if res.Points[1].RX != 300 || res.Points[1].TX != 400 {
 		t.Fatalf("unexpected em1 rates: %+v", res.Points[1])
+	}
+	if res.Points[1].DiskRead != 3000 || res.Points[1].DiskWrite != 4000 {
+		t.Fatalf("unexpected guest disk rates: %+v", res.Points[1])
 	}
 	if len(res.NICs) != 2 || res.NICs[0].Name != "em1" {
 		t.Fatalf("unexpected nics: %+v", res.NICs)
@@ -118,10 +125,12 @@ func TestQuery24hAggregates(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		at := base + int64(i*30)
 		samples = append(samples, sample{
-			at:  at,
-			cpu: float64(i * 5),
-			rx:  map[string]float64{"em1": float64(i * 10)},
-			tx:  map[string]float64{"em1": float64(i * 20)},
+			at:        at,
+			cpu:       float64(i * 5),
+			rx:        map[string]float64{"em1": float64(i * 10)},
+			tx:        map[string]float64{"em1": float64(i * 20)},
+			diskRead:  float64(i * 1000),
+			diskWrite: float64(i * 2000),
 		})
 	}
 	s := &Sampler{samples: samples, names: []string{"em1"}}
@@ -143,6 +152,15 @@ func TestQuery24hAggregates(t *testing.T) {
 	}
 	if res.Points[1].CPU != 72.5 {
 		t.Fatalf("second bucket cpu = %v, want 72.5", res.Points[1].CPU)
+	}
+	// Rates are averaged inside the bucket, not summed.
+	if res.Points[0].DiskRead != 4500 || res.Points[0].DiskWrite != 9000 {
+		t.Fatalf("first bucket disk = %v/%v, want 4500/9000",
+			res.Points[0].DiskRead, res.Points[0].DiskWrite)
+	}
+	if res.Points[1].DiskRead != 14500 || res.Points[1].DiskWrite != 29000 {
+		t.Fatalf("second bucket disk = %v/%v, want 14500/29000",
+			res.Points[1].DiskRead, res.Points[1].DiskWrite)
 	}
 }
 

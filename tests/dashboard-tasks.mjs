@@ -113,6 +113,8 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
         import {Guest} from '/static/js/container/guest.js';
         import {Networks} from '/static/js/container/networks.js';
         import {Network} from '/static/js/container/network.js';
+        import {GuestUsageWid} from '/static/js/widget/index/guestusage.js';
+        import {PerformanceWid} from '/static/js/widget/index/performance.js';
         const locale = new URLSearchParams(location.search).get('lang') || 'zh-CN';
         const dictionary = await (await fetch('/static/i18n/' + locale + '.json')).json();
         $.i18n = (key, value) => (dictionary[key] || key).replace('$1', value);
@@ -152,6 +154,12 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
             window.networksPage = new Networks({parent: '#tasks'});
         } else if (params.has('network-detail')) {
             window.networkPage = new Network({parent: '#tasks', uuid: 'net-1'});
+        } else if (params.has('usage')) {
+            window.usageWidget = new GuestUsageWid({id: '#tasks'});
+            window.usageWidget.refresh();
+        } else if (params.has('performance')) {
+            window.perfWidget = new PerformanceWid({id: '#tasks'});
+            window.perfWidget.refresh();
         } else if (params.has('navigation')) {
             document.querySelector('#tasks').remove();
             document.body.insertAdjacentHTML('afterbegin', '<div id="navigation"></div>');
@@ -312,6 +320,15 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
+    if (pathname === '/host/edge/api/instance/usage') {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            at: 1700000000,
+            items: [{name: 'ci-1', state: 'running', vcpu: 2, cpu: 42.5,
+                memUsed: 524288, memTotal: 1048576,
+                diskRead: 2 * 1024 * 1024, diskWrite: 1024 * 1024, at: 1700000000}],
+        }));
+        return;
+    }
     if (/^\/host\/edge\/api\/instance\/uuid-1\/(disk|interface|graphics|snapshot)$/.test(pathname)) {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({items: []}));
         return;
@@ -454,6 +471,40 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
+    if (pathname === '/host/edge/api/instance/usage/history') {
+        // One hour of flat samples per guest so the rows are predictable.
+        const base = Math.floor(Date.now() / 1000) - 3600;
+        const series = (name, state, vcpu, cpu, read, write) => {
+            const points = [];
+            for (let i = 0; i <= 120; i++) {
+                points.push({t: base + i * 30, cpu, read, write});
+            }
+            return {name, state, vcpu, cpu, read, write, at: base + 120 * 30, points};
+        };
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            at: base + 120 * 30, range: '1h', start: base, end: base + 3600, step: 30,
+            guests: 2, cores: 3,
+            series: [
+                series('vm-a', 'running', 2, 50, 2 * 1024 * 1024, 1024 * 1024),
+                series('vm-b', 'paused', 1, 10, 0, 512 * 1024),
+            ],
+        }));
+        return;
+    }
+    if (pathname === '/host/edge/api/hyper/history') {
+        const range = new URL(req.url, 'http://localhost').searchParams.get('range') || '2h';
+        const base = Math.floor(Date.now() / 1000) - 3600;
+        const points = [];
+        for (let i = 0; i <= 20; i++) {
+            points.push({t: base + i * 180, cpu: 40, rx: 1024 * 1024, tx: 512 * 1024,
+                diskRead: 2 * 1024 * 1024, diskWrite: 1024 * 1024});
+        }
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            range, start: base, end: base + 3600, step: 30, points,
+            nics: [{name: 'eth0', rx: 1024 * 1024, tx: 512 * 1024}],
+        }));
+        return;
+    }
     if (pathname === '/ui/lite') {
         res.writeHead(200, {'Content-Type': 'text/html'}).end('<!doctype html><title>lite</title>');
         return;
@@ -538,6 +589,8 @@ try {
             detail: document.querySelector('[data-task-detail]')?.innerText,
             error: document.querySelector('[data-task-detail-error]')?.innerText,
             selected: window.taskPage?.selectedItems, removing: window.taskPage?.removing,
+            usage: {widget: !!window.usageWidget, search: location.search,
+                html: (document.querySelector('#tasks')?.innerHTML || '').slice(0, 300)},
             confirm: {classes: $('#confirmActionModal').attr('class'), shown: $('#confirmActionModal').data('bs.modal')?._isShown,
                 transition: $('#confirmActionModal').data('bs.modal')?._isTransitioning},
             taskModal: {classes: $('#taskDetailModal').attr('class'), shown: $('#taskDetailModal').data('bs.modal')?._isShown,
@@ -1107,6 +1160,11 @@ try {
         // reaches SSH.
         await send('Page.navigate', {url: url.replace('/?lang=', '/?guest=1&lang=')}, sessionId);
         await waitFor("window.guestPage && $('#tasks #instance #consoleLogModal').length === 1");
+        await waitFor("$('[data-disk-read]').text() !== '--'");
+        await check('guest overview shows the sampled disk I/O rates', `
+            $('[data-disk-read]').text() === '2.00 MiB/s' &&
+            $('[data-disk-write]').text() === '1.00 MiB/s' &&
+            $('.res-metric-label').filter((_, node) => node.textContent.includes('磁盘 I/O')).length === 1`);
         await click('#console-log');
         await waitFor("$('#consoleLogModal').hasClass('show') && !$('#consoleLogModal').data('bs.modal')._isTransitioning");
         await waitFor("$('#consoleLogModal [data-console-content]').text().includes('login:')");
@@ -1242,6 +1300,66 @@ try {
             dns: ['1.1.1.1'], domain: 'new.lan',
         });
         await check('the editor posts only the configurable fields', 'true');
+        // Dashboard guest usage: one row per guest with a compact trend; the
+        // row click opens the guest chart with coordinates.
+        await send('Page.navigate', {url: url.replace('/?lang=', '/?usage=1&lang=')}, sessionId);
+        await waitFor("window.usageWidget && $('.gu-row').length === 2 && $('.gu-row .line-spark').length === 2");
+        await check('guest usage lists one row per guest with its newest values', `
+            $('.gu-row').length === 2 &&
+            $('.gu-row').first().attr('data-guest') === 'vm-a' &&
+            $('.gu-row').first().text().includes('vm-a') &&
+            $('.gu-row').first().text().includes('50%') &&
+            $('.gu-row').first().text().includes('2.00 MiB/s') &&
+            $('.gu-row').first().text().includes('1.00 MiB/s') &&
+            $('.gu-row').last().text().includes('vm-b') &&
+            $('.gu-row').last().text().includes('10%')`);
+        await check('each row draws a compact trend without coordinates', `
+            $('.line-spark').length === 2 &&
+            $('.line-spark path.line-spark-line').length === 6 &&
+            document.querySelector('.line-spark').textContent === '' &&
+            $('.line-spark line').length === 0 && $('.line-spark text').length === 0`);
+        await click('.gu-row[data-guest="vm-a"]');
+        await waitFor("$('.gu-zoom-modal').hasClass('show') && $('.gu-zoom-modal .line-chart').length === 1");
+        await check('clicking a row opens that guest chart with axes', `
+            $('.gu-zoom-modal .modal-title').text().includes('vm-a') &&
+            document.querySelector('.gu-zoom-modal .line-chart').getAttribute('viewBox') === '0 0 1080 430' &&
+            $('.gu-zoom-modal .line-chart text').length >= 10 &&
+            $('.gu-zoom-modal [data-zoom-meta]').text().includes('1.0 / 2') &&
+            $('.gu-zoom-modal [data-zoom-meta]').text().includes('2.00 MiB/s') &&
+            $('.gu-zoom-modal [data-zoom-chart] path.line-chart-line').length === 3`);
+        await evaluate(`(() => {
+            const frame = document.querySelector('.gu-zoom-modal .line-chart-frame');
+            const svg = frame.querySelector('svg');
+            const rect = svg.getBoundingClientRect();
+            frame.dispatchEvent(new PointerEvent('pointermove', {
+                clientX: rect.left + rect.width * 0.6, clientY: rect.top + 40, bubbles: true,
+            }));
+        })()`);
+        await check('hovering the enlarged chart shows its coordinates', `
+            $('.gu-zoom-modal .line-chart-tip').css('display') !== 'none' &&
+            $('.gu-zoom-modal .line-chart-tip').text().includes('CPU 使用率') &&
+            $('.gu-zoom-modal .line-chart-tip').text().includes('50%') &&
+            /[+-]\\d\\d:\\d\\d/.test($('.gu-zoom-modal .line-chart-tip').text())`);
+        await click('.gu-zoom-modal [data-gu-close]');
+        await waitFor("$('.gu-zoom-modal').length === 0 && $('.modal-backdrop').length === 0");
+        await check('the enlarged chart closes back to the guest rows', `
+            $('.gu-row').length === 2 && $('.gu-zoom-modal').length === 0`);
+
+        // Performance card: host CPU, physical NICs and the summed guest disk I/O.
+        await send('Page.navigate', {url: url.replace('/?lang=', '/?performance=1&lang=')}, sessionId);
+        await waitFor("window.perfWidget && $('.perf-chart').length === 3 && $('.perf-chart-wide .line-chart').length === 1");
+        await check('performance card adds the summed guest disk I/O chart', `
+            $('.perf-chart-wide path.line-chart-line').length === 2 &&
+            $('.perf-chart-wide .line-chart text').length >= 10 &&
+            $('[data-latest-disk-read]').text() === '2.00 MiB/s' &&
+            $('[data-latest-disk-write]').text() === '1.00 MiB/s' &&
+            $('[data-nic] option').length === 2`);
+        await click('[data-range="24h"]');
+        await waitFor("window.perfWidget.range === '24h' && !window.perfWidget.pending");
+        await check('the guest disk chart follows the selected range', `
+            $('.perf-chart-wide .line-chart').length === 1 &&
+            $('.perf-chart-wide path.line-chart-line').length === 2 &&
+            window.perfWidget.range === '24h'`);
     }
     assert(calls.every((path) => path.startsWith("/host/edge/api/v1/task")));
     console.log("All Dashboard browser checks passed.");

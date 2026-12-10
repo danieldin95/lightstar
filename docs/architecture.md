@@ -340,9 +340,12 @@ SSH 接入需要 sshd，guest agent 可改善地址发现。
 ## 8. 可观测性与当前边界
 
 `pkg/metrics` 每 30 秒采样宿主 CPU 与物理网卡速率，在内存中保留 24 小时，供
-`/api/hyper/history` 查询；同一周期内用一次 `virsh domstats` 采集全部活动客户机
-的 CPU 时间和 balloon 内存，供 `/api/instance/usage` 查询（客户机只保留最新值，
-不保留历史）。事件由内存总线分发，通过 SSE 输出最近事件和后续通知；
+`/api/hyper/history` 查询；同一周期内用一次 `virsh domstats`（含 `--block`）
+采集全部活动客户机的 CPU 时间、balloon 内存与块设备吞吐，最新值供
+`/api/instance/usage` 查询，每台客户机最近 1 小时的序列供
+`/api/instance/usage/history` 查询（只保存在内存，不落盘）；宿主历史还会在每个
+采样点记录所有客户机磁盘吞吐的合计值，供性能卡片使用。事件由内存总线分发，
+通过 SSE 输出最近事件和后续通知；
 它们用于提示客户端重新读取资源状态，不是持久化消息日志。
 
 任务记录写入 `tasks.json`，可在重启后查询既有记录，但执行中的 goroutine 不会
@@ -351,7 +354,7 @@ SSH 接入需要 sshd，guest agent 可改善地址发现。
 
 路线图中的 TTL 自动回收、配额、多租户和 Prometheus 等能力，不能仅根据规划
 文字视为已实现。跨节点调度也不在当前实现中；宿主指标有 24 小时历史，客户机
-指标只有最新采样值，也没有接入 Prometheus 等外部时序系统。后续设计以
+指标只在内存中保留最近 1 小时，两者都没有接入 Prometheus 等外部时序系统。后续设计以
 [产品路线图](product-roadmap.md)为依据，现状以代码与测试为依据。
 
 ## 9. 开发与验证入口

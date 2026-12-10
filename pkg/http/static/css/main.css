@@ -1597,6 +1597,28 @@ select {
     gap: .6rem;
 }
 
+/* The guest overview adds a disk I/O tile, so it uses four columns. */
+.res-metrics-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.res-io {
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    min-width: 0;
+}
+
+.res-io .perf-dot {
+    flex: 0 0 auto;
+}
+
+@media (max-width: 1200px) {
+    .res-metrics-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
 .res-metric {
     display: flex;
     flex-direction: column;
@@ -2350,154 +2372,228 @@ select {
 
 /* guest usage ------------------------------------------------------------ */
 .gu-body {
-    gap: .8rem;
+    gap: .45rem;
 }
 
-.gu-summary {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: .6rem;
+.gu-head-tools {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .45rem;
 }
 
-.gu-stat {
-    display: flex;
-    flex-direction: column;
-    gap: .12rem;
-    min-width: 0;
-    padding: .5rem .6rem;
-    border-radius: 8px;
-    background: rgba(148, 163, 184, .06);
-}
-
-.gu-stat-value {
-    font-size: 1.02rem;
-    font-weight: 600;
-    color: #e8eef8;
-    font-variant-numeric: tabular-nums;
-}
-
-.gu-stat-label {
-    font-size: .66rem;
-    letter-spacing: .07em;
-    text-transform: uppercase;
-    color: #7c8fa8;
-}
-
-.gu-stat-sub {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: .7rem;
+.gu-range {
+    padding: .1rem .4rem;
+    border: 1px solid var(--card-border);
+    border-radius: 999px;
     color: #8ea1ba;
+    font-size: .66rem;
+    letter-spacing: .04em;
 }
 
-.gu-table-wrap {
-    overflow-x: auto;
+/* One grid template for the header and the rows so the columns line up. */
+.gu-list-head,
+.gu-row {
+    display: grid;
+    grid-template-columns: 240px 76px 86px 110px 110px 260px;
+    align-items: center;
+    justify-content: space-between;
+    column-gap: .9rem;
 }
 
-.gu-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: .76rem;
-}
-
-.gu-table th {
-    padding: .3rem .45rem;
+.gu-list-head {
+    padding: 0 .55rem .3rem;
     border-bottom: 1px solid rgba(148, 163, 184, .14);
     color: #7c8fa8;
-    font-size: .66rem;
+    font-size: .62rem;
     font-weight: 600;
     letter-spacing: .07em;
-    text-align: left;
     text-transform: uppercase;
     white-space: nowrap;
 }
 
-.gu-table td {
-    padding: .36rem .45rem;
-    border-bottom: 1px solid rgba(148, 163, 184, .08);
+.gu-list {
+    display: flex;
+    flex-direction: column;
+}
+
+/* The whole row is the chart button: it keeps the keyboard focus ring and
+   opens the enlarged chart with axes. */
+.gu-row {
+    width: 100%;
+    padding: .34rem .55rem;
+    /* The transparent border keeps the hover box while the bottom edge is the
+       row separator. */
+    border: 1px solid transparent;
+    border-bottom-color: rgba(148, 163, 184, .09);
+    border-radius: 8px;
+    background: transparent;
     color: #cbd8ea;
-    vertical-align: middle;
+    font: inherit;
+    font-size: .76rem;
+    text-align: left;
+    cursor: zoom-in;
 }
 
-.gu-table tbody tr:last-child td {
-    border-bottom: none;
+.gu-row:last-child {
+    border-bottom-color: transparent;
 }
 
-.gu-table tbody tr:hover td {
-    background: rgba(148, 163, 184, .05);
+.gu-row:hover,
+.gu-row:focus-visible {
+    border-color: rgba(148, 163, 184, .22);
+    background: rgba(148, 163, 184, .07);
 }
 
-.gu-name {
+.gu-row:focus-visible {
+    outline: 2px solid rgba(56, 189, 248, .55);
+    outline-offset: 1px;
+}
+
+.gu-row-name {
+    overflow: hidden;
     color: #9fd0ff;
-    text-decoration: none;
-    overflow-wrap: anywhere;
-}
-
-.gu-name:hover {
-    color: #cbe6ff;
-    text-decoration: underline;
-}
-
-.gu-num {
-    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.gu-cell {
-    min-width: 132px;
+.gu-row-state {
+    font-size: .7rem;
+    white-space: nowrap;
 }
 
-.gu-value {
-    display: block;
+.gu-row-value {
     color: #dbe6f5;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 
-.gu-meter {
+.gu-row-spark {
     display: block;
-    height: 4px;
-    margin-top: .25rem;
-    border-radius: 2px;
-    background: rgba(148, 163, 184, .16);
-    overflow: hidden;
+    min-width: 0;
+    height: 44px;
 }
 
-.gu-meter-fill {
+/* Compact trend: only the thin lines, no axes or labels; the row click opens
+   the full chart. */
+.line-spark {
     display: block;
-    height: 100%;
-    border-radius: 2px;
-    background: #38bdf8;
+    width: 100%;
+    height: 44px;
 }
 
-.gu-meter-fill.ok {
-    background: #38bdf8;
+.line-spark-empty {
+    display: block;
+    height: 44px;
+    border-bottom: 1px dashed rgba(148, 163, 184, .22);
 }
 
-.gu-meter-fill.warn {
-    background: #fbbf24;
-}
-
-.gu-meter-fill.crit {
-    background: #f87171;
-}
-
-.gu-placeholder {
-    padding: .9rem .45rem;
+.gu-empty {
+    padding: 1.3rem .5rem;
     color: #6b7f99;
+    font-size: .78rem;
     text-align: center;
 }
 
-.gu-placeholder.is-error {
+.gu-empty.is-error {
     color: #fca5a5;
 }
 
-@media (max-width: 768px) {
-    /* Keep the two usage bars readable on a phone; the state chip is the
-       least useful column there. */
-    .gu-col-state {
+.gu-chart-hint {
+    margin: .15rem 0 0;
+    color: #6f849e;
+    font-size: .66rem;
+}
+
+@media (max-width: 1100px) {
+    /* The state chip is the least useful column on a narrow card. */
+    .gu-list-head,
+    .gu-row {
+        grid-template-columns: 220px 86px 110px 110px 240px;
+    }
+
+    .gu-col-state,
+    .gu-row-state {
         display: none;
+    }
+}
+
+@media (max-width: 760px) {
+    .gu-list-head,
+    .gu-row {
+        grid-template-columns: 160px 82px 96px 180px;
+    }
+
+    .gu-col-value:nth-child(5),
+    .gu-row-value:nth-child(5) {
+        display: none;
+    }
+}
+
+/* Enlarged chart: the modal is wider than a modal-lg and the plot keeps the
+   same one hour window with more coordinate detail. */
+.gu-zoom-dialog {
+    max-width: 1160px;
+    width: min(94vw, 1160px);
+    margin: 3.5rem auto;
+}
+
+.gu-zoom-dialog .modal-content {
+    border: 1px solid var(--card-border);
+    border-radius: 12px;
+    background: linear-gradient(180deg, var(--card-bg-top) 0%, var(--card-bg-bottom) 100%);
+    color: #cbd8ea;
+}
+
+.gu-zoom-dialog .modal-header,
+.gu-zoom-dialog .modal-footer {
+    border-color: var(--card-border);
+}
+
+.gu-zoom-dialog .modal-title {
+    font-size: .95rem;
+    font-weight: 600;
+    color: #e8eef8;
+}
+
+.gu-zoom-dialog .close {
+    color: #cbd8ea;
+    opacity: .75;
+    text-shadow: none;
+}
+
+.gu-zoom-dialog .close:hover,
+.gu-zoom-dialog .close:focus {
+    color: #eef4ff;
+    opacity: 1;
+}
+
+.gu-zoom-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .9rem;
+    margin-bottom: .55rem;
+    color: #93a4b8;
+    font-size: .72rem;
+}
+
+.gu-zoom-meta b {
+    color: #eef4ff;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.gu-zoom-meta .perf-dot {
+    margin-right: .25rem;
+}
+
+@media (max-width: 768px) {
+    /* The enlarged chart needs the full phone width. */
+    .gu-zoom-dialog {
+        width: 96vw;
+        margin: 1.5rem auto;
     }
 }
 
@@ -2563,6 +2659,10 @@ select {
     background: rgba(15, 23, 42, .35);
 }
 
+.perf-chart-wide {
+    grid-column: 1 / -1;
+}
+
 .perf-chart-head {
     display: flex;
     align-items: center;
@@ -2618,10 +2718,37 @@ select {
     background: #fbbf24;
 }
 
+.perf-dot.cpu {
+    background: #38bdf8;
+}
+
+.perf-dot.read {
+    background: #34d399;
+}
+
+.perf-dot.write {
+    background: #fbbf24;
+}
+
 .line-chart {
     display: block;
     width: 100%;
     height: auto;
+}
+
+.line-chart-frame {
+    position: relative;
+    min-width: 0;
+}
+
+.line-chart-frame.is-clickable {
+    cursor: zoom-in;
+}
+
+.line-chart-frame.is-clickable:focus-visible {
+    outline: 2px solid rgba(56, 189, 248, .6);
+    outline-offset: 2px;
+    border-radius: 6px;
 }
 
 .line-chart-grid {
@@ -2645,10 +2772,68 @@ select {
     font-family: inherit;
 }
 
+/* The history charts plot up to 120 samples, so a thin stroke keeps the trend
+   readable instead of drawing a band. */
 .line-chart-line {
-    stroke-width: 2;
+    stroke-width: 1.2;
     stroke-linejoin: round;
     stroke-linecap: round;
+}
+
+.line-chart-crosshair {
+    stroke: rgba(226, 232, 240, .45);
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+    pointer-events: none;
+}
+
+.line-chart-hover-dot {
+    pointer-events: none;
+}
+
+.line-chart-tip {
+    position: absolute;
+    z-index: 6;
+    min-width: 138px;
+    padding: .38rem .5rem;
+    border: 1px solid rgba(148, 163, 184, .28);
+    border-radius: 8px;
+    background: rgba(8, 15, 30, .94);
+    box-shadow: 0 10px 24px -12px rgba(2, 6, 23, .95);
+    color: #cbd8ea;
+    font-size: .7rem;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+.line-chart-tip.is-left {
+    transform: translateX(-100%);
+}
+
+.line-chart-tip-time {
+    margin-bottom: .18rem;
+    color: #8ea1ba;
+    font-size: .66rem;
+}
+
+.line-chart-tip-row {
+    display: flex;
+    align-items: center;
+    gap: .3rem;
+    line-height: 1.5;
+}
+
+.line-chart-tip-row i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+}
+
+.line-chart-tip-row b {
+    margin-left: auto;
+    color: #eef4ff;
+    font-weight: 600;
 }
 
 .line-chart-empty {
@@ -2658,6 +2843,10 @@ select {
     min-height: 170px;
     color: #6b7f99;
     font-size: .76rem;
+}
+
+.line-chart-empty.is-error {
+    color: #fca5a5;
 }
 
 @media (max-width: 1100px) {

@@ -32,6 +32,7 @@ func (ins Instance) Router(router *mux.Router) {
 	router.HandleFunc("/api/instance", ins.Post).Methods("POST")
 	router.HandleFunc("/api/instance/stats", ins.Stats).Methods("GET")
 	router.HandleFunc("/api/instance/usage", ins.Usage).Methods("GET")
+	router.HandleFunc("/api/instance/usage/history", ins.UsageHistory).Methods("GET")
 	router.HandleFunc("/api/instance/{id}", ins.Get).Methods("GET")
 	router.HandleFunc("/api/instance/{id}/shutdown", ins.Shutdown).Methods("PUT")
 	router.HandleFunc("/api/instance/{id}/start", ins.Start).Methods("PUT")

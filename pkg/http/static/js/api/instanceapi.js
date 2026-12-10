@@ -306,4 +306,27 @@ export class InstanceApi extends Api {
             Alert.danger(this.tasks,`GET ${url}: ${e.responseText}`);
         });
     }
+
+    // usageHistory loads the last hour of aggregated guest CPU and disk usage
+    // that the server keeps for the dashboard chart.
+    usageHistory(data, func, fail) {
+        if (typeof data == 'function') {
+            fail = func;
+            func = data;
+            data = {};
+        }
+        let url = this.url('usage', 'history');
+
+        $.GET(url, {range: data.range || '1h', format: 'schema'}, (resp, status) => {
+            func({data, resp});
+        }).fail((e) => {
+            if (fail) {
+                fail(e);
+            }
+            if (this.silent) {
+                return;
+            }
+            Alert.danger(this.tasks,`GET ${url}: ${e.responseText}`);
+        });
+    }
 }

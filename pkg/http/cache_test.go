@@ -125,7 +125,10 @@ func TestCacheStaleWhileRevalidate(t *testing.T) {
 func TestCacheSkipsUploadsAndWrites(t *testing.T) {
 	cache := newAPICache(8, 1<<20)
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
-	for _, path := range []string{"/api/upload/01/volume/a.iso", "/api/proxy/tcp", "/api/hyper/history"} {
+	for _, path := range []string{
+		"/api/upload/01/volume/a.iso", "/api/proxy/tcp", "/api/hyper/history",
+		"/api/instance/usage", "/api/instance/usage/history",
+	} {
 		if cache.Serve(httptest.NewRecorder(), cacheRequest(path), "admin", next) {
 			t.Fatalf("%s must not be cached", path)
 		}

@@ -13,19 +13,22 @@ import (
 	"github.com/danieldin95/lightstar/pkg/virsh"
 )
 
-// GuestUsage is the sampled CPU and memory usage of one guest.
+// GuestUsage is the sampled CPU, memory and disk usage of one guest.
 type GuestUsage struct {
-	Name     string  `json:"name"`
-	State    string  `json:"state"`
-	VCPU     uint    `json:"vcpu"`
-	CPU      float64 `json:"cpu"`      // percent of the guest's allocated vCPUs
-	MemUsed  uint64  `json:"memUsed"`  // KiB
-	MemTotal uint64  `json:"memTotal"` // KiB
-	At       int64   `json:"at"`       // unix time of the sample
+	Name      string  `json:"name"`
+	State     string  `json:"state"`
+	VCPU      uint    `json:"vcpu"`
+	CPU       float64 `json:"cpu"`       // percent of the guest's allocated vCPUs
+	MemUsed   uint64  `json:"memUsed"`   // KiB
+	MemTotal  uint64  `json:"memTotal"`  // KiB
+	DiskRead  float64 `json:"diskRead"`  // bytes per second read from the guest's disks
+	DiskWrite float64 `json:"diskWrite"` // bytes per second written to the guest's disks
+	At        int64   `json:"at"`        // unix time of the sample
 }
 
 // guestSnapshot is one raw `virsh domstats` reading. CPU time is nanoseconds
-// summed over all vCPUs, every memory counter is KiB.
+// summed over all vCPUs, every memory counter is KiB, every block counter is
+// bytes.
 type guestSnapshot struct {
 	name      string
 	state     string
@@ -35,6 +38,41 @@ type guestSnapshot struct {
 	memAvail  uint64 // balloon.available, reported by the guest
 	memUnused uint64 // balloon.unused, reported by the balloon driver
 	memRSS    uint64 // balloon.rss, the qemu process size on the host
+	blocks    map[string]blockCounters
+}
+
+// blockCounters is the read/write counter of one block device, keyed by its
+// position in the domstats output rather than by name, because the name line
+// may follow the counters.
+type blockCounters struct {
+	read  uint64
+	write uint64
+}
+
+// GuestHistoryWindow is how much guest history is retained for the dashboard
+// chart.
+const GuestHistoryWindow = time.Hour
+
+// GuestRange1h is the window the guest usage chart queries.
+const GuestRange1h = "1h"
+
+// GuestPoint is one aggregated sample of the guest history: CPU is a
+// percentage over every included guest and read/write are bytes per second.
+type GuestPoint struct {
+	Time  int64   `json:"t"`
+	CPU   float64 `json:"cpu"`
+	Read  float64 `json:"read"`
+	Write float64 `json:"write"`
+}
+
+// guestPoint is one per-guest history entry. CPU is relative to the guest's
+// own vCPUs, so vcpu keeps the weight used when aggregating several guests.
+type guestPoint struct {
+	at    int64
+	cpu   float64
+	read  float64
+	write float64
+	vcpu  uint
 }
 
 // guestReadStats reads the raw counters of every guest. It is a variable so
@@ -47,7 +85,7 @@ var guestReadStats = func() ([]guestSnapshot, error) {
 	// One call covers every active domain, which keeps the sampler cheap even
 	// when the host runs many guests.
 	out, err := virsh.Run(hyper.Url, "domstats", "--list-active",
-		"--state", "--cpu-total", "--balloon", "--vcpu")
+		"--state", "--cpu-total", "--balloon", "--vcpu", "--block")
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +99,7 @@ type GuestSampler struct {
 	mu      sync.RWMutex
 	usage   map[string]GuestUsage
 	last    map[string]guestSnapshot
+	history map[string][]guestPoint
 	lastAt  time.Time
 	at      int64
 	lastErr string
@@ -68,8 +107,9 @@ type GuestSampler struct {
 
 // GUESTS is the process-wide guest sampler, started by Start.
 var GUESTS = &GuestSampler{
-	usage: make(map[string]GuestUsage),
-	last:  make(map[string]guestSnapshot),
+	usage:   make(map[string]GuestUsage),
+	last:    make(map[string]guestSnapshot),
+	history: make(map[string][]guestPoint),
 }
 
 func (s *GuestSampler) loop() {
@@ -87,8 +127,8 @@ func (s *GuestSampler) loop() {
 	}
 }
 
-// sample refreshes the usage of every guest and computes the CPU rate from the
-// previous reading.
+// sample refreshes the usage of every guest, computes the CPU and disk rates
+// from the previous reading and appends one history point per guest.
 func (s *GuestSampler) sample(now time.Time) {
 	snapshots, err := guestReadStats()
 	if err != nil {
@@ -99,6 +139,9 @@ func (s *GuestSampler) sample(now time.Time) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.history == nil {
+		s.history = make(map[string][]guestPoint)
+	}
 	seconds := now.Sub(s.lastAt).Seconds()
 	usage := make(map[string]GuestUsage, len(snapshots))
 	last := make(map[string]guestSnapshot, len(snapshots))
@@ -113,11 +156,43 @@ func (s *GuestSampler) sample(now time.Time) {
 		}
 		if prev, ok := s.last[cur.name]; ok {
 			item.CPU = guestCPUUsage(prev, cur, seconds)
+			item.DiskRead, item.DiskWrite = guestDiskRates(prev, cur, seconds)
+			// The first reading only primes the counters; recording it would
+			// plot a fake idle point before the first real interval.
+			s.history[cur.name] = append(s.history[cur.name], guestPoint{
+				at:    now.Unix(),
+				cpu:   item.CPU,
+				read:  item.DiskRead,
+				write: item.DiskWrite,
+				vcpu:  cur.vcpu,
+			})
 		}
 		usage[cur.name] = item
 		last[cur.name] = cur
 	}
+	s.trimHistory(now)
 	s.usage, s.last, s.lastAt, s.at = usage, last, now, now.Unix()
+}
+
+// trimHistory drops the samples that fell out of the retained window. A guest
+// that stopped keeps its history until the window passes, so the chart still
+// shows what the guests that ran in the window actually did.
+func (s *GuestSampler) trimHistory(now time.Time) {
+	cutoff := now.Add(-GuestHistoryWindow).Unix()
+	for name, series := range s.history {
+		trim := 0
+		for trim < len(series) && series[trim].at < cutoff {
+			trim++
+		}
+		if trim == 0 {
+			continue
+		}
+		if trim == len(series) {
+			delete(s.history, name)
+			continue
+		}
+		s.history[name] = append([]guestPoint(nil), series[trim:]...)
+	}
 }
 
 // report logs a sampling failure once, then only when the message changes, so
@@ -160,6 +235,72 @@ func (s *GuestSampler) Snapshot() (int64, []GuestUsage) {
 	return at, items
 }
 
+// DiskRate returns the summed disk throughput of the newest guest sample, in
+// bytes per second. The host history samples it to plot all guests together.
+func (s *GuestSampler) DiskRate() (float64, float64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var read, write float64
+	for _, item := range s.usage {
+		read += item.DiskRead
+		write += item.DiskWrite
+	}
+	return read, write
+}
+
+// GuestSeries is one guest's monitoring data: the newest sample and the
+// retained history of that guest, so the UI can draw a line per guest.
+type GuestSeries struct {
+	Name   string       `json:"name"`
+	State  string       `json:"state"`
+	VCPU   uint         `json:"vcpu"`
+	CPU    float64      `json:"cpu"`   // newest sample, percent of the guest's vCPUs
+	Read   float64      `json:"read"`  // newest disk read, bytes per second
+	Write  float64      `json:"write"` // newest disk write, bytes per second
+	At     int64        `json:"at"`    // unix time of the newest sample
+	Points []GuestPoint `json:"points"`
+}
+
+// Series returns the retained history of every guest accepted by keep since
+// the given unix time, plus each guest's newest sample. Guests that are not
+// sampled right now are not returned; their retained points stay in memory
+// until the window passes.
+func (s *GuestSampler) Series(since int64, keep func(name string) bool) []GuestSeries {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	out := make([]GuestSeries, 0, len(s.usage))
+	for name, item := range s.usage {
+		if keep != nil && !keep(name) {
+			continue
+		}
+		series := GuestSeries{
+			Name:   name,
+			State:  item.State,
+			VCPU:   item.VCPU,
+			CPU:    item.CPU,
+			Read:   item.DiskRead,
+			Write:  item.DiskWrite,
+			At:     item.At,
+			Points: []GuestPoint{},
+		}
+		for _, p := range s.history[name] {
+			if p.at < since {
+				continue
+			}
+			series.Points = append(series.Points, GuestPoint{
+				Time:  p.at,
+				CPU:   p.cpu,
+				Read:  p.read,
+				Write: p.write,
+			})
+		}
+		out = append(out, series)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
 // guestCPUUsage converts the CPU time consumed since the previous sample into a
 // percentage of the guest's vCPUs: 100% means every vCPU was busy.
 func guestCPUUsage(prev, cur guestSnapshot, seconds float64) float64 {
@@ -168,6 +309,25 @@ func guestCPUUsage(prev, cur guestSnapshot, seconds float64) float64 {
 	}
 	cpu := float64(cur.cpuTime-prev.cpuTime) / float64(time.Second) / seconds / float64(cur.vcpu) * 100
 	return math.Min(100, math.Max(0, cpu))
+}
+
+// guestDiskRates sums the per-device block throughput between two readings.
+// Devices are matched by their domstats position: a hot-plugged disk has no
+// previous counter and contributes nothing until the next sample.
+func guestDiskRates(prev, cur guestSnapshot, seconds float64) (float64, float64) {
+	if seconds <= 0 {
+		return 0, 0
+	}
+	var read, write float64
+	for index, device := range cur.blocks {
+		before, ok := prev.blocks[index]
+		if !ok {
+			continue
+		}
+		read += rate(before.read, device.read, seconds)
+		write += rate(before.write, device.write, seconds)
+	}
+	return read, write
 }
 
 // guestMemoryUsed derives the guest's used memory. available and unused are
@@ -237,6 +397,20 @@ func parseDomStats(text string) []guestSnapshot {
 			if index, ok := vcpuTimeIndex(key); ok && uint(index)+1 > cur.vcpu {
 				cur.vcpu = uint(index) + 1
 			}
+			// block.<n>.rd.bytes / wr.bytes are the per-device counters.
+			if index, field, ok := blockCounterKey(key); ok {
+				if cur.blocks == nil {
+					cur.blocks = make(map[string]blockCounters)
+				}
+				device := cur.blocks[index]
+				switch field {
+				case "rd.bytes":
+					device.read = parseStatUint(value)
+				case "wr.bytes":
+					device.write = parseStatUint(value)
+				}
+				cur.blocks[index] = device
+			}
 		}
 	}
 	return snapshots
@@ -266,6 +440,23 @@ func vcpuTimeIndex(key string) (int, bool) {
 		return 0, false
 	}
 	return index, true
+}
+
+// blockCounterKey splits "block.<N>.rd.bytes" into the device index and the
+// counter field. Names, capacities and the other block fields are ignored.
+func blockCounterKey(key string) (string, string, bool) {
+	parts := strings.Split(key, ".")
+	if len(parts) != 4 || parts[0] != "block" || parts[1] == "" {
+		return "", "", false
+	}
+	if _, err := strconv.Atoi(parts[1]); err != nil {
+		return "", "", false
+	}
+	field := parts[2] + "." + parts[3]
+	if field != "rd.bytes" && field != "wr.bytes" {
+		return "", "", false
+	}
+	return parts[1], field, true
 }
 
 // parseStatUint reads a libvirt counter. Every value used here is a

@@ -77,7 +77,7 @@ Commands:
   guest cpu <id|name> <count> [mode]
   guest memory <id|name> <MiB>
   guest stats
-  guest usage                    show sampled CPU and memory usage per guest
+  guest usage                    show sampled CPU, memory and disk usage per guest
   guest xml|console|viewer <id|name>
   guest disk list <guest>
   guest disk add <guest> <size> <slot> [bus]   e.g. 512MiB or 2GiB

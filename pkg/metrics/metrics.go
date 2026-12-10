@@ -25,12 +25,15 @@ const (
 )
 
 // Point is one CPU/network sample returned to the UI. RX and TX are bytes per
-// second for the selected interface, or the sum over all physical interfaces.
+// second for the selected interface, or the sum over all physical interfaces;
+// DiskRead and DiskWrite are the bytes per second of every guest's disks.
 type Point struct {
-	Time int64   `json:"t"`
-	CPU  float64 `json:"cpu"`
-	RX   float64 `json:"rx"`
-	TX   float64 `json:"tx"`
+	Time      int64   `json:"t"`
+	CPU       float64 `json:"cpu"`
+	RX        float64 `json:"rx"`
+	TX        float64 `json:"tx"`
+	DiskRead  float64 `json:"diskRead"`
+	DiskWrite float64 `json:"diskWrite"`
 }
 
 // NIC is the current rate of one physical interface, used to fill the selector.
@@ -61,10 +64,12 @@ type netCounters struct {
 }
 
 type sample struct {
-	at  int64
-	cpu float64
-	rx  map[string]float64
-	tx  map[string]float64
+	at        int64
+	cpu       float64
+	rx        map[string]float64
+	tx        map[string]float64
+	diskRead  float64
+	diskWrite float64
 }
 
 // Sampler keeps a rolling window of host CPU and physical NIC rates. It reads
@@ -85,6 +90,13 @@ type Sampler struct {
 var HISTORY = &Sampler{
 	sysClass: "/sys/class/net",
 	procStat: "/proc/stat",
+}
+
+// guestDiskRate returns the summed disk throughput of the newest guest sample.
+// It is a variable so tests can sample the host history without a guest
+// sampler.
+var guestDiskRate = func() (float64, float64) {
+	return GUESTS.DiskRate()
 }
 
 var once sync.Once
@@ -133,6 +145,9 @@ func (s *Sampler) sampleAt(now time.Time) {
 	}
 	names := physicalNICs(s.sysClass)
 	net := readCounters(s.sysClass, names)
+	// Read the guest sampler before taking this sampler's lock, so the two
+	// samplers never nest their locks.
+	diskRead, diskWrite := guestDiskRate()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -149,10 +164,12 @@ func (s *Sampler) sampleAt(now time.Time) {
 		seconds = Interval.Seconds()
 	}
 	sm := sample{
-		at:  now.Unix(),
-		cpu: cpuUsage(s.lastCPU, cpu),
-		rx:  make(map[string]float64, len(names)),
-		tx:  make(map[string]float64, len(names)),
+		at:        now.Unix(),
+		cpu:       cpuUsage(s.lastCPU, cpu),
+		rx:        make(map[string]float64, len(names)),
+		tx:        make(map[string]float64, len(names)),
+		diskRead:  diskRead,
+		diskWrite: diskWrite,
 	}
 	for _, name := range names {
 		prev := s.lastNet[name]
@@ -229,7 +246,7 @@ func (s *Sampler) Query(rng, nic string) (Result, error) {
 		series = aggregate(raw, step)
 	}
 	for _, sm := range series {
-		point := Point{Time: sm.at, CPU: sm.cpu}
+		point := Point{Time: sm.at, CPU: sm.cpu, DiskRead: sm.diskRead, DiskWrite: sm.diskWrite}
 		if nic == "" || nic == "all" {
 			for _, value := range sm.rx {
 				point.RX += value
@@ -281,7 +298,7 @@ func maxRate(nic NIC) float64 {
 func aggregate(samples []sample, step int64) []sample {
 	var out []sample
 	var bucket int64 = -1
-	var cpu float64
+	var cpu, diskRead, diskWrite float64
 	rx := make(map[string]float64)
 	tx := make(map[string]float64)
 	count := 0
@@ -289,7 +306,14 @@ func aggregate(samples []sample, step int64) []sample {
 		if count == 0 {
 			return
 		}
-		item := sample{at: bucket, cpu: cpu / float64(count), rx: make(map[string]float64, len(rx)), tx: make(map[string]float64, len(tx))}
+		item := sample{
+			at:        bucket,
+			cpu:       cpu / float64(count),
+			rx:        make(map[string]float64, len(rx)),
+			tx:        make(map[string]float64, len(tx)),
+			diskRead:  diskRead / float64(count),
+			diskWrite: diskWrite / float64(count),
+		}
 		for name, value := range rx {
 			item.rx[name] = value / float64(count)
 		}
@@ -303,12 +327,14 @@ func aggregate(samples []sample, step int64) []sample {
 		if key != bucket {
 			flush()
 			bucket = key
-			cpu = 0
+			cpu, diskRead, diskWrite = 0, 0, 0
 			rx = make(map[string]float64)
 			tx = make(map[string]float64)
 			count = 0
 		}
 		cpu += sm.cpu
+		diskRead += sm.diskRead
+		diskWrite += sm.diskWrite
 		for name, value := range sm.rx {
 			rx[name] += value
 		}

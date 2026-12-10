@@ -67,26 +67,37 @@ The monitoring cards on the Dashboard cover both the host and its guests:
 
 - **Host resources**: processor and memory ring gauges read from the host's
   `/proc` and `/sys`.
-- **Performance**: host CPU usage and the receive/transmit rates of the selected
-  physical NIC over a 2h or 24h window. Samples are taken every 30 seconds, kept
-  in memory for 24 hours, and aggregated into 5 minute buckets for the 24h view.
-- **Guest usage**: CPU and memory usage of every running guest, busiest first,
-  refreshed every 30 seconds. The guest detail page shows the same numbers in
-  its overview panel: the processor tile adds the live usage and the cores in
-  use, and the memory tile replaces the configured value with the memory the
-  guest actually uses.
+- **Performance**: host CPU usage, the receive/transmit rates of the selected
+  physical NIC, and the disk read/write throughput summed over every guest, over
+  a 2h or 24h window. Samples are taken every 30 seconds, kept in memory for 24
+  hours, and aggregated into 5 minute buckets for the 24h view.
+- **Guest usage**: one row per running guest with its newest CPU and disk
+  read/write numbers and a compact one hour trend. The trend is drawn as thin
+  lines only, without axes or labels; clicking a row (or pressing Enter on it)
+  opens that guest's chart with the clock-aligned time axis, both value axes
+  and a hover tooltip. The rows refresh every 30 seconds. The guest detail page
+  still shows the sampled CPU and memory numbers in its overview panel: the
+  processor tile adds the live usage and the cores in use, the memory tile
+  replaces the configured value with the memory the guest actually uses, and the
+  disk I/O tile shows the current read and write throughput.
 
 Guest usage is sampled in the background by the daemon: one
-`virsh domstats --list-active --state --cpu-total --balloon --vcpu` call every
-30 seconds covers every active guest, so opening or refreshing the Dashboard
-never talks to libvirt and does not slow down as guests are added. The CPU
-percentage is relative to the guest's own vCPUs, so 100% means every vCPU is
-busy; the summary is weighted by the vCPU count. Memory prefers the
-guest-reported `balloon.available`, falls back to `balloon.unused`, and then to
-the qemu process RSS; when none is available the panel shows `--`. Stopped
-guests are not sampled and therefore not listed, and guests only see the
-instances assigned to them. The same data is available from
-`startctl guest usage`.
+`virsh domstats --list-active --state --cpu-total --balloon --vcpu --block` call
+every 30 seconds covers every active guest, so opening or refreshing the
+Dashboard never talks to libvirt and does not slow down as guests are added.
+The CPU percentage is relative to the guest's own vCPUs, so 100% means every
+vCPU is busy; each row shows that guest's own percentage, not a host average.
+The same samples feed the Performance card: at every host tick the daemon sums
+the disk read/write rates of all guests into the host history, so the guest
+disk chart follows the selected 2h/24h window.
+Disk read and write sum `block.<n>.rd.bytes` and `wr.bytes` over the guest's
+devices and become bytes per second. Memory prefers the guest-reported
+`balloon.available`, falls back to `balloon.unused`, and then to the qemu
+process RSS; when none is available the panel shows `--`. The sampler keeps one
+hour of history per guest in memory, so the trends fill as the window slides.
+Stopped guests stop adding points and leave the list, and guests only see the
+instances assigned to them (their rows are built from those guests alone). The
+same sampled data is available from `startctl guest usage`.
 
 ## Zones and remote nodes
 

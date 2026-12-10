@@ -43,7 +43,7 @@ export class PerformanceWid extends Widget {
                 <div class="dash-card-head">
                     <div class="dash-card-heading">
                         <h2 class="dash-card-title">{{'performance' | i}}</h2>
-                        <p class="dash-card-desc">{{'cpu and network history' | i}}</p>
+                        <p class="dash-card-desc">{{'cpu, network and guest disk history' | i}}</p>
                     </div>
                     <div class="perf-controls">
                         <div class="perf-toggle" role="group" aria-label="{{'time range' | i}}">
@@ -73,6 +73,16 @@ export class PerformanceWid extends Widget {
                                 </span>
                             </div>
                             <div class="perf-chart-plot" data-net-chart></div>
+                        </section>
+                        <section class="perf-chart perf-chart-wide">
+                            <div class="perf-chart-head">
+                                <span class="perf-chart-title">{{'guest disk i/o' | i}}</span>
+                                <span class="perf-chart-legend">
+                                    <span><i class="perf-dot read"></i>{{'disk read' | i}} <b data-latest-disk-read>--</b></span>
+                                    <span><i class="perf-dot write"></i>{{'disk write' | i}} <b data-latest-disk-write>--</b></span>
+                                </span>
+                            </div>
+                            <div class="perf-chart-plot" data-disk-chart></div>
                         </section>
                     </div>
                 </div>
@@ -148,15 +158,31 @@ export class PerformanceWid extends Widget {
             {key: "tx", color: TX_COLOR, dash: "5 4", dotRadius: 2.2},
         ], Object.assign({
             yFormat: formatRate,
+            yNice: "rate",
+            empty: I18N.i("no data"),
+        }, axis));
+        // Guest disk I/O is summed over every guest by the sampler, so it
+        // shares the window and the bytes-per-second axis of the NIC chart.
+        let disk = lineChart(points, [
+            {key: "diskRead", color: RX_COLOR, dotRadius: 4.2},
+            {key: "diskWrite", color: TX_COLOR, dash: "5 4", dotRadius: 2.2},
+        ], Object.assign({
+            width: 1280,
+            height: 200,
+            yFormat: formatRate,
+            yNice: "rate",
             empty: I18N.i("no data"),
         }, axis));
         this.view.find("[data-cpu-chart]").html(cpu);
         this.view.find("[data-net-chart]").html(network);
+        this.view.find("[data-disk-chart]").html(disk);
 
         let last = points.length > 0 ? points[points.length - 1] : null;
         this.view.find("[data-latest-cpu]").text(last ? `${Math.round(Number(last.cpu) || 0)}%` : "--");
         this.view.find("[data-latest-rx]").text(last ? formatRate(last.rx) : "--");
         this.view.find("[data-latest-tx]").text(last ? formatRate(last.tx) : "--");
+        this.view.find("[data-latest-disk-read]").text(last ? formatRate(last.diskRead) : "--");
+        this.view.find("[data-latest-disk-write]").text(last ? formatRate(last.diskWrite) : "--");
     }
 
     updateNics() {
@@ -171,8 +197,8 @@ export class PerformanceWid extends Widget {
 
     error() {
         let message = `<div class="line-chart-empty">${I18N.i("no data")}</div>`;
-        this.view.find("[data-cpu-chart]").html(message);
-        this.view.find("[data-net-chart]").html(message);
-        this.view.find("[data-latest-cpu], [data-latest-rx], [data-latest-tx]").text("--");
+        this.view.find("[data-cpu-chart], [data-net-chart], [data-disk-chart]").html(message);
+        this.view.find("[data-latest-cpu], [data-latest-rx], [data-latest-tx]," +
+            " [data-latest-disk-read], [data-latest-disk-write]").text("--");
     }
 }

@@ -185,6 +185,9 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-dashboard
 | Template instantiate task | Missing guest name stays in the dialog; one `instance.create` task is submitted with template and cloud-init; the Task Center opens with the guest target and the completed task links to the created guest |
 | Guest/environment diagnostics | Guest **Actions → Diagnostics** and environment details show the verdict (class, `envSide`, action), log index with transcript, SHA-256 and download, drift changes/checks, and evidence bundles; capture submits once, entries open for download, a bundle is deleted after two clicks, and API text stays escaped |
 | Guest console log | Actions → Console log on the guest detail page shows the host-side serial transcript with state, size, update time and the truncation notice; log text is escaped and the dialog closes cleanly |
+| Guest usage rows | One row per guest shows the newest CPU and disk read/write; each row carries an axis-free trend; clicking a row opens that guest's chart with axes and a hover tooltip, and the dialog closes cleanly |
+| Guest overview | The detail page overview shows the sampled CPU cores in use, memory used and disk read/write rates (with read/write dots); a missing sample keeps `--` |
+| Performance card | Host CPU, physical NIC and summed guest disk I/O charts; the wide disk chart has read/write lines and latest values, and it re-renders when the 2h/24h range changes |
 | Deploy/login key management | Distinct key types; viewing/copying existing keys, actual `.pub` downloads, file import saved with a toast and without reopening the key, retained input after errors and deletion, generated keys still opening once; credential selectors exclude public-only keys, login fields merge keys without duplicates |
 | Navigation count bounds | English/Chinese at 390/768/1024/1440px with 0, 9, 99, 100, 999, 1000, nine digits and the maximum safe integer; badges stay on one line without overflow, show 99+ above 99 and retain exact title/aria-label values |
 | Combined state and keyword filters | Case-insensitive search includes instance names; unmatched filters show an empty-state message |
@@ -257,6 +260,16 @@ helpers (`pkg/http/static/js/lib/time.js`) in child processes with explicit
 always printed with the offset (`YYYY-MM-DD HH:mm:ss +08:00`), that the build
 date form `+0800` without a colon parses, that epoch seconds and milliseconds
 are both accepted, and that empty or unparsable values keep their text.
+
+### Dashboard charts
+
+`node tests/linechart.mjs` (or `make test-chart`) renders the Dashboard chart
+(`pkg/http/static/js/lib/linechart.js`) without a browser. It checks rate and
+axis rounding, the coordinate geometry (window edges, clamping, nearest
+sample), clock-aligned x labels, the dual axis with percent and
+bytes-per-second labels, thin 1.2px strokes, the hover shell (crosshair,
+tooltip and dots), the axis-free compact sparkline, the chart button semantics
+and the empty state.
 
 ### Report
 

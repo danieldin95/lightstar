@@ -109,3 +109,131 @@ func TestInstanceUsageRequiresAuthentication(t *testing.T) {
 		t.Fatalf("anonymous usage = %d: %s", w.Code, w.Body.String())
 	}
 }
+
+// usageHistoryFixture installs fixed per-guest series and returns the call count.
+func usageHistoryFixture(t *testing.T, series []metrics.GuestSeries) *int {
+	t.Helper()
+	old := guestUsageHistoryQuery
+	t.Cleanup(func() { guestUsageHistoryQuery = old })
+	calls := 0
+	guestUsageHistoryQuery = func(since int64, keep func(string) bool) []metrics.GuestSeries {
+		calls++
+		return series
+	}
+	return &calls
+}
+
+func getUsageHistory(t *testing.T, router *mux.Router, user, password, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("GET", "http://lightstar/api/instance/usage/history"+query, nil)
+	if user != "" {
+		req.SetBasicAuth(user, password)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+func decodeUsageHistory(t *testing.T, w *httptest.ResponseRecorder) guestUsageHistory {
+	t.Helper()
+	if w.Code != http.StatusOK {
+		t.Fatalf("usage history = %d: %s", w.Code, w.Body.String())
+	}
+	var list guestUsageHistory
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func TestInstanceUsageHistory(t *testing.T) {
+	password := v1Fixture(t)
+	series := []metrics.GuestSeries{
+		{
+			Name: "vm-a", State: "running", VCPU: 2, CPU: 50, Read: 4096, Write: 0,
+			At: 1700000030,
+			Points: []metrics.GuestPoint{
+				{Time: 1700000000, CPU: 25, Read: 1024, Write: 2048},
+				{Time: 1700000030, CPU: 50, Read: 4096, Write: 0},
+			},
+		},
+		{
+			Name: "vm-b", State: "running", VCPU: 1, CPU: 10, Read: 0, Write: 512,
+			At:     1700000020,
+			Points: []metrics.GuestPoint{{Time: 1700000020, CPU: 10, Read: 0, Write: 512}},
+		},
+	}
+	usageHistoryFixture(t, series)
+
+	list := decodeUsageHistory(t, getUsageHistory(t, usageRouter(), "admin", password, "?range=1h"))
+	if list.Range != "1h" || list.Step != 30 {
+		t.Fatalf("history fields = %+v", list)
+	}
+	if list.End-list.Start != 3600 {
+		t.Fatalf("window = %d..%d", list.Start, list.End)
+	}
+	if list.At != 1700000030 {
+		t.Fatalf("at = %d", list.At)
+	}
+	if list.Guests != 2 || list.Cores != 3 {
+		t.Fatalf("summary = %+v", list)
+	}
+	if len(list.Series) != 2 {
+		t.Fatalf("series = %+v", list.Series)
+	}
+	first := list.Series[0]
+	if first.Name != "vm-a" || first.CPU != 50 || first.Read != 4096 || first.Write != 0 || first.VCPU != 2 {
+		t.Fatalf("first series = %+v", first)
+	}
+	if len(first.Points) != 2 || first.Points[1].CPU != 50 || first.Points[1].Read != 4096 {
+		t.Fatalf("first points = %+v", first.Points)
+	}
+}
+
+func TestInstanceUsageHistoryDefaultRangeAndFilter(t *testing.T) {
+	v1Fixture(t)
+	usageFixture(t)
+	// The query is filtered at the sampler level so a guest never sees the
+	// series of an instance it does not own.
+	old := guestUsageHistoryQuery
+	t.Cleanup(func() { guestUsageHistoryQuery = old })
+	guestUsageHistoryQuery = func(since int64, keep func(string) bool) []metrics.GuestSeries {
+		if !keep("vm-a") {
+			t.Errorf("vm-a must stay visible")
+		}
+		if keep("vm-b") {
+			t.Errorf("vm-b must be filtered out")
+		}
+		return []metrics.GuestSeries{{
+			Name: "vm-a", State: "running", VCPU: 2, CPU: 10, At: 1700000000,
+			Points: []metrics.GuestPoint{{Time: 1700000000, CPU: 10}},
+		}}
+	}
+	list := decodeUsageHistory(t, getUsageHistory(t, usageRouter(), "carol", "carol-secret", ""))
+	if list.Range != "1h" {
+		t.Fatalf("default range = %q", list.Range)
+	}
+	if list.Guests != 1 || list.Cores != 2 || len(list.Series) != 1 || list.Series[0].Name != "vm-a" {
+		t.Fatalf("filtered history = %+v", list)
+	}
+}
+
+func TestInstanceUsageHistoryRejectsUnknownRange(t *testing.T) {
+	password := v1Fixture(t)
+	usageHistoryFixture(t, nil)
+
+	w := getUsageHistory(t, usageRouter(), "admin", password, "?range=24h")
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("unknown range = %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestInstanceUsageHistoryRequiresAuthentication(t *testing.T) {
+	v1Fixture(t)
+	usageHistoryFixture(t, nil)
+
+	w := getUsageHistory(t, usageRouter(), "", "", "")
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous history = %d: %s", w.Code, w.Body.String())
+	}
+}

@@ -219,7 +219,7 @@ export class Home extends Container {
             <section id="dash-datastore" class="dash-panels dash-datastore${adminHidden}">
                 <div class="dash-panel-skeleton"></div>
             </section>
-            <!-- GuestUsageWid: CPU and memory usage per running guest -->
+            <!-- GuestUsageWid: one hour of guest CPU and disk usage -->
             <section id="dash-usage" class="dash-panels dash-usage">
                 <div class="dash-panel-skeleton"></div>
             </section>
