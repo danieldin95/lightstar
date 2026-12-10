@@ -254,6 +254,8 @@ func (c *commands) environment(args []string) int {
 		return c.environmentWait(args[1:])
 	case "log":
 		return c.environmentLog(args[1:])
+	case "diagnostics", "diff", "bundle", "bundles":
+		return c.environmentFacts(args)
 	default:
 		return c.missing("environment create|list|show|ssh|log|delete ...")
 	}

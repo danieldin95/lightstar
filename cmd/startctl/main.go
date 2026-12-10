@@ -98,6 +98,13 @@ Commands:
   guest portmap list <id|name>   list host-port forwards
   guest portmap add <id|name> [--guest-port 22] [--protocol tcp] [--bind 127.0.0.1]
   guest portmap remove <id|name> <mapping-id>
+  guest diagnostics <id|name>    environment-side verdict (class, stage, action)
+  guest diff <id|name>           drift between persistent and live domain state
+  guest logs <id|name>           index console/bootstrap logs with sha256
+  guest log <id|name> [name] [--bytes N]  print a log (console or bootstrap)
+  guest bundle <id|name> [--reason <text>]  capture a diagnostic evidence bundle
+  guest forensics <id|name>      alias of guest bundle (M7 name)
+  guest bundles <id|name>        list captured bundles
 
   datastore list                 list datastores
   datastore create <alias> [--type dir|netfs] [--host <host> --path <export>]
@@ -158,6 +165,10 @@ Commands:
   environment wait <name> [--timeout <s>]  wait until the environment is SSH-ready
   environment log <name> [--follow] [--timeout <s>]
                                  print the clone/post-create log from the guest
+  environment diagnostics <name> environment-side verdict of the environment
+  environment diff <name>        drift of the environment guest
+  environment bundle <name> [--reason <text>]  capture environment evidence
+  environment bundles <name>     list environment bundles
   environment delete <name>      remove the environment guest
 
   health                         authenticated dependency health (API v1)
@@ -399,6 +410,8 @@ func (c *commands) guest(args []string) int {
 		return c.guestPortMap(args[1:])
 	case "address":
 		return c.guestAddress(args[1:])
+	case "diagnostics", "diff", "logs", "log", "bundle", "forensics", "bundles":
+		return c.guestFacts(args)
 	default:
 		return c.missing("a guest command from startctl --help")
 	}
