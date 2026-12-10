@@ -1,5 +1,6 @@
 import {AuditApi} from "../../api/auditapi.js";
 import {I18N} from "../../lib/i18n.js";
+import {formatClock, formatShortTime, formatTime} from "../../lib/time.js";
 import {Widget} from "../widget.js";
 
 // Compact audit panel shown in the navigation rail for every authenticated
@@ -149,7 +150,7 @@ export class AuditRailWid extends Widget {
         let action = record.action ? `${record.action}${record.target ? " " + record.target : ""}` : "";
         let node = record.node || "localhost";
         return [
-            record.date || "",
+            formatTime(record.date) || "",
             [record.user, record.client].filter(Boolean).join(" · "),
             action,
             `${method} ${record.url || ""}`.trim(),
@@ -162,11 +163,10 @@ export class AuditRailWid extends Widget {
     shortTime(date) {
         const parsed = new Date(date);
         if (!isNaN(parsed.getTime())) {
-            const pad = (n) => String(n).padStart(2, "0");
             if (parsed.toDateString() === new Date().toDateString()) {
-                return `${pad(parsed.getHours())}:${pad(parsed.getMinutes())}:${pad(parsed.getSeconds())}`;
+                return formatClock(parsed);
             }
-            return `${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
+            return formatShortTime(parsed);
         }
         const text = String(date || "");
         return text.slice(11, 19) || text.slice(0, 10);

@@ -2,6 +2,7 @@ import {AutomationPage} from "./page.js";
 import {I18N} from "../../lib/i18n.js";
 import {hideModal} from "../../lib/modal.js";
 import {DeployKeyApi} from "../../api/automationapi.js";
+import {formatTime} from "../../lib/time.js";
 
 const escapeHtml = (value) => $("<div>").text(value == null ? "" : String(value)).html();
 
@@ -183,7 +184,7 @@ export class DeployKeysPage extends AutomationPage {
             <td><button type="button" class="btn btn-link btn-sm p-0 text-left" data-key-index="${index}">${escapeHtml(item.name)}</button></td>
             <td><span class="badge badge-${item.type === "ssh_public_key" ? "info" : "secondary"}">${I18N.i(item.type === "ssh_public_key" ? "ssh public key" : "deploy key")}</span></td>
             <td class="key-fingerprint"><code>${escapeHtml(item.fingerprint || "-")}</code></td>
-            <td>${escapeHtml((item.createdAt || "").replace("T", " "))}</td>
+            <td>${escapeHtml(formatTime(item.createdAt) || "-")}</td>
         </tr>`).join(""));
     }
 
@@ -198,7 +199,7 @@ export class DeployKeysPage extends AutomationPage {
         this.publicItem = item;
         this.q("[data-key-name]").text(item.name || "-");
         this.q("[data-key-type]").html(`<span class="badge badge-${item.type === "ssh_public_key" ? "info" : "secondary"}">${I18N.i(item.type === "ssh_public_key" ? "ssh public key" : "deploy key")}</span>`);
-        this.q("[data-key-created]").text((item.createdAt || "-").replace("T", " "));
+        this.q("[data-key-created]").text(formatTime(item.createdAt) || "-");
         this.q("[data-key-instruction]").text(I18N.i(item.type === "ssh_public_key" ? "import public key hint" : "deploy key instruction"));
         this.q("#deployKeyPlain").val(item.publicKey || "");
         this.q("[data-key-fingerprint]").text(item.fingerprint || "");

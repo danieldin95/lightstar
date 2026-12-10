@@ -3,6 +3,7 @@ import {InstanceApi} from "../../api/instanceapi.js";
 import {I18N} from "../../lib/i18n.js";
 import {escapeHtml} from "../datastore/usagecard.js";
 import {clampPercent, formatKiB, percentText, usageTone} from "../../lib/usage.js";
+import {formatClock} from "../../lib/time.js";
 
 const REFRESH_MS = 30000;
 
@@ -183,7 +184,5 @@ function sampledText(at) {
     if (!Number.isFinite(time) || time <= 0) {
         return "--";
     }
-    let date = new Date(time * 1000);
-    let pad = (v) => String(v).padStart(2, "0");
-    return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    return formatClock(time);
 }

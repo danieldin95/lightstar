@@ -1,5 +1,6 @@
 // Small SVG line chart used by the dashboard performance card. It avoids a
 // charting dependency: the payload is already downsampled by the server.
+import {zoneOffset} from "./time.js";
 
 const WIDTH = 640;
 const HEIGHT = 200;
@@ -114,6 +115,9 @@ export function lineChart(points, series, opts = {}) {
         out += `<line class="line-chart-tick" x1="${px.toFixed(1)}" y1="${plotBottom}" x2="${px.toFixed(1)}" y2="${plotBottom + 4}"></line>`;
         out += `<text class="line-chart-axis" x="${px.toFixed(1)}" y="${HEIGHT - 8}" text-anchor="${anchor}">${clock(t0 + span * i / xTicks, withDate)}</text>`;
     }
+    // The axis reads in the browser's zone; name the offset once so the window
+    // is never mistaken for another zone.
+    out += `<text class="line-chart-axis" x="${WIDTH - PAD.right}" y="${PAD.top - 4}" text-anchor="end">${zoneOffset(new Date(Number(t1) * 1000))}</text>`;
 
     // One polyline per series plus a dot for the newest sample.
     for (let s of series) {

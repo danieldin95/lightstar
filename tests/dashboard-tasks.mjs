@@ -514,6 +514,9 @@ try {
         await check("all states, localized labels and visible 0% progress", `
             $('[data-task-id]').length === 4 && $('[data-table]').text().includes('等待中') &&
             $('[data-table]').text().includes('0%') && $('[data-task-summary]').text().includes('匹配 4 项')`);
+        // Timestamps are local time with the zone offset, never a bare clock.
+        await check("table timestamps carry the time zone offset",
+            `/[+-]\\d\\d:\\d\\d/.test($('[data-table]').text())`);
         await check('Task Center is read-only and offers no batch create action', `
             $('#create').length === 0 && !document.body.innerText.includes('创建任务') &&
             $('[data-table-actions]').length === 1`);
@@ -531,6 +534,8 @@ try {
         await check("detail fields and instance link preserve node", `
             $('[data-task-detail]').text().includes('开始时间') &&
             $('[data-task-detail] a').attr('href') === '#/guest/batch-1?tab=tasks&node=edge'`);
+        await check("detail timestamps carry the time zone offset",
+            `/[+-]\\d\\d:\\d\\d/.test($('[data-task-detail]').text())`);
         items[0].state = "done";
         items[0].progress = 100;
         items[0].items.push("batch-2");

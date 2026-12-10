@@ -10,6 +10,7 @@ import {Utils} from "../lib/utils.js";
 import {InstanceApi} from "../api/instanceapi.js";
 import {UsersApi} from "../api/usersapi.js";
 import {Role} from "../lib/role.js";
+import {formatClock} from "../lib/time.js";
 
 export class Home extends Container {
     // {
@@ -60,11 +61,7 @@ export class Home extends Container {
         };
 
         let stamp = () => {
-            let now = new Date();
-            let hh = String(now.getHours()).padStart(2, "0");
-            let mm = String(now.getMinutes()).padStart(2, "0");
-            let ss = String(now.getSeconds()).padStart(2, "0");
-            $(this.id('#dash-updated')).text(`${hh}:${mm}:${ss}`);
+            $(this.id('#dash-updated')).text(formatClock(new Date()));
         };
         let refresh = () => {
             sts.refresh(() => stamp());

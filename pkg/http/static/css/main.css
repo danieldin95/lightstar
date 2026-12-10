@@ -648,6 +648,7 @@ select {
 #navigation #navs .nav-history-meta {
     display: flex;
     align-items: baseline;
+    flex-wrap: wrap;
     gap: .3rem;
     min-width: 0;
 }

@@ -1,5 +1,6 @@
 import {Widget} from "../widget.js";
 import {HyperApi} from "../../api/hyperapi.js";
+import {formatTime} from "../../lib/time.js";
 
 const RING_CIRCUMFERENCE = 207.35; // 2 * PI * 33, the ring radius used by the template.
 
@@ -32,6 +33,7 @@ export class SystemWid extends Widget {
         let hyper = resp.hyper || {};
         let version = resp.version || {version: "-", date: "-", commit: ""};
         version.commitShort = (version.commit || "").slice(0, 12);
+        version.date = formatTime(version.date) || "-";
         let cpuNum = Number(hyper.cpuNum) || 0;
 
         // cpuUtils is the idle ratio in per-mille (1000 means fully idle).

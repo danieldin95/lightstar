@@ -3,6 +3,7 @@ import {I18N} from "../../lib/i18n.js";
 import {hideModal} from "../../lib/modal.js";
 import {TaskApi} from "../../api/automationapi.js";
 import {Location} from "../../lib/location.js";
+import {formatTime} from "../../lib/time.js";
 
 const STATE_CLASS = {pending: "secondary", running: "info", done: "success", failed: "danger"};
 const REFRESH_MS = 5000;
@@ -26,8 +27,7 @@ function taskTime(value) {
     if (!value) {
         return "-";
     }
-    const date = new Date(value);
-    return `<time title="${escapeHtml(value)}">${escapeHtml(Number.isNaN(date.getTime()) ? value : date.toLocaleString())}</time>`;
+    return `<time title="${escapeHtml(value)}">${escapeHtml(formatTime(value))}</time>`;
 }
 
 function stageLabel(stage) {

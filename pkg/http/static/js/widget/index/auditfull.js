@@ -2,6 +2,7 @@ import {Widget} from "../widget.js";
 import {I18N} from "../../lib/i18n.js";
 import {AuditApi} from "../../api/auditapi.js";
 import {Role} from "../../lib/role.js";
+import {formatTime} from "../../lib/time.js";
 
 const MODAL_ID = "#auditFullModal";
 const DETAIL_ID = "#auditFullDetailModal";
@@ -438,15 +439,7 @@ export class AuditFullWid extends Widget {
     }
 
     formatDate(value) {
-        let date = new Date(value || "");
-        if (isNaN(date.getTime())) {
-            return String(value || "-");
-        }
-        let pad = (n) => String(n).padStart(2, "0");
-        return [
-            date.getFullYear(), "-", pad(date.getMonth() + 1), "-", pad(date.getDate()),
-            " ", pad(date.getHours()), ":", pad(date.getMinutes()), ":", pad(date.getSeconds()),
-        ].join("");
+        return formatTime(value) || "-";
     }
 
     shortResult(value) {
@@ -558,7 +551,11 @@ export class AuditFullWid extends Widget {
             .addClass(failed ? 'is-fail' : 'is-ok')
             .text(item.status === "-" ? I18N.i("unknown") : String(item.status));
         for (let field of ['date', 'user', 'action', 'node', 'method', 'url', 'target', 'status', 'result', 'client']) {
-            modal.find(`[data-af-detail="${field}"]`).text(item[field] || "-");
+            let value = item[field] || "-";
+            if (field === 'date') {
+                value = this.formatDate(item[field]);
+            }
+            modal.find(`[data-af-detail="${field}"]`).text(value);
         }
         modal.modal('show');
     }

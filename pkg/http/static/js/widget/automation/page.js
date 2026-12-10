@@ -6,6 +6,7 @@ import {Toast} from "../../lib/toast.js";
 import {ConfirmActionWid} from "../common/confirmaction.js";
 import {renderTableActions} from "../common/tableactions.js";
 import {V1Api} from "../../api/v1api.js";
+import {formatTime} from "../../lib/time.js";
 
 export class AutomationPage extends Widget {
     constructor(props) {
@@ -67,8 +68,7 @@ export class AutomationPage extends Widget {
     }
 
     timestamp(value) {
-        return this.esc(String(value || "").replace("T", " ")
-            .replace(/(\.\d+)?(Z|[+-]\d\d:\d\d)$/, ""));
+        return this.esc(formatTime(value));
     }
 
     openDetail(item) {

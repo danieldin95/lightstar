@@ -7,6 +7,12 @@ It manages virtual machines, virtual networks, storage, Linux bridges, an audit
 log, and user accounts. The Dashboard and the `startctl` client use the same
 REST API, so permissions and ownership rules described here apply to both.
 
+Every timestamp is rendered in the browser's time zone and carries the UTC
+offset, for example `2026-12-10 15:04:05 +08:00`. The API returns RFC3339 in
+the server's zone (usually UTC), so a clock without the offset would be easy to
+misread; audit rows, the task/token/image tables, diagnostics dialogs, the
+dashboard clock and the performance chart all follow this rule.
+
 <!-- TOC -->
 ## Contents
 

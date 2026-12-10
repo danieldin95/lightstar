@@ -3,6 +3,7 @@ import {I18N} from "../../lib/i18n.js";
 import {Toast} from "../../lib/toast.js";
 import {hideModal} from "../../lib/modal.js";
 import {BundleApi, EnvironmentFactsApi, GuestFactsApi} from "../../api/automationapi.js";
+import {formatTime} from "../../lib/time.js";
 
 const LOG_DOWNLOAD_BYTES = 4 * 1024 * 1024;
 
@@ -22,9 +23,7 @@ function prettyBytes(bytes) {
 }
 
 function timestamp(value) {
-    const text = String(value || "").replace("T", " ")
-        .replace(/(\.\d+)?(Z|[+-]\d\d:\d\d)$/, "");
-    return text || "-";
+    return formatTime(value) || "-";
 }
 
 function shortID(id) {

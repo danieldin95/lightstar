@@ -249,6 +249,15 @@ wiring of `/static/sshy/index.html` (script order, `defer`, CSS, both login
 modes). `ssh-keygen` is optional: the OpenSSH format cases are skipped when it
 is missing.
 
+### Dashboard timestamps
+
+`node tests/time-format.mjs` (or `make test-time`) runs the Dashboard timestamp
+helpers (`pkg/http/static/js/lib/time.js`) in child processes with explicit
+`TZ` values. It checks that API instants are converted to the browser zone and
+always printed with the offset (`YYYY-MM-DD HH:mm:ss +08:00`), that the build
+date form `+0800` without a colon parses, that epoch seconds and milliseconds
+are both accepted, and that empty or unparsable values keep their text.
+
 ### Report
 
 `--report DIR` writes `summary.txt` (URL/user/image/git/bridge/template/guest/

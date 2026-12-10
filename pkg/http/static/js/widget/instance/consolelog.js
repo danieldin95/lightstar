@@ -3,6 +3,7 @@ import {I18N} from "../../lib/i18n.js";
 import {Toast} from "../../lib/toast.js";
 import {hideModal} from "../../lib/modal.js";
 import {GuestConsoleLogApi} from "../../api/automationapi.js";
+import {formatTime} from "../../lib/time.js";
 
 // Downloading asks for the largest window the API allows so the file keeps as
 // much boot output as possible.
@@ -24,11 +25,7 @@ function prettyBytes(bytes) {
 }
 
 function prettyTime(value) {
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) {
-        return value || "";
-    }
-    return date.toLocaleString();
+    return formatTime(value);
 }
 
 // Serial console transcript dialog for one guest. The host keeps the guest's

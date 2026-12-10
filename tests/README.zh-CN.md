@@ -219,6 +219,10 @@ deploy-key secret 仍要求 admin）、事件不持久化
 
 `node tests/sshy-auth.mjs`（或 `make test-webssh`）在无需浏览器与 SSH 服务的情况下校验浏览器端私钥认证模块：SHA-1/256/512 与 Ed25519（含 RFC 8032 向量）对照 Node 的 OpenSSL 实现；解析并签名 `ssh-keygen` 生成的 OpenSSH、PKCS#1、PKCS#8 格式 Ed25519/RSA 私钥；RSA `rsa-sha2-256`/`ssh-rsa` 签名与 OpenSSL 逐字节一致；独立解析生成的 `SSH_MSG_USERAUTH_REQUEST` 报文并按 `session-id + request` 验签；拒绝公钥、带口令与 ECDSA 密钥；检查 `/static/sshy/index.html` 的脚本顺序、`defer`、样式与两种登录方式。`ssh-keygen` 可选：缺失时跳过 OpenSSH 格式相关用例。
 
+### Dashboard 时间格式
+
+`node tests/time-format.mjs`（或 `make test-time`）用显式 `TZ` 在子进程中运行 Dashboard 的时间格式化模块（`pkg/http/static/js/lib/time.js`）：API 返回的时刻会转换到浏览器时区并始终带偏移量（`YYYY-MM-DD HH:mm:ss +08:00`）；构建时间里的 `+0800`（无冒号）可解析；秒与毫秒时间戳都支持；空值或无法解析的文本保持原样。
+
 ### 报告
 
 `--report DIR` 写入 `summary.txt`（URL/用户/镜像/git/网桥/模板/客户机/环境、

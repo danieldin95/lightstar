@@ -39,7 +39,7 @@ env:
 	gofmt -w -s ./pkg ./cmd
 
 ## light star
-.PHONY: lightstar startctl image test test-python test-e2e test-automation test-dashboard test-webssh scenario test-all
+.PHONY: lightstar startctl image test test-python test-e2e test-automation test-dashboard test-webssh test-time scenario test-all
 
 lightstar: env
 	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/lightstar ./cmd/lightstar
@@ -115,6 +115,9 @@ test-dashboard: ## Dashboard browser checks (Node.js 22+ and Chrome/Chromium)
 
 test-webssh: ## WebSSH key login parser/signature checks (Node.js 20+)
 	node tests/sshy-auth.mjs
+
+test-time: ## Dashboard timestamp formatting checks (Node.js 20+)
+	node tests/time-format.mjs
 
 scenario: test-e2e ## alias of test-e2e
 
