@@ -248,7 +248,7 @@ roadmap are in the [product roadmap](docs/product-roadmap.md).
 
 ## Test
 
-Build and test with Go 1.23 or newer. Run Go tests with `go test ./...`. The end-to-end scenario uses a running test
+Build and test with Go 1.26 or newer. Run Go tests with `go test ./...`. The end-to-end scenario uses a running test
 server and creates temporary guests, networks, and storage resources:
 
 ```bash

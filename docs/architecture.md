@@ -356,7 +356,7 @@ SSH 接入需要 sshd，guest agent 可改善地址发现。
 
 ## 9. 开发与验证入口
 
-构建要求为 Go 1.23 或更新版本。`make startctl` 构建 CLI，`make bin` 打包
+构建要求为 Go 1.26 或更新版本。`make startctl` 构建 CLI，`make bin` 打包
 原生服务与客户端，`make image` 构建 LightStar 和 libvirtd 镜像。
 
 `go test ./...` 运行 Go 测试。端到端测试通过真实 LightStar HTTP 服务验证资源

@@ -3,7 +3,7 @@
 # LightStar runs as a libvirt *client*: the daemon calls the virsh CLI, so the
 # image needs the client tools but never links against libvirt itself.
 #
-FROM golang:1.23-bookworm AS build
+FROM golang:1.26.12-bookworm AS build
 
 WORKDIR /src
 ENV CGO_ENABLED=0
