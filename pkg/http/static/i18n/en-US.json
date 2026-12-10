@@ -87,7 +87,6 @@
   "capacity": "Capacity",
   "available": "Available",
   "create network": "Create network",
-  "create isolated network": "Create isolated network",
   "create existing bridge": "Create existing bridge",
   "remove": "Remove",
   "clean": "Clean",

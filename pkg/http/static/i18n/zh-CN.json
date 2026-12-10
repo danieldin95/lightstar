@@ -87,7 +87,6 @@
   "capacity": "容量",
   "available": "可用",
   "create network": "新建网络",
-  "create isolated network": "新建隔离的网络",
   "create existing bridge": "现有网桥的网络",
   "remove": "移除",
   "clean": "清理",

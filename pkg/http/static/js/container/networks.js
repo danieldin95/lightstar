@@ -4,7 +4,6 @@ import {Utils} from "../lib/utils.js";
 import {NetworksCtl as NetworksController} from "../controller/networksctl.js";
 import {NATCreateWid} from "../widget/network/natcreate.js";
 import {BridgeCreateWid} from "../widget/network/bridgecreate.js";
-import {IsolatedCreateWid} from "../widget/network/isolatedcreate.js";
 import {I18N} from "../lib/i18n.js";
 
 export class Networks extends Container {
@@ -40,10 +39,6 @@ export class Networks extends Container {
             .onsubmit((e) => {
                 nCtl.create(Utils.toJSON(e.form));
             });
-        new IsolatedCreateWid({id: '#createIsolatedModal'})
-            .onsubmit((e) => {
-                nCtl.create(Utils.toJSON(e.form));
-            });
     }
 
     template(v) {
@@ -68,10 +63,6 @@ export class Networks extends Container {
                             <button id="create" type="button" class="btn btn-outline-info btn-sm"
                                     data-toggle="modal" data-target="#createNatModal">
                                 <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'create network' | i}}
-                            </button>
-                            <button id="create-isolated" type="button" class="btn btn-outline-info btn-sm"
-                                    data-toggle="modal" data-target="#createIsolatedModal">
-                                <i class="bi bi-diagram-2" aria-hidden="true"></i>{{'create isolated network' | i}}
                             </button>
                             <button id="create-bridge" type="button" class="btn btn-outline-info btn-sm"
                                     data-toggle="modal" data-target="#createBridgeModal">
@@ -128,7 +119,6 @@ export class Networks extends Container {
             <!-- Create network modal -->
             <div id="createNatModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="createBridgeModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
-            <div id="createIsolatedModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="confirmActionModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
         </div>
         </div>`)
