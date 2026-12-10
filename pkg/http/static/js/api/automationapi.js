@@ -225,3 +225,94 @@ export class EnvironmentApi extends V1Api {
         this.getJSON("/environment/" + encodeURIComponent(name) + "/log", done, fail);
     }
 }
+
+// Read-only environment facts of one guest: verdict, log index, drift and the
+// evidence bundles captured from the guest.
+export class GuestFactsApi extends V1Api {
+    diagnostics(uuid, done, fail) {
+        this.getJSON("/instance/" + encodeURIComponent(uuid) + "/diagnostics", done, fail);
+    }
+
+    logs(uuid, done, fail) {
+        this.getJSON("/instance/" + encodeURIComponent(uuid) + "/logs", done, fail);
+    }
+
+    // log returns the transcript as plain text. A zero bytes value asks for the
+    // server's default tail.
+    log(uuid, name, bytes, done, fail) {
+        $.ajax({
+            url: this.logURL(uuid, name, bytes),
+            type: "GET",
+            dataType: "text",
+        }).done(done).fail((e) => {
+            if (typeof fail === "function") {
+                fail(e, V1Api.reason(e));
+                return;
+            }
+            Alert.danger(this.tasks, `GET log ${name}: ${V1Api.reason(e)}`);
+        });
+    }
+
+    logURL(uuid, name, bytes) {
+        let suffix = "/instance/" + encodeURIComponent(uuid) + "/logs/" + encodeURIComponent(name);
+        if (bytes) {
+            suffix += "?bytes=" + encodeURIComponent(bytes);
+        }
+        return this.url(suffix);
+    }
+
+    diff(uuid, done, fail) {
+        this.getJSON("/instance/" + encodeURIComponent(uuid) + "/diff", done, fail);
+    }
+
+    bundles(uuid, done, fail) {
+        this.getJSON("/instance/" + encodeURIComponent(uuid) + "/bundle", done, fail);
+    }
+
+    capture(uuid, reason, done, fail) {
+        let suffix = "/instance/" + encodeURIComponent(uuid) + "/bundle";
+        if (reason) {
+            suffix += "?reason=" + encodeURIComponent(reason);
+        }
+        this.postJSON(suffix, {}, done, fail);
+    }
+}
+
+// Environment-scoped facts. Logs still belong to the environment's guest and
+// are read through GuestFactsApi once the guest UUID is known.
+export class EnvironmentFactsApi extends V1Api {
+    diagnostics(name, done, fail) {
+        this.getJSON("/environment/" + encodeURIComponent(name) + "/diagnostics", done, fail);
+    }
+
+    diff(name, done, fail) {
+        this.getJSON("/environment/" + encodeURIComponent(name) + "/diff", done, fail);
+    }
+
+    bundles(name, done, fail) {
+        this.getJSON("/environment/" + encodeURIComponent(name) + "/bundle", done, fail);
+    }
+
+    capture(name, reason, done, fail) {
+        let suffix = "/environment/" + encodeURIComponent(name) + "/bundle";
+        if (reason) {
+            suffix += "?reason=" + encodeURIComponent(reason);
+        }
+        this.postJSON(suffix, {}, done, fail);
+    }
+}
+
+// One evidence bundle manifest and its entries.
+export class BundleApi extends V1Api {
+    get(id, done, fail) {
+        this.getJSON("/bundle/" + encodeURIComponent(id), done, fail);
+    }
+
+    remove(id, done, fail) {
+        this.deleteJSON("/bundle/" + encodeURIComponent(id), done, fail);
+    }
+
+    entryURL(id, name) {
+        return this.url("/bundle/" + encodeURIComponent(id) + "/entries/" + encodeURIComponent(name));
+    }
+}

@@ -3073,6 +3073,128 @@ select {
     font-size: .8125rem;
 }
 
+/* Environment facts dialog: verdict, logs, drift and evidence bundles. */
+@media (min-width: 992px) {
+    .diag-dialog {
+        max-width: 960px;
+    }
+}
+
+.diagnostics-modal .modal-body {
+    max-height: 68vh;
+    overflow-y: auto;
+}
+
+.diag-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+    margin-bottom: .75rem;
+    border-bottom: 1px solid var(--border-dark);
+}
+
+.diag-tab {
+    padding: .35rem .8rem;
+    color: #94a3b8;
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    font-size: .875rem;
+}
+
+.diag-tab:hover,
+.diag-tab:focus {
+    color: #dbe4f0;
+    outline: none;
+}
+
+.diag-tab.active {
+    color: #38bdf8;
+    border-bottom-color: #38bdf8;
+}
+
+.diag-verdict-head,
+.diag-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-bottom: .75rem;
+}
+
+.diag-toolbar .form-control {
+    max-width: 22rem;
+}
+
+.diag-class {
+    font-size: .8125rem;
+    letter-spacing: .02em;
+}
+
+.diag-fields {
+    margin-bottom: .75rem;
+}
+
+.diag-fields dt {
+    color: #94a3b8;
+    font-weight: 500;
+}
+
+.diag-fields dd {
+    margin-bottom: .35rem;
+    overflow-wrap: anywhere;
+}
+
+.diag-chip {
+    display: inline-block;
+    margin: 0 .25rem .25rem 0;
+    padding: .1rem .4rem;
+    color: #dbe4f0;
+    background: rgba(148, 163, 184, .12);
+    border: 1px solid var(--border-dark);
+    border-radius: .25rem;
+    font-size: .75rem;
+}
+
+.diag-table {
+    margin-bottom: .75rem;
+}
+
+.diag-table td,
+.diag-table th {
+    vertical-align: middle;
+}
+
+.diag-hash {
+    font-size: .75rem;
+}
+
+.diag-log {
+    min-height: 12rem;
+    max-height: 26rem;
+}
+
+.diag-loading,
+.diag-empty {
+    padding: 1.25rem .75rem;
+    color: #94a3b8;
+    text-align: center;
+}
+
+.diag-section-title {
+    margin: 1rem 0 .5rem;
+    color: #94a3b8;
+    font-size: .8125rem;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+}
+
+.diag-bundle-detail {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border-dark);
+}
+
 /* Compact search box for instance, datastore and network tables. */
 .list-toolbar-right {
     display: flex;

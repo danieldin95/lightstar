@@ -61,6 +61,9 @@ const baseEnvironments = [{
     instanceName: "app-dev-1", createdAt: "2026-12-04T10:00:00Z",
 }];
 let environments = structuredClone(baseEnvironments);
+let bundles = [];
+const bundleRequests = [];
+const bundleDeletes = [];
 const calls = [];
 const publicBlob = Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from('ssh-ed25519'), Buffer.from([0, 0, 0, 32]), Buffer.alloc(32, 7)]).toString('base64');
 const loginPublicKey = 'ssh-ed25519 ' + publicBlob + ' laptop@test';
@@ -297,6 +300,103 @@ const server = createServer(async (req, res) => {
     }
     if (/^\/host\/edge\/api\/instance\/uuid-1\/(disk|interface|graphics|snapshot)$/.test(pathname)) {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({items: []}));
+        return;
+    }
+    if (pathname === '/host/edge/api/v1/instance/uuid-1/diagnostics') {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            classifier: 'lightstar/env/1', instanceUuid: 'uuid-1', instanceName: 'ci-1',
+            environment: '', errorClass: 'ssh_unreachable', stage: 'ssh', exitCode: 0,
+            envSide: true, suggestedAction: 'retry', pending: false,
+            detail: 'SSH on 10.0.0.12 did not answer <img src=x onerror="window.injected=true">',
+            evidenceRefs: ['log:console.log', 'libvirt:state'],
+            capturedAt: '2026-12-10T09:20:00Z',
+        }));
+        return;
+    }
+    if (pathname === '/host/edge/api/v1/environment/app-dev/diagnostics') {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            classifier: 'lightstar/env/1', instanceUuid: 'uuid-1', instanceName: 'app-dev-1',
+            environment: 'app-dev', errorClass: 'none', stage: '', exitCode: 0,
+            envSide: false, suggestedAction: 'none', pending: false, detail: '',
+            evidenceRefs: ['libvirt:state'], capturedAt: '2026-12-10T09:21:00Z',
+        }));
+        return;
+    }
+    if (pathname === '/host/edge/api/v1/instance/uuid-1/logs') {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            instance: 'ci-1', uuid: 'uuid-1', state: 'running', environment: '',
+            capturedAt: '2026-12-10T09:20:00Z',
+            items: [
+                {name: 'console', kind: 'console', url: '/api/v1/instance/uuid-1/logs/console',
+                    sha256: 'a'.repeat(64), size: 2048, firstSeen: '2026-12-09T06:00:00Z',
+                    updatedAt: '2026-12-10T09:19:00Z'},
+                {name: 'bootstrap', kind: 'bootstrap', url: '/api/v1/instance/uuid-1/logs/bootstrap',
+                    sha256: 'b'.repeat(64), size: 512, firstSeen: '2026-12-09T06:00:00Z',
+                    updatedAt: '2026-12-10T09:19:00Z'},
+            ],
+        }));
+        return;
+    }
+    if (pathname === '/host/edge/api/v1/instance/uuid-1/logs/console' ||
+        pathname === '/host/edge/api/v1/instance/uuid-1/logs/bootstrap') {
+        res.writeHead(200, {'Content-Type': 'text/plain; charset=utf-8'}).end(
+            'Linux version 5.15.0\ncloud-init: finished\nlogin: <img src=x onerror="window.injected=true">\n');
+        return;
+    }
+    if (pathname === '/host/edge/api/v1/instance/uuid-1/diff' ||
+        pathname === '/host/edge/api/v1/environment/app-dev/diff') {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            instance: 'ci-1', uuid: 'uuid-1', generatedAt: '2026-12-10T09:20:00Z',
+            equal: false,
+            changes: [{kind: 'changed', path: 'memory', field: 'size',
+                desired: '2097152', actual: '4194304'}],
+            checks: [
+                {name: 'guest_agent', ok: true, detail: 'configured'},
+                {name: 'console_log', ok: false, detail: 'not captured'},
+            ],
+        }));
+        return;
+    }
+    if (pathname === '/host/edge/api/v1/instance/uuid-1/bundle' ||
+        pathname === '/host/edge/api/v1/environment/app-dev/bundle') {
+        if (req.method === 'POST') {
+            bundleRequests.push(new URL(req.url, 'http://localhost').search || '');
+            const bundle = {
+                id: 'bnd-ui-' + (bundles.length + 1), instanceUuid: 'uuid-1', instanceName: 'ci-1',
+                environment: pathname.includes('/environment/') ? 'app-dev' : '',
+                owner: 'admin', snapshotId: 'snap-1', reason: new URL(req.url, 'http://localhost').searchParams.get('reason') || '',
+                createdAt: '2026-12-10T09:22:00Z', notes: [],
+                entries: [
+                    {name: 'console.log', kind: 'console', contentType: 'text/plain', size: 5, sha256: 'c'.repeat(64)},
+                    {name: 'diagnostics.json', kind: 'diagnostics', contentType: 'application/json', size: 10, sha256: 'd'.repeat(64)},
+                ],
+            };
+            bundles.unshift(bundle);
+            res.writeHead(201, {'Content-Type': 'application/json'}).end(JSON.stringify(bundle));
+            return;
+        }
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({items: bundles, total: bundles.length}));
+        return;
+    }
+    if (pathname.startsWith('/host/edge/api/v1/bundle/')) {
+        const parts = pathname.split('/');
+        const id = decodeURIComponent(parts[6] || '');
+        if (parts[7] === 'entries') {
+            res.writeHead(200, {'Content-Type': 'text/plain'}).end('evidence');
+            return;
+        }
+        if (req.method === 'DELETE') {
+            bundleDeletes.push(id);
+            bundles = bundles.filter((bundle) => bundle.id !== id);
+            res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({message: 'deleted', id}));
+            return;
+        }
+        const bundle = bundles.find((item) => item.id === id);
+        if (!bundle) {
+            res.writeHead(404, {'Content-Type': 'application/json'}).end(JSON.stringify({error: {code: 'not_found', message: 'missing'}}));
+            return;
+        }
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify(bundle));
         return;
     }
     if (pathname === '/host/edge/api/v1/instance/uuid-1/console-log') {
@@ -901,6 +1001,22 @@ try {
             $('[data-log-status]').text().includes('已完成') && $('[data-log-status]').text().includes('执行创建后命令')`);
         await click('#envLogModal [data-dismiss="modal"]');
         await waitFor("!$('#envLogModal').hasClass('show') && !$('#envLogModal').data('bs.modal')._isTransitioning");
+
+        // The same detail dialog exposes the environment facts, so an operator
+        // can see the verdict and evidence without leaving the environment.
+        // Opening a follow-up dialog closes the detail dialog first, so reopen
+        // the environment row before using the second action.
+        await openRowStep('environments', 2);
+        await click('[data-detail-actions] [data-detail-action="1"]');
+        await waitFor("$('#envDiagnosticsModal').hasClass('show') && !$('#envDiagnosticsModal').data('bs.modal')._isTransitioning");
+        await waitFor("$('#envDiagnosticsModal [data-pane=verdict]').text().includes('none')");
+        await check('environment detail opens the diagnostics dialog', `
+            $('#envDiagnosticsModal [data-diag-title]').text().includes('诊断') &&
+            $('#envDiagnosticsModal [data-diag-title]').text().includes('app-dev') &&
+            $('#envDiagnosticsModal [data-pane=verdict]').text().includes('未发现环境故障') &&
+            $('#envDiagnosticsModal [data-pane=verdict]').text().includes('lightstar/env/1')`);
+        await click('#envDiagnosticsModal [data-diag-close]');
+        await waitFor("!$('#envDiagnosticsModal').hasClass('show') && !$('#envDiagnosticsModal').data('bs.modal')._isTransitioning");
         await click('[data-detail-close]');
         await waitFor("!$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning");
 
@@ -952,6 +1068,63 @@ try {
             $('#consoleLogModal [data-console-status]').text().includes('仅显示最近的输出')`);
         await click('#consoleLogModal [data-console-close]');
         await waitFor("!$('#consoleLogModal').hasClass('show') && !$('#consoleLogModal').data('bs.modal')._isTransitioning");
+
+        // Diagnostics dialog: verdict, log index, drift and evidence bundles.
+        await click('#diagnostics');
+        await waitFor("$('#diagnosticsModal').hasClass('show') && !$('#diagnosticsModal').data('bs.modal')._isTransitioning");
+        await waitFor("$('#diagnosticsModal [data-pane=verdict]').text().includes('ssh_unreachable')");
+        await check('guest diagnostics dialog shows the environment verdict', `
+            $('#diagnosticsModal [data-diag-title]').text().includes('诊断') &&
+            $('#diagnosticsModal [data-diag-title]').text().includes('ci-1') &&
+            $('#diagnosticsModal [data-pane=verdict]').text().includes('ssh_unreachable') &&
+            $('#diagnosticsModal [data-pane=verdict]').text().includes('环境侧') &&
+            $('#diagnosticsModal [data-pane=verdict]').text().includes('retry') &&
+            $('#diagnosticsModal [data-pane=verdict]').text().includes('log:console.log') &&
+            $('#diagnosticsModal [data-pane=verdict]').text().includes('<img') &&
+            $('#diagnosticsModal [data-pane=verdict] img').length === 0 && !window.injected`);
+
+        await click('#diagnosticsModal [data-diag-tab="logs"]');
+        await waitFor("$('#diagnosticsModal [data-pane=logs] [data-diag-log]').text().includes('Linux version')");
+        await check('guest diagnostics dialog lists logs and renders the transcript as text', `
+            $('#diagnosticsModal [data-pane=logs]').text().includes('console') &&
+            $('#diagnosticsModal [data-pane=logs]').text().includes('bootstrap') &&
+            $('#diagnosticsModal [data-pane=logs]').text().includes('2.0 KiB') &&
+            $('#diagnosticsModal [data-pane=logs]').text().includes(${JSON.stringify('a'.repeat(12))}) &&
+            $('#diagnosticsModal [data-pane=logs] a[download]').attr('href').includes('/logs/console') &&
+            $('#diagnosticsModal [data-pane=logs] [data-diag-log]').text().includes('<img') &&
+            $('#diagnosticsModal [data-pane=logs] [data-diag-log] img').length === 0 && !window.injected`);
+
+        await click('#diagnosticsModal [data-diag-tab="drift"]');
+        await waitFor("$('#diagnosticsModal [data-pane=drift]').text().includes('memory')");
+        await check('guest diagnostics dialog shows drift changes and checks', `
+            $('#diagnosticsModal [data-pane=drift]').text().includes('memory') &&
+            $('#diagnosticsModal [data-pane=drift]').text().includes('2097152') &&
+            $('#diagnosticsModal [data-pane=drift]').text().includes('4194304') &&
+            $('#diagnosticsModal [data-pane=drift]').text().includes('guest_agent') &&
+            $('#diagnosticsModal [data-pane=drift]').text().includes('console_log')`);
+
+        await click('#diagnosticsModal [data-diag-tab="bundles"]');
+        await waitFor("$('#diagnosticsModal [data-pane=bundles] [data-bundle-capture]').length === 1");
+        await evaluate("$('#diagnosticsModal [data-bundle-reason]').val('ui-test')");
+        await click('#diagnosticsModal [data-bundle-capture]');
+        await waitFor("$('#diagnosticsModal [data-bundle-detail]').text().includes('bnd-ui-1')");
+        assert.equal(bundleRequests.length, 1, 'bundle capture must submit once');
+        assert.equal(bundleRequests[0], '?reason=ui-test');
+        await check('guest diagnostics dialog captures and lists evidence bundles', `
+            $('#diagnosticsModal [data-pane=bundles]').text().includes('bnd-ui-1') &&
+            $('#diagnosticsModal [data-bundle-detail]').text().includes('snap-1') &&
+            $('#diagnosticsModal [data-bundle-detail]').text().includes('diagnostics.json') &&
+            $('#diagnosticsModal [data-bundle-detail] a[download]').attr('href').includes('/entries/console.log') &&
+            $('#diagnosticsModal [data-bundle-detail]').text().includes('ui-test')`);
+
+        await click('#diagnosticsModal [data-bundle-delete]');
+        await click('#diagnosticsModal [data-bundle-delete]');
+        await waitFor("!$('#diagnosticsModal [data-bundle-detail]').text().includes('bnd-ui-1')");
+        assert.deepEqual(bundleDeletes, ['bnd-ui-1']);
+        await check('guest diagnostics dialog retires a bundle after confirmation', `
+            $('#diagnosticsModal [data-pane=bundles]').text().includes('暂无证据包')`);
+        await click('#diagnosticsModal [data-diag-close]');
+        await waitFor("!$('#diagnosticsModal').hasClass('show') && !$('#diagnosticsModal').data('bs.modal')._isTransitioning");
     }
     assert(calls.every((path) => path.startsWith("/host/edge/api/v1/task")));
     console.log("All Dashboard browser checks passed.");

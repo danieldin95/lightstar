@@ -4,6 +4,7 @@ import {Option} from "../option.js";
 import {FormModalWid} from "../form/formmodal.js";
 import {EnvironmentApi, EnvironmentPreflightApi, TemplateCatalogApi, DeployKeyApi} from "../../api/automationapi.js";
 import {SshInfoWid} from "../instance/sshinfo.js";
+import {DiagnosticsWid} from "../instance/diagnostics.js";
 import {SavedSSHKeysWid} from "./savedsshkeys.js";
 import {Location} from "../../lib/location.js";
 import {Utils} from "../../lib/utils.js";
@@ -427,6 +428,8 @@ export class EnvironmentsPage extends AutomationPage {
             <div id="envSshModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
                 <div class="modal-dialog modal-dialog-centered modal-lg" role="document"></div>
             </div>
+            <div id="envDiagnosticsModal" class="modal fade detail-modal" tabindex="-1" role="dialog"
+                 aria-labelledby="envDiagnosticsTitle" aria-hidden="true"></div>
             <div id="envLogModal" class="modal fade detail-modal" tabindex="-1" role="dialog"
                  aria-labelledby="envLogTitle" aria-hidden="true">
                 <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
@@ -462,7 +465,23 @@ export class EnvironmentsPage extends AutomationPage {
             label: "view bootstrap log",
             icon: "bi-terminal",
             run: (item) => this.openLog(item),
+        }, {
+            label: "diagnostics",
+            icon: "bi-shield-check",
+            run: (item) => this.openDiagnostics(item),
         }];
+    }
+
+    openDiagnostics(item) {
+        if (!item) {
+            return;
+        }
+        this.diagnosticsWid.setTarget({
+            uuid: item.instance || item.instanceName || "",
+            name: item.name,
+            environment: item.name,
+        });
+        this.q("#envDiagnosticsModal").modal("show");
     }
 
     openLog(item) {
@@ -549,11 +568,21 @@ export class EnvironmentsPage extends AutomationPage {
                 enabled: (items) => items.length === 1 && Boolean(items[0].instance),
                 run: ([item]) => this.openSSH(item.instance),
             },
+            {
+                label: "diagnostics",
+                icon: "bi-shield-check",
+                enabled: (items) => items.length === 1,
+                run: ([item]) => this.openDiagnostics(item),
+            },
             this.removalAction({success: "environment deleted", divider: true}),
         ];
     }
 
     loading() {
+        this.diagnosticsWid = new DiagnosticsWid({
+            id: this.parent + " #envDiagnosticsModal",
+            onError: (e, reason) => this.fail(e, reason),
+        });
         this.createWid = new EnvironmentCreateWid({id: this.createModal});
         this.createWid.onsubmit(() => { this.create(); return false; });
         this.q("#createDialogModal").on("hide.bs.modal.environment", (event) => {

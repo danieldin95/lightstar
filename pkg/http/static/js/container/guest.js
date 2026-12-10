@@ -13,6 +13,7 @@ import {GraphicsCreateWid} from "../widget/graphics/graphicscreate.js";
 import {TitleSetWid} from "../widget/instance/titleset.js";
 import {SshInfoWid} from "../widget/instance/sshinfo.js";
 import {ConsoleLogWid} from "../widget/instance/consolelog.js";
+import {DiagnosticsWid} from "../widget/instance/diagnostics.js";
 import {SnapshotCreateWid} from "../widget/snapshot/snapshotcreate.js";
 import {DiskRemoveWid} from "../widget/disk/diskremove.js";
 import {DiskApi} from "../api/diskapi.js";
@@ -88,6 +89,7 @@ export class Guest extends Container {
             });
         new SshInfoWid({id: this.id('#sshModal'), uuid: this.uuid});
         new ConsoleLogWid({id: this.id('#consoleLogModal'), uuid: this.uuid, name: data.name});
+        new DiagnosticsWid({id: this.id('#diagnosticsModal'), uuid: this.uuid, name: data.name});
         if (isAdmin) {
             new InstanceRemoveWid({id: this.id('#removeModal'), name: this.name, uuid: this.uuid })
                 .onsubmit((e) => {
@@ -307,6 +309,10 @@ export class Guest extends Container {
                                 data-toggle="modal" data-target="#sshModal">
                             <i class="bi bi-terminal" aria-hidden="true"></i>{{'ssh access' | i}}
                         </button>
+                        <button id="diagnostics" type="button" class="btn btn-outline-dark btn-sm"
+                                data-toggle="modal" data-target="#diagnosticsModal">
+                            <i class="bi bi-shield-check" aria-hidden="true"></i>{{'diagnostics' | i}}
+                        </button>
                         <div id="power-btns" class="btn-group btn-group-sm" role="group">
                             <button id="start" type="button" class="btn btn-outline-dark btn-sm">
                                 <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
@@ -338,6 +344,8 @@ export class Guest extends Container {
                                     data-toggle="modal" data-target="#settingTitleModal"><i class="bi bi-card-text" aria-hidden="true"></i>{{'setting title' | i}}</a>
                                 <a id="console-log" class="dropdown-item" href="javascript:void(0)"
                                     data-toggle="modal" data-target="#consoleLogModal"><i class="bi bi-journal-text" aria-hidden="true"></i>{{'console log' | i}}</a>
+                                <a id="diagnostics-more" class="dropdown-item" href="javascript:void(0)"
+                                    data-toggle="modal" data-target="#diagnosticsModal"><i class="bi bi-shield-check" aria-hidden="true"></i>{{'diagnostics' | i}}</a>
                                 <a id="dumpxml" class="dropdown-item" href="${dumpUrl}"><i class="bi bi-file-earmark-code" aria-hidden="true"></i>{{'dump xml' | i}}</a>
                                 <div class="dropdown-divider${adminOnly}"></div>
                                 <a id="remove" class="dropdown-item${adminOnly}" href="javascript:void(0)"
@@ -589,6 +597,9 @@ export class Guest extends Container {
                  aria-labelledby="consoleLogTitle" aria-hidden="true">
                 <div class="modal-dialog modal-dialog-centered modal-lg" role="document"></div>
             </div>
+            <!-- Environment facts: verdict, logs, drift and evidence bundles -->
+            <div id="diagnosticsModal" class="modal fade detail-modal" tabindex="-1" role="dialog"
+                 aria-labelledby="diagnosticsTitle" aria-hidden="true"></div>
             <!-- Remove confirm -->
             <div id="removeModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="confirmActionModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
