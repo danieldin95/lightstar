@@ -9,6 +9,7 @@ import (
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/event"
 	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/gorilla/mux"
 )
 
@@ -28,7 +29,13 @@ type instanceStatus struct {
 		Port      int  `json:"port"`
 		Reachable bool `json:"reachable"`
 	} `json:"ssh"`
-	CheckedAt string `json:"checkedAt"`
+	// Labels, Environment and AgeSeconds let a read-only facts consumer map a
+	// guest to its environment and decide whether a readiness check is still
+	// inside its grace window.
+	Labels      map[string]string `json:"labels,omitempty"`
+	Environment string            `json:"environment,omitempty"`
+	AgeSeconds  int64             `json:"ageSeconds"`
+	CheckedAt   string            `json:"checkedAt"`
 }
 
 var readySeen = struct {
@@ -86,7 +93,18 @@ func (StatusV1) Get(w http.ResponseWriter, r *http.Request) {
 	defer dom.Free()
 
 	inst := compute.NewInstance(*dom)
-	status := instanceStatus{State: inst.State, GuestAgent: "unavailable"}
+	loadInstanceMeta(&inst)
+	status := instanceStatus{
+		State:       inst.State,
+		GuestAgent:  "unavailable",
+		Labels:      inst.Labels,
+		Environment: inst.Labels[EnvironmentLabel],
+	}
+	if service.SERVICE.Meta != nil {
+		if meta, ok := service.SERVICE.Meta.Get(inst.Name); ok {
+			status.AgeSeconds = secondsSince(meta.CreatedAt)
+		}
+	}
 	status.SSH.Port = 22
 
 	if addr, err := dom.GetAgentIP(); err == nil {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/danieldin95/lightstar/pkg/cloudinit"
 	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/event"
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/network"
 	"github.com/danieldin95/lightstar/pkg/portmap"
@@ -801,5 +802,23 @@ var deleteInstance = func(dom *compute.Domain) (int, error) {
 			libstar.Warn("Instance.Delete: guest directory %s: %v", xml.Name, err)
 		}
 	}
+	// A facts consumer uses the event to stop tracking the guest. Bundles are
+	// deliberately kept: evidence outlives the resource.
+	faultSeen.Delete(xml.UUID)
+	var labels map[string]string
+	if service.SERVICE.Meta != nil {
+		if meta, ok := service.SERVICE.Meta.Get(xml.Name); ok {
+			labels = meta.Labels
+		}
+	}
+	event.Publish(event.Event{
+		Type: "instance.deleted",
+		Node: "localhost",
+		Data: map[string]interface{}{
+			"name":   xml.Name,
+			"uuid":   xml.UUID,
+			"labels": labels,
+		},
+	})
 	return 0, nil
 }

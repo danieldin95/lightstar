@@ -16,5 +16,9 @@ func (V1) Router(router *mux.Router) {
 	ConsoleV1{}.Router(router)
 	SshV1{}.Router(router)
 	EnvV1{}.Router(router)
+	DiagnosticsV1{}.Router(router)
+	LogsV1{}.Router(router)
+	BundleV1{}.Router(router)
+	DiffV1{}.Router(router)
 	Automation{}.Router(router)
 }

@@ -258,6 +258,34 @@ func (d *Domain) GetXMLDesc(secure bool) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// GetLiveXMLDesc returns the current domain XML, including devices that were
+// hot-plugged after the guest was defined. GetXMLDesc(false) returns the
+// persistent configuration instead, so diffing the two shows runtime drift.
+func (d *Domain) GetLiveXMLDesc() (string, error) {
+	out, err := d.run("dumpxml", d.domainRef())
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// Screenshot writes the guest graphical console to file. libvirt chooses the
+// image format from the file name; callers treat a failure as a missing
+// evidence entry rather than a failed capture.
+func (d *Domain) Screenshot(file string) error {
+	_, err := d.run("screenshot", d.domainRef(), file)
+	return err
+}
+
+// ParseDomainXML decodes one domain XML document (live or inactive).
+func ParseDomainXML(data string) (*DomainXML, error) {
+	obj := &DomainXML{}
+	if err := libstar.XML.Decode(obj, data); err != nil {
+		return nil, err
+	}
+	return obj, nil
+}
+
 func (d *Domain) IsActive() (bool, error) {
 	out, err := d.run("domstate", d.domainRef())
 	if err != nil {

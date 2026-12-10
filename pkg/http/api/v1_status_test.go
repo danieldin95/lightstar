@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/service"
 )
 
 func TestV1StatusEndpoint(t *testing.T) {
@@ -16,6 +17,12 @@ func TestV1StatusEndpoint(t *testing.T) {
 	fakeV1Lookup(t, map[string]*compute.Domain{
 		"uuid-1": {Name: "ci-1", UUID: "uuid-1"},
 	})
+	if err := service.SERVICE.Meta.Set(service.InstanceMeta{
+		Name: "ci-1", Owner: "admin",
+		Labels: map[string]string{EnvironmentLabel: "app", "lt-run": "1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, basicRequest("GET", "http://lightstar/api/v1/instance/uuid-1/status", "admin", password, ""))
@@ -23,10 +30,13 @@ func TestV1StatusEndpoint(t *testing.T) {
 		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
 	}
 	var status struct {
-		State      string `json:"state"`
-		Ready      bool   `json:"ready"`
-		GuestAgent string `json:"guestAgent"`
-		SSH        struct {
+		State       string            `json:"state"`
+		Ready       bool              `json:"ready"`
+		GuestAgent  string            `json:"guestAgent"`
+		Environment string            `json:"environment"`
+		Labels      map[string]string `json:"labels"`
+		AgeSeconds  int64             `json:"ageSeconds"`
+		SSH         struct {
 			Port int `json:"port"`
 		} `json:"ssh"`
 	}
@@ -38,6 +48,9 @@ func TestV1StatusEndpoint(t *testing.T) {
 	}
 	if status.GuestAgent == "" || status.SSH.Port != 22 {
 		t.Fatalf("status = %+v", status)
+	}
+	if status.Environment != "app" || status.Labels["lt-run"] != "1" {
+		t.Fatalf("status labels = %+v", status)
 	}
 
 	w = httptest.NewRecorder()

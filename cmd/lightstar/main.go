@@ -7,6 +7,7 @@ import (
 
 	"github.com/danieldin95/lightstar/pkg/autostart"
 	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/evidence"
 	"github.com/danieldin95/lightstar/pkg/http"
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/metrics"
@@ -21,6 +22,7 @@ type StarConfig struct {
 	StaticDir  string `json:"dir.static"`
 	CrtDir     string `json:"dir.crt"`
 	ConfDir    string `json:"-"`
+	BundleDir  string `json:"bundle.dir"`
 	Hyper      string `json:"hyper"`
 	Verbose    int    `json:"log.level"`
 	LogFile    string `json:"log.file"`
@@ -70,6 +72,7 @@ func main() {
 	flag.StringVar(&cfg.ConfDir, "conf", cfg.ConfDir, "the directory configuration on")
 	flag.StringVar(&cfg.Console, "console:host", cfg.Console, "the address the console proxy dials, default to the hypervisor address.")
 	flag.StringVar(&cfg.PublicHost, "public:host", env("LIGHTSTAR_PUBLIC_HOST", ""), "external host name returned for SSH and port mappings.")
+	flag.StringVar(&cfg.BundleDir, "bundle:dir", env("LIGHTSTAR_BUNDLE_DIR", ""), "directory for diagnostic bundles, default to <conf>/bundles.")
 	flag.Parse()
 
 	libstar.PreNotify()
@@ -87,6 +90,13 @@ func main() {
 	}
 	go service.SERVICE.Loop()
 	task.Init(cfg.ConfDir+"/tasks.json", 1000)
+	bundleDir := cfg.BundleDir
+	if bundleDir == "" {
+		bundleDir = cfg.ConfDir + "/bundles"
+	}
+	if err := evidence.Init(bundleDir); err != nil {
+		libstar.Warn("initialize bundle store %s: %v", bundleDir, err)
+	}
 	// Initialize hyper
 	_, _ = compute.SetHyper(cfg.Hyper)
 	_, _ = storage.SetHyper(cfg.Hyper)
