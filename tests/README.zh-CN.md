@@ -12,14 +12,14 @@ libvirt 支撑的运行中 LightStar 服务器。它检查命令结果，并通�
 ## 自动化功能测试
 
 `tests/automation.sh` 是 `/api/v1` 自动化能力的入口，覆盖
-`docs/product-roadmap.md` v0.9 的 M1/M2/M3/M4/M5/M6/M15/M16 以及 Dashboard
+`docs/product-roadmap.md` 的 M1/M2/M3/M4/M5/M6/M15/M16、环境事实层以及 Dashboard
 自动化界面。它使用带唯一运行后缀的 `lt-*` 资源，结束时按反向依赖顺序清理；
 只有显式传入 `--keep` 才保留资源。测试只操作自己创建的资源，已有镜像/模板/
 客户机只做只读匹配，不会被修改或删除。
 
 入口负责选项与环境变量解析、登录、HTTP 辅助函数、清理 trap、汇总和报告。具体
 检查拆分在
-`tests/scenarios/automation/{health,catalog,token,instance,ssh,environment,cli,gaps}.sh`
+`tests/scenarios/automation/{health,catalog,token,instance,ssh,environment,diagnostics,cli,gaps}.sh`
 中，并通过入口共享测试夹具（`IMAGE_NAME`、`TPL_NAME`、`VM_NAME`、`VM_UUID`、
 `ENV_NAME` 等）。
 
@@ -31,6 +31,7 @@ libvirt 支撑的运行中 LightStar 服务器。它检查命令结果，并通�
 | `instance.sh` | 模板实例化、cloud-init、标签、按名、幂等、校验、状态/就绪、SSE、批量任务；创建主测试机 |
 | `ssh.sh` | SSH bundle、手动地址、端口映射与真实 TCP 连通性、WebSSH 字段 |
 | `environment.sh` | Deploy Key Secret、环境校验/预检与环境 happy path |
+| `diagnostics.sh` | 客户机/环境诊断、日志索引与 sha256、持久化/运行态漂移、证据包采集/读取/删除与 forensics 别名 |
 | `cli.sh` | startctl 透传：token、镜像、模板、客户机、端口映射、Secret、环境 |
 | `upload.sh` | 本地 multipart 上传镜像、URL 预检（含回环/链路本地地址策略）与异步 URL 下载（需 `--image-url`） |
 | `sdk.sh` | 用 `python/lightstar`（`sdk_check.py`）对同一服务与夹具做冒烟 |
@@ -120,7 +121,8 @@ LightStar 宿主机上（默认只绑定 `127.0.0.1`）。
 | startctl 透传 | `cli` | `version`、`health`、`token create/list/delete`、`image list`、`template create --network`/list/delete、`guest create --template/--label/--ssh-key`、show/list/wait/ssh/portmap add/list/remove、remove --force、`secret create/list/delete`、`environment list/show/ssh`（有 git 夹具时含 create/delete） |
 | 镜像上传与下载 | `upload` | 本地文件 multipart 上传到夹具数据存储（201、sha256/格式校验、重复 409、校验和不匹配 422 且不留文件），URL 预检（不可达 `reachable=false`，非 HTTP 422 `invalid_url`），异步下载任务（202 `taskId`；有 `--image-url` 时 `done` 且注册镜像，否则 422 `url_unreachable`），以及 `?purge=true` 删除数据存储文件 |
 | Python SDK | `sdk` | `python/lightstar` 对同一服务与夹具运行：健康检查、认证健康、token self（接口未部署时 SKIP）、夹具镜像/模板/实例列表、实例状态与 SSH bundle、环境/任务列表、audit 查询、v1 错误信封映射（404 `not_found`）；缺少 `python3` 或 `python/lightstar` 时整模块 SKIP |
-| v0.9 未实现能力 | `gaps` | TTL 续期、janitor/`POST /api/v1/gc`、forensics、`GET /metrics`、`DELETE /api/v1/instance?label=...`、在线快照：各探测一次并始终记 SKIP，附实际 HTTP 状态 |
+| 环境事实 | `diagnostics`、`cli` | 诊断 `classifier/errorClass/stage/envSide/suggestedAction/capturedAt`；日志索引含 `sha256`/`size`/`url` 与 console 下载；漂移 `equal/changes/checks`；证据包 201（`snapshotId`/entries）、清单与条目下载、客户机列表、删除、`forensics` 别名；环境诊断/漂移带环境名 |
+| 尚未实现能力 | `gaps` | TTL 续期、janitor/`POST /api/v1/gc`、`GET /metrics`、`DELETE /api/v1/instance?label=...`、在线快照：各探测一次并始终记 SKIP，附实际 HTTP 状态 |
 
 模板引用保护可运行 `go test -mod=vendor ./pkg/http/api -run 'TestCatalogTemplateReferenceProtection|TestCatalogEnvironmentTemplateProtectionWithoutGuestMetadata'`，覆盖列表/详情状态、实例与环境引用、重新加载后仍受保护、最后一个引用解除、手动保护保留和显式强制删除。
 
@@ -170,6 +172,7 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-dashboard
 | 项目访问测试 | 测试访问会把地址、ref 和所选部署密钥提交到预检接口；可访问时显示成功提示，失败时就地显示转义后的服务端原因 |
 | 模板实例化后台任务 | 未填虚拟机名时停留在对话框；只提交一次带模板和 cloud-init 的 `instance.create` 任务；跳转任务中心并显示目标虚拟机，完成后链接到新建虚拟机 |
 | 客户机控制台日志 | 客户机详情页的“操作 → 控制台日志”显示宿主侧串口日志、状态、大小、更新时间和截断提示；日志按文本转义渲染，关闭后停止轮询 |
+| 客户机/环境诊断 | 客户机“操作 → 诊断”与项目环境详情显示判定（分类、环境侧、建议动作）、日志索引（内容、SHA-256、下载）、漂移差异/检查与证据包；采集只提交一次，条目可展开下载，删除需二次点击确认，接口文本按纯文本转义 |
 | 部署密钥与公钥管理 | 区分两类记录；已有公钥查看/复制/真实 `.pub` 下载；文件导入后仅提示不重复打开、错误保留输入、删除；生成的密钥仍打开一次；项目环境筛除公钥认证条目，登录公钥合并去重 |
 | 导航数量边界 | 中英文、390/768/1024/1440px 下验证 0、9、99、100、999、1000、九位数和最大安全整数；徽标不换行、不溢出，超过 99 显示 99+，title/aria-label 保留原值 |
 | 状态与关键词组合筛选 | 按状态筛选；关键词不区分大小写，支持实例名；无匹配时显示提示 |
@@ -196,13 +199,12 @@ Deploy Key 传递、预检/建机失败、成功结果与归属、输入校验�
 验证多行顺序、Windows 换行、变量共享、引号与项目目录、失败即停止，以及临时
 Deploy Key 在失败后仍会被清理。
 
-### v0.9 未实现能力
+### 尚未实现能力
 
 `gaps` 模块探测以下设计能力并始终记为 SKIP，使覆盖缺口在报告中明确可见：
 
 - TTL / `POST /api/v1/instance/{id}/renew`
 - janitor / `POST /api/v1/gc`（以及 `instance.expired` 事件）
-- 失败留现场 / `POST /api/v1/instance/{id}/forensics`
 - Prometheus 指标 / `GET /metrics`
 - 按标签批量删除 / `DELETE /api/v1/instance?label=...`
 - 在线快照（离线快照仍由旧 `/api` 接口提供）

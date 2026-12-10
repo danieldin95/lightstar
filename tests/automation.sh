@@ -3,11 +3,12 @@
 # LightStar automation feature suite.
 #
 # End-to-end checks for the /api/v1 automation surface described by
-# docs/product-roadmap.md (v0.9): health, API tokens and scopes, image/template
+# docs/product-roadmap.md: health, API tokens and scopes, image/template
 # catalogue, template instantiation with cloud-init and labels, readiness,
 # events, tasks/batch, SSH access and port mappings, deploy-key secrets and
-# project environments, plus the matching startctl passthrough. Features that
-# are designed but not implemented in v0.9 are probed and reported as SKIP.
+# project environments, environment facts (diagnostics, log index, drift and
+# evidence bundles), plus the matching startctl passthrough. Features that are
+# designed but not implemented yet are probed and reported as SKIP.
 #
 #   tests/automation.sh --url https://127.0.0.1:10010 --password secret
 #   tests/automation.sh --token "$LIGHTSTAR_TOKEN" --skip-boot --report out/
@@ -802,6 +803,7 @@ source "$ROOT/tests/scenarios/automation/token.sh"
 source "$ROOT/tests/scenarios/automation/instance.sh"
 source "$ROOT/tests/scenarios/automation/ssh.sh"
 source "$ROOT/tests/scenarios/automation/environment.sh"
+source "$ROOT/tests/scenarios/automation/diagnostics.sh"
 source "$ROOT/tests/scenarios/automation/upload.sh"
 source "$ROOT/tests/scenarios/automation/cli.sh"
 source "$ROOT/tests/scenarios/automation/sdk.sh"
@@ -814,6 +816,7 @@ scenario_token
 scenario_instance
 scenario_ssh
 scenario_environment
+scenario_diagnostics
 scenario_cli
 scenario_sdk
 scenario_gaps

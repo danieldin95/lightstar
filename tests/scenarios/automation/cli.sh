@@ -164,6 +164,29 @@ scenario_cli() {
     fi
 
     if [[ "$cli_created" == 1 ]]; then
+        # ---------------------------------------------------- environment facts ---
+        if cli_ok "startctl guest diagnostics" guest diagnostics "$cli_vm"; then
+            expect_key "startctl diagnostics reports an error class" errorClass
+            expect_key "startctl diagnostics reports envSide" envSide
+            expect_key "startctl diagnostics reports an action" suggestedAction
+        fi
+        if cli_ok "startctl guest logs" guest logs "$cli_vm"; then
+            expect_key "startctl guest logs returns items" items
+        fi
+        if cli_ok "startctl guest diff" guest diff "$cli_vm"; then
+            expect_key "startctl guest diff reports equality" equal
+            expect_key "startctl guest diff reports changes" changes
+        fi
+        if cli_ok "startctl guest bundle" guest bundle "$cli_vm" --reason cli; then
+            local cli_bundle
+            cli_bundle=$(json_get id)
+            expect_present "startctl guest bundle reports an id" id
+            if cli_ok "startctl guest bundles" guest bundles "$cli_vm"; then
+                expect_listed "startctl guest bundles lists the capture" id "$cli_bundle"
+            fi
+            [[ -n "$cli_bundle" ]] && api DELETE "/api/v1/bundle/${cli_bundle}" >/dev/null
+        fi
+
         if cli_ok "startctl guest remove --force" guest remove "$cli_vm" --force; then
             if cli guest show "$cli_vm" >/dev/null 2>&1; then
                 bad "removed CLI guest is gone" "guest show still succeeds"

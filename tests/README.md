@@ -13,15 +13,15 @@ The checks are split into `tests/scenarios/{access,dashboard,bridge,datastore,ne
 ## Automation feature suite
 
 `tests/automation.sh` is the entry point for the `/api/v1` automation surface
-described in `docs/product-roadmap.md` (v0.9, M1/M2/M3/M4/M5/M6/M15/M16 plus
-the Dashboard automation UI). It creates uniquely named `lt-*` resources with a
+described in `docs/product-roadmap.md` (M1/M2/M3/M4/M5/M6/M15/M16 plus the
+environment facts layer and the Dashboard automation UI). It creates uniquely named `lt-*` resources with a
 unique run suffix and deletes them again in reverse dependency order unless
 `--keep` is given. It only ever touches resources it created itself: pre-existing
 catalogue entries and guests are matched read-only and left untouched.
 
 The entry owns option/environment parsing, login, HTTP helpers, the cleanup trap,
 the summary and the report. The checks are split into
-`tests/scenarios/automation/{health,catalog,token,instance,ssh,environment,cli,gaps}.sh`
+`tests/scenarios/automation/{health,catalog,token,instance,ssh,environment,diagnostics,cli,gaps}.sh`
 and share fixtures through the entry (`IMAGE_NAME`, `TPL_NAME`, `VM_NAME`,
 `VM_UUID`, `ENV_NAME`, ...).
 
@@ -33,6 +33,7 @@ and share fixtures through the entry (`IMAGE_NAME`, `TPL_NAME`, `VM_NAME`,
 | `instance.sh` | Template instantiation, cloud-init, labels, by-name, idempotency, validation, status/ready, SSE, batch tasks; creates the main VM |
 | `ssh.sh` | SSH bundle, manual address, port mappings and real TCP reachability, WebSSH fields |
 | `environment.sh` | Deploy-key secrets, environment validation/preflight and the environment happy path |
+| `diagnostics.sh` | Guest/environment diagnostics, log index + sha256, persistent/live drift, evidence bundle capture/read/delete and the forensics alias |
 | `cli.sh` | startctl passthrough for tokens, images, templates, guests, port maps, secrets and environments |
 | `upload.sh` | Local multipart image upload, URL preflight (including the loopback/link-local address policy) and asynchronous URL download (with `--image-url`) |
 | `sdk.sh` | Runs `python/lightstar` against the same server and fixtures (`sdk_check.py`) |
@@ -130,7 +131,8 @@ Template reference protection is covered by `go test -mod=vendor ./pkg/http/api 
 | startctl passthrough | `cli` | `version`, `health`, `token create/list/delete`, `image register/list/delete`, `template create --network`/list/delete, `guest create --template/--label/--ssh-key`, show/list/wait/ssh/address set+show+clear/portmap add/list/remove, remove --force, `task list`, `secret create/list/delete`, `environment list/show/ssh/wait` (+create/delete with a git fixture) |
 | Image upload + download | `upload` | Local file uploaded as multipart into the fixture datastore (201, sha256/format verified, duplicate 409, checksum mismatch 422 without leaving a file), URL preflight (`reachable=false` on an unreachable URL, 422 `invalid_url` for non-HTTP), asynchronous download task (`202 taskId`, `done` + registered image with `--image-url`, 422 `url_unreachable` otherwise), and `?purge=true` removal of the stored file |
 | Python SDK | `sdk` | `python/lightstar` runs against the same server/fixtures: health, authenticated health, token self (SKIP until the endpoint is deployed), image/template/guest list against the fixtures, guest status + SSH bundle, environment/task lists, audit query, and the v1 error envelope mapping (404 `not_found`); the module SKIPs when `python3` or `python/lightstar` is missing |
-| Not implemented in v0.9 | `gaps` | TTL renew, janitor/`POST /api/v1/gc`, forensics, `GET /metrics`, `DELETE /api/v1/instance?label=...`, live snapshots: probed once, always reported as SKIP with the observed HTTP status |
+| Environment facts | `diagnostics`, `cli` | Diagnostics `classifier/errorClass/stage/envSide/suggestedAction/capturedAt`; log index entries with `sha256`/`size`/`url` and console download; drift `equal/changes/checks`; bundle 201 with `snapshotId`/entries, manifest + entry download, guest list, delete, `forensics` alias; environment diagnostics/drift naming the environment |
+| Not implemented yet | `gaps` | TTL renew, janitor/`POST /api/v1/gc`, `GET /metrics`, `DELETE /api/v1/instance?label=...`, live snapshots: probed once, always reported as SKIP with the observed HTTP status |
 
 ### Task test cases
 
@@ -181,6 +183,7 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-dashboard
 | GitHub/Gerrit environment input | A GitHub URL detects the provider and derives `/home/<user>/<repo>` with no key; a Gerrit SSH URL detects Gerrit, selects an existing deploy key and derives its path; hints describe each provider |
 | Project access test | Test access sends the URL, ref and selected deploy key to the preflight endpoint; a reachable repository shows a success hint and a failure shows the escaped service reason inline |
 | Template instantiate task | Missing guest name stays in the dialog; one `instance.create` task is submitted with template and cloud-init; the Task Center opens with the guest target and the completed task links to the created guest |
+| Guest/environment diagnostics | Guest **Actions → Diagnostics** and environment details show the verdict (class, `envSide`, action), log index with transcript, SHA-256 and download, drift changes/checks, and evidence bundles; capture submits once, entries open for download, a bundle is deleted after two clicks, and API text stays escaped |
 | Guest console log | Actions → Console log on the guest detail page shows the host-side serial transcript with state, size, update time and the truncation notice; log text is escaped and the dialog closes cleanly |
 | Deploy/login key management | Distinct key types; viewing/copying existing keys, actual `.pub` downloads, file import saved with a toast and without reopening the key, retained input after errors and deletion, generated keys still opening once; credential selectors exclude public-only keys, login fields merge keys without duplicates |
 | Navigation count bounds | English/Chinese at 390/768/1024/1440px with 0, 9, 99, 100, 999, 1000, nine digits and the maximum safe integer; badges stay on one line without overflow, show 99+ above 99 and retain exact title/aria-label values |
@@ -213,14 +216,13 @@ cloning replaced by test shims. It verifies multiline order, Windows line ending
 shared variables, quoting and working directory, stop-on-failure behavior and
 temporary deploy-key cleanup after failures.
 
-### Not implemented in v0.9
+### Not implemented yet
 
 The `gaps` module probes these designed features and always reports them as
 SKIP so the coverage gap is explicit in the report:
 
 - TTL / `POST /api/v1/instance/{id}/renew`
 - janitor / `POST /api/v1/gc` (and the `instance.expired` event)
-- failure forensics / `POST /api/v1/instance/{id}/forensics`
 - Prometheus metrics / `GET /metrics`
 - label-driven batch delete / `DELETE /api/v1/instance?label=...`
 - live snapshots (offline snapshots remain on the legacy `/api` surface)

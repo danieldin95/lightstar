@@ -2,9 +2,10 @@
 # Sourced by tests/automation.sh.
 #
 # Explicit coverage gaps: features designed in docs/product-roadmap.md but not
-# implemented in v0.9. Each probe only records the observed HTTP status and
-# reports SKIP, so a missing endpoint never fails the run and the report shows
-# exactly what is not covered yet.
+# implemented yet. Each probe only records the observed HTTP status and reports
+# SKIP, so a missing endpoint never fails the run and the report shows exactly
+# what is not covered yet. Failure forensics and evidence bundles are now
+# covered by diagnostics.sh and are no longer probed here.
 
 # gap_probe <label> <method> <path> [json]
 gap_probe() {
@@ -13,10 +14,10 @@ gap_probe() {
     local reason
     case "$HTTP_CODE" in
         404|405)
-            reason="${label}: designed but not implemented in v0.9 (probe ${method} ${path} -> HTTP ${HTTP_CODE})"
+            reason="${label}: designed but not implemented yet (probe ${method} ${path} -> HTTP ${HTTP_CODE})"
             ;;
         *)
-            reason="${label}: expected to be absent in v0.9 but probe ${method} ${path} returned HTTP ${HTTP_CODE}; review the roadmap"
+            reason="${label}: expected to be absent but probe ${method} ${path} returned HTTP ${HTTP_CODE}; review the roadmap"
             ;;
     esac
     skip "$reason"
@@ -32,8 +33,6 @@ scenario_gaps() {
     gap_probe "TTL renewal (POST /api/v1/instance/{id}/renew)" POST "/api/v1/instance/${id}/renew" '{"ttl":"1h"}'
     # M7: janitor / manual garbage collection.
     gap_probe "janitor GC (POST /api/v1/gc)" POST /api/v1/gc '{}'
-    # M7: failure forensics bundle.
-    gap_probe "forensics (POST /api/v1/instance/{id}/forensics)" POST "/api/v1/instance/${id}/forensics" '{}'
     # M8: Prometheus metrics.
     gap_probe "Prometheus metrics (GET /metrics)" GET /metrics
     # M7: label-driven batch delete (DELETE /api/v1/instance?label=...).
