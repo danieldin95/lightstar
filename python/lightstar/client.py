@@ -426,6 +426,81 @@ class LightStar:
             "/api/v1/instance/%s/portmap/%s" % (_quote(guest), _quote(mapping_id)),
         )
 
+    # ------------------------------------------------------- environment facts —
+
+    def guest_diagnostics(self, guest):
+        """Environment-side verdict: class, stage, exit code, suggested action."""
+        return self.request("GET", "/api/v1/instance/%s/diagnostics" % _quote(guest))
+
+    def guest_logs(self, guest):
+        """Index the console/bootstrap logs with their sha256 and sizes."""
+        return self.request("GET", "/api/v1/instance/%s/logs" % _quote(guest))
+
+    def guest_log(self, guest, name="console", limit=None):
+        """Download one log transcript as text."""
+        path = "/api/v1/instance/%s/logs/%s" % (_quote(guest), _quote(name))
+        if limit is not None:
+            path += "?bytes=%d" % int(limit)
+        return self.request("GET", path, raw=True)
+
+    def guest_diff(self, guest):
+        """Compare the persistent domain configuration with the live domain."""
+        return self.request("GET", "/api/v1/instance/%s/diff" % _quote(guest))
+
+    def guest_bundle_create(self, guest, reason=None):
+        """Capture a diagnostic bundle (snapshot + logs + XML + facts)."""
+        path = "/api/v1/instance/%s/bundle" % _quote(guest)
+        if reason:
+            path += "?reason=" + urllib.parse.quote(str(reason))
+        return self.request("POST", path, {})
+
+    def guest_forensics(self, guest):
+        """Capture the failure forensics bundle (alias of bundle create)."""
+        return self.request("POST", "/api/v1/instance/%s/forensics" % _quote(guest), {})
+
+    def guest_bundles(self, guest):
+        return self.request("GET", "/api/v1/instance/%s/bundle" % _quote(guest))
+
+    def bundles(self, instance=None, environment=None):
+        query = []
+        if instance:
+            query.append("instance=" + urllib.parse.quote(str(instance)))
+        if environment:
+            query.append("environment=" + urllib.parse.quote(str(environment)))
+        path = "/api/v1/bundle"
+        if query:
+            path += "?" + "&".join(query)
+        return self.request("GET", path)
+
+    def bundle(self, bundle_id):
+        return self.request("GET", "/api/v1/bundle/" + _quote(bundle_id))
+
+    def bundle_delete(self, bundle_id):
+        return self.request("DELETE", "/api/v1/bundle/" + _quote(bundle_id))
+
+    def bundle_entry(self, bundle_id, name):
+        """Download one bundle entry as text."""
+        return self.request(
+            "GET",
+            "/api/v1/bundle/%s/entries/%s" % (_quote(bundle_id), _quote(name)),
+            raw=True,
+        )
+
+    def environment_diagnostics(self, name):
+        return self.request("GET", "/api/v1/environment/%s/diagnostics" % _quote(name))
+
+    def environment_diff(self, name):
+        return self.request("GET", "/api/v1/environment/%s/diff" % _quote(name))
+
+    def environment_bundle_create(self, name, reason=None):
+        path = "/api/v1/environment/%s/bundle" % _quote(name)
+        if reason:
+            path += "?reason=" + urllib.parse.quote(str(reason))
+        return self.request("POST", path, {})
+
+    def environment_bundles(self, name):
+        return self.request("GET", "/api/v1/environment/%s/bundle" % _quote(name))
+
     # -------------------------------------------------------------- secrets ---
 
     def secrets(self):

@@ -250,6 +250,21 @@ except LightStarTimeout as err:
 | `portmaps(guest)` / `portmap_add(guest, guest_port=22, protocol="tcp", bind=None)` / `portmap_remove(guest, id)` | `/api/v1/instance/{guest}/portmap*` | 端口映射 |
 | `batch_create(name_prefix, count, template=None, image=None, start=None, labels=None, cloud_init=None)` | `POST /api/v1/instance/batch` | 202 + taskId |
 
+### 环境事实（诊断/日志/漂移/证据包）
+
+| 方法 | HTTP | 说明 |
+| --- | --- | --- |
+| `guest_diagnostics(guest)` | `GET /api/v1/instance/{guest}/diagnostics` | errorClass/stage/exitCode/envSide/suggestedAction |
+| `guest_logs(guest)` | `GET /api/v1/instance/{guest}/logs` | 日志索引（sha256/size/url） |
+| `guest_log(guest, name="console", limit=None)` | `GET .../logs/{name}[?bytes=]` | 返回文本日志 |
+| `guest_diff(guest)` | `GET /api/v1/instance/{guest}/diff` | 持久化 vs 运行态漂移 |
+| `guest_bundle_create(guest, reason=None)` / `guest_forensics(guest)` | `POST .../bundle` / `.../forensics` | 采集证据包（可能创建快照） |
+| `guest_bundles(guest)` / `bundles(instance=None, environment=None)` | `GET .../bundle` / `GET /api/v1/bundle` | 证据包列表 |
+| `bundle(bundle_id)` / `bundle_entry(bundle_id, name)` | `GET /api/v1/bundle/{id}[/entries/{name}]` | 清单/条目文本 |
+| `bundle_delete(bundle_id)` | `DELETE /api/v1/bundle/{id}` | 提前清理证据包 |
+| `environment_diagnostics(name)` / `environment_diff(name)` | `GET /api/v1/environment/{name}/...` | 环境视角 |
+| `environment_bundle_create(name, reason=None)` / `environment_bundles(name)` | `/api/v1/environment/{name}/bundle` | 环境证据包 |
+
 ### 环境与 Secret
 
 | 方法 | HTTP | 说明 |
@@ -282,6 +297,9 @@ except LightStarTimeout as err:
 | Deploy Key | `secret_create` | `secret create` |
 | 项目环境 | `environment_create(..., wait=True)` | `environment create ... --wait` |
 | 引导日志 | `environment_log` / `environment_log_follow` | `environment log [--follow]` |
+| 环境诊断 | `guest_diagnostics` / `environment_diagnostics` | `guest diagnostics` / `environment diagnostics` |
+| 日志与漂移 | `guest_logs` / `guest_log` / `guest_diff` | `guest logs` / `guest log` / `guest diff` |
+| 证据包 | `guest_bundle_create` + `bundle_entry` | `guest bundle` / `guest bundles` |
 | 批量 | `batch_create` + `wait_task` | `task show <taskId>` |
 
 scope 规则与 [docs/automation.md](../docs/automation.md#4-权限与-scope) 一致：
@@ -297,7 +315,7 @@ PYTHONPATH=python python3 -m unittest discover -s python/tests -v
 ```
 
 单测用标准库 `http.server` 起假服务端（不依赖真实 LightStar）：认证头、错误信封、
-请求体、幂等键、等待/超时、SSE 解析等 17 个用例。自动化套件的 `sdk` 模块
+请求体、幂等键、等待/超时、SSE 解析与环境事实接口等 23 个用例。自动化套件的 `sdk` 模块
 （`tests/scenarios/automation/sdk.sh`）会用同一份 SDK 对真实服务与夹具做冒烟
 （健康、目录、实例状态/SSH、环境、任务、audit、错误映射），服务端尚未部署
 `token/self` 时该检查记为 SKIP。

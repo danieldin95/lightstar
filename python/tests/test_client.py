@@ -321,6 +321,47 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(params["force"], ["true"])
             self.assertEqual(params["purge"], ["true"])
 
+    def test_facts_endpoints(self):
+        with FakeServer() as srv:
+            srv.route("GET", "/api/v1/instance/ci-1/diagnostics",
+                      (200, {"errorClass": "ssh_unreachable", "envSide": True,
+                             "suggestedAction": "retry"}))
+            srv.route("GET", "/api/v1/instance/ci-1/logs",
+                      (200, {"items": [{"name": "console", "sha256": "abc"}]}))
+            srv.route("GET", "/api/v1/instance/ci-1/logs/console",
+                      (200, "boot login:", {"Content-Type": "text/plain"}))
+            srv.route("GET", "/api/v1/instance/ci-1/diff",
+                      (200, {"equal": True, "changes": []}))
+            srv.route("POST", "/api/v1/instance/ci-1/bundle",
+                      (201, {"id": "bnd-1", "entries": []}))
+            srv.route("GET", "/api/v1/bundle/bnd-1",
+                      (200, {"id": "bnd-1", "entries": []}))
+            srv.route("GET", "/api/v1/bundle/bnd-1/entries/vm.xml",
+                      (200, "<domain/>", {"Content-Type": "application/xml"}))
+            srv.route("GET", "/api/v1/environment/app/diagnostics",
+                      (200, {"errorClass": "none", "envSide": False}))
+            srv.route("POST", "/api/v1/environment/app/bundle",
+                      (201, {"id": "bnd-2", "environment": "app"}))
+            ls = LightStar(srv.url, token="lst_test")
+
+            report = ls.guest_diagnostics("ci-1")
+            self.assertTrue(report["envSide"])
+            self.assertEqual(report["suggestedAction"], "retry")
+
+            logs = ls.guest_logs("ci-1")
+            self.assertEqual(logs["items"][0]["sha256"], "abc")
+            self.assertEqual(ls.guest_log("ci-1"), "boot login:")
+            ls.guest_log("ci-1", limit=4096)
+            self.assertIn("bytes=4096", srv.last()["path"])
+
+            self.assertTrue(ls.guest_diff("ci-1")["equal"])
+            self.assertEqual(ls.guest_bundle_create("ci-1", reason="test")["id"], "bnd-1")
+            self.assertIn("reason=test", srv.calls[-1]["path"])
+            self.assertEqual(ls.bundle("bnd-1")["id"], "bnd-1")
+            self.assertIn("<domain", ls.bundle_entry("bnd-1", "vm.xml"))
+            self.assertFalse(ls.environment_diagnostics("app")["envSide"])
+            self.assertEqual(ls.environment_bundle_create("app")["id"], "bnd-2")
+
     def _tmpdir(self):
         import tempfile
         return tempfile.mkdtemp(prefix="lightstar-sdk-")
