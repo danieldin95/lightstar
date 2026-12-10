@@ -1,8 +1,8 @@
 body {
     font-family: arial,sans-serif;
     font-size: small;
-    background-color: #0f172a;
-    color: #dbe4f0;
+    background-color: #0a0a0a;
+    color: #e3e3e3;
 }
 
 :root {
@@ -10,27 +10,27 @@ body {
     color-scheme: dark;
     accent-color: #38bdf8;
 
-    --border-dark: #334155;
-    --border-dark-soft: #475569;
+    --border-dark: #2b2b2b;
+    --border-dark-soft: #3a3a3a;
     --nav-rail-width: 200px;
 
     /* Card surfaces: keep every panel visibly wrapped in one surface. */
     --card-radius: 12px;
-    --card-bg-top: #1b2639;
-    --card-bg-bottom: #141d2e;
-    --card-border: #33456a;
-    --card-head-bg: rgba(9, 14, 26, .55);
-    --card-shadow: 0 18px 36px -18px rgba(2, 6, 23, .95), 0 8px 20px rgba(2, 6, 23, .3);
-    --card-inset: inset 0 1px 0 rgba(148, 163, 184, .1);
+    --card-bg-top: #171717;
+    --card-bg-bottom: #141414;
+    --card-border: #2e2e2e;
+    --card-head-bg: rgba(10, 10, 10, .55);
+    --card-shadow: 0 18px 36px -18px rgba(0, 0, 0, .95), 0 8px 20px rgba(0, 0, 0, .3);
+    --card-inset: inset 0 1px 0 rgba(156, 156, 156, .1);
 
     /* Native browser UI: scrollbars, selection and checked controls. */
-    --scrollbar-track: #0b1220;
-    --scrollbar-thumb: #334155;
-    --scrollbar-thumb-hover: #475569;
-    --scrollbar-thumb-active: #64748b;
+    --scrollbar-track: #0d0d0d;
+    --scrollbar-thumb: #2b2b2b;
+    --scrollbar-thumb-hover: #3a3a3a;
+    --scrollbar-thumb-active: #565656;
     --selection-bg: rgba(56, 189, 248, .30);
-    --selection-fg: #f8fafc;
-    --selected-bg: #1e3a5f;
+    --selection-fg: #fafafa;
+    --selected-bg: #2c2c2c;
     --selected-border: #38bdf8;
 }
 
@@ -83,8 +83,8 @@ body {
 
 /* Dropdown and option highlights from the OS/Bootstrap are light by default. */
 select option {
-    background-color: #0f172a;
-    color: #dbe4f0;
+    background-color: #0a0a0a;
+    color: #e3e3e3;
 }
 
 select option:checked,
@@ -99,14 +99,14 @@ select option:hover {
 .page-item.active .page-link {
     background-color: var(--selected-bg);
     border-color: var(--selected-border);
-    color: #f8fafc;
+    color: #fafafa;
 }
 
 .table-active,
 .table .table-active > th,
 .table .table-active > td {
     background-color: rgba(56, 189, 248, .12);
-    color: #f8fafc;
+    color: #fafafa;
 }
 
 th, td {
@@ -126,7 +126,7 @@ a:hover, a:focus {
 .fullScreen {
     font-family: arial,sans-serif;
     font-size: small;
-    background: #0f172a;
+    background: #0a0a0a;
     width: 100%;
     height: 100%;
 }
@@ -155,9 +155,9 @@ a:hover, a:focus {
 
 .navbar .form-control {
     font-size: smaller;
-    background-color: #1f2937;
-    color: #dbe4f0;
-    border-color: #334155;
+    background-color: #1c1c1c;
+    color: #e3e3e3;
+    border-color: #2b2b2b;
     border-radius: .5rem;
 }
 
@@ -168,18 +168,18 @@ a:hover, a:focus {
 
 .navbar.bg-dark,
 #navs.navbar {
-    background: linear-gradient(90deg, #020617 0%, #0f172a 55%, #1e293b 100%) !important;
-    border-bottom: 1px solid #334155;
-    box-shadow: 0 10px 24px rgba(2, 6, 23, 0.45);
+    background: linear-gradient(90deg, #050505 0%, #0a0a0a 55%, #1e1e1e 100%) !important;
+    border-bottom: 1px solid #2b2b2b;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
 }
 
 .navbar-dark .navbar-brand,
 .navbar-dark .navbar-nav .nav-link {
-    color: #dbe4f0;
+    color: #e3e3e3;
 }
 
 #navigation #navs .nav-zone-top .nav-link {
-    color: #94a3b8;
+    color: #9c9c9c;
     font-size: .9em;
 }
 
@@ -190,20 +190,20 @@ a:hover, a:focus {
     width: 100%;
     padding: .45rem .55rem;
     border-radius: 8px;
-    color: #cbd8ea;
+    color: #d6d6d6;
     font-size: .8rem;
     transition: background-color .14s ease-in-out, color .14s ease-in-out;
 }
 
 #navigation #navs .nav-user .nav-link:hover,
 #navigation #navs .nav-user .nav-link:focus {
-    background: rgba(148, 163, 184, .1);
+    background: rgba(156, 156, 156, .1);
     color: #ffffff;
 }
 
 #navigation #navs .nav-user .nav-link::after {
     margin-left: auto;
-    color: #7c8fa8;
+    color: #8a8a8a;
 }
 
 #navigation #navs .nav-user-avatar {
@@ -242,7 +242,7 @@ a:hover, a:focus {
     align-items: center;
     gap: .45rem;
     margin-bottom: 0;
-    color: #e8eef8;
+    color: #f0f0f0;
     text-decoration: none;
 }
 
@@ -278,7 +278,7 @@ a:hover, a:focus {
     width: 1.15em;
     text-align: center;
     font-size: .95em;
-    color: #7c8fa8;
+    color: #8a8a8a;
     transition: color .14s ease-in-out;
 }
 
@@ -296,8 +296,8 @@ a:hover, a:focus {
     margin-left: auto;
     padding: 0 .32rem;
     border-radius: 999px;
-    background: rgba(148, 163, 184, .14);
-    color: #8ea1ba;
+    background: rgba(156, 156, 156, .14);
+    color: #a0a0a0;
     font-size: .62rem;
     font-weight: 600;
     line-height: 1.5;
@@ -398,9 +398,9 @@ a:hover, a:focus {
 }
 
 .dropdown-menu {
-    border-color: #334155;
-    background-color: #111827;
-    color: #dbe4f0;
+    border-color: #2b2b2b;
+    background-color: #131313;
+    color: #e3e3e3;
 }
 
 hr,
@@ -446,17 +446,175 @@ hr,
 }
 
 .btn-outline-dark {
-    color: #dbe4f0;
-    background-color: #0f172a;
-    border-color: #64748b;
+    color: #e3e3e3;
+    background-color: #0a0a0a;
+    border-color: #565656;
 }
 
 .btn-outline-dark.disabled,
 .btn-outline-dark:disabled {
-    color: #6b7280;
-    background-color: #1f2937;
-    border-color: #475569;
+    color: #6e6e6e;
+    background-color: #1c1c1c;
+    border-color: #3a3a3a;
 }
+
+/* Coloured action buttons keep their meaning, but the stock Bootstrap outline
+   palette (saturated cyan, green, red, amber) reads as neon on the dark
+   dashboard. Use muted ink and borders, and tint the surface on hover instead
+   of filling it with a saturated colour. */
+.btn-outline-primary {
+    color: #97a5c9;
+    border-color: #4a5674;
+    background-color: transparent;
+    --btn-press-ink: #d5def2;
+    --btn-press-bg: #1c2333;
+    --btn-press-line: #5a6a8f;
+}
+
+.btn-outline-primary:hover,
+.btn-outline-primary:focus,
+.btn-outline-primary:active,
+.btn-outline-primary.active {
+    color: #d5def2;
+    background-color: #1c2333;
+    border-color: #5a6a8f;
+    box-shadow: 0 0 0 .2rem rgba(151, 165, 201, .16);
+}
+
+.btn-outline-primary.disabled,
+.btn-outline-primary:disabled {
+    color: #64708c;
+    border-color: #3a4258;
+    background-color: transparent;
+}
+
+.btn-outline-info {
+    color: #8fb3cb;
+    border-color: #3f5668;
+    background-color: transparent;
+    --btn-press-ink: #cfe2f0;
+    --btn-press-bg: #16272f;
+    --btn-press-line: #4c6b81;
+}
+
+.btn-outline-info:hover,
+.btn-outline-info:focus,
+.btn-outline-info:active,
+.btn-outline-info.active {
+    color: #cfe2f0;
+    background-color: #16272f;
+    border-color: #4c6b81;
+    box-shadow: 0 0 0 .2rem rgba(143, 179, 203, .16);
+}
+
+.btn-outline-info.disabled,
+.btn-outline-info:disabled {
+    color: #5d7386;
+    border-color: #35485a;
+    background-color: transparent;
+}
+
+.btn-outline-success {
+    color: #8dba9e;
+    border-color: #44634f;
+    background-color: transparent;
+    --btn-press-ink: #d2e8da;
+    --btn-press-bg: #17291f;
+    --btn-press-line: #547a61;
+}
+
+.btn-outline-success:hover,
+.btn-outline-success:focus,
+.btn-outline-success:active,
+.btn-outline-success.active {
+    color: #d2e8da;
+    background-color: #17291f;
+    border-color: #547a61;
+    box-shadow: 0 0 0 .2rem rgba(141, 186, 158, .16);
+}
+
+.btn-outline-success.disabled,
+.btn-outline-success:disabled {
+    color: #5f7f6b;
+    border-color: #395341;
+    background-color: transparent;
+}
+
+.btn-outline-warning {
+    color: #c4ae82;
+    border-color: #675a40;
+    background-color: transparent;
+    --btn-press-ink: #e8dcc2;
+    --btn-press-bg: #2b2417;
+    --btn-press-line: #7a6b4b;
+}
+
+.btn-outline-warning:hover,
+.btn-outline-warning:focus,
+.btn-outline-warning:active,
+.btn-outline-warning.active {
+    color: #e8dcc2;
+    background-color: #2b2417;
+    border-color: #7a6b4b;
+    box-shadow: 0 0 0 .2rem rgba(196, 174, 130, .16);
+}
+
+.btn-outline-warning.disabled,
+.btn-outline-warning:disabled {
+    color: #857659;
+    border-color: #574c36;
+    background-color: transparent;
+}
+
+.btn-outline-danger {
+    color: #c28e8e;
+    border-color: #674a4a;
+    background-color: transparent;
+    --btn-press-ink: #e6caca;
+    --btn-press-bg: #2b1d1d;
+    --btn-press-line: #7a5858;
+}
+
+.btn-outline-danger:hover,
+.btn-outline-danger:focus,
+.btn-outline-danger:active,
+.btn-outline-danger.active {
+    color: #e6caca;
+    background-color: #2b1d1d;
+    border-color: #7a5858;
+    box-shadow: 0 0 0 .2rem rgba(194, 142, 142, .16);
+}
+
+.btn-outline-danger.disabled,
+.btn-outline-danger:disabled {
+    color: #8a6767;
+    border-color: #574040;
+    background-color: transparent;
+}
+
+/* Bootstrap paints the pressed state with a more specific rule
+   (:not(:disabled):not(.disabled):active) and the saturated colour would come
+   back on click; keep the muted tint there as well. */
+.btn-outline-primary:not(:disabled):not(.disabled):active,
+.btn-outline-primary:not(:disabled):not(.disabled).active,
+.show > .btn-outline-primary.dropdown-toggle,
+.btn-outline-info:not(:disabled):not(.disabled):active,
+.btn-outline-info:not(:disabled):not(.disabled).active,
+.show > .btn-outline-info.dropdown-toggle,
+.btn-outline-success:not(:disabled):not(.disabled):active,
+.btn-outline-success:not(:disabled):not(.disabled).active,
+.show > .btn-outline-success.dropdown-toggle,
+.btn-outline-warning:not(:disabled):not(.disabled):active,
+.btn-outline-warning:not(:disabled):not(.disabled).active,
+.show > .btn-outline-warning.dropdown-toggle,
+.btn-outline-danger:not(:disabled):not(.disabled):active,
+.btn-outline-danger:not(:disabled):not(.disabled).active,
+.show > .btn-outline-danger.dropdown-toggle {
+    color: var(--btn-press-ink);
+    background-color: var(--btn-press-bg);
+    border-color: var(--btn-press-line);
+}
+
 .btn.disabled,
 .btn:disabled {
     opacity: inherit;
@@ -493,10 +651,10 @@ input[type="checkbox"] {
     vertical-align: middle;
     appearance: none;
     -webkit-appearance: none;
-    border: 1px solid #475569;
+    border: 1px solid #3a3a3a;
     border-radius: .2rem;
-    background-color: #0f172a;
-    box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .35);
+    background-color: #0a0a0a;
+    box-shadow: inset 0 0 0 1px rgba(10, 10, 10, .35);
     cursor: pointer;
     transition: background-color .12s ease-in-out, border-color .12s ease-in-out, box-shadow .12s ease-in-out;
 }
@@ -522,8 +680,8 @@ input[type="checkbox"]:checked {
 }
 
 input[type="checkbox"]:disabled {
-    border-color: #334155;
-    background-color: #1f2937;
+    border-color: #2b2b2b;
+    background-color: #1c1c1c;
     cursor: not-allowed;
     opacity: .65;
 }
@@ -586,7 +744,7 @@ ol, ul, dl {
         width: var(--nav-rail-width);
         display: block;
         padding: .75rem .5rem;
-        border-right: 1px solid #334155;
+        border-right: 1px solid #2b2b2b;
         border-bottom: none;
     }
 
@@ -676,7 +834,7 @@ ol, ul, dl {
         position: relative;
         width: 100%;
         border-right: none;
-        border-bottom: 1px solid #334155;
+        border-bottom: 1px solid #2b2b2b;
     }
 
     .context {
@@ -703,7 +861,7 @@ ol, ul, dl {
 }
 
 .badge-outline {
-    border: solid 1px #64748b;
+    border: solid 1px #565656;
     font-weight: normal;
     border-radius: 0.25rem;
 }
@@ -727,14 +885,14 @@ ol, ul, dl {
 
 .card,
 .modal-content {
-    background-color: #111827;
+    background-color: #131313;
     border: 1px solid var(--border-dark);
-    color: #dbe4f0;
+    color: #e3e3e3;
 }
 
 .table {
-    color: #dbe4f0;
-    border: 1px solid #334155;
+    color: #e3e3e3;
+    border: 1px solid #2b2b2b;
 }
 
 /* Bootstrap paints <pre> with its light-theme ink; inherit the dark surface
@@ -751,15 +909,15 @@ pre {
 .form-control,
 .custom-select,
 .custom-select-sm {
-    background-color: #1f2937;
-    color: #dbe4f0;
+    background-color: #1c1c1c;
+    color: #e3e3e3;
     border-color: var(--border-dark);
 }
 
 .form-control:focus,
 .custom-select:focus {
-    background-color: #1f2937;
-    color: #dbe4f0;
+    background-color: #1c1c1c;
+    color: #e3e3e3;
     border-color: #60a5fa;
     box-shadow: 0 0 0 0.2rem rgba(96, 165, 250, 0.2);
 }
@@ -778,15 +936,15 @@ textarea {
 .zones-page .form-control,
 .users-page .form-control,
 .audit-filters .form-control {
-    background-color: #1f2937 !important;
-    color: #dbe4f0 !important;
+    background-color: #1c1c1c !important;
+    color: #e3e3e3 !important;
 }
 
 .form-control:disabled,
 .form-control[readonly],
 .custom-select:disabled {
-    background-color: #182235;
-    color: #8ea1ba;
+    background-color: #191919;
+    color: #a0a0a0;
     opacity: 1;
 }
 
@@ -796,25 +954,25 @@ input:-webkit-autofill:focus,
 input:-webkit-autofill:active,
 select:-webkit-autofill,
 textarea:-webkit-autofill {
-    -webkit-box-shadow: 0 0 0 1000px #1f2937 inset !important;
-    box-shadow: 0 0 0 1000px #1f2937 inset !important;
-    -webkit-text-fill-color: #dbe4f0 !important;
-    caret-color: #dbe4f0;
+    -webkit-box-shadow: 0 0 0 1000px #1c1c1c inset !important;
+    box-shadow: 0 0 0 1000px #1c1c1c inset !important;
+    -webkit-text-fill-color: #e3e3e3 !important;
+    caret-color: #e3e3e3;
     transition: background-color 999999s ease-in-out 0s;
 }
 
 input:autofill,
 select:autofill,
 textarea:autofill {
-    background-color: #1f2937 !important;
-    box-shadow: 0 0 0 1000px #1f2937 inset !important;
-    color: #dbe4f0 !important;
+    background-color: #1c1c1c !important;
+    box-shadow: 0 0 0 1000px #1c1c1c inset !important;
+    color: #e3e3e3 !important;
 }
 
 select option,
 select optgroup {
-    background-color: #0f172a !important;
-    color: #dbe4f0 !important;
+    background-color: #0a0a0a !important;
+    color: #e3e3e3 !important;
 }
 
 input[type="search"] {
@@ -837,11 +995,11 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 .dropdown-item {
-    color: #dbe4f0;
+    color: #e3e3e3;
 }
 
 .dropdown-item:hover,
 .dropdown-item:focus {
-    background-color: #1f2937;
+    background-color: #1c1c1c;
     color: #ffffff;
 }

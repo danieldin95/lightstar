@@ -4,8 +4,8 @@
 }
 
 .header .card-header {
-    background: linear-gradient(90deg, #0b1220 0%, #111827 100%);
-    border-bottom: 1px solid #334155;
+    background: linear-gradient(90deg, #0d0d0d 0%, #131313 100%);
+    border-bottom: 1px solid #2b2b2b;
 }
 
 .header .card-header .btn,
@@ -16,7 +16,7 @@
 
 .header .card-header .btn:hover,
 .header .card-header .btn:focus {
-    background-color: rgba(148, 163, 184, 0.14);
+    background-color: rgba(156, 156, 156, 0.14);
     box-shadow: none;
 }
 

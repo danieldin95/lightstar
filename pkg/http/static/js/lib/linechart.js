@@ -291,7 +291,7 @@ export function lineChart(points, series, opts = {}) {
         if (dotRadius > 0) {
             out += `<circle class="line-chart-dot" cx="${geo.x(last.t).toFixed(1)}"` +
                 ` cy="${axisY(seriesValue(last, s.key)).toFixed(1)}" r="${dotRadius}"` +
-                ` fill="${s.color}" stroke="#0b1220" stroke-width="1"></circle>`;
+                ` fill="${s.color}" stroke="#0d0d0d" stroke-width="1"></circle>`;
         }
     }
 
@@ -299,7 +299,7 @@ export function lineChart(points, series, opts = {}) {
         out += `<line class="line-chart-crosshair" x1="0" y1="${pad.top}" x2="0" y2="${plotBottom}" style="display:none"></line>`;
         for (let i = 0; i < series.length; i++) {
             out += `<circle class="line-chart-hover-dot" data-series="${i}" r="2.6" fill="${series[i].color}"` +
-                ` stroke="#0b1220" stroke-width="1" style="display:none"></circle>`;
+                ` stroke="#0d0d0d" stroke-width="1" style="display:none"></circle>`;
         }
     }
     out += `</svg>`;

@@ -304,87 +304,103 @@ class EnvironmentCreateWid extends FormModalWid {
 
     template() {
         return this.compile(`
-        <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
+        <div class="modal-dialog modal-dialog-centered modal-lg create-modal create-modal-scrollable environment-create-modal" role="document">
         <div class="modal-content">
             <div class="modal-header">
                 <h7 class="page-head">
                     <span class="page-mark tone-sky"><i class="bi bi-box-seam" aria-hidden="true"></i></span>
                     <span class="page-head-text">
-                        <span class="page-head-title">{{'new project environment' | i}}</span>
+                        <span class="page-head-title" id="envCreateTitle">{{'new project environment' | i}}</span>
                     </span>
                 </h7>
             </div>
+            <div class="alert alert-danger mx-3 mt-3 mb-0 d-none" data-environment-error role="alert"></div>
             <div class="modal-body">
                 <form>
-                <div class="alert alert-danger d-none" data-environment-error role="alert"></div>
-                <div class="form-row">
-                    <div class="form-group col-12 col-md-6">
-                        <label for="envName" class="col-form-label-sm">{{'environment name' | i}}</label>
-                        <input type="text" class="form-control form-control-sm" id="envName"
-                               name="name" value="" placeholder="app-dev"/>
-                    </div>
-                    <div class="form-group col-12 col-md-6">
-                        <label for="envTemplate" class="col-form-label-sm">{{'template' | i}}</label>
-                        <select class="select-lg" id="envTemplate" name="template"></select>
-                    </div>
-                    <div class="form-group col-12">
-                        <div id="envTemplateSummary" class="form-text text-muted mb-0"></div>
-                    </div>
-                    <div class="form-group col-12 col-md-4">
-                        <label for="envProvider" class="col-form-label-sm">{{'repository provider' | i}}</label>
-                        <select class="select-lg" id="envProvider" name="provider">
-                            <option value="auto" selected>{{'auto detect' | i}}</option>
-                            <option value="github">GitHub</option>
-                            <option value="gerrit">Gerrit</option>
-                            <option value="git">{{'other git' | i}}</option>
-                        </select>
-                    </div>
-                    <div class="form-group col-12 col-md-8">
-                        <label for="envProject" class="col-form-label-sm">{{'project url' | i}}</label>
-                        <div class="input-group input-group-sm">
-                            <input type="text" class="form-control form-control-sm" id="envProject"
-                                   name="projectUrl" value="" placeholder="git@github.com:acme/app.git"/>
-                            <div class="input-group-append">
-                                <button type="button" class="btn btn-outline-info" data-test-project>
-                                    <i class="bi bi-plug" aria-hidden="true"></i>{{'test access' | i}}
-                                </button>
+                    <section class="card" aria-labelledby="envBasicsHeading">
+                        <h2 class="card-header" id="envBasicsHeading">{{'environment basics' | i}}</h2>
+                        <div class="card-body">
+                            <div class="form-row">
+                                <div class="form-group col-12 col-md-6 mb-2">
+                                    <label for="envName" class="col-form-label-sm">{{'environment name' | i}}</label>
+                                    <input type="text" class="form-control form-control-sm" id="envName"
+                                           name="name" value="" placeholder="app-dev"/>
+                                </div>
+                                <div class="form-group col-12 col-md-6 mb-2">
+                                    <label for="envTemplate" class="col-form-label-sm">{{'template' | i}}</label>
+                                    <select class="select-lg" id="envTemplate" name="template"
+                                            aria-describedby="envTemplateSummary"></select>
+                                </div>
+                                <div id="envTemplateSummary" class="col-12 form-text text-muted mt-0 mb-0"></div>
                             </div>
                         </div>
-                        <div class="form-text text-muted mb-0" aria-live="polite">
-                            <span class="badge badge-secondary mr-1 d-none" data-repo-provider></span>
-                            <span data-repo-hint></span>
+                    </section>
+                    <section class="card" aria-labelledby="envRepositoryHeading">
+                        <h2 class="card-header" id="envRepositoryHeading">{{'git repository' | i}}</h2>
+                        <div class="card-body">
+                            <div class="form-row">
+                                <div class="form-group col-12 col-md-4">
+                                    <label for="envProvider" class="col-form-label-sm">{{'repository provider' | i}}</label>
+                                    <select class="select-lg" id="envProvider" name="provider">
+                                        <option value="auto" selected>{{'auto detect' | i}}</option>
+                                        <option value="github">GitHub</option>
+                                        <option value="gerrit">Gerrit</option>
+                                        <option value="git">{{'other git' | i}}</option>
+                                    </select>
+                                </div>
+                                <div class="form-group col-12 col-md-8">
+                                    <label for="envProject" class="col-form-label-sm">{{'project url' | i}}</label>
+                                    <div class="input-group input-group-sm">
+                                        <input type="text" class="form-control form-control-sm" id="envProject"
+                                               name="projectUrl" value="" placeholder="git@github.com:acme/app.git"/>
+                                        <div class="input-group-append">
+                                            <button type="button" class="btn btn-outline-info" data-test-project>
+                                                <i class="bi bi-plug" aria-hidden="true"></i>{{'test access' | i}}
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="form-text text-muted mb-0" aria-live="polite">
+                                        <span class="badge badge-secondary mr-1 d-none" data-repo-provider></span>
+                                        <span data-repo-hint></span>
+                                    </div>
+                                    <div class="form-text mb-0 d-none" data-preflight-result role="status" aria-live="polite"></div>
+                                </div>
+                                <div class="form-group col-12 col-md-6">
+                                    <label for="envSecret" class="col-form-label-sm">{{'deploy key' | i}}</label>
+                                    <select class="select-lg" id="envSecret" name="secretRef"></select>
+                                    <small class="form-text text-warning d-none mb-0" data-repo-key-hint></small>
+                                </div>
+                                <div class="form-group col-12 col-md-6">
+                                    <label for="envRef" class="col-form-label-sm">{{'git ref' | i}}</label>
+                                    <input type="text" class="form-control form-control-sm" id="envRef"
+                                           name="ref" value="" placeholder="main"/>
+                                    <small class="form-text text-muted mb-0">{{'git ref hint' | i}}</small>
+                                </div>
+                            </div>
                         </div>
-                        <div class="form-text mb-0 d-none" data-preflight-result role="status" aria-live="polite"></div>
-                    </div>
-                    <div class="form-group col-12 col-md-6">
-                        <label for="envSecret" class="col-form-label-sm">{{'deploy key' | i}}</label>
-                        <select class="select-lg" id="envSecret" name="secretRef"></select>
-                        <small class="form-text text-warning d-none mb-0" data-repo-key-hint></small>
-                    </div>
-                    <div class="form-group col-12 col-md-6">
-                        <label for="envRef" class="col-form-label-sm">{{'git ref' | i}}</label>
-                        <input type="text" class="form-control form-control-sm" id="envRef"
-                               name="ref" value="" placeholder="main"/>
-                        <small class="form-text text-muted mb-0">{{'git ref hint' | i}}</small>
-                    </div>
-                    <div class="form-group col-12">
-                        <label for="envPath" class="col-form-label-sm">{{'guest path' | i}}</label>
-                        <input type="text" class="form-control form-control-sm" id="envPath"
-                               name="path" value="" placeholder="/home/ubuntu/repo"/>
-                        <small class="form-text text-muted mb-0" data-path-hint></small>
-                    </div>
-                    <div class="form-group col-12">
-                        <label for="envPost" class="col-form-label-sm">{{'post create command' | i}}</label>
-                        <textarea class="form-control form-control-sm" id="envPost" name="postCreate" rows="4"
-                                  placeholder="sudo apt install -y make&#10;make test" aria-describedby="envPostHint"></textarea>
-                        <small class="form-text text-muted" id="envPostHint">{{'post create commands hint' | i}}</small>
-                    </div>
-                    <div class="form-group col-12">
-                        <label for="envSshKeys" class="col-form-label-sm">{{'ssh public keys' | i}}</label>
-                        <textarea class="form-control form-control-sm" id="envSshKeys" name="sshKeys"
-                                  rows="2" placeholder="{{'ssh public keys hint' | i}}"></textarea>
-                    </div>
-                </div>
+                    </section>
+                    <section class="card" aria-labelledby="envGuestHeading">
+                        <h2 class="card-header" id="envGuestHeading">{{'guest configuration' | i}}</h2>
+                        <div class="card-body">
+                            <div class="form-group">
+                                <label for="envPath" class="col-form-label-sm">{{'guest path' | i}}</label>
+                                <input type="text" class="form-control form-control-sm" id="envPath"
+                                       name="path" value="" placeholder="/home/ubuntu/repo"/>
+                                <small class="form-text text-muted mb-0" data-path-hint></small>
+                            </div>
+                            <div class="form-group">
+                                <label for="envPost" class="col-form-label-sm">{{'post create command' | i}}</label>
+                                <textarea class="form-control form-control-sm" id="envPost" name="postCreate" rows="4"
+                                          placeholder="sudo apt install -y make&#10;make test" aria-describedby="envPostHint"></textarea>
+                                <small class="form-text text-muted" id="envPostHint">{{'post create commands hint' | i}}</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="envSshKeys" class="col-form-label-sm">{{'ssh public keys' | i}}</label>
+                                <textarea class="form-control form-control-sm" id="envSshKeys" name="sshKeys"
+                                          rows="2" placeholder="{{'ssh public keys hint' | i}}"></textarea>
+                            </div>
+                        </div>
+                    </section>
                 </form>
             </div>
             <div class="modal-footer">
@@ -585,9 +601,13 @@ export class EnvironmentsPage extends AutomationPage {
         });
         this.createWid = new EnvironmentCreateWid({id: this.createModal});
         this.createWid.onsubmit(() => { this.create(); return false; });
-        this.q("#createDialogModal").on("hide.bs.modal.environment", (event) => {
-            if (this.createWid.pending) event.preventDefault();
-        });
+        this.q("#createDialogModal").attr("aria-labelledby", "envCreateTitle")
+            .on("shown.bs.modal.environment", () => {
+                this.createWid.view.find(".modal-body").scrollTop(0);
+            })
+            .on("hide.bs.modal.environment", (event) => {
+                if (this.createWid.pending) event.preventDefault();
+            });
         this.q("#refresh").on("click", () => this.refresh());
         this.refresh();
     }

@@ -119,6 +119,9 @@ class TemplateCreateWid extends FormModalWid {
             </div>
             <div class="modal-body">
                 <form>
+                <section class="card" aria-labelledby="tplBasicsHeading">
+                    <h2 class="card-header" id="tplBasicsHeading">{{'template basics' | i}}</h2>
+                    <div class="card-body">
                 <div class="form-row">
                     <div class="form-group col-12 col-md-6">
                         <label for="templateName" class="col-form-label-sm">{{'template name' | i}}</label>
@@ -134,6 +137,13 @@ class TemplateCreateWid extends FormModalWid {
                         <input type="text" class="form-control form-control-sm" id="templateVersion"
                                name="version" value="v1"/>
                     </div>
+                </div>
+                    </div>
+                </section>
+                <section class="card" aria-labelledby="tplDefaultsHeading">
+                    <h2 class="card-header" id="tplDefaultsHeading">{{'default resources' | i}}</h2>
+                    <div class="card-body">
+                <div class="form-row">
                     <div class="form-group col-12 col-md-4">
                         <label for="templateCpu" class="col-form-label-sm">{{'cpu' | i}}</label>
                         <input type="number" min="1" class="form-control form-control-sm" id="templateCpu"
@@ -165,6 +175,12 @@ class TemplateCreateWid extends FormModalWid {
                         <input type="number" min="1" step="1" class="form-control form-control-sm" id="templateMinDisk"
                                name="minDisk" value="10" placeholder="10"/>
                     </div>
+                </div>
+                    </div>
+                </section>
+                <section class="card" aria-labelledby="tplNetworksHeading">
+                    <h2 class="card-header" id="tplNetworksHeading">{{'network interfaces' | i}}</h2>
+                    <div class="card-body">
                     <div class="form-group col-12">
                         <div class="d-flex flex-wrap align-items-center justify-content-between mb-2">
                             <span id="templateNetworksLabel" class="col-form-label-sm">{{'network interfaces' | i}}</span>
@@ -180,7 +196,8 @@ class TemplateCreateWid extends FormModalWid {
                             <span>{{'protected template' | i}}</span>
                         </label>
                     </div>
-                </div>
+                    </div>
+                </section>
                 </form>
             </div>
             <div class="modal-footer">

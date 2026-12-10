@@ -24,19 +24,30 @@
     min-height: 200px;
 }
 
+/* Large dialogs follow their content: the old 680px minimum forced short
+   forms to stay wide; keep a viewport cap and a natural minimum instead. */
 .modal-lg {
-    min-width: 680px;
+    width: fit-content;
+    min-width: 0;
+    max-width: min(94vw, 800px);
     min-height: 200px;
 }
 
+/* The guest creation wizard keeps its established size. */
+#createGuestModal .modal-lg {
+    width: 800px;
+    min-width: 680px;
+    max-width: 94vw;
+}
+
 .modal-body .card {
-    border: 1px solid #334155;
+    border: 1px solid #2b2b2b;
     margin: .5rem 0;
 }
 
 .modal-body .card-header {
     color: #cccccc;
-    border: 1px solid #334155;
+    border: 1px solid #2b2b2b;
     border-radius: .25rem;
 }
 
@@ -54,13 +65,33 @@
     padding: .25rem 1rem;
 }
 
+/* The automation detail dialogs list fields directly in the body instead of
+   the card sections the create dialogs use, so the default body inset left
+   the fields flush against the dialog frame. Pad them to the same rhythm as
+   the create dialogs' card content. */
+#detailModal .modal-body,
+#deployKeyRevealModal .modal-body,
+#taskDetailModal .modal-body {
+    padding: 1rem 2rem;
+}
+
 .modal-header h7 {
     font-weight: normal;
 }
 
+/* Dialogs open near the top of the viewport instead of being vertically
+   centered, so a tall form keeps its first field in view. */
+.modal-dialog {
+    margin-top: 3rem;
+}
+
+.modal-dialog-centered {
+    align-items: flex-start;
+}
+
 .modal-footer {
-    background-color: #111827;
-    border-top: 1px solid #334155;
+    background-color: #131313;
+    border-top: 1px solid #2b2b2b;
 }
 
 .create-modal .modal-content {
@@ -114,6 +145,51 @@
     min-height: calc(100% - 2rem);
 }
 
+.environment-create-modal .modal-content {
+    height: auto;
+    max-height: min(90vh, 780px);
+}
+
+/* A dialog with several sections (New Project Environment and any future
+   long form) uses cards with a compact header and a padded body. */
+.modal .card {
+    margin-bottom: .75rem;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent;
+}
+
+.modal .card:last-child {
+    margin-bottom: 0;
+}
+
+.modal .card-header {
+    margin: 0;
+    padding: .55rem 1rem;
+    border: 0 !important;
+    border-bottom: 1px solid #2b2b2b !important;
+    border-radius: 0 !important;
+    background: transparent;
+    font-size: .8rem;
+    font-weight: 600;
+    color: #b6b6b6;
+}
+
+.modal .card-body {
+    max-height: none;
+    overflow: visible;
+    padding: .8rem 1rem;
+}
+
+/* A grid column used directly inside a card body would add Bootstrap's 15px
+   gutter on top of the body inset, so the section content drifts right of its
+   own title. The card body already carries that inset: drop the extra gutter.
+   Columns nested in a .form-row are not direct children and keep theirs. */
+.modal .card-body > .form-group[class*="col-"] {
+    padding-left: 0;
+    padding-right: 0;
+}
+
 .create-modal-scrollable .modal-content {
     height: 30rem;
     max-height: calc(100vh - 2rem);
@@ -123,7 +199,7 @@
 /* Bootstrap's border utilities are light grey; the wizard runs on the dark
    theme, so recolour the nav/form divider used by the create wizard. */
 .create-modal .border-right {
-    border-right: 1px solid #334155 !important;
+    border-right: 1px solid #2b2b2b !important;
 }
 
 /* Dialog headers carry the same page mark as the panels, one size down. */
@@ -144,4 +220,78 @@
 .modal-header h7 {
     display: flex;
     align-items: center;
+}
+
+/* Cards inside a dialog never draw a top/side border; only the title's
+   bottom divider is kept. */
+.modal .card,
+.modal .card-header,
+.modal-body .card,
+.modal-body .card-header {
+    border-top: 0 !important;
+    border-left: 0 !important;
+    border-right: 0 !important;
+    box-shadow: none !important;
+}
+
+/* Diagnostics dialogs (guest and environment share the widget) switch between
+   panes with very different shapes: a short verdict list, a six-column log
+   table, five-column drift tables and the bundle list. With a fit-content
+   width the dialog resized on every tab and squeezed the tables, so pin both
+   dimensions to what the widest and tallest panes need:
+   - 960px lets the log table and the drift/bundle tables render without a
+     horizontal scrollbar;
+   - 700px covers the tallest pane (logs: table plus transcript) so the body
+     only scrolls on unusually long content or short viewports. */
+.diag-dialog {
+    width: min(960px, 94vw);
+    max-width: min(960px, 94vw);
+}
+
+/* .diagnostics-modal sits on .modal-content itself (the widget's template
+   puts both classes on one element), so target it directly. */
+.modal-content.diagnostics-modal {
+    height: min(80vh, 700px);
+}
+
+.diagnostics-modal .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    max-height: none;
+}
+
+/* The log readers opened next to diagnostics (environment logs and the guest
+   console transcript) need the same room for long lines; a fixed height keeps
+   the frame steady while the transcript grows and lets the <pre> fill it. */
+#envLogModal .modal-dialog,
+#consoleLogModal .modal-dialog {
+    width: min(960px, 94vw);
+    max-width: min(960px, 94vw);
+}
+
+#envLogModal .modal-content,
+#consoleLogModal .modal-content {
+    height: min(78vh, 620px);
+}
+
+#envLogModal .modal-body,
+#consoleLogModal .modal-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+
+#envLogModal .modal-body > p,
+#consoleLogModal .modal-body > p {
+    flex: 0 0 auto;
+}
+
+#envLogModal .bootstrap-log,
+#consoleLogModal .bootstrap-log {
+    flex: 1 1 auto;
+    max-height: none;
+    min-height: 0;
 }

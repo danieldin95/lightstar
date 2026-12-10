@@ -831,5 +831,11 @@
   "usage trend": "Usage trend",
   "filter ports": "Search virtual ports",
   "filter leases": "Search leases",
-  "filter files": "Search files"
+  "filter files": "Search files",
+  "create isolated network": "Create isolated network",
+  "environment basics": "Environment",
+  "git repository": "Git repository",
+  "guest configuration": "Guest configuration",
+  "template basics": "Template basics",
+  "default resources": "Default resources"
 }

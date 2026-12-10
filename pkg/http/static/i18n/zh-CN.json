@@ -831,5 +831,11 @@
   "usage trend": "使用率趋势",
   "filter ports": "搜索虚拟网口",
   "filter leases": "搜索租约",
-  "filter files": "搜索文件"
+  "filter files": "搜索文件",
+  "create isolated network": "新建隔离的网络",
+  "environment basics": "环境信息",
+  "git repository": "Git 仓库",
+  "guest configuration": "客户机配置",
+  "template basics": "模板基本信息",
+  "default resources": "默认资源"
 }

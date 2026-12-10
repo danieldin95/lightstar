@@ -39,6 +39,9 @@ export class NATCreateWid extends FormModalWid {
             </div>
             <div class="modal-body form-body">
                 <form>
+                    <section class="card">
+                        <h2 class="card-header">{{'bridge' | i}}</h2>
+                        <div class="card-body">
                     <input type="text" class="d-none" name="mode" value="nat"/>
                     <div class="form-group">
                         <label for="nat-name" class="">{{'network name' | i}}</label>
@@ -56,6 +59,11 @@ export class NATCreateWid extends FormModalWid {
                             </select>
                          </div>
                     </div>
+                        </div>
+                    </section>
+                    <section class="card">
+                        <h2 class="card-header">{{'address' | i}}</h2>
+                        <div class="card-body">
                     <div class="form-group">
                         <label for="nat-range" class="col-form-label-sm">{{'address range for dhcp' | i}}</label>
                         <div class="input-group">
@@ -80,6 +88,8 @@ export class NATCreateWid extends FormModalWid {
                         </div>
                         <small class="form-text text-muted">{{'dns domain hint' | i}}</small>
                     </div>
+                        </div>
+                    </section>
                 </form>
             </div>
             <div id="" class="modal-footer">
