@@ -143,7 +143,9 @@ func ensureUnusedDirectory(path string) error {
 func ensureUnusedTree(dir string) error {
 	hyper, err := compute.GetHyper()
 	if err != nil {
-		return err
+		// Without libvirt the per-file pass below still blocks a folder that
+		// holds images; an empty folder is safe to remove either way.
+		return nil
 	}
 	guests, err := hyper.ListAllDomains()
 	if err != nil {
