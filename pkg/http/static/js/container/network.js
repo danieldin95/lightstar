@@ -3,6 +3,8 @@ import {Api} from "../api/api.js";
 import {NetworkApi} from "../api/networkapi.js";
 import {CollapseWid} from "../widget/collapse.js";
 import {NetworkCtl as NetworkController} from "../controller/networkctl.js";
+import {NetworkEditWid} from "../widget/network/networkedit.js";
+import {Utils} from "../lib/utils.js";
 
 export class Network extends Container {
     // {
@@ -53,6 +55,16 @@ export class Network extends Container {
                 bridge: data.bridge,
             }
         });
+
+        // Editing keeps the bridge and the name; the API updates the rest and
+        // restarts an active network so the change takes effect.
+        let editor = new NetworkEditWid({id: this.id('#editNetworkModal')});
+        editor.onsubmit((e) => {
+            new NetworkApi({uuids: this.uuid}).update(this.uuid, Utils.toJSON(e.form), () => {
+                this.render();
+            });
+        });
+        $(this.id('#edit')).on('click', () => editor.open(data));
     }
 
     template(v) {
@@ -68,6 +80,11 @@ export class Network extends Container {
         v.modeText = modeText;
         v.addrText = addrText;
         v.dhcpText = dhcpText;
+        v.dnsText = (Array.isArray(v.dns) && v.dns.length > 0) ? v.dns.join(", ") : "-";
+        v.domainText = v.domain || "-";
+        // The bridge and the network name are structural; only NAT/isolated
+        // networks have the IP settings the editor can change.
+        v.editable = v.mode !== "bridge";
 
         return this.compile(`
         <div id="network" data="{{uuid}}" name="{{name}}" state="{{state}}" autostart="{{autostart}}">
@@ -92,9 +109,9 @@ export class Network extends Container {
                                 <i class="bi bi-three-dots" aria-hidden="true"></i>{{'actions' | i}}
                             </button>
                             <div name="btn-more" class="dropdown-menu" aria-labelledby="btns-more">
-                                <a id="edit" class="dropdown-item disabled" href="javascript:void(0)"
-                                   aria-disabled="true" tabindex="-1"
-                                   title="{{'not available yet' | i}}"><i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}</a>
+                                {{if editable}}
+                                <a id="edit" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}</a>
+                                {{/if}}
                                 <a id="dumpxml" class="dropdown-item" href="${dumpUrl}"><i class="bi bi-file-earmark-code" aria-hidden="true"></i>{{'dump xml' | i}}</a>
                                 <div class="dropdown-divider"></div>
                                 <a id="destroy" class="dropdown-item" href="javascript:void(0)"><i class="bi bi-x-octagon" aria-hidden="true"></i>{{'destroy' | i}}</a>
@@ -138,6 +155,14 @@ export class Network extends Container {
                             <div class="res-fact">
                                 <dt>{{'dhcp range' | i}}</dt>
                                 <dd class="res-code">{{dhcpText}}</dd>
+                            </div>
+                            <div class="res-fact">
+                                <dt>{{'dns servers' | i}}</dt>
+                                <dd class="res-code">{{dnsText}}</dd>
+                            </div>
+                            <div class="res-fact">
+                                <dt>{{'dns domain' | i}}</dt>
+                                <dd class="res-code">{{domainText}}</dd>
                             </div>
                         </dl>
                     </div>
@@ -223,6 +248,7 @@ export class Network extends Container {
         </div>
         <div id="modals">
             <div id="confirmActionModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
+            <div id="editNetworkModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
         </div>
         </div>`, v);
     }

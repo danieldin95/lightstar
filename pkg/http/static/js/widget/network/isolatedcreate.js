@@ -62,6 +62,7 @@ export class IsolatedCreateWid extends FormModalWid {
                             <textarea type="text" class="form-control form-control-sm" id="isolated-range"
                                 name="range" rows="3" placeholder="192.168.2.10,192.168.2.200"></textarea>
                         </div>
+                        <small class="form-text text-muted">{{'dhcp range hint' | i}}</small>
                     </div>
                 </form>
             </div>

@@ -17,9 +17,30 @@ func NewNetwork(net Network) schema.Network {
 		obj.State = "inactive"
 	}
 	obj.Auto, _ = net.IsAutostart()
-	xml := NewNetworkXMLFromNet(&net)
+	applyNetworkXML(&obj, NewNetworkXMLFromNet(&net))
+	return obj
+}
+
+// applyNetworkXML copies the configurable part of a libvirt network definition
+// into the API schema. It is separate from NewNetwork so the mapping can be
+// tested without a hypervisor.
+func applyNetworkXML(obj *schema.Network, xml *NetworkXML) {
+	if obj == nil || xml == nil {
+		return
+	}
 	if xml.Forward != nil {
 		obj.Mode = xml.Forward.Mode
+	}
+	if xml.Domain != nil {
+		obj.Domain = xml.Domain.Name
+	}
+	if xml.DNS != nil {
+		obj.DNS = make([]string, 0, len(xml.DNS.Forwarders))
+		for _, forwarder := range xml.DNS.Forwarders {
+			if forwarder.Addr != "" {
+				obj.DNS = append(obj.DNS, forwarder.Addr)
+			}
+		}
 	}
 	if xml.IPv4 != nil {
 		obj.Address = xml.IPv4.Address
@@ -34,5 +55,4 @@ func NewNetwork(net Network) schema.Network {
 			}
 		}
 	}
-	return obj
 }

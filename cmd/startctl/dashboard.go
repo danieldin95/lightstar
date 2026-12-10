@@ -443,6 +443,21 @@ func (r *dhcpRanges) Set(value string) error {
 	return nil
 }
 
+// networkList splits the comma or space separated value of --dns into the list
+// the API expects.
+func networkList(value string) []string {
+	items := strings.FieldsFunc(value, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t'
+	})
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 func (c *commands) changePassword(args []string) int {
 	newPassword := os.Getenv("LIGHTSTAR_NEW_PASSWORD")
 	if len(args) != 0 || c.client.host != "" || newPassword == "" {

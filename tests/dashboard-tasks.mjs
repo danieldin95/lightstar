@@ -78,6 +78,14 @@ const preflightRequests = [];
 let preflightFailure = false;
 const instanceRequests = [];
 const templateRequests = [];
+const networkRequests = [];
+const networkUpdates = [];
+const networkFixture = {
+    uuid: 'net-1', name: 'lab', bridge: 'ltbrlab', state: 'active', autostart: true,
+    address: '10.77.0.1', prefix: '24', mode: 'nat',
+    range: [{start: '10.77.0.2', end: '10.77.0.254'}],
+    dns: ['8.8.8.8', '1.1.1.1'], domain: 'lab.local',
+};
 let environmentSubmissionError = false;
 const fixture = `<!doctype html><html><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -103,6 +111,8 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
         import {ImagesPage} from '/static/js/widget/automation/imagespage.js';
         import {TokensPage} from '/static/js/widget/automation/tokenspage.js';
         import {Guest} from '/static/js/container/guest.js';
+        import {Networks} from '/static/js/container/networks.js';
+        import {Network} from '/static/js/container/network.js';
         const locale = new URLSearchParams(location.search).get('lang') || 'zh-CN';
         const dictionary = await (await fetch('/static/i18n/' + locale + '.json')).json();
         $.i18n = (key, value) => (dictionary[key] || key).replace('$1', value);
@@ -138,6 +148,10 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
         } else if (params.has('guest')) {
             document.body.insertAdjacentHTML('afterbegin', '<hyper role="admin"></hyper>');
             window.guestPage = new Guest({parent: '#tasks', uuid: 'uuid-1'});
+        } else if (params.has('networks')) {
+            window.networksPage = new Networks({parent: '#tasks'});
+        } else if (params.has('network-detail')) {
+            window.networkPage = new Network({parent: '#tasks', uuid: 'net-1'});
         } else if (params.has('navigation')) {
             document.querySelector('#tasks').remove();
             document.body.insertAdjacentHTML('afterbegin', '<div id="navigation"></div>');
@@ -404,6 +418,39 @@ const server = createServer(async (req, res) => {
             name: 'ci-1', uuid: 'uuid-1', state: 'running', size: 2048, limit: 131072,
             truncated: true, updatedAt: '2026-12-09T06:00:00Z', checkedAt: '2026-12-09T06:00:01Z',
             log: 'Linux version 5.15.0\ncloud-init: finished\nlogin: <img src=x onerror="window.injected=true">\n',
+        }));
+        return;
+    }
+    if (pathname === '/host/edge/api/network' && req.method === 'POST') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        networkRequests.push(JSON.parse(body));
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({message: 'lab success'}));
+        return;
+    }
+    if (pathname === '/host/edge/api/network' || pathname === '/host/edge/api/network/net-1') {
+        if (pathname.endsWith('/net-1') && req.method === 'PUT') {
+            let body = '';
+            for await (const chunk of req) body += chunk;
+            const update = JSON.parse(body);
+            networkUpdates.push(update);
+            Object.assign(networkFixture, update);
+            res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({message: 'success'}));
+            return;
+        }
+        if (pathname.endsWith('/net-1')) {
+            res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify(networkFixture));
+            return;
+        }
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            items: [networkFixture], metadata: {size: 1, total: 1},
+        }));
+        return;
+    }
+    if (pathname === '/host/edge/api/network/net-1/lease' ||
+        pathname === '/host/edge/api/network/ltbrlab/interface') {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            items: [], metadata: {size: 0, total: 0},
         }));
         return;
     }
@@ -1124,12 +1171,77 @@ try {
 
         await click('#diagnosticsModal [data-bundle-delete]');
         await click('#diagnosticsModal [data-bundle-delete]');
-        await waitFor("!$('#diagnosticsModal [data-bundle-detail]').text().includes('bnd-ui-1')");
+        await waitFor("!$('#diagnosticsModal [data-bundle-detail]').text().includes('bnd-ui-1') && " +
+            "$('#diagnosticsModal [data-pane=bundles]').text().includes('暂无证据包')");
         assert.deepEqual(bundleDeletes, ['bnd-ui-1']);
         await check('guest diagnostics dialog retires a bundle after confirmation', `
             $('#diagnosticsModal [data-pane=bundles]').text().includes('暂无证据包')`);
         await click('#diagnosticsModal [data-diag-close]');
         await waitFor("!$('#diagnosticsModal').hasClass('show') && !$('#diagnosticsModal').data('bs.modal')._isTransitioning");
+
+        // Virtual network creation: DNS servers, DNS domain and an optional
+        // DHCP range (the server fills it after the bridge address).
+        await send('Page.navigate', {url: url.replace('/?lang=', '/?networks=1&lang=')}, sessionId);
+        await waitFor("window.networksPage && $('#createNatModal').length === 1");
+        await evaluate(`$('#createNatModal').modal('show')`);
+        await waitFor("$('#createNatModal').hasClass('show')");
+        await check('NAT create dialog offers DNS fields and an optional DHCP range', `
+            $('#createNatModal [name=address]').length === 1 &&
+            $('#createNatModal [name=prefix]').length === 1 &&
+            $('#createNatModal [name=range]').length === 1 &&
+            $('#createNatModal [name=dns]').length === 1 &&
+            $('#createNatModal [name=domain]').length === 1`);
+        await evaluate(`
+            $('#createNatModal [name=name]').val('lab2');
+            $('#createNatModal [name=address]').val('10.77.0.1');
+            $('#createNatModal [name=prefix]').val('24');
+            $('#createNatModal [name=range]').val('');
+            $('#createNatModal [name=dns]').val('8.8.8.8, 1.1.1.1');
+            $('#createNatModal [name=domain]').val('lab.local');
+            $('#createNatModal [name=finish-btn]').click();`);
+        await waitFor("!$('#createNatModal').hasClass('show')");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.equal(networkRequests.length, 1, 'one create request');
+        assert.deepEqual(networkRequests[0].dns, ['8.8.8.8', '1.1.1.1']);
+        assert.equal(networkRequests[0].domain, 'lab.local');
+        assert.equal(networkRequests[0].address, '10.77.0.1');
+        assert.deepEqual(networkRequests[0].range, []);
+        await check('NAT create posts DNS and lets the server generate the range', 'true');
+
+        // Network detail: the DNS facts, the enabled editor, its prefill and
+        // the update payload.
+        await send('Page.navigate', {url: url.replace('/?lang=', '/?network-detail=1&lang=')}, sessionId);
+        await waitFor("window.networkPage && $('#network').length === 1");
+        await check('network page shows the DNS servers and domain', `
+            $('#network .res-facts').text().includes('8.8.8.8, 1.1.1.1') &&
+            $('#network .res-facts').text().includes('lab.local')`);
+        await check('a NAT network offers the editor', `$('#edit').length === 1 && !$('#edit').hasClass('disabled')`);
+        await evaluate(`$('#edit').click()`);
+        await waitFor("$('#editNetworkModal').hasClass('show')");
+        await check('the editor prefills the network and keeps the bridge read-only', `
+            $('#editNetworkModal [name=address]').val() === '10.77.0.1' &&
+            $('#editNetworkModal [name=prefix]').val() === '24' &&
+            $('#editNetworkModal [name=range]').val() === '10.77.0.2,10.77.0.254' &&
+            $('#editNetworkModal [name=dns]').val() === '8.8.8.8, 1.1.1.1' &&
+            $('#editNetworkModal [name=domain]').val() === 'lab.local' &&
+            $('#editNetworkModal [name=bridge]').prop('disabled') === true`);
+        await evaluate(`
+            $('#editNetworkModal [name=address]').val('10.88.0.1');
+            $('#editNetworkModal [name=range]').val('10.88.0.10,10.88.0.20');
+            $('#editNetworkModal [name=dns]').val('1.1.1.1');
+            $('#editNetworkModal [name=domain]').val('new.lan');
+            $('#editNetworkModal [name=finish-btn]').click();`);
+        await waitFor("$('#network .res-facts').text().includes('new.lan')");
+        await check('saving the editor refreshes the network facts', `
+            $('#network .res-facts').text().includes('1.1.1.1') &&
+            $('#network .res-facts').text().includes('10.88.0.10 - 10.88.0.20')`);
+        assert.equal(networkUpdates.length, 1, 'one update request');
+        assert.deepEqual(networkUpdates[0], {
+            address: '10.88.0.1', prefix: '24',
+            range: [{start: '10.88.0.10', end: '10.88.0.20'}],
+            dns: ['1.1.1.1'], domain: 'new.lan',
+        });
+        await check('the editor posts only the configurable fields', 'true');
     }
     assert(calls.every((path) => path.startsWith("/host/edge/api/v1/task")));
     console.log("All Dashboard browser checks passed.");

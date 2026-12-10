@@ -2,6 +2,15 @@ import {Api} from "./api.js"
 import {Alert} from "../lib/alert.js";
 
 
+
+// normalize a comma, semicolon or whitespace separated list.
+function parseList(value) {
+    return String(value == null ? "" : value)
+        .split(/[\s,;]+/)
+        .map((item) => item.trim())
+        .filter((item) => item !== "");
+}
+
 export class NetworkApi extends Api {
     // {
     //   uuids: [],
@@ -19,19 +28,44 @@ export class NetworkApi extends Api {
         return super.url('/network');
     }
 
-    create(data) {
+    // payload turns the form fields into the API body: one range object per
+    // line, and the DNS servers as a list. An empty range asks the server to
+    // generate one after the bridge address.
+    payload(data) {
         let range = data.range || "";
         data.range = [];
         if (range !== "") {
-            let lines = range.split(/\r?\n/);
-            for (let line of lines) {
+            for (let line of String(range).split(/\r?\n/)) {
                 if (line.indexOf(',') > 0) {
                     let [start, end] = line.split(',', 2);
-                    data.range.push({start, end});
+                    data.range.push({start: start.trim(), end: end.trim()});
                 }
             }
         }
-        super.create(data);
+        data.dns = parseList(data.dns);
+        if (data.domain) {
+            data.domain = String(data.domain).trim();
+        }
+        return data;
+    }
+
+    create(data) {
+        super.create(this.payload(data));
+    }
+
+    update(uuid, data, done, fail) {
+        let url = this.url(uuid);
+        $.PUT(url, JSON.stringify(this.payload(data)), (resp) => {
+            Alert.success(this.tasks, `edit ${resp.message}`);
+            if (typeof done === "function") {
+                done(resp);
+            }
+        }).fail((e) => {
+            Alert.danger(this.tasks, `PUT ${url}: ${e.responseText}`);
+            if (typeof fail === "function") {
+                fail(e);
+            }
+        });
     }
 
     putAction(uuid, action) {

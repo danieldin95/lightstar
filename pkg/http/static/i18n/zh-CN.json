@@ -811,5 +811,13 @@
   "desired": "期望",
   "actual": "实际",
   "ok": "正常",
-  "sha256": "SHA-256"
+  "sha256": "SHA-256",
+  "dns servers": "DNS 服务器",
+  "dns servers hint": "可选，空格或逗号分隔；留空沿用宿主机 DNS",
+  "dns domain": "DNS 域名",
+  "dns domain hint": "可选本地域名，例如 lab.local",
+  "dhcp range hint": "可选；留空保留桥地址并自动生成其余地址",
+  "edit network": "编辑网络",
+  "bridge not editable": "网桥名称不可修改",
+  "network restart hint": "保存会重启活动网络，已连接的客户机可能短暂断网。"
 }

@@ -24,56 +24,11 @@ func IsUniCast(address string) bool {
 	return true
 }
 
-func Network2XML(conf schema.Network) *network.NetworkXML {
-	xmlObj := &network.NetworkXML{
-		Name: conf.Name,
-		Bridge: network.BridgeXML{
-			Name: conf.Bridge,
-		},
-	}
-	if conf.Mode != "" {
-		xmlObj.Forward = &network.ForwardXML{
-			Mode: conf.Mode,
-		}
-	}
-	if conf.Mode == "nat" {
-		xmlObj.Bridge.Stp = "on"
-		xmlObj.Bridge.Delay = "0"
-	}
-	if conf.Address != "" {
-		xmlObj.IPv4 = &network.IPv4XML{
-			Address: conf.Address,
-		}
-		if conf.Prefix != "" {
-			xmlObj.IPv4.Prefix = conf.Prefix
-		}
-		if conf.Netmask != "" {
-			xmlObj.IPv4.Netmask = conf.Netmask
-		}
-		// DHCP address range
-		xmlObj.IPv4.DHCP = &network.DHCPXML{
-			Range: make([]network.DHCPRangeXML, 0, 32),
-		}
-		for _, addr := range conf.Range {
-			xmlObj.IPv4.DHCP.Range = append(xmlObj.IPv4.DHCP.Range,
-				network.DHCPRangeXML{
-					Start: addr.Start,
-					End:   addr.End,
-				})
-		}
-	}
-	if conf.Type == "openvswitch" {
-		xmlObj.VirtualPort = &network.VirtualPortXML{
-			Type: conf.Type,
-		}
-	}
-	return xmlObj
-}
-
 func (net Network) Router(router *mux.Router) {
 	router.HandleFunc("/api/network", net.Get).Methods("GET")
 	router.HandleFunc("/api/network/{id}", net.Get).Methods("GET")
 	router.HandleFunc("/api/network", net.Post).Methods("POST")
+	router.HandleFunc("/api/network/{id}", net.Put).Methods("PUT")
 	router.HandleFunc("/api/network/{id}/start", net.Start).Methods("PUT")
 	router.HandleFunc("/api/network/{id}/destroy", net.Destroy).Methods("PUT")
 	router.HandleFunc("/api/network/{id}/autostart", net.Autostart).Methods("PUT")
@@ -125,11 +80,15 @@ func (net Network) Post(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if conf.Type == "openvswitch" {
-		http.Error(w, "Open vSwitch virtual networks are not supported", http.StatusBadRequest)
+	if conf.Name == "" {
+		http.Error(w, "network name is required", http.StatusBadRequest)
 		return
 	}
-	xmlObj := Network2XML(conf)
+	xmlObj, err := Network2XML(conf)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	libstar.Debug("Network.Post %s", libstar.XML.Encode(xmlObj))
 	hyper, err := network.GetHyper()
 	if err != nil {
@@ -151,6 +110,74 @@ func (net Network) Post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ResponseMsg(w, 0, conf.Name+" success")
+}
+
+// Put updates the configurable part of an existing network: address, prefix,
+// DHCP ranges, DNS servers and the DNS domain. The bridge, name and mode are
+// structural and stay as they are. libvirt only applies a changed definition
+// on the next start, so an active network is restarted (and rolled back to the
+// previous definition when the restart fails).
+func (net Network) Put(w http.ResponseWriter, r *http.Request) {
+	id, _ := GetArg(r, "id")
+	conf := schema.Network{}
+	if err := GetData(r, &conf); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	hyper, err := network.GetHyper()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	netVir, err := hyper.LookupNetwork(id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	defer netVir.Free()
+	desc, err := netVir.GetXMLDesc(0)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	current := &network.NetworkXML{}
+	if err := libstar.XML.Decode(current, desc); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if current.Forward != nil && current.Forward.Mode == "bridge" {
+		http.Error(w, "a bridge network has no address to configure", http.StatusBadRequest)
+		return
+	}
+	next, err := updateNetworkXML(desc, conf)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	active, _ := netVir.IsActive()
+	if _, err := hyper.NetworkDefineXML(next); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if active {
+		if err := netVir.Destroy(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := netVir.Create(); err != nil {
+			// The new definition did not start: put the old one back so the
+			// network is not left down with a definition nobody verified.
+			if _, restoreErr := hyper.NetworkDefineXML(desc); restoreErr == nil {
+				if restored, lookupErr := hyper.LookupNetwork(id); lookupErr == nil {
+					_ = restored.Create()
+					_ = restored.Free()
+				}
+			}
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	ResponseMsg(w, 0, "success")
 }
 
 func (net Network) execute(w http.ResponseWriter, uuid, action string) {

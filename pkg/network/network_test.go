@@ -1,6 +1,11 @@
 package network
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/danieldin95/lightstar/pkg/libstar"
+	"github.com/danieldin95/lightstar/pkg/schema"
+)
 
 // Current libvirt renders the expiry time as two whitespace-separated tokens.
 // The parser has to find the MAC address instead of assuming a fixed column.
@@ -60,4 +65,51 @@ func TestParseDHCPLeasesSkipsMalformedRows(t *testing.T) {
 	if leases := parseDHCPLeases(out); len(leases) != 0 {
 		t.Fatalf("malformed rows produced leases: %+v", leases)
 	}
+}
+
+// A NETWORK_XML dumped by libvirt keeps the DNS domain and the forwarders, so
+// the schema (and therefore the Dashboard) has to read them back.
+func TestApplyNetworkXMLDNS(t *testing.T) {
+	desc := `<network>
+  <name>lab</name>
+  <uuid>11111111-2222-3333-4444-555555555555</uuid>
+  <forward mode='nat'/>
+  <bridge name='ltbrlab' stp='on' delay='0'/>
+  <domain name='lab.local'/>
+  <dns><forwarder addr='8.8.8.8'/><forwarder addr='1.1.1.1'/></dns>
+  <ip address='10.77.0.1' prefix='24'>
+    <dhcp><range start='10.77.0.2' end='10.77.0.254'/></dhcp>
+  </ip>
+</network>`
+	xmlObj := &NetworkXML{}
+	if err := libstar.XML.Decode(xmlObj, desc); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	obj := schema.Network{Range: make([]schema.Range, 0, 4)}
+	applyNetworkXML(&obj, xmlObj)
+	if obj.Mode != "nat" {
+		t.Fatalf("mode = %q", obj.Mode)
+	}
+	if obj.Domain != "lab.local" {
+		t.Fatalf("domain = %q", obj.Domain)
+	}
+	if len(obj.DNS) != 2 || obj.DNS[0] != "8.8.8.8" || obj.DNS[1] != "1.1.1.1" {
+		t.Fatalf("dns = %+v", obj.DNS)
+	}
+	if obj.Address != "10.77.0.1" || obj.Prefix != "24" {
+		t.Fatalf("address = %q/%q", obj.Address, obj.Prefix)
+	}
+	if len(obj.Range) != 1 || obj.Range[0].Start != "10.77.0.2" || obj.Range[0].End != "10.77.0.254" {
+		t.Fatalf("range = %+v", obj.Range)
+	}
+}
+
+func TestApplyNetworkXMLIgnoresEmptyDNS(t *testing.T) {
+	obj := schema.Network{}
+	applyNetworkXML(&obj, &NetworkXML{DNS: &DNSXML{Forwarders: []DNSForwarderXML{{Addr: ""}}}})
+	if len(obj.DNS) != 0 {
+		t.Fatalf("empty forwarder produced %+v", obj.DNS)
+	}
+	applyNetworkXML(nil, &NetworkXML{})
+	applyNetworkXML(&obj, nil)
 }

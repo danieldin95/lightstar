@@ -121,9 +121,12 @@ Commands:
   network create <name> [flags]  define a network
         --bridge <name>          bridge name (default ltbr<name suffix>)
         --mode <mode>            nat, bridge or empty for an isolated bridge
-        --dhcp-range <start,end> DHCP range (repeatable)
+        --dhcp-range <start,end> DHCP range (repeatable; default after the bridge address)
         --address <addr>         IPv4 address, e.g. 10.0.0.1
         --prefix <n>             prefix length, default 24
+        --netmask <mask>         netmask instead of the prefix length
+        --dns <addr[,addr]>      upstream DNS servers for the network's dnsmasq
+        --domain <name>          local DNS domain, e.g. lab.local
   network remove <id|name>       remove a network
   network show|xml|start|stop|undefine|ports <id|name>
   network autostart <id|name> <true|false>
@@ -728,6 +731,9 @@ func (c *commands) network(args []string) int {
 		mode := fs.String("mode", "", "")
 		address := fs.String("address", "", "")
 		prefix := fs.String("prefix", "24", "")
+		netmask := fs.String("netmask", "", "")
+		dns := fs.String("dns", "", "")
+		domain := fs.String("domain", "", "")
 		var ranges []schema.Range
 		fs.Var(&dhcpRanges{ranges: &ranges}, "dhcp-range", "DHCP start,end")
 		if err := fs.Parse(args[2:]); err != nil || fs.NArg() != 0 {
@@ -746,9 +752,16 @@ func (c *commands) network(args []string) int {
 		if len(ranges) > 0 && *address == "" {
 			return c.missing("--address with --dhcp-range")
 		}
-		body := schema.Network{Name: name, Bridge: *bridge, Mode: *mode, Address: *address, Range: ranges}
+		body := schema.Network{Name: name, Bridge: *bridge, Mode: *mode, Address: *address, Range: ranges, Domain: *domain}
 		if *address != "" {
-			body.Prefix = *prefix
+			if *netmask != "" {
+				body.Netmask = *netmask
+			} else {
+				body.Prefix = *prefix
+			}
+		}
+		if list := networkList(*dns); len(list) > 0 {
+			body.DNS = list
 		}
 		raw, err := c.client.Post("/api/network", body)
 		if err != nil {

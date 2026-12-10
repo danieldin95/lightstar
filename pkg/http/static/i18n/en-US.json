@@ -811,5 +811,13 @@
   "desired": "Desired",
   "actual": "Actual",
   "ok": "OK",
-  "sha256": "SHA-256"
+  "sha256": "SHA-256",
+  "dns servers": "DNS servers",
+  "dns servers hint": "Optional; space or comma separated, empty keeps the host resolver",
+  "dns domain": "DNS domain",
+  "dns domain hint": "Optional local domain, for example lab.local",
+  "dhcp range hint": "Optional; empty reserves the bridge address and generates the rest",
+  "edit network": "Edit network",
+  "bridge not editable": "The bridge name cannot be changed",
+  "network restart hint": "Saving restarts an active network; connected guests may lose connectivity briefly."
 }

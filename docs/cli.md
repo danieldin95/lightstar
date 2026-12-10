@@ -346,19 +346,21 @@ startctl datastore volume remove datastore@04 installer.iso
 
 ## 6. 虚拟网络
 
-创建 NAT 网络并配置 DHCP，地址段应与现有网络不冲突：
+创建 NAT 网络并配置 DHCP 与 DNS，地址段应与现有网络不冲突：
 
 ```bash
 startctl network create lab-net --bridge ltbrlab --mode nat \
   --address 10.77.0.1 --prefix 24 \
-  --dhcp-range 10.77.0.10,10.77.0.100
+  --dns 8.8.8.8,1.1.1.1 --domain lab.local
 startctl network show lab-net
 startctl network leases lab-net
 startctl network ports lab-net
 startctl network xml lab-net
 ```
 
-网络创建会立即启动，并设置自动启动。`--dhcp-range` 可重复指定，使用它时必须提供 `--address`。省略 `--bridge` 时名称为 `ltbr` 加网络名最后最多 6 个字符；显式指定便于避免重名。
+网络创建会立即启动，并设置自动启动。`--dhcp-range` 可重复指定，使用它时必须提供 `--address`；省略后在桥地址之后自动生成到广播地址之前（`10.77.0.1/24` 得到 `10.77.0.2-10.77.0.254`）。`--netmask` 可以替代 `--prefix`。`--dns` 接受逗号或空格分隔的上游 DNS 服务器，dnsmasq 会把外部查询转发给它们；`--domain` 设置本网络的 DNS 域名。省略 `--bridge` 时名称为 `ltbr` 加网络名最后最多 6 个字符；显式指定便于避免重名。
+
+已创建网络的地址、前缀、DHCP 范围、DNS 服务器与 DNS 域名可以在 Dashboard 的网络详情页通过 **操作 → 编辑** 修改；名称与网桥不可改，保存活动网络会重启该网络生效。
 
 隔离网络不指定 `--mode`：
 

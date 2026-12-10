@@ -161,6 +161,25 @@ virtual networks are not supported. A Linux bridge network is backed by a
 host-only Linux bridge selected from the bridges that are not already bound to
 a network.
 
+A NAT or isolated network is configured in one dialog: the name, the bridge IP
+address with a prefix (or a netmask), the DHCP range and, for NAT, the upstream DNS servers and
+the local DNS domain. The DHCP range is optional: when it is left empty the
+bridge address is reserved and the range starts after it and ends before the
+broadcast address, so a /24 with `10.77.0.1` hands out `10.77.0.2-10.77.0.254`.
+The bridge name is not part of the dialog; libvirt generates one, and an
+explicit name can still be passed through the API, `startctl` or the XML.
+
+Network settings can be changed later from **Actions → Edit**: address, prefix,
+DHCP range, DNS servers and DNS domain. The name and the bridge are structural
+and stay read-only. Saving an active network restarts it so the new definition
+takes effect; guests connected to it may lose connectivity briefly, and the
+previous definition is restored when the restart fails.
+
+A NAT network's dnsmasq resolves guest names in the configured domain and
+forwards everything else to the configured DNS servers (the host resolver when
+none are given). Both settings are visible on the network page and the change
+is written to the libvirt network definition.
+
 ## Device settings and SR-IOV
 
 **Device Settings** combines Linux bridges and physical interfaces. The

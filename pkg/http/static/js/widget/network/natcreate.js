@@ -62,6 +62,23 @@ export class NATCreateWid extends FormModalWid {
                             <textarea type="text" class="form-control form-control-sm" id="nat-range"
                                 name="range" rows="3" placeholder="192.168.100.100,192.168.100.200"></textarea>
                         </div>
+                        <small class="form-text text-muted">{{'dhcp range hint' | i}}</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="nat-dns" class="col-form-label-sm">{{'dns servers' | i}}</label>
+                        <div class="input-group">
+                            <input type="text" class="form-control form-control-sm" id="nat-dns"
+                                   name="dns" value="" placeholder="8.8.8.8, 1.1.1.1"/>
+                        </div>
+                        <small class="form-text text-muted">{{'dns servers hint' | i}}</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="nat-domain" class="col-form-label-sm">{{'dns domain' | i}}</label>
+                        <div class="input-group">
+                            <input type="text" class="form-control form-control-sm" id="nat-domain"
+                                   name="domain" value="" placeholder="lab.local"/>
+                        </div>
+                        <small class="form-text text-muted">{{'dns domain hint' | i}}</small>
                     </div>
                 </form>
             </div>
