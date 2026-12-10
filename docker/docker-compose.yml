@@ -16,7 +16,7 @@ services:
     build:
       context: ..
       dockerfile: docker/libvirtd.Dockerfile
-    image: lightstar-libvirtd:1.0.0
+    image: lightstar-libvirtd:2.0.1
     container_name: lightstar-libvirtd
     restart: unless-stopped
 
@@ -48,7 +48,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    image: lightstar:1.0.0
+    image: lightstar:2.0.1
     container_name: lightstar
     restart: unless-stopped
     # No depends_on: a dependency would force the profiled libvirtd service on,

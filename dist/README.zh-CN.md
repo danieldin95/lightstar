@@ -10,7 +10,7 @@ Linux 宿主机。
 
 ```bash
 make bin
-sudo ./build/lightstar-<distribution>-1.0.0.bin
+sudo ./build/lightstar-<distribution>-2.0.1.bin
 ```
 
 `dist/resource/cert` 子模块只提供全新安装使用的默认自签名证书；未检出该
@@ -20,8 +20,8 @@ sudo ./build/lightstar-<distribution>-1.0.0.bin
 若要使用 tarball，或将文件布置到另一个根目录：
 
 ```bash
-sudo ./dist/install.sh --tar build/lightstar-<distribution>-1.0.0.tar.gz
-./dist/install.sh --tar build/lightstar-<distribution>-1.0.0.tar.gz \
+sudo ./dist/install.sh --tar build/lightstar-<distribution>-2.0.1.tar.gz
+./dist/install.sh --tar build/lightstar-<distribution>-2.0.1.tar.gz \
   --target /path/to/rootfs
 ```
 
@@ -41,10 +41,10 @@ sudo ./dist/install.sh --tar build/lightstar-<distribution>-1.0.0.tar.gz
 常用参数：
 
 ```bash
-sudo ./lightstar-<distribution>-1.0.0.bin --dry-run    # 只打印将执行的操作
-sudo ./lightstar-<distribution>-1.0.0.bin --no-restart # 只更新文件，不重启服务
-sudo ./lightstar-<distribution>-1.0.0.bin --nodeps     # 跳过 libvirt/qemu 依赖安装
-sudo ./lightstar-<distribution>-1.0.0.bin --version    # 打印安装包版本
+sudo ./lightstar-<distribution>-2.0.1.bin --dry-run    # 只打印将执行的操作
+sudo ./lightstar-<distribution>-2.0.1.bin --no-restart # 只更新文件，不重启服务
+sudo ./lightstar-<distribution>-2.0.1.bin --nodeps     # 跳过 libvirt/qemu 依赖安装
+sudo ./lightstar-<distribution>-2.0.1.bin --version    # 打印安装包版本
 ```
 
 `--target <dir>` 安装到暂存根目录：只复制文件、补齐缺失配置，不安装宿主机

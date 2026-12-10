@@ -17,7 +17,14 @@ All project documentation and their Chinese versions are listed in the
 For module responsibilities, request flows, persistence, and deployment topology,
 see the [architecture guide (中文)](docs/architecture.md).
 
-Version **1.0.0** manages local datastores and guest images as files and
+Version **2.0.1** adds environment facts for automation: diagnostics with a
+stable `errorClass`/`suggestedAction` vocabulary, a log index with SHA-256,
+persistent/live drift, verifiable evidence bundles, and a resumable event
+stream. The Dashboard, `startctl`, and the Python SDK expose the same facts.
+It also upgrades the build to Go 1.26 and current security releases of its Go
+dependencies.
+
+The release continues to manage local datastores and guest images as files and
 directories. Libvirt continues to manage virtual machines, snapshots, and
 virtual networks. Existing numbered directory pools are imported in place,
 retaining their UUIDs and disk paths. See the
@@ -53,8 +60,8 @@ On a host with libvirt and Docker Compose, build and run the LightStar client:
 ```bash
 git clone https://github.com/danieldin95/lightstar.git
 cd lightstar
-git checkout v1.0.0
-docker build -f docker/Dockerfile -t lightstar:1.0.0 .
+git checkout v2.0.1
+docker build -f docker/Dockerfile -t lightstar:2.0.1 .
 LIGHTSTAR_SOCKET=/var/run/libvirt \
   docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
@@ -79,7 +86,7 @@ Rebuild or pull the client image, then recreate only the client container; the
 configuration, certificate, and datastore volumes are reused:
 
 ```bash
-docker build -f docker/Dockerfile -t lightstar:1.0.0 .
+docker build -f docker/Dockerfile -t lightstar:2.0.1 .
 docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
 

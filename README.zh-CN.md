@@ -14,9 +14,14 @@ API 的 Python SDK。
 所有项目文档及其英文版本见[文档索引](docs/README.md)。
 模块职责、请求链路、持久化与部署拓扑见[架构说明](docs/architecture.md)。
 
-版本 **1.0.0** 以文件和目录的形式管理本地数据存储与客户机镜像。虚拟机、快照
-和虚拟网络仍由 libvirt 管理。已有的编号目录存储池会被就地导入，并保留其 UUID
-和磁盘路径。参见[容器与迁移指南](docker/README.zh-CN.md)。
+版本 **2.0.1** 面向自动化补齐环境事实层：带稳定 `errorClass`/`suggestedAction`
+词表的诊断、带 SHA-256 的日志索引、持久化/运行态漂移、可校验的证据包，以及
+可续传的事件流。Dashboard、`startctl` 与 Python SDK 暴露同一组事实。构建工具链
+升级到 Go 1.26，并同步升级存在安全公告的 Go 依赖。
+
+该版本仍以文件和目录的形式管理本地数据存储与客户机镜像。虚拟机、快照和虚拟
+网络仍由 libvirt 管理。已有的编号目录存储池会被就地导入，并保留其 UUID 和磁盘
+路径。参见[容器与迁移指南](docker/README.zh-CN.md)。
 
 <!-- TOC -->
 ## 目录
@@ -47,8 +52,8 @@ API 的 Python SDK。
 ```bash
 git clone https://github.com/danieldin95/lightstar.git
 cd lightstar
-git checkout v1.0.0
-docker build -f docker/Dockerfile -t lightstar:1.0.0 .
+git checkout v2.0.1
+docker build -f docker/Dockerfile -t lightstar:2.0.1 .
 LIGHTSTAR_SOCKET=/var/run/libvirt \
   docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
@@ -71,7 +76,7 @@ LIGHTSTAR_SOCKET=/var/run/libvirt \
 复用：
 
 ```bash
-docker build -f docker/Dockerfile -t lightstar:1.0.0 .
+docker build -f docker/Dockerfile -t lightstar:2.0.1 .
 docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
 

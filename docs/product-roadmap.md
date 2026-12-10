@@ -210,7 +210,7 @@
   - scope 判定：`instance:rw`（实例写）、`image:rw`（镜像注册/删除）、`template:rw`（模板创建/删除）、`secret:r`/`secret:rw`（deploy-key secret 读/写）、`admin`（Token 管理，并覆盖全部资源）；镜像/模板读取对已认证身份开放。`GET /api/v1/token/self` 供 Token 自检。
   - 审计中的 `user` 记为 `token:<name>`，与真人操作可区分。
 - **health/version**：
-  - `GET /api/health`（免认证）：`{"status":"ok","version":"1.0.0"}`，仅用于 liveness。
+  - `GET /api/health`（免认证）：`{"status":"ok","version":"2.0.1"}`，仅用于 liveness。
   - `GET /api/v1/health`（认证）：额外返回 `libvirt` 可达性、宿主机容量、janitor/task 是否在跑。
 - **错误码规范**：400 参数错误、401 未认证、403 无权限/超配额、404 不存在、409 冲突/幂等键冲突、422 语义错误（如镜像格式不支持）、429 限流、503 依赖不可用（libvirt/guest agent）。响应体统一 `{"error":{"code","message"}}`。
 

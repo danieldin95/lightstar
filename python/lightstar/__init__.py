@@ -10,4 +10,4 @@ from .client import LightStar
 from .errors import LightStarError, LightStarTimeout
 
 __all__ = ["LightStar", "LightStarError", "LightStarTimeout"]
-__version__ = "1.0.0"
+__version__ = "2.0.1"

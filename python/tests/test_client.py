@@ -104,7 +104,7 @@ class FakeServer:
 class ClientTests(unittest.TestCase):
     def test_token_auth_and_health(self):
         with FakeServer() as srv:
-            srv.route("GET", "/api/health", (200, {"status": "ok", "version": "1.0.0"}))
+            srv.route("GET", "/api/health", (200, {"status": "ok", "version": "2.0.1"}))
             srv.route("GET", "/api/v1/health", (200, {"status": "ok"}))
             ls = LightStar(srv.url, token="lst_test")
             self.assertEqual(ls.health()["status"], "ok")
