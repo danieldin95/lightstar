@@ -173,6 +173,11 @@ func (store DataStore) Post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if storage.IsISCSIPoolType(data.Type) {
+		http.Error(w, "unsupported datastore type", http.StatusBadRequest)
+		return
+	}
+
 	name := storage.PATH.GetStoreID(data.Name)
 	if !storage.IsStoreID(name) {
 		http.Error(w, "expected a datastore alias such as datastore@01", http.StatusBadRequest)
