@@ -30,7 +30,7 @@ func (cl Client) GetJSON(client *libstar.HttpClient, v interface{}) error {
 		return err
 	}
 	if r.StatusCode != http.StatusOK {
-		return libstar.NewErr(r.Status)
+		return libstar.NewErr("%s", r.Status)
 	}
 
 	defer r.Body.Close()

@@ -32,7 +32,7 @@ var createInstance = func(conf *schema.Instance) (*compute.Domain, compute.Domai
 		return nil, compute.DomainXML{}, http.StatusBadRequest, libstar.NewErr("a valid guest name is required")
 	}
 	if dom, _ := hyper.LookupDomainByName(conf.Name); dom != nil {
-		return nil, compute.DomainXML{}, http.StatusConflict, libstar.NewErr(conf.Name + " already existed")
+		return nil, compute.DomainXML{}, http.StatusConflict, libstar.NewErr("%s already existed", conf.Name)
 	}
 	pool, err := datastoreForGuest(conf.DataStore)
 	if err != nil {
