@@ -142,8 +142,8 @@ export class Network extends Container {
         let points = Array.isArray(this.stats.points) ? this.stats.points : [];
         let target = this.view.find("[data-net-spark-plot]");
         target.html(sparkline(points, this.trafficSeries(), {
-            width: 640,
-            height: 48,
+            width: 340,
+            height: 150,
             start: this.stats.start,
             end: this.stats.end,
             yNice: "rate",
@@ -289,8 +289,23 @@ export class Network extends Container {
                         </button>
                     </div>
                 </div>
-                <div class="card-body-tbl">
-                    <div class="res-overview">
+                <div class="card-body-tbl row mr-auto ml-auto pt-2 pb-2 pr-1 pl-1">
+                    <div class="col-sm-12 col-md-5 col-lg-4">
+                        <div class="net-console">
+                            <div class="net-console-head">
+                                <span class="net-console-title">{{'bridge traffic' | i}}</span>
+                                <span class="gu-range">{{'last hour' | i}}</span>
+                            </div>
+                            <button type="button" class="net-spark" data-net-spark
+                                    title="{{'click the trend for the chart with axes' | i}}"
+                                    aria-label="{{'bridge traffic' | i}}">
+                                <span data-net-spark-plot><span class="net-spark-empty">{{'loading' | i}}</span></span>
+                            </button>
+                            <p class="gu-chart-hint">{{'click the trend for the chart with axes' | i}}</p>
+                        </div>
+                    </div>
+                    <div class="col-sm-12 col-md-7 col-lg-8">
+                        <div class="res-overview">
                         <div class="res-head">
                             <span class="res-name" title="{{name}}">{{name}}</span>
                             <span class="res-state st-{{state}}">{{state}}</span>
@@ -333,13 +348,6 @@ export class Network extends Container {
                                 </span>
                             </div>
                         </div>
-                        <div class="net-traffic">
-                            <button type="button" class="net-spark" data-net-spark
-                                    aria-label="{{'bridge traffic' | i}}">
-                                <span data-net-spark-plot><span class="net-spark-empty">{{'loading' | i}}</span></span>
-                            </button>
-                        </div>
-                        <p class="gu-chart-hint">{{'click the trend for the chart with axes' | i}}</p>
                         <dl class="res-facts">
                             <div class="res-fact">
                                 <dt>{{'uuid' | i}}</dt>
@@ -358,6 +366,7 @@ export class Network extends Container {
                                 <dd class="res-code">{{domainText}}</dd>
                             </div>
                         </dl>
+                        </div>
                     </div>
                 </div>
             </div>

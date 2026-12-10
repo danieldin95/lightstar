@@ -193,10 +193,10 @@ is written to the libvirt network definition.
 
 The network overview also shows live statistics: the virtual port count (with
 the active ports), the DHCP leases in use against the address pool size, and the
-bridge receive/transmit rates. The last hour of bridge traffic is drawn as a
-compact trend; clicking it opens the same series as a chart with clock-aligned
-axes and a hover tooltip. The statistics refresh every 30 seconds while the page
-is open.
+bridge receive/transmit rates. A mini window on the left of the overview, like
+the guest console, carries the one hour traffic trend; clicking it opens the
+same series as a chart with clock-aligned axes and a hover tooltip. The
+statistics refresh every 30 seconds while the page is open.
 
 ## Device settings and SR-IOV
 

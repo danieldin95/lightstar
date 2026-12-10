@@ -1625,14 +1625,45 @@ select {
     margin-top: .6rem;
 }
 
-.net-traffic {
-    margin-top: .5rem;
+/* The one hour bridge trend sits in the left column as a mini window, like the
+   guest console; the tile row keeps the current rates. */
+.net-console {
+    max-width: 100%;
+    padding: .55rem .65rem .35rem;
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    background: rgba(15, 23, 42, .35);
+}
+
+.net-console-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .4rem;
+    margin-bottom: .35rem;
+}
+
+.net-console-title {
+    color: #a9bcd4;
+    font-size: .72rem;
+    font-weight: 600;
+}
+
+.net-console .net-spark {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.net-console .line-spark,
+.net-console .net-spark-empty {
+    height: 150px;
 }
 
 .net-spark {
     display: block;
     width: 100%;
-    height: 48px;
     padding: 0;
     border: 0;
     background: transparent;
@@ -1645,14 +1676,11 @@ select {
     border-radius: 6px;
 }
 
-.net-spark .line-spark {
-    height: 48px;
-}
-
 .net-spark-empty {
     display: flex;
     align-items: center;
-    height: 48px;
+    justify-content: center;
+    height: 150px;
     color: #6b7f99;
     font-size: .72rem;
 }
