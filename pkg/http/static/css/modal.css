@@ -67,6 +67,15 @@
     height: var(--create-dialog-height, 420px);
 }
 
+/* The network editor carries more fields than a create dialog (bridge,
+   address, DHCP range, DNS servers and domain), so it fits its content
+   instead of scrolling inside the fixed 420px height; a short viewport still
+   caps the dialog and scrolls the body. */
+#editNetworkModal .modal-content {
+    height: auto;
+    max-height: min(90vh, 760px);
+}
+
 /* Some create dialogs wrap header/body/footer in their own <form>, so the
    form has to carry the column layout as well. */
 .create-modal .modal-content > form {

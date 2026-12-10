@@ -1332,6 +1332,12 @@ try {
             $('#editNetworkModal [name=dns]').val() === '8.8.8.8, 1.1.1.1' &&
             $('#editNetworkModal [name=domain]').val() === 'lab.local' &&
             $('#editNetworkModal [name=bridge]').prop('disabled') === true`);
+        await check('the network editor fits its fields without an inner scrollbar', `
+            (() => {
+                const content = document.querySelector('#editNetworkModal .modal-content');
+                const body = document.querySelector('#editNetworkModal .modal-body');
+                return content && body && body.scrollHeight <= body.clientHeight + 1;
+            })()`);
         await evaluate(`
             $('#editNetworkModal [name=address]').val('10.88.0.1');
             $('#editNetworkModal [name=range]').val('10.88.0.10,10.88.0.20');
