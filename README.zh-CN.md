@@ -107,7 +107,24 @@ LightStar 在 Dashboard API 之外提供版本化的自动化 API（`/api/v1`）
 | 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试与等待 SSH | `startctl guest ...`、`/api/v1/instance` |
 | SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发与 WebSSH | `startctl guest ssh`、`startctl guest portmap`、`/api/v1/instance/{id}/ssh` |
 | 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `startctl environment ...`、`/api/v1/environment` |
-| 任务与事件 | 批量与异步创建的持久化后台任务，以及 SSE 事件流 | `startctl task ...`、`/api/v1/task`、`/api/v1/events` |
+| 环境诊断 | 环境侧 `errorClass`、阶段、退出码与 `suggestedAction`，不输出业务结论 | `startctl guest diagnostics`、`/api/v1/instance/{id}/diagnostics`、`/api/v1/environment/{name}/diagnostics` |
+| 日志索引 | 串口与引导日志的 sha256、大小、首次出现时间，供只读事实消费方同步 | `startctl guest logs` / `guest log`、`/api/v1/instance/{id}/logs` |
+| 证据包 | 一次可校验的现场采集：快照 id、脱敏后的 domain XML、日志、就绪事实与诊断 | `startctl guest bundle`、`/api/v1/instance/{id}/bundle`、`/api/v1/instance/{id}/forensics` |
+| 配置漂移 | 持久化定义与运行态 domain 的结构化 diff（磁盘、网卡、通道、串口） | `startctl guest diff`、`/api/v1/instance/{id}/diff` |
+| 任务与事件 | 批量与异步创建的持久化后台任务，以及带可续传 id 的 SSE 事件流 | `startctl task ...`、`/api/v1/task`、`/api/v1/events` |
+
+诊断、日志、漂移与证据包是控制循环行动前消费的只读事实；写操作仍走普通的
+客户机与环境 API。诊断只判定环境侧故障（磁盘、启动、cloud-init、网络、SSH、
+引导超时），把克隆失败、创建后钩子失败等客户机内部问题标为 `envSide: false`，
+业务归因仍由调用方负责。证据包存放在客户机目录之外，客户机删除后依然保留；
+XML 中的控制台口令会被脱敏，cloud-init user-data 不会进入证据包。每个事件都带
+`id` 与 `seq`，断线后用 `Last-Event-ID`（或 `?lastEventId=`）可无缺口续传；
+水位已滚出环形缓冲区时会收到 `stream.reset`，此时应通过 API 重新对账。
+`instance:r` Token 可以读取全部事实，但不能采集证据包。Dashboard 在客户机页的
+**诊断** 入口与项目环境详情中展示同一组事实：判定、可下载的日志索引、漂移，
+以及证据包的采集、查看与删除。基于这些事实构建的
+AI 原生测试与交付平台设计见
+[docs/ai-native-test-delivery.md](docs/ai-native-test-delivery.md)。
 
 ### Token 与 scope
 

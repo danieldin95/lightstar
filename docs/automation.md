@@ -145,21 +145,140 @@ curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: ci-123-1
 
 # 事件流（SSE），用于观察 instance.ready 等状态
 curl -N -H "Authorization: Bearer $TOKEN" "$LS/api/v1/events"
+
+# 断线续传：带上次收到的 id，只收之后的事件
+curl -N -H "Authorization: Bearer $TOKEN" -H 'Last-Event-ID: e-42' \
+  "$LS/api/v1/events"
 ```
 
 幂等缓存只在进程内、24 小时，重启后失效；事件同样不持久化，任务记录会落盘。
+每个事件带 `id` 与 `seq`；水位已滚出环形缓冲区时会先收到 `stream.reset`，
+此时应改用 API 查询对账。
+
+## 3.5 环境事实：诊断、日志、漂移与证据包
+
+这一组接口是"环境有没有问题"的只读事实层，供自动化控制循环在行动前消费。
+写操作仍然走 `/api/v1/instance` 与 `/api/v1/environment`。
+
+### 3.5.1 诊断
+
+```bash
+# 环境侧判定：errorClass / stage / exitCode / envSide / suggestedAction
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  "$LS/api/v1/instance/ci-123-1/diagnostics"
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  "$LS/api/v1/environment/app-env/diagnostics"
+startctl --url "$LS" --token "$TOKEN" guest diagnostics ci-123-1
+```
+
+```json
+{
+  "classifier": "lightstar/env/1",
+  "instanceName": "ci-123-1",
+  "environment": "app-env",
+  "errorClass": "bootstrap_in_progress",
+  "stage": "bootstrap",
+  "exitCode": 0,
+  "envSide": true,
+  "suggestedAction": "wait",
+  "pending": true,
+  "evidenceRefs": ["log:console.log", "libvirt:state", "bootstrap:clone"],
+  "capturedAt": "2026-12-10T09:20:00+08:00"
+}
+```
+
+| errorClass | 含义 | envSide | suggestedAction |
+| --- | --- | --- | --- |
+| `none` | 环境可用 | false | `none` |
+| `boot_in_progress` / `bootstrap_in_progress` | 仍在启动/引导，未到判定窗口 | true | `wait` |
+| `guest_stopped` | 关机、崩溃或读不到状态 | true | `reprovision` |
+| `guest_missing` | 环境记录还在，但客户机已被删除 | true | `reprovision` |
+| `boot_timeout` | 超过宽限期没有可用网络 | true | `retry` |
+| `cloud_init_failed` | 串口里 cloud-init 明确报错 | true | `reprovision` |
+| `network_no_ip` | 运行中但拿不到地址 | true | `retry` |
+| `ssh_unreachable` | 有地址但 22 端口不通 | true | `retry` |
+| `bootstrap_timeout` | 引导阶段长时间无进展 | true | `retry` |
+| `disk_missing` | 磁盘 backing 文件丢失 | true | `reprovision` |
+| `bootstrap_clone_failed` | 客户机内 `git clone` 非零退出 | false | `none` |
+| `bootstrap_post_create_failed` | `postCreate` 非零退出 | false | `none` |
+| `unknown` | 事实不足，无法判定 | false | `escalate` |
+
+`envSide: false` 表示这不是环境故障（例如仓库凭据错误或用户脚本失败），
+调用方应继续做业务归因；`envSide: true` 时可直接按 `suggestedAction` 行动，
+无需再经过模型判断。`pending: true` 只表示"还没到判定时机"，不是失败；
+诊断首次观察到某个环境故障时还会发一条 `instance.failed` 事件。
+
+接口字段沿用 LightStar 的 camelCase，与设计文档中的 `error_class`、
+`exit_code`、`suggested_action`、`is_env_side` 一一对应：
+`errorClass`、`exitCode`、`suggestedAction`、`envSide`。环境记录还在但客户机
+已被删除时，`environment .../diagnostics` 返回 `guest_missing` 判定而不是 404，
+便于控制循环直接决策重建。
+
+### 3.5.2 日志索引与下载
+
+```bash
+startctl --url "$LS" --token "$TOKEN" guest logs ci-123-1
+startctl --url "$LS" --token "$TOKEN" guest log ci-123-1 bootstrap --bytes 65536
+
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  "$LS/api/v1/instance/ci-123-1/logs"
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  "$LS/api/v1/instance/ci-123-1/logs/console"
+```
+
+索引返回 `console` 与 `bootstrap` 两条引用，带 `sha256`、`size`、`firstSeen`、
+`updatedAt` 和 `url`。下载响应头 `X-LightStar-SHA256` 描述本次返回内容；
+`X-LightStar-Truncated: true` 表示只取了尾部窗口（`?bytes=`，默认 128 KiB，
+上限 4 MiB）。控制台日志缺失的客户机返回 `409 console_log_unavailable`。
+
+### 3.5.3 配置漂移
+
+```bash
+startctl --url "$LS" --token "$TOKEN" guest diff ci-123-1
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  "$LS/api/v1/instance/ci-123-1/diff"
+```
+
+`changes` 是结构化差异（`added`/`removed`/`changed`），覆盖 vCPU、内存、
+磁盘、网卡、通道、串口日志；`checks` 报告 guest agent 通道、串口日志与
+cloud-init seed 是否仍在。`equal: true` 表示持久化定义与运行态一致。手工
+热插拔、误改 XML 或丢失 seed 都会体现在这里。
+
+### 3.5.4 证据包（bundle / forensics）
+
+```bash
+# 采集：快照 + 串口日志 + 脱敏 XML + 就绪事实 + 诊断
+startctl --url "$LS" --token "$TOKEN" guest bundle ci-123-1 --reason ci-failure
+# M7 旧名字是同一能力
+curl -sS -X POST -H "Authorization: Bearer $TOKEN" \
+  "$LS/api/v1/instance/ci-123-1/forensics"
+
+startctl --url "$LS" --token "$TOKEN" guest bundles ci-123-1
+curl -sS -H "Authorization: Bearer $TOKEN" "$LS/api/v1/bundle/<bundleId>"
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  "$LS/api/v1/bundle/<bundleId>/entries/console.log"
+```
+
+证据包条目：`diagnostics.json`、`facts.json`、`instance.json`、`vm.xml`、
+`vm-live.xml`、`console.log`、`bootstrap.log`、`screenshot.png`（libvirt 允许时）。
+每条带 `sha256` 与 `size`，下载时用 `X-LightStar-SHA256` 校验。快照失败、
+截图失败或客户机没有串口日志只会在 `notes` 里记一条，不会让采集失败。
+证据包存放在 `<conf>/bundles`（可用 `--bundle:dir` 或 `LIGHTSTAR_BUNDLE_DIR`
+改到专用卷），客户机删除后仍保留；默认保留最近 200 个，可
+`DELETE /api/v1/bundle/{id}` 提前清理。XML 中的图形控制台口令会被脱敏，
+cloud-init user-data 与 deploy key 不会进入证据包。
 
 ## 4. 权限与 scope
 
 | 操作 | 需要的 scope |
 | --- | --- |
-| 实例写、环境创建/删除、任务删除 | `instance:rw` |
+| 实例写、环境创建/删除、任务删除、证据包采集/删除 | `instance:rw` |
 | 镜像注册/删除 | `image:rw` |
 | 模板创建/删除 | `template:rw` |
 | Deploy Key 列表/下载公钥 | `secret:r` |
 | Deploy Key 创建/删除 | `secret:rw` |
 | Token 创建/列表/吊销 | `admin`（且必须是管理员账号） |
-| 读取镜像/模板 | 已认证身份即可（`image:r`/`template:r` 暂无额外限制） |
+| 读取镜像/模板/诊断/日志/漂移/证据包 | 已认证身份即可（读取仍受客户机 owner 限制） |
 
 `admin` scope 覆盖全部资源。Token 管理本身仍然只对管理员开放，其余能力都可以用
 最小 scope 组合出来，例如 CI Token 用
@@ -174,7 +293,9 @@ curl -N -H "Authorization: Bearer $TOKEN" "$LS/api/v1/events"
 | 401 | `unauthorized` | Token 失效/被吊销；非法 Bearer 不会回退到 cookie |
 | 403 | `forbidden` | scope 不足；先 `token whoami` 看 scope，再看报文里的 `... scope required` |
 | 404 | `not_found`、`template_not_found` | 资源不存在 |
-| 409 | `already_exists`、`in_use`、`protected` | 重名、被引用、受保护模板需要 `--force` |
+| 409 | `already_exists`、`in_use`、`protected`、`console_log_unavailable` | 重名、被引用、受保护模板需要 `--force`；客户机没有串口日志 |
+| 500 | `bundle_failed`、`console_log` | 证据包落盘或读取失败，检查 `bundles` 目录权限与服务日志 |
+| 503 | `desired_state`、`live_state`、`console_log` | libvirt 不可用或读不到 domain 定义，稍后重试 |
 | 422 | `invalid_template`、`invalid_image`、`checksum_mismatch`、`invalid_ssh_key`、`project_unreachable` | 语义错误，按 code 处理 |
 
 排查顺序：
@@ -257,6 +378,7 @@ startctl --url "$LS" --token "$TOKEN" image delete ubuntu-24.04 --purge
 | `instance` | 模板实例化、cloud-init、标签、幂等、状态/SSE、批量任务 |
 | `ssh` | SSH bundle、手工地址、端口映射与真实 TCP 连通性 |
 | `environment` | Deploy Key、preflight 校验、环境 happy path 与引导日志 |
+| `diagnostics` | 诊断、日志索引/下载、持久化/运行态漂移、证据包采集/读取/删除、`forensics` 别名与环境视角 |
 | `cli` | 上述能力的 `startctl` 透传 |
 | `upload` | 本地文件上传、URL 预检与异步 URL 下载（`--image-url`） |
 | `sdk` | `python/lightstar` 对同一服务的健康、目录、实例、环境、任务、audit 与错误映射冒烟 |
@@ -277,6 +399,14 @@ ls.guest_create("ci-1", template="ubuntu", start=True,
                 ssh_keys=[open("id_ed25519.pub").read().strip()])
 status = ls.guest_wait("ci-1", timeout=180)   # 轮询到 ready
 print(status["ip"], ls.guest_ssh("ci-1")["command"])
+
+# 环境事实：先看诊断，再决定重试/重建/上报
+verdict = ls.guest_diagnostics("ci-1")
+print(verdict["errorClass"], verdict["envSide"], verdict["suggestedAction"])
+if verdict["envSide"] and verdict["suggestedAction"] == "retry":
+    ls.guest_stop("ci-1"); ls.guest_start("ci-1")
+bundle = ls.guest_bundle_create("ci-1", reason="ci-failure")
+print(bundle["id"], ls.guest_log("ci-1", "bootstrap"))
 ```
 
 安装、认证方式、错误类型（`LightStarError`/`LightStarTimeout`）、环境与事件的完整

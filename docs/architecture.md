@@ -69,9 +69,11 @@ lightstar/
 │   ├── virsh/           # virsh 子进程调用、输出解析与临时 XML
 │   ├── cloudinit/       # cloud-config、meta-data 与 NoCloud seed ISO
 │   ├── bootstrap/       # Git 仓库预检与项目初始化脚本
+│   ├── diagnostics/     # 环境侧故障词表与判定（error_class/suggested_action）
+│   ├── evidence/        # 证据包存储：manifest、sha256、索引与保留策略
 │   ├── autostart/       # 宿主网络恢复、资源启动顺序与恢复进度
 │   ├── task/            # 后台任务状态与 tasks.json
-│   ├── event/           # 内存事件总线与最近事件缓冲
+│   ├── event/           # 内存事件总线、事件水位与最近事件缓冲
 │   ├── metrics/         # 宿主机 CPU/网卡历史与客户机 CPU/内存采样
 │   ├── portmap/         # 客户机 TCP 端口的用户态转发
 │   ├── proxy/           # TCP / WebSocket 代理工具
@@ -106,6 +108,13 @@ API handler 负责请求校验、身份与资源访问检查，并调用 `servic
 
 这里是按职责组织的 Go 包，API 层也包含创建、删除、模板应用等编排逻辑。
 例如传统实例 API 与 v1 API 共用 `createInstance`，避免两套虚拟机创建实现。
+
+v1 还提供一组只读的环境事实接口（`diagnostics`、`logs`、`diff`、`bundle`）。
+`pkg/diagnostics` 只根据 LightStar 能观测到的事实判定环境侧故障并把词表固定下来；
+`pkg/evidence` 把日志、脱敏 XML、快照引用与诊断写成带 sha256 的证据包，供自动化
+控制循环在客户机删除后继续取证。业务失败归因不在这两个包里。基于这些事实的
+AI 原生测试与交付平台是独立部署的上层服务，设计见
+[AI 原生测试与交付架构](ai-native-test-delivery.md)。
 
 ### 2.3 libvirt、宿主网络与文件系统
 
@@ -194,6 +203,7 @@ Git 项目、SSH 公钥、所有者及已创建的实例标识。
 | `environments.json` | 项目环境记录 |
 | `secrets.json`、`secret.key` | 加密的 deploy key 与本地加密主密钥 |
 | `tasks.json` | 后台任务状态、进度和结果 |
+| `bundles/` | 证据包目录（manifest、日志、XML、截图），可用 `-bundle:dir` 或 `LIGHTSTAR_BUNDLE_DIR` 迁移 |
 | `datastores.json` | 本地目录数据存储注册表 |
 | `host.json` | 需要恢复的宿主网络与 SR-IOV 状态 |
 | `autostart.json`、`autostart-progress.json` | 自动启动资源、宿主启动标识与恢复进度 |

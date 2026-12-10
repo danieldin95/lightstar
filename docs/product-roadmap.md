@@ -1,6 +1,6 @@
 # LightStar 产品路线图：自动化测试优先
 
-> 状态：草案 v0.9（2026-12-06）
+> 状态：草案 v0.12（2026-12-10）
 > 性质：产品方向与能力规划，不含实现代码
 > 前置阅读：[Dashboard 指南](dashboard.zh-CN.md)、[startctl CLI 指南](cli.md)、[E2E 场景](../tests/README.zh-CN.md)、[容器与迁移指南](../docker/README.zh-CN.md)
 > 语言：本文档仅有简体中文版本；API 路径、字段与代码标识保持英文，正文为中文。
@@ -30,7 +30,7 @@
   - [5.7 实施计划（里程碑）](#57-实施计划里程碑)
   - [5.8 风险与开放问题](#58-风险与开放问题)
   - [5.9 需求走查：项目 + 镜像 + SSH pub-key → 远程 SSH](#59-需求走查项目--镜像--ssh-pub-key--远程-ssh)
-  - [5.10 实现状态（v0.9）](#510-实现状态v09)
+  - [5.10 实现状态（v0.12）](#510-实现状态v012)
 - [6. Phase 2 / Phase 3 预览](#6-phase-2--phase-3-预览)
   - [Phase 2：多租户、网络与生态（约 4–6 周）](#phase-2多租户网络与生态约-46-周)
   - [Phase 3：开发工作站体验（约 4–6 周）](#phase-3开发工作站体验约-46-周)
@@ -168,7 +168,7 @@
 | M15 项目引导 | 项目（git）来源建模、凭据注入、clone/setup 引导、SSH 接入信息（ssh 命令/known_hosts/WebSSH） | Phase 1 |
 | M16 凭据存储 | Secret 资源：服务端自动生成 deploy key 的加密存储、引用与清理（不落日志、不可回读） | Phase 1 |
 
-> 实现进度（v0.9）：M1–M5 与 M15/M16 已完成（含 task/event 骨架），M6 部分完成；其余未开始。详见 §5.10。
+> 实现进度（v0.12）：M1–M6 与 M15/M16 已完成，环境事实层（诊断/日志索引/漂移/证据包/事件水位）已完成；M7 的 forensics 已落地，TTL/janitor、M8 指标与 M9–M14 未开始。详见 §5.10。
 
 ---
 
@@ -311,9 +311,16 @@
 | GET | `/api/v1/instance/{id}/status` | 就绪聚合 | owner/admin |
 | POST | `/api/v1/instance/{id}/renew` | 续 TTL | owner/admin |
 | POST | `/api/v1/instance/{id}/portmap` | 端口映射 | owner/admin |
-| POST | `/api/v1/instance/{id}/forensics` | 诊断留现场 | owner/admin |
+| POST | `/api/v1/instance/{id}/forensics` | `bundle` 的 M7 别名 | owner/admin + `instance:rw` |
 | GET | `/api/v1/task/{id}` | 任务状态 | 认证 |
-| GET | `/api/v1/events` | SSE 事件流 | 认证 |
+| GET | `/api/v1/events` | SSE 事件流（`id:`/`Last-Event-ID` 续传） | 认证 |
+| GET | `/api/v1/instance/{id}/diagnostics` | 环境侧判定（error_class/stage/exit_code/suggested_action） | owner/admin |
+| GET | `/api/v1/environment/{name}/diagnostics` | 环境视角的同一判定 | owner/admin |
+| GET | `/api/v1/instance/{id}/logs[/{name}]` | 日志索引/下载（console、bootstrap） | owner/admin |
+| GET | `/api/v1/instance/{id}/diff` | 持久化定义与运行态的漂移 | owner/admin |
+| POST | `/api/v1/instance/{id}/bundle` | 采集证据包（可选快照） | owner/admin + `instance:rw` |
+| GET/DELETE | `/api/v1/bundle[/{id}[/entries/{name}]]` | 证据包列表/清单/条目/删除 | owner/admin |
+| POST/GET | `/api/v1/environment/{name}/bundle` | 按环境采集/列出证据包 | owner/admin |
 | GET | `/metrics` | Prometheus | 可配置 |
 | POST/GET/DELETE | `/api/v1/secret[/{id}]` | 凭据创建/列出/删除（内容不可回读） | admin/owner |
 | POST/GET/DELETE | `/api/v1/environment[/{id}]` | 项目环境创建/查询/删除（异步） | owner/admin |
@@ -373,7 +380,7 @@ IP        string            // 最近一次已知 IP（缓存）
 | M8 项目引导与 SSH 接入 | Environment/Secret API、git 凭据注入、clone/setup 引导、ssh 命令/config/WebSSH 输出 | M3、M4、M6 | 6–8 人日 | 给定镜像+项目+pubkey 后返回可用 ssh 命令并登录成功 |
 | M7 收尾 | E2E 新场景、startctl 补齐、文档与示例 | M1–M6、M8 | 3–4 人日 | 全部验收用例通过 |
 
-**总计约 36–49 人日**；建议 2–3 人并行（M1→M2 串行，M3/M4/M8 可并行，M5 与 M6 可由另一人推进）。M1–M5、M15/M16 已完成（v0.9），M6 起未开始。
+**总计约 36–49 人日**；建议 2–3 人并行（M1→M2 串行，M3/M4/M8 可并行，M5 与 M6 可由另一人推进）。M1–M6、M15/M16 与环境事实层已完成（v0.12），M7 的 forensics/证据包已完成，TTL/janitor 与 M8 起未开始。
 
 ### 5.8 风险与开放问题
 
@@ -562,9 +569,9 @@ type Environment struct {
 | 镜像无初始化能力 | 镜像元数据声明 + 创建前校验 + 明确错误 |
 | 长时间 clone 阻塞 | 引导在 guest 内异步执行；任务进度通过 guest-exec 轮询/SSH 探测推进 |
 
-### 5.10 实现状态（v0.9）
+### 5.10 实现状态（v0.12）
 
-> 本轮已落地 M1 与 M2，并额外完成 task/event 骨架（M6 的一部分）与 `startctl` 透传。实现遵循"现有 `/api` 保持不变，新能力只在 `/api/v1`"的约定。
+> M1–M6、M15/M16 与 AI 控制循环所需的环境事实层（诊断、日志索引、漂移、证据包、事件水位）已落地；实现遵循"现有 `/api` 保持不变，新能力只在 `/api/v1`"的约定。
 
 | 能力 | 状态 | 入口/文件 | 验证方式 |
 | --- | --- | --- | --- |
@@ -583,6 +590,7 @@ type Environment struct {
 | guest agent | ✅ | `pkg/compute/agent.go`、`Instance2XML` | 默认 `org.qemu.guest_agent.0` 通道；`domifaddr --source agent` 取 IP |
 | 就绪状态 | ✅ | `GET /api/v1/instance/{id}/status`、`startctl guest wait` | agent IP → DHCP lease 回退；SSH 22 探测；首次 ready 发 `instance.ready` |
 | Dashboard 自动化菜单 | ✅ | `static/js/container/automation.js`、`static/js/widget/automation/*` | 统一 **Automation** 菜单 + 子菜单：Templates / Images / API Tokens / Tasks；支持深链接 |
+| Dashboard 诊断面板 | ✅ | `static/js/widget/instance/diagnostics.js`、`static/js/api/automationapi.js` | 客户机操作栏与项目环境详情打开 **诊断**：判定、日志（sha256/查看/下载）、漂移、证据包（采集/条目下载/二次确认删除）；所有 API 文本按纯文本转义 |
 | Dashboard 创建集成 | ✅ | `static/js/widget/instance/instancecreate.js`、`static/js/api/instanceapi.js` | 创建实例时可选模板、传 SSH 公钥/用户/hostname；创建后轮询就绪并提示 SSH 地址 |
 | SSH 接入信息 | ✅ | `GET /api/v1/instance/{id}/ssh`、`startctl guest ssh` | 返回 user/ip/port、ssh 命令、config 片段、WebSSH 链接；登录用户从模板推断 |
 | 端口映射 | ✅ | `pkg/portmap`、`/api/v1/instance/{id}/portmap` | 用户态 TCP 转发（127.0.0.1:9000-9999）；实例删除/重启换 IP 自动清理；默认只绑回环 |
@@ -592,7 +600,12 @@ type Environment struct {
 | 项目预检 | ✅ | `pkg/bootstrap/bootstrap.go` | 建机前 `git ls-remote` 校验 URL/凭据并采集 known_hosts；失败即 422 |
 | 项目环境 | ✅ | `/api/v1/environment`、`pkg/service/environment.go` | 镜像 → linked clone → cloud-init 写入 deploy key/known_hosts 并 clone + postCreate → 返回 SSH bundle；删除环境回收客户机 |
 | 引导日志 | ✅ | `/api/v1/environment/{name}/log`、`pkg/compute/instanceXML.go` | 实例 XML 增加 `<serial><log>`，引导输出与阶段标记经串口写入宿主侧 `console.log`；CLI `environment log --follow` 与 Dashboard 复用，无需客户机 agent |
-| CLI 环境命令 | ✅ | `cmd/startctl/environment.go` | `secret create/list/delete`、`environment create/list/show/ssh/wait/log/delete` |
+| 环境诊断 | ✅ | `pkg/diagnostics`、`/api/v1/instance/{id}/diagnostics`、`/api/v1/environment/{name}/diagnostics` | 稳定词表 `errorClass`/`stage`/`exitCode`/`envSide`/`suggestedAction`；只判环境侧，clone/post-create 失败标 `envSide:false`；首次发现故障发 `instance.failed` |
+| 日志索引 | ✅ | `pkg/http/api/v1_logs.go`、`GET /api/v1/instance/{id}/logs[/{name}]` | console/bootstrap 引用带 `sha256`/`size`/`firstSeen`/`updatedAt`；下载头 `X-LightStar-SHA256`，支持 `?bytes=` 尾部窗口 |
+| 配置漂移 | ✅ | `pkg/http/api/v1_diff.go`、`GET /api/v1/instance/{id}/diff` | 持久化定义与运行态 domain 的结构化差异（磁盘/网卡/通道/串口）与 checks（guest agent/console/cloud-init seed） |
+| 证据包 / forensics | ✅ | `pkg/evidence`、`pkg/http/api/v1_bundle.go`、`POST /api/v1/instance/{id}/bundle\|forensics` | 快照 id + 脱敏 XML + 串口/引导日志 + 就绪事实 + 诊断；每条 sha256；存放在 `<conf>/bundles`，保留最近 200 个，可 `DELETE /api/v1/bundle/{id}` |
+| 事件水位 | ✅ | `pkg/event`、`GET /api/v1/events` | 事件带 `id`/`seq`；SSE 输出 `id:`，支持 `Last-Event-ID`/`?lastEventId=` 续传，未知水位先发 `stream.reset` |
+| CLI 环境命令 | ✅ | `cmd/startctl/environment.go`、`cmd/startctl/facts.go` | `secret create/list/delete`、`environment create/list/show/ssh/wait/log/delete`；新增 `guest diagnostics/logs/log/diff/bundle/bundles` 与 `environment diagnostics/diff/bundle/bundles` |
 | startctl 透传 | ✅ | `cmd/startctl/automation.go` | `token create/list/delete`、`health`、`task show/list`、`--token`/`LIGHTSTAR_TOKEN` |
 | 兼容性 | ✅ | 现有 `/api`、既有 `startctl` 命令 | `go build`、`go vet`、`go test ./...`、`-race`（新包）全绿 |
 
@@ -601,8 +614,8 @@ type Environment struct {
 - 幂等缓存是进程内的，重启后丢失；资源级去重仍由 name 唯一性兜底。
 - Token 目前只有管理员可创建；scope 校验覆盖实例写接口（`instance:rw`）、镜像写接口（`image:rw`）、模板写接口（`template:rw`）和 deploy-key secret（`secret:r`/`secret:rw`）；Token 管理仍要求 `admin` scope；`template:r`/`image:r` 暂不限制读取（读接口对已认证身份开放）。
 - 实例 metadata 使用 `instances.json` 侧车文件，尚未同步 libvirt `<metadata>`（避免改动 libvirt XML 语义，M7/M9 再评估）。
-- 事件不持久化、不跨 zone；批量任务串行执行（队列并发度在 M6 调整）。
-- `startctl` 尚未新增 `guest wait`/`forensics` 等命令，属于 M4/M7。
+- 事件不持久化、不跨 zone，但环形缓冲区内的水位可用 `Last-Event-ID` 续传；批量任务串行执行（队列并发度在 M6 调整）。
+- `startctl` 已补齐 `guest wait`/`forensics`（`guest bundle`）以及诊断、日志、漂移命令。
 - 镜像注册只引用数据存储内已有文件；删除镜像只注销记录，文件保留，避免误删共享镜像。
 - `full` 克隆依赖宿主机 `qemu-img`（容器镜像与二进制安装已包含）。
 - 从模板创建时不能同时指定 disks；额外磁盘后续用 `guest disk add` 追加。
@@ -741,7 +754,7 @@ startctl environment ssh myapp-dev
  "ip":"10.0.0.12","labels":{"ci-run":"123"}}}
 ```
 
-事件类型（Phase 1）：`instance.created`、`instance.ready`、`instance.failed`、`instance.expired`、`instance.deleted`、`task.finished`。
+事件类型：`instance.created`、`instance.ready`、`instance.failed`、`instance.expired`、`instance.deleted`、`task.finished`、`bundle.created`。每条事件带 `id`/`seq`；SSE 消费方可用 `Last-Event-ID` 续传，水位滚出环形缓冲区时先收到 `stream.reset`。
 
 ### C. 标签与 TTL 约定
 
@@ -781,3 +794,4 @@ startctl environment ssh myapp-dev
 | v0.9 | 2026-12-06 | M15/M16 已实现：deploy key、git 预检、项目环境（cloud-init clone/postCreate）、CLI environment/secret 子命令；README 与 CLI 文档更新 |
 | v0.10 | 2026-12-08 | WebSSH 支持私钥登录：浏览器内解析 Ed25519/RSA 私钥并签名（私钥不上传），登录页支持密码/私钥切换与终端交互回退，`webssh` 链接带用户名提示 |
 | v0.11 | 2026-12-08 | 项目环境新增引导日志：引导输出与阶段标记写入串口，宿主侧保留 `<guest>/console.log`，`GET /api/v1/environment/{name}/log` 读取该文件；新增 `startctl environment log --follow` 与 Dashboard「查看引导日志」，不依赖客户机 agent |
+| v0.12 | 2026-12-10 | 补齐 AI 控制循环所需的环境事实层：诊断（error_class/suggested_action）、日志索引与 sha256、持久化/运行态漂移、证据包与 forensics（快照+脱敏 XML+日志+诊断）、事件 `id`/`Last-Event-ID` 续传；新增 startctl/Python SDK/自动化场景 |

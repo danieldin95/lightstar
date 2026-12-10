@@ -151,6 +151,7 @@ systemctl enable --now lightstar
 | `LIGHTSTAR_CONF` | `/etc/lightstar` | 配置目录 |
 | `LIGHTSTAR_STATIC` | `/var/lightstar/static` | 烘焙进镜像的 SPA 资源 |
 | `LIGHTSTAR_CRT` | `/var/lightstar/cert` | TLS 目录（`crt` + `key`） |
+| `LIGHTSTAR_BUNDLE_DIR` | `<conf>/bundles` | 诊断证据包目录（建议放在持久卷上） |
 | `LIGHTSTAR_LOG_LEVEL` | `2` | 日志详细程度 |
 
 启动时，`auth.json` 中的明文 `password` 字段会被原子地替换为 bcrypt

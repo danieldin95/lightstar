@@ -120,7 +120,29 @@ forward a port, and delete everything again without touching the Dashboard.
 | Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries, wait for SSH | `startctl guest ...`, `/api/v1/instance` |
 | SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding, WebSSH | `startctl guest ssh` / `startctl guest portmap`, `/api/v1/instance/{id}/ssh` |
 | Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `startctl environment ...`, `/api/v1/environment` |
-| Tasks and events | Persisted background tasks for batch and async creates, plus an SSE event stream | `startctl task ...`, `/api/v1/task`, `/api/v1/events` |
+| Environment diagnostics | Environment-side `errorClass`, stage, exit code and `suggestedAction`; never a business verdict | `startctl guest diagnostics`, `/api/v1/instance/{id}/diagnostics`, `/api/v1/environment/{name}/diagnostics` |
+| Log index | Console and bootstrap transcripts with sha256, size and first-seen, for read-only facts consumers | `startctl guest logs` / `guest log`, `/api/v1/instance/{id}/logs` |
+| Evidence bundle | One verifiable capture: snapshot id, redacted domain XML, transcript, readiness facts and diagnostics | `startctl guest bundle`, `/api/v1/instance/{id}/bundle`, `/api/v1/instance/{id}/forensics` |
+| Configuration drift | Structured diff between the persistent and live domain (disks, NICs, channels, console) | `startctl guest diff`, `/api/v1/instance/{id}/diff` |
+| Tasks and events | Persisted background tasks for batch and async creates, plus an SSE event stream with resumable ids | `startctl task ...`, `/api/v1/task`, `/api/v1/events` |
+
+The diagnostics, log, diff and bundle endpoints are the read-only facts a
+control loop consumes before it acts; the corresponding writes keep flowing
+through the normal guest and environment APIs. Diagnostics only classifies
+environment faults (disk, boot, cloud-init, network, SSH, bootstrap timeouts)
+and marks guest-internal failures such as a failing clone or post-create hook
+as `envSide: false`, so business attribution stays with the caller. A capture
+is stored outside the guest directory and survives guest deletion; console
+passwords in the XML are redacted and cloud-init user-data is never included.
+Every event carries an `id` and `seq`; reconnect with `Last-Event-ID` (or
+`?lastEventId=`) to resume without gaps, and look for `stream.reset` when the
+watermark has fallen out of the ring. `instance:r` tokens can read all of the
+facts but cannot capture a bundle. The Dashboard offers the same view from the
+guest page's **Diagnostics** action and from project environment details:
+verdict, downloadable log index, drift, and evidence capture, inspection and
+deletion. The architecture for the AI-native test and
+delivery system built on these facts is in
+[docs/ai-native-test-delivery.md](docs/ai-native-test-delivery.md) (中文).
 
 ### Token scopes
 

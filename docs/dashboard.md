@@ -226,7 +226,8 @@ instance** as a shortcut into template instantiation; images
 show datastore, file, format, size and the full SHA-256; project environments
 show the git project, deploy key, SSH keys, post-create commands, resources,
 owner and a link to the guest, plus **View bootstrap log** for the clone and
-post-create transcript captured inside the guest; deploy keys show type,
+post-create transcript captured inside the guest and **Diagnostics** for the
+environment verdict, logs, drift and evidence bundles; deploy keys show type,
 fingerprint and public
 key with copy/download; access tokens show scopes, creation, expiry and last
 use; tasks show progress, failure reason and created instances. Selecting a row
@@ -312,6 +313,25 @@ returns the same tail (128 KiB by default through `?bytes=N`, 4 MiB maximum),
 and guests created before console capture was enabled answer
 `409 console_log_unavailable`. Only the guest owner or an administrator can read
 it.
+
+The **Diagnostics** action opens the environment-facts dialog with four tabs:
+
+- **Verdict**: the environment-side `errorClass`, stage, exit code, `envSide`
+  and `suggestedAction`, plus evidence references and the capture time. A guest
+  that is still inside its readiness window shows **Waiting for readiness**, and
+  guest/project-side failures are labelled separately from environment faults.
+- **Logs**: the serial and bootstrap transcripts with size, SHA-256 and update
+  time; view them inline or download them. Guest output is rendered as text.
+- **Drift**: the structured difference between the persistent and live domain,
+  including disks, NICs and channels, plus checks for the guest agent, console
+  log and cloud-init seed.
+- **Evidence bundles**: capture a bundle (snapshot + redacted XML + logs +
+  diagnostics + readiness facts), expand it to download entries with their
+  SHA-256, and delete it with a two-click confirmation.
+
+Project environment details offer the same **Diagnostics** action for the
+environment guest, next to **View bootstrap log** for the clone and post-create
+transcript.
 
 WebSSH opens a login card for the guest's Linux account: pick **Password** or
 **Private key**. The suggested user from the SSH bundle is prefilled. The

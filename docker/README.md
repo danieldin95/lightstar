@@ -160,6 +160,7 @@ more after the switch.
 | `LIGHTSTAR_CONF` | `/etc/lightstar` | configuration directory |
 | `LIGHTSTAR_STATIC` | `/var/lightstar/static` | SPA assets baked into the image |
 | `LIGHTSTAR_CRT` | `/var/lightstar/cert` | TLS directory (`crt` + `key`) |
+| `LIGHTSTAR_BUNDLE_DIR` | `<conf>/bundles` | diagnostic evidence bundles (put it on a persistent volume) |
 | `LIGHTSTAR_LOG_LEVEL` | `2` | log verbosity |
 
 On startup, plaintext `password` fields in `auth.json` are replaced atomically

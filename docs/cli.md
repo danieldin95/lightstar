@@ -565,6 +565,36 @@ startctl guest portmap remove ci-123-1 <mapping-id>
 - 端口映射由服务进程内的用户态代理转发；服务重启或实例重启导致 IP 变化后需要重新创建（旧映射会自动清理）。实例删除时会清理其全部映射。
 - 管理接口为 `/api/v1/instance/{id}/ssh` 与 `/api/v1/instance/{id}/portmap`，权限遵循实例归属（owner/admin）。
 
+### 诊断、日志、漂移与证据包
+
+```bash
+# 环境侧判定：errorClass / stage / exitCode / envSide / suggestedAction
+startctl guest diagnostics ci-123-1
+startctl environment diagnostics app-dev
+
+# 日志索引（sha256 / size / 首次出现时间）与内容
+startctl guest logs ci-123-1
+startctl guest log ci-123-1 console
+startctl guest log ci-123-1 bootstrap --bytes 65536
+
+# 持久化定义 vs 运行态的配置漂移
+startctl guest diff ci-123-1
+
+# 采集证据包：快照 + 脱敏 XML + 日志 + 就绪事实 + 诊断
+startctl guest bundle ci-123-1 --reason ci-failure
+startctl guest forensics ci-123-1      # 同一能力的 M7 名字
+startctl guest bundles ci-123-1
+startctl environment bundle app-dev
+```
+
+说明：
+
+- 诊断只判定**环境侧**问题（磁盘丢失、启动超时、cloud-init 失败、无 IP、SSH 不通、引导超时）。克隆或 `postCreate` 非零退出会以 `envSide: false` 返回，业务归因仍由调用方负责；`pending: true` 表示还没到判定窗口。
+- 日志索引来自宿主侧 `<guest>/console.log`，`bootstrap` 是其中的引导片段；下载响应头 `X-LightStar-SHA256` 可用于校验。`?bytes=` 默认 128 KiB、上限 4 MiB。
+- `guest diff` 比较 `virsh dumpxml --inactive` 与运行态 XML，输出 `changes`（增删改）和 `checks`（guest agent、串口日志、cloud-init seed）。
+- 证据包存放在 `<conf>/bundles`（可用 `--bundle:dir` / `LIGHTSTAR_BUNDLE_DIR` 迁移），客户机删除后仍保留，默认保留最近 200 个。XML 中的图形控制台口令会脱敏，cloud-init user-data 与 deploy key 不会写入。`guest bundle` 可能需要创建 domain 快照，因此要求 `instance:rw`；`instance:r` 只能读取。
+- 对应的 REST 接口：`/api/v1/instance/{id}/diagnostics`、`/logs[/{name}]`、`/diff`、`/bundle`、`/forensics`，以及 `/api/v1/bundle[/{id}[/entries/{name}]]`。
+
 ### 项目环境（Secret + Environment）
 
 ```bash
