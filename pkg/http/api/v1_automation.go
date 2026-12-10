@@ -170,14 +170,25 @@ func writeSSE(w http.ResponseWriter, ev event.Event) bool {
 	if err != nil {
 		return false
 	}
+	// The id field is the SSE resume watermark: a consumer that reconnects
+	// with Last-Event-ID only receives what it has not seen.
+	if ev.Id != "" {
+		if _, err := fmt.Fprintf(w, "id: %s\ndata: %s\n\n", ev.Id, data); err != nil {
+			return false
+		}
+		return true
+	}
 	if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
 		return false
 	}
 	return true
 }
 
-// Events streams SSE events. Recent events are replayed first so a consumer
-// that connects just after an action still sees it.
+// Events streams SSE events. Without Last-Event-ID the newest events are
+// replayed so a consumer that connects just after an action still sees it.
+// With Last-Event-ID only the events after that watermark are sent; when the
+// watermark has fallen out of the ring the stream reports stream.reset and the
+// consumer must reconcile through the API.
 func (Automation) Events(w http.ResponseWriter, r *http.Request) {
 	if _, ok := GetUser(r); !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
@@ -188,12 +199,31 @@ func (Automation) Events(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusInternalServerError, "streaming_unsupported", "the response writer cannot stream")
 		return
 	}
+	lastID := strings.TrimSpace(r.Header.Get("Last-Event-ID"))
+	if lastID == "" {
+		lastID = strings.TrimSpace(GetQueryOne(r, "lastEventId"))
+	}
+	replay, resumed := event.Since(lastID)
+	watermark, _ := event.Watermark()
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	if watermark != "" {
+		w.Header().Set("X-LightStar-Event-Id", watermark)
+	}
 	w.WriteHeader(http.StatusOK)
 
-	for _, ev := range event.Recent(10) {
+	if lastID != "" && !resumed {
+		if !writeSSE(w, event.Event{
+			Type: "stream.reset",
+			Data: map[string]interface{}{"reason": "unknown_last_event_id", "lastEventId": lastID},
+		}) {
+			return
+		}
+		replay = event.Recent(10)
+	}
+	for _, ev := range replay {
 		if !writeSSE(w, ev) {
 			return
 		}
