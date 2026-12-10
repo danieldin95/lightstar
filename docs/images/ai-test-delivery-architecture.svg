@@ -1,0 +1,211 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title description">
+  <title id="title">AI 原生测试与交付平台逻辑架构</title>
+  <desc id="description">读事实经 Sidecar，写行动经唯一 Guard，AI 控制循环不持有 LightStar 写凭据。控制循环按环境侧规则、业务侧证据与模型归因；Guard 执行证据强制、环境让位、事务回滚与交付门禁。</desc>
+  <defs>
+    <marker id="w-arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 12 6 0 12Z" fill="#c05621"/>
+    </marker>
+    <marker id="r-arrow" markerWidth="11" markerHeight="11" refX="9" refY="5.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 11 5.5 0 11Z" fill="#2866ba"/>
+    </marker>
+    <marker id="c-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 10 5 0 10Z" fill="#6f42c1"/>
+    </marker>
+    <marker id="s-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 8 4 0 8Z" fill="#62758d"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #24364d; }
+      .title { font-size: 34px; font-weight: 700; fill: #1f3f63; }
+      .subtitle { font-size: 18px; fill: #53657a; }
+      .panel-title { font-size: 25px; font-weight: 700; fill: #244b78; }
+      .panel-sub { font-size: 14px; fill: #5c6c7f; }
+      .section { font-size: 22px; font-weight: 700; }
+      .step { font-size: 21px; font-weight: 700; }
+      .step-en { font-size: 10.5px; fill: #6b7d91; letter-spacing: .08em; }
+      .guard-title { font-size: 25px; font-weight: 800; fill: #8a4514; }
+      .key { font-size: 16px; font-weight: 700; }
+      .key-warn { fill: #8a4514; }
+      .key-purple { fill: #5b3aa0; }
+      .key-blue { fill: #2866ba; }
+      .key-orange { fill: #c05621; }
+      .small { font-size: 13px; fill: #5c6c7f; }
+      .tiny { font-size: 11.5px; fill: #6b7d91; }
+      .legend { font-size: 13px; fill: #53657a; }
+      .badge-text { font-size: 14px; font-weight: 700; }
+      .boundary-text { font-size: 14px; font-weight: 700; fill: #9b2f2f; }
+
+      .platform { fill: #f6f9fc; stroke: #5b7fa6; stroke-width: 2; }
+      .host { fill: #eef7f9; stroke: #4b8794; stroke-width: 2.4; }
+      .api { fill: #dde8f5; stroke: #6b93bd; stroke-width: 1.3; }
+      .control-band { fill: #eef4fb; stroke: #a9c0d8; stroke-width: 1.3; }
+      .guard-band { fill: #fdf1e3; stroke: #c47a39; stroke-width: 3; }
+      .step-box { fill: #ffffff; stroke: #6b93bd; stroke-width: 1.5; }
+      .step-box-accent { fill: #fff7ef; stroke: #c47a39; stroke-width: 1.8; }
+      .guard-pill { fill: #ffffff; stroke: #c47a39; stroke-width: 1.4; }
+      .host-box { fill: #ffffff; stroke: #4b8794; stroke-width: 1.5; }
+      .factdb { fill: #e6f3f5; stroke: #4b8794; stroke-width: 1.8; }
+      .actor { fill: #e6e9ee; stroke: #9aa7b7; stroke-width: 1.3; }
+      .strip { fill: #f1f3f6; stroke: #b4bfcd; stroke-width: 1; }
+      .rw-badge { fill: #c05621; stroke: #8a4514; stroke-width: 1.2; }
+      .rw-text { fill: #ffffff; }
+      .ro-badge { fill: #2866ba; stroke: #1d4f92; stroke-width: 1.2; }
+      .ro-text { fill: #ffffff; }
+      .nopass-badge { fill: #fde8e8; stroke: #b85c5c; stroke-width: 1.4; }
+      .boundary { stroke: #b85c5c; stroke-width: 2; stroke-dasharray: 8 6; fill: none; }
+      .link-write { fill: none; stroke: #c05621; stroke-width: 4; stroke-linejoin: round; marker-end: url(#w-arrow); }
+      .link-read { fill: none; stroke: #2866ba; stroke-width: 2.6; stroke-dasharray: 7 5; stroke-linejoin: round; marker-end: url(#r-arrow); }
+      .link-control { fill: none; stroke: #6f42c1; stroke-width: 2.2; stroke-dasharray: 3 4; stroke-linejoin: round; marker-end: url(#c-arrow); }
+      .link-internal { fill: none; stroke: #62758d; stroke-width: 1.6; stroke-dasharray: 4 4; marker-end: url(#s-arrow); }
+      .legend-write { stroke: #c05621; stroke-width: 4; }
+      .legend-read { stroke: #2866ba; stroke-width: 2.6; stroke-dasharray: 7 5; }
+      .legend-control { stroke: #6f42c1; stroke-width: 2.2; stroke-dasharray: 3 4; }
+      .legend-boundary { stroke: #b85c5c; stroke-width: 2; stroke-dasharray: 8 6; }
+
+      @media (prefers-color-scheme: dark) {
+        .title, .panel-title, .section, .step, .key { fill: #eaf1fb; }
+        .key-warn { fill: #f0b27a; }
+        .key-purple { fill: #c7b3ff; }
+        .key-blue { fill: #6aafff; }
+        .key-orange { fill: #ffb27a; }
+        .subtitle, .panel-sub, .small, .tiny, .legend, .step-en { fill: #b9c6d8; }
+        .platform { fill: #17202b; stroke: #5f7fa3; }
+        .host { fill: #142a30; stroke: #4f8b98; }
+        .api { fill: #1d3348; stroke: #4f7396; }
+        .control-band { fill: #1a2635; stroke: #46617d; }
+        .guard-band { fill: #33251a; stroke: #b9793f; }
+        .step-box { fill: #202b38; stroke: #5f7fa3; }
+        .step-box-accent { fill: #2b2118; stroke: #b9793f; }
+        .guard-pill { fill: #2b2118; stroke: #b9793f; }
+        .host-box { fill: #1c2c33; stroke: #4f8b98; }
+        .factdb { fill: #142a30; stroke: #4f8b98; }
+        .actor { fill: #26313e; stroke: #617286; }
+        .strip { fill: #1b222b; stroke: #4c5b6d; }
+        .nopass-badge { fill: #3a2226; stroke: #b46b6b; }
+        .boundary-text { fill: #ffb3b3; }
+        .guard-title { fill: #f0b27a; }
+        .link-read { stroke: #6aafff; }
+        .link-control { stroke: #b18cff; }
+        .link-internal { stroke: #8195af; }
+      }
+    </style>
+  </defs>
+
+  <text x="40" y="56" class="title">AI 原生测试与交付架构</text>
+  <text x="40" y="90" class="subtitle">读：Sidecar 只读　·　写：Guard 独占　·　行动：可回滚</text>
+
+  <line x1="1020" y1="46" x2="1062" y2="46" class="legend-write"/>
+  <text x="1074" y="51" class="legend">唯一写</text>
+  <line x1="1020" y1="72" x2="1062" y2="72" class="legend-read"/>
+  <text x="1074" y="77" class="legend">只读事实</text>
+  <line x1="1020" y1="98" x2="1062" y2="98" class="legend-control"/>
+  <text x="1074" y="103" class="legend">控制调用</text>
+  <line x1="1020" y1="124" x2="1062" y2="124" class="legend-boundary"/>
+  <text x="1074" y="129" class="legend">信任边界</text>
+
+  <rect x="40" y="130" width="170" height="54" rx="9" class="actor"/>
+  <text x="125" y="155" text-anchor="middle" class="key">CI / 交付</text>
+  <text x="125" y="174" text-anchor="middle" class="tiny">触发 Run</text>
+  <rect x="230" y="130" width="170" height="54" rx="9" class="actor"/>
+  <text x="315" y="155" text-anchor="middle" class="key">控制台 / 审批</text>
+  <text x="315" y="174" text-anchor="middle" class="tiny">人工决策</text>
+
+  <!-- AITD platform: keep only the control loop, guard and two key decisions. -->
+  <rect x="40" y="200" width="880" height="660" rx="18" class="platform"/>
+  <text x="60" y="236" class="panel-title">AI 测试交付平台</text>
+
+  <rect x="60" y="252" width="840" height="42" rx="8" class="api"/>
+  <text x="480" y="278" text-anchor="middle" class="small">接入：REST / SSE / 审批 / 指标</text>
+
+  <rect x="60" y="320" width="840" height="210" rx="14" class="control-band"/>
+  <text x="80" y="352" class="section">控制循环</text>
+  <rect x="80" y="368" width="190" height="78" rx="10" class="step-box"/>
+  <text x="175" y="405" text-anchor="middle" class="step">观察</text>
+  <text x="175" y="427" text-anchor="middle" class="step-en">OBSERVE</text>
+  <rect x="295" y="368" width="190" height="78" rx="10" class="step-box-accent"/>
+  <text x="390" y="405" text-anchor="middle" class="step">决策</text>
+  <text x="390" y="427" text-anchor="middle" class="step-en">DECIDE</text>
+  <rect x="510" y="368" width="190" height="78" rx="10" class="step-box"/>
+  <text x="605" y="405" text-anchor="middle" class="step">行动</text>
+  <text x="605" y="427" text-anchor="middle" class="step-en">ACT</text>
+  <rect x="725" y="368" width="190" height="78" rx="10" class="step-box"/>
+  <text x="820" y="405" text-anchor="middle" class="step">学习</text>
+  <text x="820" y="427" text-anchor="middle" class="step-en">LEARN</text>
+  <path d="M270 407 H293" class="link-internal"/>
+  <path d="M485 407 H508" class="link-internal"/>
+  <path d="M700 407 H723" class="link-internal"/>
+
+  <text x="80" y="484" class="key key-warn">环境侧 → 规则直出，不调模型</text>
+  <text x="80" y="510" class="key key-purple">业务侧 → 证据 + LLM，无证据不结论</text>
+
+  <rect x="60" y="550" width="840" height="150" rx="14" class="guard-band"/>
+  <text x="80" y="584" class="guard-title">GUARD · 唯一写通道</text>
+  <rect x="650" y="561" width="150" height="34" rx="17" class="rw-badge"/>
+  <text x="725" y="583" text-anchor="middle" class="badge-text rw-text">instance:rw</text>
+  <rect x="80" y="602" width="190" height="38" rx="19" class="guard-pill"/>
+  <text x="175" y="627" text-anchor="middle" class="key">证据强制</text>
+  <rect x="285" y="602" width="190" height="38" rx="19" class="guard-pill"/>
+  <text x="380" y="627" text-anchor="middle" class="key">环境让位</text>
+  <rect x="490" y="602" width="190" height="38" rx="19" class="guard-pill"/>
+  <text x="585" y="627" text-anchor="middle" class="key">事务回滚</text>
+  <rect x="695" y="602" width="190" height="38" rx="19" class="guard-pill"/>
+  <text x="790" y="627" text-anchor="middle" class="key">交付门禁</text>
+  <text x="80" y="672" class="tiny">预算熔断 · 漂移检测 · 上下文净化 · 默认拒绝</text>
+
+  <rect x="60" y="714" width="840" height="38" rx="9" class="strip"/>
+  <text x="480" y="738" text-anchor="middle" class="small">执行编排 · 证据 · 报告 · 知识 · 交付 · 审计</text>
+  <rect x="60" y="764" width="840" height="38" rx="9" class="strip"/>
+  <text x="480" y="788" text-anchor="middle" class="small">业务库 · 证据库 · 审计库 · Redis / 队列</text>
+
+  <!-- LightStar: only execution, facts and the read-only sidecar. -->
+  <rect x="980" y="200" width="420" height="660" rx="18" class="host"/>
+  <text x="1000" y="238" class="panel-title">LightStar</text>
+  <text x="1000" y="260" class="panel-sub">执行与事实底座</text>
+
+  <rect x="1000" y="276" width="380" height="92" rx="10" class="host-box"/>
+  <text x="1190" y="308" text-anchor="middle" class="section">环境执行</text>
+  <text x="1190" y="334" text-anchor="middle" class="small">VM · cloud-init · SSH</text>
+
+  <rect x="1000" y="384" width="380" height="92" rx="10" class="host-box"/>
+  <text x="1190" y="416" text-anchor="middle" class="section">环境事实 · 证据</text>
+  <text x="1190" y="442" text-anchor="middle" class="small">diagnostics · logs · diff · bundle</text>
+
+  <rect x="1000" y="492" width="380" height="100" rx="10" class="host-box"/>
+  <text x="1020" y="523" class="key">Sidecar 只读</text>
+  <rect x="1210" y="505" width="150" height="30" rx="15" class="ro-badge"/>
+  <text x="1285" y="526" text-anchor="middle" class="badge-text ro-text">instance:r</text>
+  <text x="1020" y="552" class="small">events · 按需拉取 · 对账</text>
+  <text x="1020" y="574" class="tiny">不接触写凭据</text>
+
+  <rect x="1000" y="608" width="380" height="80" rx="10" class="factdb"/>
+  <text x="1190" y="640" text-anchor="middle" class="key">事实库（只读副本）</text>
+  <text x="1190" y="664" text-anchor="middle" class="small">instances · diagnostics · bundles</text>
+
+  <text x="1000" y="728" class="key key-warn">bundle 采集走 Guard</text>
+  <text x="1000" y="752" class="tiny">Sidecar 只读元数据，不创建快照</text>
+
+  <!-- Trust boundary and the two facts/action corridors. -->
+  <line x1="955" y1="205" x2="955" y2="860" class="boundary"/>
+  <rect x="860" y="168" width="220" height="30" rx="15" class="nopass-badge"/>
+  <text x="970" y="188" text-anchor="middle" class="boundary-text">AI 无 LightStar 写凭据</text>
+
+  <!-- Actors to API. -->
+  <path d="M125 184 V192 H700 V250" class="link-control"/>
+  <path d="M315 184 V192" stroke="#6f42c1" stroke-width="2.2" stroke-dasharray="3 4" fill="none"/>
+  <text x="708" y="242" class="tiny">REST / SSE</text>
+
+  <!-- Control loop to guard. -->
+  <path d="M480 530 V548" class="link-control"/>
+  <text x="490" y="545" class="tiny">工具调用</text>
+  <path d="M880 714 V702" class="link-control"/>
+
+  <!-- Read path: facts DB to control. -->
+  <path d="M1000 648 H930 V340 H900" class="link-read"/>
+
+  <!-- Write path: guard to LightStar. -->
+  <path d="M900 660 H970 V410 H980" class="link-write"/>
+
+  <!-- Sidecar internal reads. -->
+  <path d="M1190 492 V476" class="link-read"/>
+  <path d="M1190 592 V606" class="link-internal"/>
+</svg>
