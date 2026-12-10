@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -28,6 +29,11 @@ func IsStorePool(name string) bool {
 		return true
 	}
 	return false
+}
+
+func IsISCSIPoolType(poolType string) bool {
+	poolType = strings.ToLower(strings.TrimSpace(poolType))
+	return poolType == "iscsi" || poolType == "iscsi-direct"
 }
 
 type StoragePoolState int
@@ -91,7 +97,7 @@ func LookupPoolByUUID(uuid string) (*Pool, error) {
 		}
 		return pool, err
 	}
-	return &Pool{Name: name, UUID: strings.TrimSpace(uuid), hyper: h}, nil
+	return h.lookupPool(name)
 }
 
 func LookupPoolByUUIDOrName(uuid string) (*Pool, error) {
@@ -113,11 +119,7 @@ func LookupPoolByUUIDOrName(uuid string) (*Pool, error) {
 			return pool, err
 		}
 	}
-	uuidOut, err := virsh.Run(h.Name, "pool-uuid", name)
-	if err != nil {
-		return nil, err
-	}
-	return &Pool{Name: name, UUID: strings.TrimSpace(uuidOut), hyper: h}, nil
+	return h.lookupPool(name)
 }
 
 func LookupPoolByTargetPath(target string) (*Pool, error) {
@@ -154,13 +156,17 @@ func CreatePool(name, target string) (*Pool, error) {
 }
 
 func (pol *Pool) Create() error {
+	if IsISCSIPoolType(pol.Type) {
+		return fmt.Errorf("unsupported datastore type %q", pol.Type)
+	}
 	h, err := GetHyper()
 	if err != nil {
 		return err
 	}
 	pol.hyper = h
 	if _, err := virsh.Run(h.Name, "pool-info", pol.Name); err == nil {
-		return nil
+		_, err := h.lookupPool(pol.Name)
+		return err
 	}
 	file, cleanup, err := virsh.TempXML("pool-define", pol.XML)
 	if err != nil {
@@ -327,7 +333,7 @@ func ListPools() ([]Pool, error) {
 		}
 	}
 	for _, pool := range legacy {
-		if _, managed := dirs[pool.Name]; !managed {
+		if _, managed := dirs[pool.Name]; !managed && pool.Type != "" && !IsISCSIPoolType(pool.Type) {
 			pools = append(pools, pool)
 		}
 	}

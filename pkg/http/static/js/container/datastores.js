@@ -3,7 +3,6 @@ import {Utils} from "../lib/utils.js";
 import {DataStoresCtl} from "../controller/datastoresctl.js";
 import {DirCreateWid} from "../widget/datastore/dircreate.js";
 import {NFSCreateWid} from "../widget/datastore/nfscreate.js";
-import {ISCSICreateWid} from "../widget/datastore/iscsicreate.js";
 import {Pool} from "./pool.js";
 import {I18N} from "../lib/i18n.js";
 
@@ -44,10 +43,6 @@ export class DataStores extends Container {
             .onsubmit((e) => {
                 sCtl.create(Utils.toJSON(e.form));
             });
-        new ISCSICreateWid({id: '#createIscsiModal'})
-            .onsubmit((e) => {
-                sCtl.create(Utils.toJSON(e.form));
-            });
     }
 
     template(v) {
@@ -76,10 +71,6 @@ export class DataStores extends Container {
                             <button id="create-nfs" type="button" class="btn btn-outline-info btn-sm"
                                     data-toggle="modal" data-target="#createNfsModal">
                                 <i class="bi bi-hdd-network" aria-hidden="true"></i>{{'new datastore by nfs' | i}}
-                            </button>
-                            <button id="create-iscsi" type="button" class="btn btn-outline-info btn-sm"
-                                    data-toggle="modal" data-target="#createIscsiModal">
-                                <i class="bi bi-hdd" aria-hidden="true"></i>{{'new datastore by iscsi' | i}}
                             </button>
                         </div>
                         <button id="upload" type="button" class="btn btn-outline-dark btn-sm"
@@ -136,7 +127,6 @@ export class DataStores extends Container {
             <!-- Upload file modal -->
             <div id="uploadFileModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="createNfsModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
-            <div id="createIscsiModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="confirmActionModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
         </div>
         </div>`)

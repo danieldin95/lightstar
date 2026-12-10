@@ -701,7 +701,7 @@
   "guest path": "客户机路径",
   "path derived hint": "根据仓库名和初始用户自动生成；可手动修改。",
   "post create command": "创建后命令",
-  "post create commands hint": "在项目目录中以初始用户按顺序执行，失败即停止。需要管理员权限时使用 sudo。",
+  "post create commands hint": "在项目目录中以初始用户按顺序执行，失败即停止。需要管理员权限时使用 sudo；项目已配置 .start/auto 时可留空。",
   "public repository no key": "公开仓库（不使用密钥）",
   "project url required": "请填写项目地址",
   "test access": "测试访问",

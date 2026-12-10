@@ -1,7 +1,7 @@
 package storage
 
 import (
-	"strings"
+	"fmt"
 
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/virsh"
@@ -54,6 +54,32 @@ func (h *HyperVisor) Close() {
 	h.Connected = false
 }
 
+func (h *HyperVisor) readPool(name string) (Pool, error) {
+	pool := Pool{Name: name, hyper: h}
+	data, err := virsh.Run(h.Name, "pool-dumpxml", name)
+	if err != nil {
+		return pool, err
+	}
+	var desc PoolXML
+	if err := libstar.XML.Decode(&desc, data); err != nil {
+		return pool, err
+	}
+	pool.Type = desc.Type
+	pool.UUID = desc.UUID
+	return pool, nil
+}
+
+func (h *HyperVisor) lookupPool(name string) (*Pool, error) {
+	pool, err := h.readPool(name)
+	if err != nil {
+		return nil, err
+	}
+	if IsISCSIPoolType(pool.Type) {
+		return nil, fmt.Errorf("unsupported datastore type %q", pool.Type)
+	}
+	return &pool, nil
+}
+
 func (h *HyperVisor) ListAllPools() ([]Pool, error) {
 	if err := h.Open(); err != nil {
 		return nil, err
@@ -68,8 +94,9 @@ func (h *HyperVisor) ListAllPools() ([]Pool, error) {
 		if !IsStorePool(name) {
 			continue
 		}
-		uuidOut, _ := virsh.Run(h.Name, "pool-uuid", name)
-		pools = append(pools, Pool{Name: name, UUID: strings.TrimSpace(uuidOut), hyper: h})
+		// Reserve the name even if its definition cannot be read.
+		pool, _ := h.readPool(name)
+		pools = append(pools, pool)
 	}
 	return pools, nil
 }

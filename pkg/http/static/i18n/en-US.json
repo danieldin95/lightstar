@@ -701,7 +701,7 @@
   "guest path": "Guest path",
   "path derived hint": "Generated from the repository name and initial user; edit to override.",
   "post create command": "Post-create commands",
-  "post create commands hint": "Run commands in order as the initial user in the project directory; stop on failure. Use sudo when administrator privileges are required.",
+  "post create commands hint": "Run in order in the project directory as the initial user; stop on failure. Use sudo for privileged steps; leave empty when the project already configures .start/auto.",
   "public repository no key": "Public repository (no key)",
   "project url required": "Project URL is required",
   "test access": "Test access",

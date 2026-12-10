@@ -65,8 +65,9 @@ covers credentials, container execution, resource management, and troubleshootin
 LightStar records directory datastores in `datastores.json` under its
 configuration directory. On first startup it imports standard numbered libvirt
 directory pools in place, preserving their UUIDs and disk paths. Existing
-libvirt pool definitions are retained for rollback. NFS and other non-directory
-pools still use libvirt.
+libvirt pool definitions are retained for rollback. NFS and other supported
+non-directory pools still use libvirt. LightStar excludes iSCSI pools from
+datastore management and leaves their definitions and data on the host.
 
 Removing a directory datastore unregisters it and preserves its files. Cleaning
 it requires an empty directory. Remove volumes individually so LightStar can

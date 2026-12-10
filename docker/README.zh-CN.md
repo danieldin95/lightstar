@@ -62,7 +62,8 @@ docker build -f docker/Dockerfile -t lightstar:2.0.1 .
 
 LightStar 在其配置目录下的 `datastores.json` 中记录目录数据存储。首次启动时，
 它会就地导入标准的 libvirt 编号目录存储池，并保留其 UUID 和磁盘路径。已有的
-libvirt 存储池定义会保留以便回滚。NFS 及其他非目录存储池仍使用 libvirt。
+libvirt 存储池定义会保留以便回滚。NFS 及其他受支持的非目录存储池仍使用 libvirt。
+iSCSI 池已退出 LightStar 的数据存储管理，其定义和数据仍保留在宿主机上。
 
 删除目录数据存储会注销它并保留其文件。清理数据存储要求目录为空。请逐个删除
 卷，以便 LightStar 在删除前检查客户机和后端镜像的引用。
