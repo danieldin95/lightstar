@@ -837,5 +837,7 @@
   "git repository": "Git repository",
   "guest configuration": "Guest configuration",
   "template basics": "Template basics",
-  "default resources": "Default resources"
+  "default resources": "Default resources",
+  "collapse navigation": "Collapse navigation",
+  "expand navigation": "Expand navigation"
 }

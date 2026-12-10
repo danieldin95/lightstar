@@ -1051,11 +1051,101 @@ select {
         margin: .3rem .25rem;
         border-top-color: #202020;
     }
+
+    /* Collapsible rail: the toggle in the top row narrows the sidebar to an
+       icon strip so the content area gets the width back. The state lives on
+       <html> as .nav-collapsed, so the rail width and the content margin both
+       follow without a re-render, and the rail stays at icon width until the
+       user expands it again. */
+    html.nav-collapsed {
+        --nav-rail-width: 64px;
+    }
+
+    #navigation,
+    #navigation #navs.sidebar-nav,
+    .context {
+        transition: width .18s ease, margin-left .18s ease;
+    }
+
+    #navigation #navs .nav-collapse {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 1.5rem;
+        height: 1.5rem;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: transparent;
+        color: #8a8a8a;
+        font-size: .72rem;
+        line-height: 1;
+    }
+
+    #navigation #navs .nav-collapse:hover,
+    #navigation #navs .nav-collapse:focus {
+        color: #e3e3e3;
+        background: rgba(156, 156, 156, .12);
+        outline: none;
+    }
+
+    #navigation #navs .nav-collapse .bi {
+        transition: transform .18s ease;
+    }
+
+    html.nav-collapsed #navigation #navs .nav-collapse .bi {
+        transform: rotate(180deg);
+    }
+
+    html.nav-collapsed #navigation #navs.sidebar-nav {
+        padding-left: .3rem;
+        padding-right: .3rem;
+    }
+
+    html.nav-collapsed #navigation #navs .nav-top {
+        flex-direction: column;
+        gap: .5rem;
+    }
+
+    html.nav-collapsed #navigation #navs .nav-zone-top,
+    html.nav-collapsed #navigation #navs .nav-history,
+    html.nav-collapsed #navigation #navs .nav-user-name,
+    html.nav-collapsed #navigation #navs .nav-count,
+    html.nav-collapsed #navigation #navs .nav-main .nav-link > span:not(.nav-count) {
+        display: none;
+    }
+
+    html.nav-collapsed #navigation #navs .nav-main .nav-link {
+        justify-content: center;
+        gap: 0;
+        padding: .5rem .25rem;
+    }
+
+    html.nav-collapsed #navigation #navs .nav-main .nav-link .bi,
+    html.nav-collapsed #navigation #navs .nav-main .nav-link .nav-logo {
+        margin: 0;
+    }
+
+    html.nav-collapsed #navigation #navs .nav-user .nav-link {
+        justify-content: center;
+        gap: 0;
+        padding: .3rem;
+    }
+
+    html.nav-collapsed #navigation #navs .nav-user .nav-link::after {
+        display: none;
+    }
 }
 
 /* On mobile the history sits inside the collapsed menu; keep it compact and
    let the list scroll instead of pushing the account menu far down. */
 @media (max-width: 991.98px) {
+    /* The rail is a top bar here; the collapse toggle is desktop-only. */
+    #navigation #navs .nav-collapse {
+        display: none;
+    }
+
     #navigation #navs .nav-history {
         flex: 0 0 auto;
         margin-top: .6rem;
@@ -3142,14 +3232,14 @@ select {
     flex: 0 0 auto;
     align-items: center;
     justify-content: center;
-    width: 1.75rem;
-    height: 1.75rem;
+    width: 1.5rem;
+    height: 1.5rem;
     border: 1px solid #303030;
-    border-radius: 9px;
+    border-radius: 8px;
     background: linear-gradient(180deg, rgba(156, 156, 156, .22) 0%, rgba(156, 156, 156, .08) 100%);
     box-shadow: inset 0 1px 0 rgba(230, 230, 230, .12);
     color: #d6d6d6;
-    font-size: .9rem;
+    font-size: .8rem;
     line-height: 1;
 }
 
@@ -4451,11 +4541,34 @@ select {
     text-decoration: none;
 }
 
+/* Page headings sit in card headers and in dialog headers (the audit
+   browser); size them in both places instead of letting the <h2> fall back to
+   the browser default. */
+.page-head-title {
+    margin: 0;
+    overflow: hidden;
+    font-size: .88rem;
+    font-weight: 600;
+    color: #e6e6e6;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.page-head-desc {
+    margin: 0;
+    overflow: hidden;
+    font-size: .68rem;
+    line-height: 1.2;
+    color: #949494;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .card-header .page-head-title {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: .95rem;
+    font-size: .85rem;
     color: #e6e6e6;
 }
 
@@ -4470,7 +4583,7 @@ select {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: .72rem;
+    font-size: .66rem;
     line-height: 1.2;
     color: #949494;
 }
@@ -5236,6 +5349,22 @@ select {
 
 .audit-full-modal .modal-header {
     flex: 0 0 auto;
+    align-items: center;
+    padding: .5rem 1rem;
+}
+
+.audit-full-modal .page-mark {
+    width: 1.35rem;
+    height: 1.35rem;
+    font-size: .72rem;
+}
+
+.audit-full-modal .page-head-title {
+    font-size: .88rem;
+}
+
+.audit-full-modal .page-head-desc {
+    font-size: .66rem;
 }
 
 .audit-full-modal .modal-body {
@@ -5249,8 +5378,9 @@ select {
 
 .audit-full-heading {
     display: flex;
-    flex-direction: column;
-    gap: .1rem;
+    flex-direction: row;
+    align-items: baseline;
+    gap: .5rem;
     min-width: 0;
 }
 
@@ -5472,8 +5602,8 @@ select {
 
 .page-mark .page-mark-logo {
     display: block;
-    width: 1.35rem;
-    height: 1.35rem;
+    width: 1.1rem;
+    height: 1.1rem;
 }
 
 /* Image library upload ---------------------------------------------------- */

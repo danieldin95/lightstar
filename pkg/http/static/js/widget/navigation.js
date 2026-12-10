@@ -18,6 +18,20 @@ import {ImageCatalogApi, TemplateCatalogApi} from "../api/automationapi.js";
 
 
 
+const NAV_COLLAPSED_KEY = "lightstar.nav-collapsed";
+
+// Restore the collapsed rail before the navigation renders, so the layout does
+// not jump from the full-width rail on load.
+export function restoreNavState() {
+    try {
+        if (localStorage.getItem(NAV_COLLAPSED_KEY) === "1") {
+            document.documentElement.classList.add("nav-collapsed");
+        }
+    } catch (e) {
+        // Storage can be unavailable (private mode); keep the rail expanded.
+    }
+}
+
 export class NavigationWid extends Widget {
     // {
     //   parent: '#xx'.
@@ -92,6 +106,7 @@ export class NavigationWid extends Widget {
             this.node();
             $(this.parent).html(this.view);
             this.auditPanel();
+            this.bindCollapse();
             this.bindAuditOpen();
             this.refreshCounts();
             // Move account modals to body to avoid sidebar stacking-context overlay issues.
@@ -137,6 +152,7 @@ export class NavigationWid extends Widget {
             this.node();
             $(this.parent).html(this.view);
             this.auditPanel();
+            this.bindCollapse();
             this.bindAuditOpen();
             this.refreshCounts();
         });
@@ -152,6 +168,37 @@ export class NavigationWid extends Widget {
                 e.preventDefault();
                 this.openAudit();
             });
+    }
+
+    // The desktop rail shrinks to an icon strip. The class lives on <html> so
+    // the content margin follows without a re-render; the choice is remembered
+    // per browser.
+    bindCollapse() {
+        const root = document.documentElement;
+        const button = this.view.find("#nav-collapse");
+        const apply = (collapsed) => {
+            root.classList.toggle("nav-collapsed", collapsed);
+            const label = I18N.i(collapsed ? "expand navigation" : "collapse navigation");
+            button.attr("aria-expanded", String(!collapsed))
+                .attr("aria-label", label)
+                .attr("title", label);
+        };
+        let saved = false;
+        try {
+            saved = localStorage.getItem(NAV_COLLAPSED_KEY) === "1";
+        } catch (e) {
+            saved = false;
+        }
+        apply(saved);
+        button.off("click.navcollapse").on("click.navcollapse", () => {
+            const collapsed = !root.classList.contains("nav-collapsed");
+            apply(collapsed);
+            try {
+                localStorage.setItem(NAV_COLLAPSED_KEY, collapsed ? "1" : "0");
+            } catch (e) {
+                // Private mode: the toggle still works for this page view.
+            }
+        });
     }
 
     openAudit() {
@@ -350,6 +397,12 @@ export class NavigationWid extends Widget {
                     </div>
                 </li>
             </ul>
+            <!-- Rail collapse (desktop only) -->
+            <button id="nav-collapse" type="button" class="nav-collapse"
+                    aria-label="{{'collapse navigation' | i}}" title="{{'collapse navigation' | i}}"
+                    aria-expanded="true" aria-controls="navbarMore">
+                <i class="bi bi-chevron-double-left" aria-hidden="true"></i>
+            </button>
         </div>
         <!-- Collapse bar -->
         <button class="navbar-toggler" type="button" data-toggle="collapse"
@@ -360,13 +413,13 @@ export class NavigationWid extends Widget {
         <div class="collapse navbar-collapse" id="navbarMore">
             <ul class="navbar-nav mr-auto nav-main">
                 <li class="nav-item">
-                    <a id="system" class="nav-link" href="${this.url('#/system')}">
+                    <a id="system" class="nav-link" href="${this.url('#/system')}" title="{{'dashboard' | i}}">
                         <i class="bi bi-grid-1x2" aria-hidden="true"></i>
                         <span>{{'dashboard' | i}}</span>
                     </a>
                 </li>
                 <li class="nav-item">
-                    <a id="instances" class="nav-link" href="${this.url('#/instances')}">
+                    <a id="instances" class="nav-link" href="${this.url('#/instances')}" title="{{'guest instances' | i}}">
                         <i class="bi bi-window" aria-hidden="true"></i>
                         <span>{{'guest instances' | i}}</span>
                         <span class="nav-count" data-nav-count="instances">0</span>
@@ -374,28 +427,28 @@ export class NavigationWid extends Widget {
                 </li>
                 {{if isAdmin}}
                 <li class="nav-item">
-                    <a id="datastore" class="nav-link" href="${this.url('#/datastores')}">
+                    <a id="datastore" class="nav-link" href="${this.url('#/datastores')}" title="{{'local datastores' | i}}">
                         <i class="bi bi-hdd-stack" aria-hidden="true"></i>
                         <span>{{'local datastores' | i}}</span>
                         <span class="nav-count" data-nav-count="datastores">0</span>
                     </a>
                 </li>
                 <li class="nav-item">
-                    <a id="network" class="nav-link" href="${this.url('#/networks')}">
+                    <a id="network" class="nav-link" href="${this.url('#/networks')}" title="{{'virtual networks' | i}}">
                         <i class="bi bi-diagram-3" aria-hidden="true"></i>
                         <span>{{'virtual networks' | i}}</span>
                         <span class="nav-count" data-nav-count="networks">0</span>
                     </a>
                 </li>
                 <li class="nav-item">
-                    <a id="devices" class="nav-link" href="${this.url('#/devices')}">
+                    <a id="devices" class="nav-link" href="${this.url('#/devices')}" title="{{'devices' | i}}">
                         <i class="bi bi-cpu" aria-hidden="true"></i>
                         <span>{{'devices' | i}}</span>
                         <span class="nav-count" data-nav-count="devices">2</span>
                     </a>
                 </li>
                 <li class="nav-item">
-                    <a id="automation" class="nav-link" href="${this.url('#/automation')}">
+                    <a id="automation" class="nav-link" href="${this.url('#/automation')}" title="{{'automation center' | i}}">
                         <img class="nav-logo" src="/static/images/automation.svg" alt="">
                         <span>{{'automation center' | i}}</span>
                         <span class="nav-count" data-nav-count="automation">0</span>
@@ -424,7 +477,7 @@ export class NavigationWid extends Widget {
             <ul class="navbar-nav nav-user">
                 <li class="nav-item dropdown">
                     <a id="userMore" class="nav-link dropdown-toggle" href="javascript:void(0)" data-toggle="dropdown"
-                        aria-haspopup="true" aria-expanded="false">
+                        aria-haspopup="true" aria-expanded="false" title="${this.user}">
                         <span class="nav-user-avatar" aria-hidden="true"><i class="bi bi-person"></i></span>
                         <span class="nav-user-name">${this.user}@{{hyper.host}}</span>
                     </a>

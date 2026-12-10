@@ -349,7 +349,7 @@ a:hover, a:focus {
 }
 
 .card-header {
-    padding: .5rem 1.25rem;
+    padding: .4rem 1.1rem;
     background: var(--card-head-bg);
     border-bottom: 1px solid var(--card-border);
     border-radius: calc(var(--card-radius) - 1px) calc(var(--card-radius) - 1px) 0 0;

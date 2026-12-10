@@ -85,4 +85,46 @@ export class Location {
         }
         return query;
     }
+
+    // Query parameters as [name, value] pairs, keeping their order.
+    static list() {
+        const query = this.query() || "";
+        return query.split('&').filter(Boolean).map((item) => {
+            const index = item.indexOf('=');
+            if (index < 0) {
+                return [item, undefined];
+            }
+            return [item.slice(0, index), item.slice(index + 1)];
+        });
+    }
+
+    // Keep exactly one occurrence of name; an empty value removes it and the
+    // other parameters keep their order.
+    static replace(name, value) {
+        const params = this.list().filter(([key]) => key !== name);
+        if (value) {
+            params.push([name, encodeURIComponent(value)]);
+        }
+        const query = params
+            .map(([key, item]) => item === undefined ? key : key + '=' + item)
+            .join('&');
+        this.href(this.url() + '#' + this.get() + (query ? '?' + query : ''));
+    }
+
+    // The node= parameter selects the API host. A zone without a default URL
+    // must not invent an empty one, and the parameter is replaced instead of
+    // appended so reloading a page cannot pile up duplicate entries.
+    static node(defaultHost) {
+        const current = this.query('node');
+        if (current) {
+            return current;
+        }
+        const fallback = defaultHost || "";
+        const listed = this.list().some(([key]) => key === 'node');
+        if (fallback || listed) {
+            this.replace('node', fallback);
+            return fallback || undefined;
+        }
+        return undefined;
+    }
 }

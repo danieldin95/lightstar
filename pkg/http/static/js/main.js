@@ -1,7 +1,7 @@
 import {Api} from "./api/api.js";
 import {Location} from "./lib/location.js";
 import {I18N} from "./lib/i18n.js";
-import {NavigationWid} from "./widget/navigation.js";
+import {NavigationWid, restoreNavState} from "./widget/navigation.js";
 import {Container} from "./container/container.js";
 import {Routes} from "./routes.js";
 import {Template} from "./lib/template.js";
@@ -10,15 +10,12 @@ import {Alert} from "./lib/alert.js";
 $(function() {
     let hyper = $('hyper');
     let alias = hyper.attr('alias');
-    let host = Location.query('node');
-    if (!host) {
-        // If host is null, using default. Keep any other query parameters
-        // (for example the automation tab) instead of replacing the query.
-        host = hyper.attr('default');
-        const query = Location.query();
-        Location.href(Location.url() + "#" + Location.get() + "?" +
-            (query ? query + "&" : "") + "node=" + encodeURIComponent(host));
-    }
+    // Reapply the collapsed rail before the navigation renders.
+    restoreNavState();
+    // The node= parameter selects the API host. Fall back to the zone default
+    // only when the zone has one: a bare URL must stay clean, and a reload
+    // must not append another empty node= entry.
+    let host = Location.node(hyper.attr('default'));
 
     Api.host(host);
     Container.alias(alias);
