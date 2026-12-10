@@ -1771,6 +1771,12 @@ select {
     min-width: 0;
 }
 
+/* The datastore overview sits beside the trend window; keep its facts right
+   under the capacity cards instead of floating them to the column bottom. */
+.ds-overview .res-facts {
+    margin-top: 0;
+}
+
 .res-fact {
     display: flex;
     align-items: baseline;

@@ -260,7 +260,7 @@ export class Pool extends Container {
                         </div>
                     </div>
                     <div class="col-sm-12 col-md-7 col-lg-8">
-                        <div class="res-overview">
+                        <div class="res-overview ds-overview">
                         <div class="res-head">
                             <span class="res-name" title="{{name}}">{{name}}</span>
                             <span class="res-state st-{{state}}">{{state}}</span>
