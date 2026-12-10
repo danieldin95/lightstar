@@ -779,7 +779,10 @@ var deleteInstance = func(dom *compute.Domain) (int, error) {
 			owned = append(owned, disk.Source.File)
 		}
 	}
-	if err := dom.Undefine(); err != nil {
+	// The guest and its disks are going away, so its snapshots go with them:
+	// without dropping the snapshot metadata libvirt would refuse the undefine
+	// and the guest could never be deleted once it had a snapshot.
+	if err := dom.UndefineDropSnapshots(); err != nil {
 		return http.StatusInternalServerError, err
 	}
 	if err := schema.AUTOSTART.Remove(schema.AutostartGuest, dom.Name); err != nil {

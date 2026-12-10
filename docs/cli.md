@@ -235,7 +235,7 @@ startctl guest create clone-vm --disk-source datastore@01:/template.qcow2
 | `guest remove <guest>` | 删除已停止的虚拟机及其自有磁盘 |
 | `guest remove <guest> --force` | 先尝试强制停止，再删除 |
 
-涉及 CPU、内存、设备或快照时，是否允许在线操作及何时生效取决于对应 API 和 libvirt；可以先在关机状态下配置，再启动验证。`remove` 会删除虚拟机自有磁盘，不只是移除列表记录。
+涉及 CPU、内存、设备或快照时，是否允许在线操作及何时生效取决于对应 API 和 libvirt；可以先在关机状态下配置，再启动验证。`remove` 会删除虚拟机自有磁盘，不只是移除列表记录；快照元数据随虚拟机定义一起回收，快照数据随磁盘和客户机目录一起删除。证据包（bundle）本身仍保留，但其中的快照 ID 不再可用。
 
 ```bash
 startctl guest title demo-vm '开发测试机'

@@ -167,6 +167,15 @@ func ensureUnusedImage(path, ignoreGuest, ignoreDevice string) error {
 				return err
 			}
 		}
+		// A guest removed as a whole takes its snapshots with it: undefine
+		// drops their metadata and internal snapshot data lives inside the
+		// images this removal deletes. Ignoring those references is what lets
+		// a guest with bundle or operator snapshots be deleted at all. A single
+		// disk detach keeps the guest and its snapshots, so their images must
+		// still stay.
+		if ignoreGuest != "" && ignoreDevice == "" && dom.UUID == ignoreGuest {
+			continue
+		}
 		snapshots, err := dom.ListAllSnapshots(0)
 		if err != nil {
 			return err

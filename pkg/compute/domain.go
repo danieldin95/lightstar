@@ -220,12 +220,14 @@ func (d *Domain) SetMemory(size, unit string) error {
 	return d.reDefine(newXML)
 }
 
+// reDefine replaces the persistent definition with newXML. libvirt replaces the
+// definition of an existing guest, so there is no need to undefine first - and
+// no reason to: undefine drops snapshot metadata, and libvirt refuses it
+// outright for a guest that still owns snapshots. Reconfiguring CPU or memory
+// must not cost a guest its snapshots.
 func (d *Domain) reDefine(newXML string) error {
 	oldXML, err := d.GetXMLDesc(true)
 	if err != nil {
-		return err
-	}
-	if err := d.Undefine(); err != nil {
 		return err
 	}
 	path, cleanup, err := virsh.TempXML("domain-define", newXML)
@@ -357,6 +359,18 @@ func (d *Domain) Resume() error {
 
 func (d *Domain) Undefine() error {
 	_, err := d.run("undefine", d.domainRef())
+	return err
+}
+
+// UndefineDropSnapshots removes the persistent definition together with any
+// snapshot metadata. libvirt refuses a plain undefine while the guest still
+// owns snapshots ("cannot delete inactive domain with snapshots"), so removing
+// a guest has to ask for the metadata to go. Snapshot data kept in external
+// files stays on the host for the caller to remove with the guest storage.
+// Reconfiguration never undefines (see reDefine), so it cannot lose snapshots
+// this way.
+func (d *Domain) UndefineDropSnapshots() error {
+	_, err := d.run("undefine", d.domainRef(), "--snapshots-metadata")
 	return err
 }
 
