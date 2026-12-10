@@ -108,6 +108,9 @@ func deleteImage(path string) error {
 // its snapshots. Directories hold the per-guest trees, so the check walks the
 // whole tree instead of looking at a single path.
 func ensureUnusedDirectory(path string) error {
+	if err := ensureUnusedTree(path); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		return err
@@ -132,6 +135,45 @@ func ensureUnusedDirectory(path string) error {
 		}
 	}
 	return nil
+}
+
+// ensureUnusedTree refuses a directory when any guest keeps a disk below it,
+// even if the file itself was not reached by the per-file check (for example a
+// bundle whose config or NVRAM lives beside the disks).
+func ensureUnusedTree(dir string) error {
+	hyper, err := compute.GetHyper()
+	if err != nil {
+		return err
+	}
+	guests, err := hyper.ListAllDomains()
+	if err != nil {
+		return err
+	}
+	dir = filepath.Clean(dir)
+	for _, dom := range guests {
+		active, err := dom.IsActive()
+		if err != nil {
+			return err
+		}
+		xml := compute.NewDomainXMLFromDom(&dom, active)
+		if xml == nil {
+			return fmt.Errorf("cannot verify storage references for a guest")
+		}
+		for _, disk := range xml.Devices.Disks {
+			if disk.Source.File != "" && pathWithin(disk.Source.File, dir) {
+				return fmt.Errorf("volume is attached to guest %q", xml.Name)
+			}
+		}
+	}
+	return nil
+}
+
+func pathWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, filepath.Clean(path))
+	if err != nil || rel == "." || rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // removeDirectoryVolume deletes a datastore directory together with its unused
