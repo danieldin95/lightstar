@@ -39,6 +39,8 @@ export class VolumeCtl extends Controller {
             }).upload(e.form);
         });
 
+        // Filter the file rows without another round trip.
+        this.bindFilter(this.child('#display-table'), this.child('#filter-volumes'));
         // refresh table and register refresh click.
         $(this.child('#create')).on("click", (e) => {
             console.log("todo");
@@ -88,6 +90,9 @@ export class VolumeCtl extends Controller {
     refresh() {
         this.table.refresh((e) => {
             this.CheckboxWid.refresh();
+            if (this.applyFilter) {
+                this.applyFilter();
+            }
             // register click on this table row.
             $(this.child('#on-this')).on('click', this, function (e) {
                 let name = $(this).attr('data-name');

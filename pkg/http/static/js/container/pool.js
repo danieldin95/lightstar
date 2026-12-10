@@ -324,7 +324,13 @@ export class Pool extends Container {
                         <button id="datastore" class="btn btn-link btn-sm p-0" data="{{uuid}}">{{name}}:</button>
                         <button id="current"  class="btn btn-link btn-sm p-0 pr-2" data=""></button>
                     </div>
-                    <div class="col-auto">
+                    <div class="col-auto list-toolbar-right">
+                        <div class="list-filter">
+                            <i class="bi bi-search" aria-hidden="true"></i>
+                            <input id="filter-volumes" type="search" class="form-control form-control-sm"
+                                   autocomplete="off" placeholder="{{'filter files' | i}}"
+                                   aria-label="{{'filter files' | i}}">
+                        </div>
                         <button id="refresh" type="button" class="btn btn-outline-dark btn-sm" ><i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}</button>
                     </div>
                 </div>

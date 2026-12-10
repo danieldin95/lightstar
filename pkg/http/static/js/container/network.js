@@ -408,7 +408,13 @@ export class Network extends Container {
                         <div class="row card-body-hdl">
                             <div class="col-auto mr-auto">
                             </div>
-                            <div class="col-auto">
+                            <div class="col-auto list-toolbar-right">
+                                <div class="list-filter">
+                                    <i class="bi bi-search" aria-hidden="true"></i>
+                                    <input id="filter-ports" type="search" class="form-control form-control-sm"
+                                           autocomplete="off" placeholder="{{'filter ports' | i}}"
+                                           aria-label="{{'filter ports' | i}}">
+                                </div>
                                 <button id="refresh" type="button" class="btn btn-outline-dark btn-sm" ><i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}</button>
                             </div>
                         </div>
@@ -440,7 +446,13 @@ export class Network extends Container {
                         <div class="row card-body-hdl">
                             <div class="col-auto mr-auto">
                             </div>
-                            <div class="col-auto">
+                            <div class="col-auto list-toolbar-right">
+                                <div class="list-filter">
+                                    <i class="bi bi-search" aria-hidden="true"></i>
+                                    <input id="filter-leases" type="search" class="form-control form-control-sm"
+                                           autocomplete="off" placeholder="{{'filter leases' | i}}"
+                                           aria-label="{{'filter leases' | i}}">
+                                </div>
                                 <button id="refresh" type="button" class="btn btn-outline-dark btn-sm" ><i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}</button>
                             </div>
                         </div>

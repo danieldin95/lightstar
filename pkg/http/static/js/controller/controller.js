@@ -11,8 +11,8 @@ export class Controller {
         return [this.id, id].join(" ")
     }
 
-    bindFilter(selector) {
-        const input = $(this.child('#filter'));
+    bindFilter(selector, filterSelector) {
+        const input = $(filterSelector || this.child('#filter'));
         if (input.length === 0) {
             return;
         }

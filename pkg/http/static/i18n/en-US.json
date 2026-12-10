@@ -829,5 +829,8 @@
   "edit network": "Edit network",
   "bridge not editable": "The bridge name cannot be changed",
   "network restart hint": "Saving restarts an active network; connected guests may lose connectivity briefly.",
-  "usage trend": "Usage trend"
+  "usage trend": "Usage trend",
+  "filter ports": "Search virtual ports",
+  "filter leases": "Search leases",
+  "filter files": "Search files"
 }

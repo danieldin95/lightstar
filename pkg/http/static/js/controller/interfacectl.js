@@ -44,14 +44,22 @@ export class InterfaceCtl extends Controller {
             });
             $(this.confirm).modal("show");
         });
+        // Filter the port rows without another round trip.
+        this.bindFilter(this.child('#display-table'), this.child('#filter-ports'));
         // refresh table and register refresh click.
         $(this.child('#refresh')).on("click", (e) => {
             this.table.refresh((e) => {
                 this.CheckboxWid.refresh();
+                if (this.applyFilter) {
+                    this.applyFilter();
+                }
             });
         });
         this.table.refresh((e) => {
             this.CheckboxWid.refresh();
+            if (this.applyFilter) {
+                this.applyFilter();
+            }
         });
     }
 

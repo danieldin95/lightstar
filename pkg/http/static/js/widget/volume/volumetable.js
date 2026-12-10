@@ -77,6 +77,9 @@ export class VolumeTableWid extends Widget {
                     <td>{{if v.type == "dir"}} - {{else}} {{v.allocation | prettyByte}} {{/if}}</td>
                 </tr>
             {{/each}}
+                <tr class="d-none" data-filter-empty>
+                    <td colspan="5" class="text-center">{{'no matching entries' | i}}</td>
+                </tr>
             `, this.formatData(data));
     }
 }

@@ -47,6 +47,9 @@ export class LeaseTableWid extends Widget {
                 <td>{{v.ipAddr}}/{{v.prefix}}</td>
             </tr>
         {{/each}}
+        <tr class="d-none" data-filter-empty>
+            <td colspan="5" class="text-center">{{'no matching entries' | i}}</td>
+        </tr>
         `, data);
     }
 }

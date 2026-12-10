@@ -24,14 +24,22 @@ export class LeasesCtl extends Controller {
             id: this.child('#display-table'),
             uuid: this.uuid,
         });
+        // Filter the lease rows without another round trip.
+        this.bindFilter(this.child('#display-table'), this.child('#filter-leases'));
         // refresh table and register refresh click.
         $(this.child('#refresh')).on("click", (e) => {
             this.table.refresh((e) => {
                 this.CheckboxWid.refresh();
+                if (this.applyFilter) {
+                    this.applyFilter();
+                }
             });
         });
         this.table.refresh((e) => {
             this.CheckboxWid.refresh();
+            if (this.applyFilter) {
+                this.applyFilter();
+            }
         });
     }
 }
