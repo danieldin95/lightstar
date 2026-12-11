@@ -116,7 +116,7 @@ export class Location {
     // appended so reloading a page cannot pile up duplicate entries.
     static node(defaultHost) {
         const current = this.query('node');
-        if (current) {
+        if (current && current !== 'undefined' && current !== 'null') {
             return current;
         }
         const fallback = defaultHost || "";
