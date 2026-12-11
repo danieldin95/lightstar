@@ -32,9 +32,9 @@ type Config struct {
 // the host-side console log (see compute.ChardevLogXML) has both the output and
 // the current stage. A copy is kept inside the guest for SSH users.
 const (
-	DefaultLogPath = "/var/log/lightstar-bootstrap.log"
+	DefaultLogPath = "/var/log/star-bootstrap.log"
 	// ConsoleMarker prefixes every line the API parses out of the console.
-	ConsoleMarker = "== lightstar-bootstrap"
+	ConsoleMarker = "== star-bootstrap"
 	// StagingDir holds the deploy key and known_hosts until the runcmd stage
 	// installs them for the login user. cloud-init writes regular files before
 	// it creates the login user on stock cloud images, so an `owner:` pointing

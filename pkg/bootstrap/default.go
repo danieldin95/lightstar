@@ -16,16 +16,16 @@ package bootstrap
 const DefaultPostCreate = `set +e
 set -u
 JOB=${LIGHTSTAR_JOB:-automation}
-LOG=${LIGHTSTAR_LOG:-$HOME/lightstar-auto.log}
+LOG=${LIGHTSTAR_LOG:-$HOME/star-auto.log}
 AUTO=${AUTO:-$PWD/.star/auto}
 
-: >"$LOG" 2>/dev/null || LOG="$PWD/lightstar-auto.log"
+: >"$LOG" 2>/dev/null || LOG="$PWD/star-auto.log"
 
 say() { printf '%s\n' "$*"; printf '%s\n' "$*" >>"$LOG"; }
 die() {
   rc=${2:-1}
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  printf '== lightstar-bootstrap stage=post-create state=failed rc=%s at=%s\n' \
+  printf '== star-bootstrap stage=post-create state=failed rc=%s at=%s\n' \
     "$rc" "$at" | timeout 5 sudo tee /dev/ttyS0 >/dev/null 2>&1 || true
   printf '{"stage":"post-create","state":"failed","exitCode":%s,"at":"%s"}\n' \
     "$rc" "$at" | timeout 5 sudo tee /var/lib/lightstar-bootstrap/status.json >/dev/null 2>&1 || true
