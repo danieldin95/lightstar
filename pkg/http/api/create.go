@@ -16,6 +16,15 @@ import (
 // used as a response fallback, and an HTTP status for the error (0 on
 // success). HTTP handlers own the response formatting. It is a variable so
 // tests can substitute the libvirt side, like createEnvironmentGuest.
+func hasAgentChannel(channels []compute.ChannelDeviceXML) bool {
+	for _, channel := range channels {
+		if channel.Target.Name == "org.qemu.guest_agent.0" {
+			return true
+		}
+	}
+	return false
+}
+
 var createInstance = func(conf *schema.Instance) (*compute.Domain, compute.DomainXML, int, error) {
 	storageChanges.Lock()
 	defer storageChanges.Unlock()
@@ -55,6 +64,17 @@ var createInstance = func(conf *schema.Instance) (*compute.Domain, compute.Domai
 	xmlObj, err := Instance2XML(conf, guestDir, &created)
 	if err != nil {
 		return nil, compute.DomainXML{}, http.StatusBadRequest, err
+	}
+	// The diagnostics Retry action talks to the guest through qemu-guest-agent,
+	// so every new guest carries its virtio channel.
+	if !hasAgentChannel(xmlObj.Devices.Channels) {
+		xmlObj.Devices.Channels = append(xmlObj.Devices.Channels, compute.ChannelDeviceXML{
+			Type: "unix",
+			Target: compute.ChannelTargetXML{
+				Type: "virtio",
+				Name: "org.qemu.guest_agent.0",
+			},
+		})
 	}
 	libstar.Info("Instance.create %s: %s", xmlObj.Name, xmlObj.UUID)
 	xmlData := libstar.XML.Encode(xmlObj)
