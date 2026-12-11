@@ -266,6 +266,9 @@ export class Guest extends Container {
         let adminOnly = isAdmin ? '' : ' d-none';
         let disabled = (v.state === 'running' || v.state === 'paused' ) ? '' : 'disabled';
         let host = Api.host();
+        if (host === "undefined" || host === "null") {
+            host = "";
+        }
         let pass = Utils.graphic(v, 'vnc', 'password');
         let vncUrl = `/ui/console?id=${v.uuid}&password=${pass}&node=${host}&title=${v.name}`;
         let liteUrl = `/ui/lite?id=${v.uuid}&password=${pass}&node=${host}&title=${v.name}`;
