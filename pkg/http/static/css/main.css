@@ -5684,3 +5684,8 @@ select {
 .gu-row-name.gu-link:hover {
     text-decoration: underline;
 }
+
+/* The tab panes follow the tab strip's inset instead of touching the edge. */
+[data-pane] {
+    padding: .6rem 1.5rem 1rem;
+}
