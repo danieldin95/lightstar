@@ -1,6 +1,6 @@
 package bootstrap
 
-import "github.com/danieldin95/lightstar/scripts"
+import "github.com/danieldin95/lightstar/dist/script"
 
 // DefaultPostCreate runs when the project has a .star/auto directory and the
 // caller leaves project.postCreate blank. It runs the project's stage scripts
@@ -13,4 +13,4 @@ import "github.com/danieldin95/lightstar/scripts"
 // The scripts are plain project scripts: the runner only sets the working
 // directory, bounds their runtime and captures their output. It does not inject
 // platform variables or expect platform files from them.
-var DefaultPostCreate = scripts.PostCreate
+var DefaultPostCreate = script.PostCreate
