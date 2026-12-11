@@ -1070,15 +1070,15 @@ try {
         await waitFor("$('#uploadImageModal').hasClass('show') && !$('#uploadImageModal').data('bs.modal')._isTransitioning");
         await check('image upload button uses the amber outline on the dark toolbar', `(() => {
             const style = getComputedStyle(document.querySelector('#uploadImage'));
-            return style.color === 'rgb(251, 191, 36)' && style.borderTopColor === 'rgba(251, 191, 36, 0.55)';
+            return style.color === 'rgb(201, 171, 115)' && style.borderTopColor === 'rgba(201, 171, 115, 0.42)';
         })()`);
         await check('image upload file picker is readable on the dark dialog', `(() => {
             const input = document.querySelector('#uploadLocal');
             const style = getComputedStyle(input);
             const button = getComputedStyle(input, '::file-selector-button');
-            return style.color === 'rgb(219, 228, 240)' &&
-                button.color === 'rgb(232, 238, 248)' &&
-                button.backgroundColor === 'rgba(148, 163, 184, 0.12)';
+            return style.color === 'rgb(227, 227, 227)' &&
+                button.color === 'rgb(240, 240, 240)' &&
+                button.backgroundColor === 'rgba(156, 156, 156, 0.12)';
         })()`);
         await check('image upload dialog offers local and URL sources', `
             $('#uploadImageModal [name=source]').val() === 'local' &&
@@ -1108,7 +1108,7 @@ try {
         await check('post-create commands stay readable on the dark detail dialog', `(() => {
             const pre = document.querySelector('[data-detail-content] pre');
             const style = getComputedStyle(pre);
-            return style.color === 'rgb(219, 228, 240)' && style.backgroundColor === 'rgb(11, 18, 32)';
+            return style.color === 'rgb(227, 227, 227)' && style.backgroundColor === 'rgb(13, 13, 13)';
         })()`);
         // Clone and post-create output only exists inside the guest, so the
         // detail dialog offers the bootstrap transcript as a follow-up action.

@@ -458,86 +458,49 @@ hr,
     border-color: #3a3a3a;
 }
 
-/* Coloured action buttons keep their meaning, but the stock Bootstrap outline
-   palette (saturated cyan, green, red, amber) reads as neon on the dark
-   dashboard. Use muted ink and borders, and tint the surface on hover instead
-   of filling it with a saturated colour. */
-.btn-outline-primary {
-    color: #97a5c9;
-    border-color: #4a5674;
-    background-color: transparent;
-    --btn-press-ink: #d5def2;
-    --btn-press-bg: #1c2333;
-    --btn-press-line: #5a6a8f;
+/* Bootstrap paints primary/info blue and success green; next to the neutral
+   black cards those hues read as neon in the dark dashboard, so the action
+   buttons stay hue-free. A slightly raised grey surface keeps the primary
+   action (create/save) distinct from the plain dark buttons, while red and
+   amber remain reserved for destructive and attention actions. */
+.btn-outline-primary,
+.btn-outline-info,
+.btn-outline-success {
+    color: #f0f0f0;
+    border-color: #666666;
+    background-color: #1b1b1b;
+    --btn-press-ink: #ffffff;
+    --btn-press-bg: #303030;
+    --btn-press-line: #909090;
 }
 
 .btn-outline-primary:hover,
 .btn-outline-primary:focus,
 .btn-outline-primary:active,
-.btn-outline-primary.active {
-    color: #d5def2;
-    background-color: #1c2333;
-    border-color: #5a6a8f;
-    box-shadow: 0 0 0 .2rem rgba(151, 165, 201, .16);
-}
-
-.btn-outline-primary.disabled,
-.btn-outline-primary:disabled {
-    color: #64708c;
-    border-color: #3a4258;
-    background-color: transparent;
-}
-
-.btn-outline-info {
-    color: #8fb3cb;
-    border-color: #3f5668;
-    background-color: transparent;
-    --btn-press-ink: #cfe2f0;
-    --btn-press-bg: #16272f;
-    --btn-press-line: #4c6b81;
-}
-
+.btn-outline-primary.active,
 .btn-outline-info:hover,
 .btn-outline-info:focus,
 .btn-outline-info:active,
-.btn-outline-info.active {
-    color: #cfe2f0;
-    background-color: #16272f;
-    border-color: #4c6b81;
-    box-shadow: 0 0 0 .2rem rgba(143, 179, 203, .16);
-}
-
-.btn-outline-info.disabled,
-.btn-outline-info:disabled {
-    color: #5d7386;
-    border-color: #35485a;
-    background-color: transparent;
-}
-
-.btn-outline-success {
-    color: #8dba9e;
-    border-color: #44634f;
-    background-color: transparent;
-    --btn-press-ink: #d2e8da;
-    --btn-press-bg: #17291f;
-    --btn-press-line: #547a61;
-}
-
+.btn-outline-info.active,
 .btn-outline-success:hover,
 .btn-outline-success:focus,
 .btn-outline-success:active,
 .btn-outline-success.active {
-    color: #d2e8da;
-    background-color: #17291f;
-    border-color: #547a61;
-    box-shadow: 0 0 0 .2rem rgba(141, 186, 158, .16);
+    color: #ffffff;
+    background-color: #2a2a2a;
+    border-color: #8a8a8a;
+    box-shadow: 0 0 0 .2rem rgba(220, 220, 220, .08);
 }
 
+.btn-outline-primary.disabled,
+.btn-outline-primary:disabled,
+.btn-outline-info.disabled,
+.btn-outline-info:disabled,
 .btn-outline-success.disabled,
 .btn-outline-success:disabled {
-    color: #5f7f6b;
-    border-color: #395341;
-    background-color: transparent;
+    color: #7a7a7a;
+    border-color: #3a3a3a;
+    background-color: #141414;
 }
 
 .btn-outline-warning {

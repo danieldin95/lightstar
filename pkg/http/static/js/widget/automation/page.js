@@ -249,7 +249,7 @@ export class AutomationPage extends Widget {
                                 <div data-detail-content></div>
                             </div>
                             <div class="modal-footer">
-                                <div class="mr-auto" data-detail-actions></div>
+                                <div data-detail-actions></div>
                                 <button type="button" class="btn btn-outline-dark btn-sm" data-detail-close>
                                     <i class="bi bi-x-lg" aria-hidden="true"></i>${I18N.i("close")}
                                 </button>
