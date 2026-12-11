@@ -19,7 +19,11 @@ AUTO=${AUTO:-$PWD/.star/auto}
 
 : >"$LOG" 2>/dev/null || LOG="$PWD/star-auto.log"
 
-say() { printf '%s\n' "$*"; printf '%s\n' "$*" >>"$LOG"; }
+say() {
+  printf '%s\n' "$*"
+  printf '%s\n' "$*" >>"$LOG"
+  printf '%s\n' "$*" | timeout 5 sudo tee -a /dev/ttyS0 >/dev/null 2>&1
+}
 die() {
   rc=${2:-1}
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -53,7 +57,7 @@ run_auto() {
     # files. The runner only sets the working directory, bounds the runtime and
     # streams their output to the console and the platform log, so a timeout
     # still shows how far the stage got.
-    timeout "$_budget" bash "$_f" 2>&1 | tee -a "$LOG" || {
+    timeout "$_budget" bash "$_f" 2>&1 | tee -a "$LOG" | timeout 5 sudo tee -a /dev/ttyS0 >/dev/null || {
         _rc=${PIPESTATUS[0]}
         say "auto $_stage failed rc=$_rc"
         return "$_rc"
