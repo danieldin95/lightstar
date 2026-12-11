@@ -33,6 +33,13 @@
     min-height: 200px;
 }
 
+/* The SSH access panel keeps a stable width. */
+#sshModal .modal-lg {
+    width: 640px;
+    min-width: 640px;
+    max-width: 94vw;
+}
+
 /* The guest creation wizard keeps its established size. */
 #createGuestModal .modal-lg {
     width: 800px;
@@ -90,8 +97,23 @@
 }
 
 .modal-footer {
+    justify-content: flex-end;
     background-color: #131313;
     border-top: 1px solid #2b2b2b;
+}
+
+/* The detail dialogs render their follow-up actions (for example
+   instantiating a template) in the footer. Keep them in the same right-aligned
+   group as "Close" and space out multiple actions. */
+[data-detail-actions] {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+}
+
+[data-detail-actions]:empty {
+    display: none;
 }
 
 .create-modal .modal-content {
