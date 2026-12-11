@@ -262,7 +262,7 @@ export class DiagnosticsWid extends Widget {
                 <span class="badge badge-${tone} diag-class">${this.esc(report.errorClass || "unknown")}</span>
                 <span class="badge badge-${report.envSide ? "danger" : "secondary"}">${this.esc(this.verdictLabel(report))}</span>
                 ${report.pending ? `<span class="badge badge-warning">${I18N.i("pending")}</span>` : ""}
-                <span class="small text-muted ml-auto">${this.esc(report.classifier || "")}</span>
+                <span class="small text-muted ml-2">${this.esc(report.classifier || "")}</span>
             </div>
             <dl class="row detail-fields diag-fields mb-0">
                 ${rows.map(([label, value]) => `
