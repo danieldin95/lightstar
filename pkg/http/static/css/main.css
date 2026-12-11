@@ -3631,16 +3631,16 @@ select {
 }
 
 .bridge-page .btn-outline-info {
-    border-color: rgba(143, 179, 203, .4);
-    background-color: rgba(143, 179, 203, .07);
-    color: #a9c4d6;
+    border-color: rgba(220, 220, 220, .38);
+    background-color: rgba(220, 220, 220, .08);
+    color: #e0e0e0;
 }
 
 .bridge-page .btn-outline-info:hover,
 .bridge-page .btn-outline-info:focus {
-    border-color: rgba(143, 179, 203, .55);
-    background-color: rgba(143, 179, 203, .14);
-    color: #cfe2f0;
+    border-color: rgba(220, 220, 220, .55);
+    background-color: rgba(220, 220, 220, .14);
+    color: #ffffff;
 }
 
 .bridge-page .btn-outline-danger {
@@ -3658,9 +3658,9 @@ select {
 
 .bridge-page .btn-outline-info:not(:disabled):not(.disabled):active,
 .bridge-page .btn-outline-info:not(:disabled):not(.disabled).active {
-    border-color: rgba(143, 179, 203, .6);
-    background-color: rgba(143, 179, 203, .16);
-    color: #d6e6f0;
+    border-color: rgba(220, 220, 220, .6);
+    background-color: rgba(220, 220, 220, .18);
+    color: #ffffff;
 }
 
 .bridge-page .btn-outline-danger:not(:disabled):not(.disabled):active,
@@ -5674,4 +5674,13 @@ select {
 .automation-page input[type="file"]:focus {
     outline: 2px solid var(--accent, #38bdf8);
     outline-offset: 2px;
+}
+
+/* The guest name in the usage card links to the guest detail page. */
+.gu-row-name.gu-link {
+    cursor: pointer;
+}
+
+.gu-row-name.gu-link:hover {
+    text-decoration: underline;
 }

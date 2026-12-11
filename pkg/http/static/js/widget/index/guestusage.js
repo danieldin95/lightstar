@@ -1,6 +1,7 @@
 import {Widget} from "../widget.js";
 import {InstanceApi} from "../../api/instanceapi.js";
 import {I18N} from "../../lib/i18n.js";
+import {Location} from "../../lib/location.js";
 import {escapeHtml} from "../datastore/usagecard.js";
 import {percentText} from "../../lib/usage.js";
 import {formatClock} from "../../lib/time.js";
@@ -97,7 +98,21 @@ export class GuestUsageWid extends Widget {
         // Rows are replaced on every refresh, so the click handler is
         // delegated from the card itself.
         this.view.on("click", "[data-guest]", (e) => {
+            if ($(e.target).closest("[data-instance]").length) {
+                return;
+            }
             this.openZoom($(e.currentTarget).attr("data-guest") || "");
+        });
+        // The guest name opens the guest detail page; the rest of the row
+        // keeps opening the chart.
+        this.view.on("click", "[data-instance]", (e) => {
+            e.preventDefault();
+            let name = $(e.currentTarget).attr("data-instance") || "";
+            if (!name) {
+                return;
+            }
+            let query = Location.query();
+            window.location.hash = `#/guest/${encodeURIComponent(name)}${query ? "?" + query : ""}`;
         });
     }
 
@@ -150,7 +165,7 @@ export class GuestUsageWid extends Widget {
         let state = String(guest.state || "");
         let label = `${I18N.i("open guest chart")} ${name}`;
         return `<button type="button" class="gu-row" data-guest="${escapeHtml(name)}" aria-label="${escapeHtml(label)}">
-            <span class="gu-row-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
+            <span class="gu-row-name gu-link" data-instance="${escapeHtml(name)}" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
             <span class="gu-row-state"><span class="st-${escapeHtml(state)}">${escapeHtml(state)}</span></span>
             <span class="gu-row-value">${escapeHtml(percentText(guest.cpu))}</span>
             <span class="gu-row-value">${escapeHtml(formatRate(guest.read))}</span>
