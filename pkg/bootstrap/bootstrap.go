@@ -146,6 +146,9 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		`mark_end() { echo "` + ConsoleMarker + ` end $(date -u +%Y-%m-%dT%H:%M:%SZ)"; }`,
 		fmt.Sprintf("install -d -m 0700 -o %s -g %s %s", user, user, shellQuote(sshDir)),
 		fmt.Sprintf("install -d -o %s -g %s %s", user, user, shellQuote(path.Dir(repoPath))),
+		// The diagnostics Retry path talks to the guest through the qemu guest
+		// agent, so install and start it during the first bootstrap.
+		`if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y qemu-guest-agent && systemctl enable --now qemu-guest-agent; elif command -v dnf >/dev/null 2>&1; then dnf install -y qemu-guest-agent && systemctl enable --now qemu-guest-agent; fi || true`,
 	}
 	// The exit trap closes the transcript even when a stage fails early, and
 	// removes the temporary deploy key and the staged credentials.
