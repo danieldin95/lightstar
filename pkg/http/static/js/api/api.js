@@ -113,7 +113,9 @@ export class Api {
     static host(name) {
         if (name !== undefined) {
             // A missing route parameter can arrive as the literal string
-            // "undefined"; never turn that into a /host/undefined/ API prefix.
+            // "undefined" (or as a repeated-parameter array); never turn that
+            // into a /host/undefined/ API prefix.
+            name = String(name)
             this._host = (name === "undefined" || name === "null") ? "" : name
         }
         return this._host

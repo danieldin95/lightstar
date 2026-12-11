@@ -265,7 +265,7 @@ export class Guest extends Container {
         let isAdmin = Role.isAdmin();
         let adminOnly = isAdmin ? '' : ' d-none';
         let disabled = (v.state === 'running' || v.state === 'paused' ) ? '' : 'disabled';
-        let host = Api.host();
+        let host = String(Api.host() || "");
         if (host === "undefined" || host === "null") {
             host = "";
         }
