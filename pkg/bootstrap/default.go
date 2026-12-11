@@ -48,12 +48,11 @@ run_auto() {
   for _f in "$AUTO"/*-"$_stage".sh; do
     [ -f "$_f" ] || continue
     _found=1
-    [ -x "$_f" ] || { say "ERROR: ${_f} is not executable (chmod +x)"; return 4; }
     say "auto $_stage: ${_f##*/}"
     # The stage scripts are plain project scripts: no platform variables or
     # files. The runner only sets the working directory, bounds the runtime and
     # captures their output in the platform log.
-    timeout "$_budget" "$_f" >>"$LOG" 2>&1 || { _rc=$?; return "$_rc"; }
+    timeout "$_budget" bash "$_f" >>"$LOG" 2>&1 || { _rc=$?; return "$_rc"; }
   done
   [ "$_found" = 1 ] && return 0 || return 198
 }
