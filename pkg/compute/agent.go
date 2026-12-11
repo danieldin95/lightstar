@@ -1,6 +1,7 @@
 package compute
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/danieldin95/lightstar/pkg/libstar"
@@ -54,4 +55,19 @@ func (d *Domain) GuestPing() error {
 		return libstar.NewErr("guest agent error: %s", strings.TrimSpace(out))
 	}
 	return nil
+}
+
+// GuestExec asks qemu-guest-agent to run a shell command as root and returns
+// the guest-exec status payload. The command runs asynchronously; callers use
+// the returned pid with the agent's guest-exec-status to collect its output.
+func (d *Domain) GuestExec(command string) (string, error) {
+	payload := fmt.Sprintf(`{"execute":"guest-exec","arguments":{"path":"/bin/sh","arg":["-c",%q],"capture-output":true}}`, command)
+	out, err := d.run("qemu-agent-command", d.domainRef(), payload)
+	if err != nil {
+		return "", err
+	}
+	if strings.Contains(out, `"error"`) {
+		return "", libstar.NewErr("guest agent error: %s", strings.TrimSpace(out))
+	}
+	return out, nil
 }

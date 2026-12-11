@@ -47,6 +47,7 @@ export class DiagnosticsWid extends Widget {
         this.selectedLog = "";
         this.bundleDetail = null;
         this.deleteTimer = 0;
+        this.retrying = false;
         this.render();
         this.bind();
     }
@@ -133,7 +134,8 @@ export class DiagnosticsWid extends Widget {
             .on("click.diagview", "[data-log-view]", (e) => this.viewLog($(e.currentTarget).attr("data-log-view")))
             .on("click.diagview", "[data-bundle-open]", (e) => this.openBundle($(e.currentTarget).attr("data-bundle-open")))
             .on("click.diagview", "[data-bundle-capture]", () => this.capture())
-            .on("click.diagview", "[data-bundle-delete]", (e) => this.armDelete($(e.currentTarget)));
+            .on("click.diagview", "[data-bundle-delete]", (e) => this.armDelete($(e.currentTarget)))
+            .on("click.diagview", "[data-bootstrap-retry]", (e) => this.retryBootstrap($(e.currentTarget)));
         modal.off(".diagnostics")
             .on("show.bs.modal.diagnostics", () => this.open())
             .on("hidden.bs.modal.diagnostics", () => this.close());
@@ -141,6 +143,7 @@ export class DiagnosticsWid extends Widget {
 
     open() {
         this.active = true;
+        this.retrying = false;
         this.view.find("[data-diag-title]").text(`${I18N.i("diagnostics")} · ${this.name}`);
         this.reset();
         this.loadAll();
@@ -238,6 +241,8 @@ export class DiagnosticsWid extends Widget {
 
     renderVerdict(report) {
         const tone = this.verdictTone(report);
+        const retryable = ["bootstrap_post_create_failed", "bootstrap_clone_failed",
+            "bootstrap_timeout"].includes(report.errorClass);
         const refs = Array.isArray(report.evidenceRefs) ? report.evidenceRefs : [];
         const rows = [];
         if (report.stage) {
@@ -262,7 +267,8 @@ export class DiagnosticsWid extends Widget {
                 <span class="badge badge-${tone} diag-class">${this.esc(report.errorClass || "unknown")}</span>
                 <span class="badge badge-${report.envSide ? "danger" : "secondary"}">${this.esc(this.verdictLabel(report))}</span>
                 ${report.pending ? `<span class="badge badge-warning">${I18N.i("pending")}</span>` : ""}
-                <span class="small text-muted ml-2">${this.esc(report.classifier || "")}</span>
+                <span class="small text-muted">${this.esc(report.classifier || "")}</span>
+                ${retryable ? `<button type="button" class="btn btn-outline-warning btn-sm ml-auto" data-bootstrap-retry ${this.retrying ? "disabled" : ""}>${this.retrying ? I18N.i("retrying") : I18N.i("retry setup")}</button>` : ""}
             </div>
             <dl class="row detail-fields diag-fields mb-0">
                 ${rows.map(([label, value]) => `
@@ -270,6 +276,66 @@ export class DiagnosticsWid extends Widget {
                 <dd class="col-sm-8 col-lg-9">${value}</dd>`).join("")}
             </dl>
         </div>`;
+    }
+
+    // retryBootstrap re-runs the saved project setup through the guest agent
+    // and keeps the verdict live until the bootstrap reports a new state.
+    retryBootstrap(btn) {
+        if (this.retrying) {
+            return;
+        }
+        const api = this.facts();
+        const done = () => {
+            this.retrying = true;
+            this.pollRetry(0);
+        };
+        const fail = (e, reason) => {
+            this.retrying = false;
+            this.fail(e, reason);
+        };
+        btn.prop("disabled", true);
+        if (this.environment) {
+            api.retryBootstrap(this.environment, done, fail);
+        } else {
+            api.retryBootstrap(this.uuid, done, fail);
+        }
+    }
+
+    pollRetry(attempt) {
+        if (!this.active) {
+            this.retrying = false;
+            return;
+        }
+        const failures = ["bootstrap_post_create_failed", "bootstrap_clone_failed", "bootstrap_timeout"];
+        const done = (resp) => {
+            if (!this.active) {
+                this.retrying = false;
+                return;
+            }
+            const report = resp || {};
+            if (this.tab === "verdict") {
+                this.pane("verdict").html(this.renderVerdict(report));
+            }
+            if (failures.includes(report.errorClass) && attempt < 60) {
+                window.setTimeout(() => this.pollRetry(attempt + 1), 3000);
+                return;
+            }
+            this.retrying = false;
+            this.loadAll();
+        };
+        const fail = () => {
+            if (attempt < 60) {
+                window.setTimeout(() => this.pollRetry(attempt + 1), 3000);
+                return;
+            }
+            this.retrying = false;
+        };
+        const api = this.facts();
+        if (this.environment) {
+            api.diagnostics(this.environment, done, fail);
+        } else {
+            api.diagnostics(this.uuid, done, fail);
+        }
     }
 
     // ---------------------------------------------------------------- logs ---

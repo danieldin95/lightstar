@@ -839,5 +839,7 @@
   "template basics": "Template basics",
   "default resources": "Default resources",
   "collapse navigation": "Collapse navigation",
-  "expand navigation": "Expand navigation"
+  "expand navigation": "Expand navigation",
+  "retry setup": "Retry setup",
+  "retrying": "Retrying…"
 }

@@ -839,5 +839,7 @@
   "template basics": "模板基本信息",
   "default resources": "默认资源",
   "collapse navigation": "收起导航",
-  "expand navigation": "展开导航"
+  "expand navigation": "展开导航",
+  "retry setup": "重试安装",
+  "retrying": "重试中…"
 }

@@ -207,6 +207,14 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		postCreate = DefaultPostCreate
 	}
 	commands := "set -e\ncd " + shellQuote(repoPath) + "\n" + postCreate
+	// Keep the setup script and a root wrapper in the guest so the
+	// diagnostics Retry button can re-run it through qemu-guest-agent.
+	script = append(script,
+		"install -d /var/lib/lightstar-bootstrap 2>/dev/null || true",
+		"{ cat > /var/lib/lightstar-bootstrap/post-create.sh 2>/dev/null <<'LIGHTSTAR_POST_CREATE'\n"+postCreate+"\nLIGHTSTAR_POST_CREATE\n} || true",
+		"{ cat > /var/lib/lightstar-bootstrap/retry.sh 2>/dev/null <<'LIGHTSTAR_RETRY'\nsu - "+user+" -c "+shellQuote("cd "+repoPath+" && bash /var/lib/lightstar-bootstrap/post-create.sh")+"\nLIGHTSTAR_RETRY\n} || true",
+		"chmod 0644 /var/lib/lightstar-bootstrap/post-create.sh 2>/dev/null || true",
+		"chmod 0755 /var/lib/lightstar-bootstrap/retry.sh 2>/dev/null || true")
 	script = append(script,
 		"mark post-create running",
 		"su - "+user+" -c "+shellQuote(commands)+" || { rc=$?; mark post-create failed $rc; exit $rc; }",

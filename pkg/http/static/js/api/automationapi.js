@@ -233,6 +233,10 @@ export class GuestFactsApi extends V1Api {
         this.getJSON("/instance/" + encodeURIComponent(uuid) + "/diagnostics", done, fail);
     }
 
+    retryBootstrap(uuid, done, fail) {
+        this.request("POST", "/instance/" + encodeURIComponent(uuid) + "/bootstrap/retry", {}, done, fail);
+    }
+
     logs(uuid, done, fail) {
         this.getJSON("/instance/" + encodeURIComponent(uuid) + "/logs", done, fail);
     }
@@ -283,6 +287,10 @@ export class GuestFactsApi extends V1Api {
 export class EnvironmentFactsApi extends V1Api {
     diagnostics(name, done, fail) {
         this.getJSON("/environment/" + encodeURIComponent(name) + "/diagnostics", done, fail);
+    }
+
+    retryBootstrap(name, done, fail) {
+        this.request("POST", "/environment/" + encodeURIComponent(name) + "/bootstrap/retry", {}, done, fail);
     }
 
     diff(name, done, fail) {
