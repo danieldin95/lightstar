@@ -21,15 +21,16 @@ export class Api {
         } else {
             this.uuids = [];
         }
-        this._host = Api._host || ""
+        this._host = Api.cleanHost(Api._host)
         // Silent APIs report failures to their caller only, no toast.
         this.silent = props.silent === true;
     }
 
     url(suffix) {
         suffix = suffix || "";
-        if (this._host !== "") {
-            return `/host/${this._host}/api${suffix}`
+        let host = Api.cleanHost(this._host);
+        if (host !== "") {
+            return `/host/${host}/api${suffix}`
         }
         return `/api${suffix}`
     }
@@ -104,10 +105,21 @@ export class Api {
     // static func.
     static path(url) {
         url = url || "";
-        if (this._host !== "") {
-            return `/host/${this._host}/${url}`;
+        let host = Api.cleanHost(this._host);
+        if (host !== "") {
+            return `/host/${host}/${url}`;
         }
         return url;
+    }
+
+    // cleanHost normalizes a host that may arrive as an array (repeated node
+    // parameters) or as the literal strings undefined/null.
+    static cleanHost(name) {
+        let host = String(name || "");
+        if (host === "undefined" || host === "null") {
+            return "";
+        }
+        return host;
     }
 
     static host(name) {
