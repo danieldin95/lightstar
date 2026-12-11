@@ -40,6 +40,14 @@
     max-width: 94vw;
 }
 
+#sshModal .modal-content {
+    height: min(520px, 90vh);
+}
+
+#sshModal .modal-body {
+    overflow-y: auto;
+}
+
 /* The guest creation wizard keeps its established size. */
 #createGuestModal .modal-lg {
     width: 800px;
