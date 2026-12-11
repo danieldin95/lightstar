@@ -14,7 +14,7 @@ hyper="${LIGHTSTAR_HYPER:-qemu:///system}"
 level="${LIGHTSTAR_LOG_LEVEL:-2}"
 
 log() {
-    echo "lightstar: $*" >&2
+    echo "star: $*" >&2
 }
 
 mkdir -p "$conf" "$cert"
