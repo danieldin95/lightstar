@@ -51,8 +51,13 @@ run_auto() {
     say "auto $_stage: ${_f##*/}"
     # The stage scripts are plain project scripts: no platform variables or
     # files. The runner only sets the working directory, bounds the runtime and
-    # captures their output in the platform log.
-    timeout "$_budget" bash "$_f" >>"$LOG" 2>&1 || { _rc=$?; return "$_rc"; }
+    # streams their output to the console and the platform log, so a timeout
+    # still shows how far the stage got.
+    timeout "$_budget" bash "$_f" 2>&1 | tee -a "$LOG" || {
+        _rc=${PIPESTATUS[0]}
+        say "auto $_stage failed rc=$_rc"
+        return "$_rc"
+    }
   done
   [ "$_found" = 1 ] && return 0 || return 198
 }
