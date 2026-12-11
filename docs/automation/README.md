@@ -25,7 +25,7 @@
 
 ## 新增一个项目
 
-1. 建 `.star/auto/`，按阶段放 `10-prepare.sh`、`20-build.sh`、`30-case.sh`、`90-post.sh`（可多个，按文件名排序；`chmod +x`）。创建环境时 **postCreate 留空**，平台会自动扫描这里。
+1. 建 `.star/auto/`，按阶段放 `10-prepare.sh`、`20-build.sh`、`30-case.sh`、`90-post.sh`（可多个，按文件名排序，无需 `chmod +x`）。创建环境时 **postCreate 留空**，平台会自动扫描这里。
 2. 只有需要自定义基础依赖/生命周期时，才从 `templates/postcreate-{debian,centos}.sh` 复制 `.star/postcreate.sh`，创建环境时把它的内容作为 postCreate 提交（用户命令优先，平台不再扫描 auto）。
 3. 同目录建 `.star/PROJECT.md`，从 `templates/PROJECT.md` 复制后填写。
 4. 按 `SKILL.md`「创建环境」跑一次，确认 `bootstrap.state=done`、控制台有最终摘要、产物已回收。

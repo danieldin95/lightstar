@@ -147,7 +147,7 @@ curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application
 | 目录 | `<repo>/.star/auto/`（可用 `AUTO` 环境变量覆盖） |
 | 命名 | `<NN>-<stage>.sh`：`NN` 决定执行顺序（自然排序），`stage ∈ prepare\|build\|case\|post` |
 | 示例 | `10-prepare.sh`、`20-build.sh`、`30-case.sh`、`90-post.sh` |
-| 可执行 | 必须 `chmod +x`；平台按路径直接执行，不经过 `bash <file>` |
+| 可执行 | 不需要 `chmod +x`；平台用 `bash <file>` 执行 |
 | 工作目录 | clone 后的仓库根目录 |
 | 脚本接口 | **无**：普通项目脚本，不读平台变量、不写平台文件；平台只负责 cwd、超时和输出收集 |
 | 输出 | stdout/stderr 由平台重定向进 `$LOG`；脚本不要往控制台刷屏 |
