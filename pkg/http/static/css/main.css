@@ -5687,5 +5687,5 @@ select {
 
 /* The tab panes follow the tab strip's inset instead of touching the edge. */
 [data-pane] {
-    padding: .6rem 1.5rem 1rem;
+    padding: .4rem 1rem .8rem;
 }
