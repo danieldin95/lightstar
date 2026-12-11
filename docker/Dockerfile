@@ -14,6 +14,7 @@ COPY go.mod go.sum VERSION ./
 COPY vendor ./vendor
 COPY cmd ./cmd
 COPY pkg ./pkg
+COPY scripts ./scripts
 
 # Version, build date and commit are baked in here, not passed by compose or
 # make: the VERSION file is authoritative, and an explicit --build-arg wins.
