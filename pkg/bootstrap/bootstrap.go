@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	guestscript "github.com/danieldin95/lightstar/dist/script"
 	"gopkg.in/yaml.v2"
 )
 
@@ -212,7 +213,9 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 	script = append(script,
 		"install -d /var/lib/lightstar-bootstrap 2>/dev/null || true",
 		"{ cat > /var/lib/lightstar-bootstrap/post-create.sh 2>/dev/null <<'LIGHTSTAR_POST_CREATE'\n"+postCreate+"\nLIGHTSTAR_POST_CREATE\n} || true",
-		"{ cat > /var/lib/lightstar-bootstrap/retry.sh 2>/dev/null <<'LIGHTSTAR_RETRY'\nsu - "+user+" -c "+shellQuote("cd "+repoPath+" && bash /var/lib/lightstar-bootstrap/post-create.sh")+"\nLIGHTSTAR_RETRY\n} || true",
+		"{ cat > /var/lib/lightstar-bootstrap/retry.sh 2>/dev/null <<'LIGHTSTAR_RETRY'\n"+guestscript.Retry+"\nLIGHTSTAR_RETRY\n} || true",
+		"printf 'BOOT_USER=%s\\n' "+shellQuote(user)+" > /var/lib/lightstar-bootstrap/env 2>/dev/null || true",
+		"printf 'BOOT_REPO=%s\\n' "+shellQuote(repoPath)+" >> /var/lib/lightstar-bootstrap/env 2>/dev/null || true",
 		"chmod 0644 /var/lib/lightstar-bootstrap/post-create.sh 2>/dev/null || true",
 		"chmod 0755 /var/lib/lightstar-bootstrap/retry.sh 2>/dev/null || true")
 	script = append(script,
