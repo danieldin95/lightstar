@@ -86,6 +86,70 @@ func TestUserDataPublicRepo(t *testing.T) {
 	}
 }
 
+func TestUserDataProjectAutomation(t *testing.T) {
+	for _, test := range []struct {
+		name, commands, wantStage, wantOutput string
+		hooks                                 bool
+	}{
+		{name: "clone only", wantStage: "clone"},
+		{name: "default hooks", hooks: true, wantStage: "post-create", wantOutput: "test-auto_RESULT rc=7"},
+		{name: "explicit commands", hooks: true, commands: "echo custom-post-create", wantStage: "post-create", wantOutput: "custom-post-create"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			repo := filepath.Join(dir, "repo with space's")
+			bin := filepath.Join(dir, "bin")
+			for _, path := range []string{repo, bin} {
+				if err := os.Mkdir(path, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(bin, "timeout"), []byte("#!/bin/sh\nshift\nexec \"$@\"\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if test.hooks {
+				auto := filepath.Join(repo, ".star", "auto")
+				if err := os.MkdirAll(auto, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(auto, "30-case.sh"), []byte("#!/bin/sh\necho case-ran\nexit 7\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("AUTO", "")
+			t.Setenv("LIGHTSTAR_JOB", "test-auto")
+			stageLog := filepath.Join(dir, "star-auto.log")
+			t.Setenv("LIGHTSTAR_LOG", stageLog)
+			logPath := filepath.Join(dir, "bootstrap.log")
+			data, err := UserData(Config{User: "ubuntu", RepoURL: "https://example.com/repo.git", RepoPath: repo,
+				PostCreate: test.commands, LogPath: logPath})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runScript(t, data, dir, `install() { return 0; }
+su() { case "$4" in *"git clone"*) return 0;; *) bash -c "$4";; esac; }
+`)
+			logText, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, transcript, cut := ParseConsole(string(logText))
+			if cut || status.State != "done" || status.Stage != test.wantStage || !strings.Contains(transcript, test.wantOutput) {
+				t.Fatalf("status = %+v transcript = %q", status, transcript)
+			}
+			stageText, err := os.ReadFile(stageLog)
+			if test.hooks && test.commands == "" {
+				if err != nil || !strings.Contains(string(stageText), "case-ran") {
+					t.Fatalf("case log = %q, %v", stageText, err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("unexpected automation log = %q, %v", stageText, err)
+			}
+		})
+	}
+}
+
 func TestUserDataMultilinePostCommands(t *testing.T) {
 	for _, tc := range []struct {
 		name, commands, want string

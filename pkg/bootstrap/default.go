@@ -1,10 +1,8 @@
 package bootstrap
 
-// DefaultPostCreate is what the platform runs when a project environment does
-// not supply project.postCreate. Instead of a fixed command list it scans the
-// project's .star/auto/ directory and runs the stage scripts in order, so
-// a repository can describe its own automation without the caller repeating it
-// in every environment request.
+// DefaultPostCreate runs when the project has a .star/auto directory and the
+// caller leaves project.postCreate blank. It runs the project's stage scripts
+// in order.
 //
 // Stage scripts are named <NN>-<stage>.sh with stage in prepare|build|case|post;
 // missing prepare/build/post are skipped, a missing case is a configuration

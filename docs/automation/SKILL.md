@@ -83,7 +83,7 @@ curl -sk -H "Authorization: Bearer $TOKEN" "$LS/api/v1/task/<id>"
 
 `postCreate` **可选**，两种模式：
 
-- **留空**：平台执行内置 auto runner，扫描仓库里的 `.star/auto/`，按阶段执行脚本（见下文“项目 hook”）。适合“命令都写在仓库里”的项目，创建请求里不重复。
+- **留空**：仓库有 `.star/auto/` 时，平台使用内置 runner 按阶段执行脚本（见下文“项目 hook”）。仓库没有该目录时，bootstrap 在克隆完成后结束。
 - **提供**：整段命令原样提交，平台不再扫描 auto 目录（用户命令优先）。需要自定义基础依赖/生命周期时使用，通常来自项目仓库的 `.star/postcreate.sh`。
 
 提供自定义命令时，创建时把脚本内容整体提交（不是路径）：
@@ -124,7 +124,7 @@ curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application
 - 不带 `?async=true` 会同步等待建机（约 10–60s）；长任务不影响，postCreate 在客户机内继续跑。
 - 常见错误：409 `already_exists`（同名环境/创建中）、422 `invalid_template`/`project_unreachable`/`invalid_auth`。
 - 同名环境不覆盖：重跑必须先 `DELETE`。
-- `postCreate` 留空时，仓库里没有 `.star/auto/*-case.sh` 会让 bootstrap 直接 failed（配置错误），不会“起来了但没跑用例”。
+- 内置 runner 启动后，`.star/auto/` 中缺少 `*-case.sh` 会导致 bootstrap 以配置错误结束。
 
 ## bootstrap 契约
 

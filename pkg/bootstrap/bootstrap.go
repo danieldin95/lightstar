@@ -198,14 +198,18 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		"su - "+user+" -c "+shellQuote(clone)+" || { rc=$?; mark clone failed $rc; exit $rc; }")
 	postCreate := strings.ReplaceAll(cfg.PostCreate, "\r\n", "\n")
 	postCreate = strings.TrimSpace(strings.ReplaceAll(postCreate, "\r", "\n"))
-	if postCreate != "" {
-		commands := "set -e\ncd " + shellQuote(repoPath) + "\n" + postCreate
-		script = append(script,
-			"mark post-create running",
-			"su - "+user+" -c "+shellQuote(commands)+" || { rc=$?; mark post-create failed $rc; exit $rc; }",
-			"mark post-create done")
-	} else {
-		script = append(script, "mark clone done")
+	useProjectAutomation := postCreate == ""
+	if useProjectAutomation {
+		script = append(script, "if [ -d "+shellQuote(path.Join(repoPath, ".star/auto"))+" ]; then")
+		postCreate = DefaultPostCreate
+	}
+	commands := "set -e\ncd " + shellQuote(repoPath) + "\n" + postCreate
+	script = append(script,
+		"mark post-create running",
+		"su - "+user+" -c "+shellQuote(commands)+" || { rc=$?; mark post-create failed $rc; exit $rc; }",
+		"mark post-create done")
+	if useProjectAutomation {
+		script = append(script, "else", "mark clone done", "fi")
 	}
 
 	userData := map[interface{}]interface{}{
