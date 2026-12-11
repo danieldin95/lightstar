@@ -59,6 +59,9 @@ class ImageRegisterWid extends FormModalWid {
             </div>
             <div class="modal-body">
                 <form>
+                <section class="card">
+                    <h2 class="card-header">{{'image' | i}}</h2>
+                    <div class="card-body">
                 <div class="form-row">
                     <div class="form-group col-12 col-md-6">
                         <label for="imageName" class="col-form-label-sm">{{'image name' | i}}</label>
@@ -74,6 +77,13 @@ class ImageRegisterWid extends FormModalWid {
                         <input type="text" class="form-control form-control-sm" id="imageFile"
                                name="file" value="" placeholder="ubuntu-24.04.qcow2"/>
                     </div>
+                </div>
+                    </div>
+                </section>
+                <section class="card">
+                    <h2 class="card-header">{{'details' | i}}</h2>
+                    <div class="card-body">
+                <div class="form-row">
                     <div class="form-group col-12 col-md-4">
                         <label for="imageFamily" class="col-form-label-sm">{{'operating system' | i}}</label>
                         <select class="select-lg" id="imageFamily" name="osFamily">
@@ -96,6 +106,8 @@ class ImageRegisterWid extends FormModalWid {
                                name="sha256" value="" placeholder="optional"/>
                     </div>
                 </div>
+                    </div>
+                </section>
                 </form>
             </div>
             <div class="modal-footer">
