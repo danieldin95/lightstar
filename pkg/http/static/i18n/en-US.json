@@ -15,7 +15,7 @@
   "setting": "Settings",
   "change password": "Change password",
   "logout": "Log out",
-  "local datastores": "Local datastores",
+  "local datastores": "Datastores",
   "virtual networks": "Virtual networks",
   "node bridges": "Linux bridges",
   "create bridge": "Create bridge",

@@ -15,7 +15,7 @@
   "setting": "设置",
   "change password": "修改密码",
   "logout": "登出",
-  "local datastores": "本地数据存储",
+  "local datastores": "数据存储",
   "virtual networks": "虚拟网络",
   "node bridges": "Linux 网桥",
   "create bridge": "新建网桥",
