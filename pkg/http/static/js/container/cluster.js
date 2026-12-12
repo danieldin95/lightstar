@@ -49,11 +49,50 @@ export class Cluster extends Container {
         this.title(I18N.i("cluster"));
 
         $(this.id("#refresh")).off("click").on("click", () => this.refresh());
+        $(this.id("#add-node")).off("click").on("click", () => this.openAddNode());
+        $(this.id("#add-node-submit")).off("click").on("click", () => this.submitAddNode());
         $(this.id("#filter")).off("input").on("input", (e) => {
             this.filter($(e.currentTarget).val() || "");
         });
 
         this.refresh();
+    }
+
+    openAddNode() {
+        $(this.id("#add-node-error")).addClass("d-none").text("");
+        $(this.id("#add-node-name, #add-node-url, #add-node-token")).val("");
+        $(this.id("#add-node-submit")).prop("disabled", false);
+        $(this.id("#add-node-modal")).modal("show");
+    }
+
+    submitAddNode() {
+        const name = String($(this.id("#add-node-name")).val() || "").trim();
+        const url = String($(this.id("#add-node-url")).val() || "").trim();
+        const token = String($(this.id("#add-node-token")).val() || "").trim();
+        const fail = (message) => {
+            $(this.id("#add-node-error")).text(message).removeClass("d-none");
+            $(this.id("#add-node-submit")).prop("disabled", false);
+        };
+        if (!name) {
+            fail(I18N.i("node name"));
+            return;
+        }
+        if (!url) {
+            fail(I18N.i("node address"));
+            return;
+        }
+        if (!token) {
+            fail(I18N.i("api token"));
+            return;
+        }
+        $(this.id("#add-node-submit")).prop("disabled", true);
+        this.api.addNode({name: name, url: url, token: token}, () => {
+            $(this.id("#add-node-modal")).modal("hide");
+            Alert.success("tasks", I18N.i("node created"));
+            this.refresh();
+        }, (err) => {
+            fail(ClusterApi.reason(err));
+        });
     }
 
     // A node can be briefly unreachable while the page is open (probe,
@@ -401,6 +440,9 @@ export class Cluster extends Container {
                     </div>
                     <div class="col-auto list-toolbar-right">
                         <span id="cluster-updated" class="text-muted mr-2"></span>
+                        <button id="add-node" type="button" class="btn btn-outline-info btn-sm mr-2">
+                            <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'add' | i}} {{'node' | i}}
+                        </button>
                         <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
                             <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
                         </button>
@@ -464,6 +506,41 @@ export class Cluster extends Container {
                         <tr><td colspan="6" class="text-center text-muted">{{'loading instances' | i}}</td></tr>
                         </tbody>
                     </table>
+                </div>
+            </div>
+        </div>
+        <div id="add-node-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
+            <div class="modal-dialog" role="document">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title">{{'add' | i}} {{'node' | i}}</h5>
+                        <button type="button" class="close" data-dismiss="modal" aria-label="{{'close' | i}}">
+                            <span aria-hidden="true">&times;</span>
+                        </button>
+                    </div>
+                    <div class="modal-body">
+                        <div id="add-node-error" class="alert alert-danger d-none py-2" role="alert"></div>
+                        <div class="form-group">
+                            <label for="add-node-name">{{'node name' | i}}</label>
+                            <input id="add-node-name" type="text" class="form-control" autocomplete="off"
+                                   placeholder="node-a">
+                        </div>
+                        <div class="form-group">
+                            <label for="add-node-url">{{'node address' | i}}</label>
+                            <input id="add-node-url" type="text" class="form-control" autocomplete="off"
+                                   placeholder="https://10.0.0.11:10010">
+                            <small class="form-text text-muted">{{'node address' | i}}</small>
+                        </div>
+                        <div class="form-group">
+                            <label for="add-node-token">{{'api token' | i}}</label>
+                            <input id="add-node-token" type="password" class="form-control"
+                                   autocomplete="new-password" placeholder="lst_...">
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">{{'cancel' | i}}</button>
+                        <button id="add-node-submit" type="button" class="btn btn-outline-info btn-sm">{{'add' | i}}</button>
+                    </div>
                 </div>
             </div>
         </div>

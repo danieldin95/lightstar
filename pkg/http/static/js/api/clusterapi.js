@@ -26,6 +26,12 @@ export class ClusterApi extends V1Api {
         this.getJSON("/nodes", done, fail);
     }
 
+    // Registers a node. The node service token is write-only from the
+    // dashboard's point of view: it is sealed in nodes.json by the manager.
+    addNode(body, done, fail) {
+        this.postJSON("/nodes", body, done, fail);
+    }
+
     // Instances across every reachable node. The manager caps limit at 1000;
     // the MVP table renders a single page, so ask for the maximum up front.
     instances(done, fail) {
