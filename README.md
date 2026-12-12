@@ -166,19 +166,23 @@ as soon as the token is revoked or expires.
 
 Tokens are usually issued from four permission-group presets. A group is
 expanded to the fine scopes below when the token is created, the stored token
-keeps the expanded list, and API responses also report the matching `groups`:
+keeps the expanded list, and API responses also report the matching `groups`.
+The identifiers stay stable for the API and CLI; the Dashboard shows the
+capability name so the label matches what the group really grants:
 
-| Group | Expands to |
-| --- | --- |
-| `ci-read` | `instance:r` |
-| `ci-write` | `instance:rw` |
-| `admin-read` | `template:r`, `image:r`, `secret:r` |
-| `admin-write` | `template:rw`, `image:rw`, `secret:rw` |
+| Group id | Expands to | Dashboard label |
+| --- | --- | --- |
+| `ci-read` | `instance:r` | Guest instances · read only |
+| `ci-write` | `instance:rw` | Guest instances · read/write |
+| `admin-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
+| `admin-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
 
 Group names are accepted wherever a scope is: `startctl token create ci
 --scope ci-write --scope admin-read ...` or the four checkboxes in the Dashboard
-create dialog. Fine scopes can still be mixed in, and a token created with only
-fine scopes reports every group whose complete scope set it holds.
+create dialog. The descriptive aliases `instance-read`, `instance-write`,
+`catalog-read` and `catalog-write` are accepted as well. Fine scopes can still be
+mixed in, and a token created with only fine scopes reports every group whose
+complete scope set it holds.
 
 A guest signed in with a token gets a permission-gated **Automation Center**:
 the rail entry appears as soon as the token carries any scope, the Deploy Keys

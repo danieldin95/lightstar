@@ -142,19 +142,21 @@ Token 由管理员创建（在 **用户 → 访问令牌** 标签页为任意账
 被吊销或过期后立即失效。
 
 Token 通常用四个权限组签发。创建时权限组会展开为下面的细粒度 scope，令牌保存
-展开后的列表，API 响应同时返回匹配的 `groups`：
+展开后的列表，API 响应同时返回匹配的 `groups`。组标识符对 API/CLI 保持稳定，
+Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 
-| 权限组 | 展开为 |
-| --- | --- |
-| `ci-read` | `instance:r` |
-| `ci-write` | `instance:rw` |
-| `admin-read` | `template:r`、`image:r`、`secret:r` |
-| `admin-write` | `template:rw`、`image:rw`、`secret:rw` |
+| 权限组标识 | 展开为 | Dashboard 显示 |
+| --- | --- | --- |
+| `ci-read` | `instance:r` | 客户机实例 · 只读 |
+| `ci-write` | `instance:rw` | 客户机实例 · 读写 |
+| `admin-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
+| `admin-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
 
 凡接受 scope 的地方都可以直接使用权限组名：`startctl token create ci
 --scope ci-write --scope admin-read ...`，或 Dashboard 创建对话框里的四个复选
-框。也可以混用细粒度 scope；只用细粒度 scope 创建的 Token 同样会报告其完整持有
-的权限组。
+框。也接受描述性别名 `instance-read`、`instance-write`、`catalog-read`、
+`catalog-write`。也可以混用细粒度 scope；只用细粒度 scope 创建的 Token 同样会
+报告其完整持有的权限组。
 
 以 Token 登录的客户机角色会看到按权限控制的 **自动化中心**：Token 带任意 scope
 就会出现导航入口，**部署密钥** 标签页需要 `secret:r` 或 `secret:rw`，创建/写入

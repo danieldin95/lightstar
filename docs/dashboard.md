@@ -182,14 +182,15 @@ tokens.
 
 Tokens are normally issued from four permission groups, which the server
 expands to the fine scopes at creation time (the token stores the expanded
-list) and reports back as `groups`:
+list) and reports back as `groups`. The identifiers stay stable for the API and
+CLI; the dialog and badges show the capability name:
 
-| Group | Expands to |
-| --- | --- |
-| `ci-read` | `instance:r` |
-| `ci-write` | `instance:rw` |
-| `admin-read` | `template:r`, `image:r`, `secret:r` |
-| `admin-write` | `template:rw`, `image:rw`, `secret:rw` |
+| Group id | Expands to | Dashboard label |
+| --- | --- | --- |
+| `ci-read` | `instance:r` | Guest instances · read only |
+| `ci-write` | `instance:rw` | Guest instances · read/write |
+| `admin-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
+| `admin-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
 
 The create dialog offers one checkbox per group, defaults to `ci-write`, and
 shows the fine scopes each preset grants; the token list and detail dialog show

@@ -323,7 +323,7 @@ export class TokensPage extends AutomationPage {
             return "-";
         }
         return groups.map((group) =>
-            `<span class="badge badge-info mr-1" data-token-group="${this.esc(group)}" title="${this.esc(group)}">${this.esc(group)}</span>`).join("");
+            `<span class="badge badge-info mr-1" data-token-group="${this.esc(group)}" title="${this.esc(Permission.groupLabel(group))} (${this.esc(group)})">${this.esc(Permission.groupShortLabel(group))}</span>`).join("");
     }
 
     detailFields(item) {
@@ -368,10 +368,12 @@ export class TokensPage extends AutomationPage {
     reveal(created) {
         const token = (created && created.token) || "";
         const groups = this.tokenGroups(created);
+        const groupText = groups.map((group) =>
+            `${Permission.groupShortLabel(group)} (${group})`).join(", ");
         this.q("#tokenReveal").html(`
             <div class="alert alert-warning">${I18N.i("token only shown once")}</div>
             <p class="mb-2">${I18N.i("name")}: <b>${(created && created.name) || ""}</b>
-               · ${I18N.i("permission groups")}: <code>${this.esc(groups.join(", ")) || "-"}</code>
+               · ${I18N.i("permission groups")}: <code>${this.esc(groupText) || "-"}</code>
                · ${I18N.i("scopes")}: <code>${(created && (created.scopes || []).join(", ")) || ""}</code></p>
             <div class="input-group input-group-sm">
                 <input type="text" class="form-control" id="tokenPlain" readonly value="${token}">

@@ -68,15 +68,36 @@ var scopeGroups = map[string][]string{
 	GroupAdminWrite: {ScopeTemplateRW, ScopeImageRW, ScopeSecretRW},
 }
 
-// IsScopeGroup reports whether name is a token permission group.
+// scopeGroupAliases are the descriptive names for the same presets. The short
+// identifiers above stay stable for existing API/CLI clients and the groups
+// reported by the API; either spelling is accepted when creating a token.
+var scopeGroupAliases = map[string]string{
+	"instance-read":  GroupCIRead,
+	"instance-write": GroupCIWrite,
+	"catalog-read":   GroupAdminRead,
+	"catalog-write":  GroupAdminWrite,
+}
+
+// resolveScopeGroup maps a canonical or descriptive group name to its preset.
+func resolveScopeGroup(name string) (string, []string, bool) {
+	if canonical, ok := scopeGroupAliases[name]; ok {
+		name = canonical
+	}
+	scopes, ok := scopeGroups[name]
+	return name, scopes, ok
+}
+
+// IsScopeGroup reports whether name is a token permission group, including its
+// descriptive alias.
 func IsScopeGroup(name string) bool {
-	_, ok := scopeGroups[name]
+	_, _, ok := resolveScopeGroup(name)
 	return ok
 }
 
 // ScopeGroupScopes returns the fine-grained scopes a permission group grants.
+// A descriptive alias resolves to the same preset.
 func ScopeGroupScopes(name string) []string {
-	scopes, ok := scopeGroups[name]
+	_, scopes, ok := resolveScopeGroup(name)
 	if !ok {
 		return nil
 	}
@@ -206,7 +227,7 @@ func NormalizeScopes(scopes []string) ([]string, error) {
 		if value == "" {
 			continue
 		}
-		if group, ok := scopeGroups[value]; ok {
+		if _, group, ok := resolveScopeGroup(value); ok {
 			for _, scope := range group {
 				appendScope(scope)
 			}

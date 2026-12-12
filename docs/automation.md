@@ -300,17 +300,19 @@ cloud-init user-data 与 deploy key 不会进入证据包。
 ### 4.1 权限组（ci-read / ci-write / admin-read / admin-write）
 
 日常签发 Token 不需要记细粒度 scope，可以直接用四个权限组；服务端在创建时把它们
-展开为已有的 scope，令牌保存展开后的列表，API 响应同时返回 `groups`：
+展开为已有的 scope，令牌保存展开后的列表，API 响应同时返回 `groups`。组标识符对
+API/CLI 稳定，Dashboard 用实际能力名称展示：
 
-| 权限组 | 展开为 |
-| --- | --- |
-| `ci-read` | `instance:r` |
-| `ci-write` | `instance:rw` |
-| `admin-read` | `template:r`、`image:r`、`secret:r` |
-| `admin-write` | `template:rw`、`image:rw`、`secret:rw` |
+| 权限组标识 | 展开为 | Dashboard 显示 |
+| --- | --- | --- |
+| `ci-read` | `instance:r` | 客户机实例 · 只读 |
+| `ci-write` | `instance:rw` | 客户机实例 · 读写 |
+| `admin-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
+| `admin-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
 
 权限组可以和细粒度 scope 混用、会自动去重，顺序按组的定义展开；未知名称仍然报错。
-例如 CI 需要读写客户机并读取镜像/模板/部署密钥时：
+也接受描述性别名 `instance-read`、`instance-write`、`catalog-read`、`catalog-write`，
+它们解析到同样的稳定标识。例如 CI 需要读写客户机并读取镜像/模板/部署密钥时：
 
 ```bash
 startctl --url "$LS" --password "$LIGHTSTAR_PASSWORD" \

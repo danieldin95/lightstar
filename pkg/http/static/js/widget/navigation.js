@@ -403,6 +403,7 @@ export class NavigationWid extends Widget {
             v.tokenGroupBadges = v.tokenGroups.map((group) => ({
                 name: group,
                 label: Permission.groupLabel(group) || group,
+                short: Permission.groupShortLabel(group) || group,
             }));
         }
         return this.compile(`
@@ -526,7 +527,7 @@ export class NavigationWid extends Widget {
                             <span class="nav-token-groups">
                                 {{each tokenGroupBadges badge}}
                                 <span class="badge badge-info nav-group-badge" data-token-group="{{badge.name}}"
-                                      title="{{badge.label}}">{{badge.name}}</span>
+                                      title="{{badge.label}} ({{badge.name}})">{{badge.short}}</span>
                                 {{/each}}
                             </span>
                         </div>

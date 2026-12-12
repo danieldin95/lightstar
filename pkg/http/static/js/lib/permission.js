@@ -12,6 +12,15 @@ const GROUP_SCOPE_MAP = {
     "admin-write": ["template:rw", "image:rw", "secret:rw"],
 };
 
+// Compact capability names for badges. They describe what the preset really
+// grants; the identifiers above stay stable for the API, CLI and stored tokens.
+const GROUP_SHORT_LABELS = {
+    "ci-read": "instances:r",
+    "ci-write": "instances:rw",
+    "admin-read": "catalog:r",
+    "admin-write": "catalog:rw",
+};
+
 export const GROUPS = GROUP_ORDER;
 
 export const GROUP_SCOPES = GROUP_SCOPE_MAP;
@@ -168,6 +177,12 @@ export class Permission {
     static groupLabel(name) {
         const key = "permission group " + name;
         return I18N.i(key) || name;
+    }
+
+    // Short capability name shown in badges; the raw group id stays in the
+    // data attribute and tooltip for API/CLI compatibility.
+    static groupShortLabel(name) {
+        return GROUP_SHORT_LABELS[name] || name;
     }
 
     static groupDescription(name) {

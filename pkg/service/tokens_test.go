@@ -224,6 +224,14 @@ func TestNormalizeScopes(t *testing.T) {
 			[]string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW, ScopeInstanceRW}, false},
 		{"group repeated", []string{GroupCIRead, GroupCIRead},
 			[]string{ScopeInstanceR}, false},
+		{"alias instance-read", []string{"instance-read"}, []string{ScopeInstanceR}, false},
+		{"alias instance-write", []string{"instance-write"}, []string{ScopeInstanceRW}, false},
+		{"alias catalog-read", []string{"catalog-read"},
+			[]string{ScopeTemplateR, ScopeImageR, ScopeSecretR}, false},
+		{"alias catalog-write", []string{"catalog-write"},
+			[]string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, false},
+		{"alias and canonical dedupe", []string{"catalog-write", GroupAdminWrite},
+			[]string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, false},
 		{"unknown group", []string{"ci-everything"}, nil, true},
 	}
 	for _, c := range cases {
@@ -288,6 +296,19 @@ func TestScopeGroupDefinitions(t *testing.T) {
 			scopes[0] = "mutated"
 			assertStrings(t, "ScopeGroupScopes("+group+") after mutation", ScopeGroupScopes(group), wants[group])
 		}
+	}
+	// The descriptive names describe what the preset really grants; they
+	// resolve to the same stable identifiers.
+	for alias, canonical := range map[string]string{
+		"instance-read":  GroupCIRead,
+		"instance-write": GroupCIWrite,
+		"catalog-read":   GroupAdminRead,
+		"catalog-write":  GroupAdminWrite,
+	} {
+		if !IsScopeGroup(alias) {
+			t.Fatalf("IsScopeGroup(%q) = false", alias)
+		}
+		assertStrings(t, "ScopeGroupScopes("+alias+")", ScopeGroupScopes(alias), wants[canonical])
 	}
 	for _, value := range []string{"", ScopeAdmin, ScopeInstanceR, "ci-everything"} {
 		if IsScopeGroup(value) {
