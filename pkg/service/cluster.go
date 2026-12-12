@@ -34,6 +34,7 @@ type clusterRecord struct {
 	TokenID   string            `json:"tokenId,omitempty"`
 	Token     string            `json:"token,omitempty"`
 	Labels    map[string]string `json:"labels,omitempty"`
+	Disabled  bool              `json:"disabled,omitempty"`
 	CreatedAt string            `json:"createdAt,omitempty"`
 	UpdatedAt string            `json:"updatedAt,omitempty"`
 }
@@ -91,13 +92,18 @@ func (c *Cluster) Load(dir string) error {
 			libstar.Warn("Cluster.Load %s: token cannot be decrypted: %v", name, err)
 			continue
 		}
+		status := schema.NodeStatus{State: schema.NodeStateUnknown}
+		if rec.Disabled {
+			status = schema.NodeStatus{State: schema.NodeStateDisabled, Message: "disabled by administrator"}
+		}
 		c.Nodes[name] = &schema.ClusterNode{
 			Name:      name,
 			URL:       strings.TrimRight(rec.URL, "/"),
 			TokenID:   rec.TokenID,
 			Token:     string(token),
 			Labels:    rec.Labels,
-			Status:    schema.NodeStatus{State: schema.NodeStateUnknown},
+			Disabled:  rec.Disabled,
+			Status:    status,
 			CreatedAt: rec.CreatedAt,
 			UpdatedAt: rec.UpdatedAt,
 		}
@@ -186,6 +192,7 @@ func (c *Cluster) saveLocked() error {
 			TokenID:   node.TokenID,
 			Token:     sealed,
 			Labels:    node.Labels,
+			Disabled:  node.Disabled,
 			CreatedAt: node.CreatedAt,
 			UpdatedAt: node.UpdatedAt,
 		}
@@ -244,6 +251,7 @@ func (c *Cluster) Update(name string, patch schema.ClusterNode) error {
 	}
 	candidate := *old
 	candidate.Labels = old.Labels
+	candidate.Disabled = old.Disabled
 	if strings.TrimSpace(patch.URL) != "" {
 		candidate.URL = strings.TrimRight(strings.TrimSpace(patch.URL), "/")
 	}
@@ -264,6 +272,40 @@ func (c *Cluster) Update(name string, patch schema.ClusterNode) error {
 	c.Nodes[name] = &candidate
 	if err := c.saveLocked(); err != nil {
 		c.Nodes[name] = old
+		return err
+	}
+	return nil
+}
+
+// SetDisabled parks or resumes a registered node. A disabled node stays in the
+// registry (URL, token, labels and last facts are kept) but is skipped by the
+// probe loop and by aggregated reads until it is enabled again.
+func (c *Cluster) SetDisabled(name string, disabled bool) error {
+	if name == schema.LocalNodeName {
+		return fmt.Errorf("the local node cannot be disabled")
+	}
+	c.Lock.Lock()
+	defer c.Lock.Unlock()
+	node, ok := c.Nodes[name]
+	if !ok {
+		return fmt.Errorf("node %q not found", name)
+	}
+	if node.Disabled == disabled {
+		return nil
+	}
+	old := *node
+	node.Disabled = disabled
+	node.UpdatedAt = time.Now().Format(time.RFC3339)
+	if disabled {
+		node.Status = schema.NodeStatus{
+			State:   schema.NodeStateDisabled,
+			Message: "disabled by administrator",
+		}
+	} else {
+		node.Status = schema.NodeStatus{State: schema.NodeStateUnknown}
+	}
+	if err := c.saveLocked(); err != nil {
+		*node = old
 		return err
 	}
 	return nil
@@ -319,7 +361,7 @@ func (c *Cluster) Observe(name string, status schema.NodeStatus, version schema.
 	c.Lock.Lock()
 	defer c.Lock.Unlock()
 	node, ok := c.Nodes[name]
-	if !ok {
+	if !ok || node.Disabled {
 		return
 	}
 	node.Status = status
@@ -338,6 +380,9 @@ func (c *Cluster) ObserveFailure(name string, message string) schema.NodeStatus 
 	node, ok := c.Nodes[name]
 	if !ok {
 		return schema.NodeStatus{State: schema.NodeStateUnknown}
+	}
+	if node.Disabled {
+		return node.Status
 	}
 	node.Status.ConsecutiveFailures++
 	node.Status.Message = message

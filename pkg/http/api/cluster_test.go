@@ -762,3 +762,109 @@ func TestClusterHealthAndAuthorization(t *testing.T) {
 		t.Fatal("admin token leaked in the node list")
 	}
 }
+
+func TestClusterNodeLifecycleAPI(t *testing.T) {
+	oldEnabled := localNodeEnabled
+	SetLocalNodeEnabled(false)
+	t.Cleanup(func() { SetLocalNodeEnabled(oldEnabled) })
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	router := federationRouter()
+
+	server := fakeNodeServer(t,
+		schema.NodeIdentity{Version: schema.Version{Version: "2.0.2"}},
+		schema.NodeFacts{Instances: schema.NodeInstanceStats{Total: 1, Running: 1}},
+		schema.ListInstance{Items: []schema.Instance{{UUID: "uuid-1", Name: "web-1", State: "running"}}})
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-a", URL: server.URL, Token: "lst_node_a",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	call := func(method, target, body string) *httptest.ResponseRecorder {
+		return serveAPI(router, basicRequest(method, "http://lightstar"+target, "admin", password, body))
+	}
+
+	// Edit: PATCH keeps the token and updates labels. The edit target uses a
+	// routable URL because Update rejects loopback addresses; node-a stays on
+	// its httptest URL for the probe-driven disable/enable checks.
+	injectNode(t, cluster, schema.ClusterNode{Name: "node-edit", URL: "http://10.0.0.8:10010", Token: "lst_edit"})
+	w := call("PATCH", "/api/v1/nodes/node-edit", `{"labels":{"env":"test"}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("patch = %d %s", w.Code, w.Body.String())
+	}
+	var node schema.ClusterNode
+	if err := json.Unmarshal(w.Body.Bytes(), &node); err != nil {
+		t.Fatalf("decode patched node: %v", err)
+	}
+	if node.Token != "" || node.Labels["env"] != "test" {
+		t.Fatalf("patched node = %+v", node)
+	}
+	if w = call("DELETE", "/api/v1/nodes/node-edit", ""); w.Code != http.StatusOK {
+		t.Fatalf("delete edited node = %d %s", w.Code, w.Body.String())
+	}
+
+	// Disable: status is disabled, aggregated reads skip it and single-node
+	// operations are rejected with 409.
+	w = call("POST", "/api/v1/nodes/node-a/disable", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("disable = %d %s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &node); err != nil {
+		t.Fatalf("decode disabled node: %v", err)
+	}
+	if !node.Disabled || node.Status.State != schema.NodeStateDisabled {
+		t.Fatalf("disabled node = %+v", node)
+	}
+	w = call("GET", "/api/v1/cluster/instances?node=node-a", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("cluster instances while disabled = %d %s", w.Code, w.Body.String())
+	}
+	var list schema.ListClusterInstance
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode aggregate: %v", err)
+	}
+	if len(list.Items) != 0 || len(list.Errors) != 0 {
+		t.Fatalf("disabled node appeared in aggregate: %+v", list)
+	}
+	w = call("GET", "/api/v1/cluster/instances/uuid-1?node=node-a", "")
+	if w.Code != http.StatusConflict || decodeError(t, w.Body.String()).Error.Code != "node_disabled" {
+		t.Fatalf("single instance on disabled node = %d %s", w.Code, w.Body.String())
+	}
+
+	// Enable: the node is probed immediately and becomes ready again.
+	w = call("POST", "/api/v1/nodes/node-a/enable", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("enable = %d %s", w.Code, w.Body.String())
+	}
+	node = schema.ClusterNode{}
+	if err := json.Unmarshal(w.Body.Bytes(), &node); err != nil {
+		t.Fatalf("decode enabled node: %v", err)
+	}
+	if node.Disabled || node.Status.State != schema.NodeStateReady {
+		t.Fatalf("enabled node = %+v", node)
+	}
+
+	// Delete.
+	w = call("DELETE", "/api/v1/nodes/node-a", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete = %d %s", w.Code, w.Body.String())
+	}
+	if _, ok := cluster.Get("node-a"); ok {
+		t.Fatal("deleted node is still registered")
+	}
+	if w = call("GET", "/api/v1/nodes/node-a", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("deleted node read = %d", w.Code)
+	}
+
+	// Add is covered separately because validateClusterURL rejects loopback
+	// test servers; a non-loopback unreachable node still registers.
+	w = call("POST", "/api/v1/nodes", `{"name":"node-b","url":"http://10.0.0.9:10010","token":"lst_node_b","labels":{"env":"test"}}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("add = %d %s", w.Code, w.Body.String())
+	}
+	if added, ok := cluster.Get("node-b"); !ok || added.URL != "http://10.0.0.9:10010" {
+		t.Fatalf("added node = %+v ok=%v", added, ok)
+	}
+	if w = call("DELETE", "/api/v1/nodes/node-b", ""); w.Code != http.StatusOK {
+		t.Fatalf("delete added node = %d %s", w.Code, w.Body.String())
+	}
+}

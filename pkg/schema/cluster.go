@@ -8,6 +8,7 @@ const (
 	NodeStateDegraded    = "degraded"
 	NodeStateUnreachable = "unreachable"
 	NodeStateLegacy      = "legacy"
+	NodeStateDisabled    = "disabled"
 	NodeStateUnknown     = "unknown"
 
 	// LocalNodeName identifies the node that hosts the manager itself.
@@ -31,6 +32,7 @@ type ClusterNode struct {
 	TokenID      string             `json:"tokenId,omitempty"`
 	Token        string             `json:"token,omitempty"`
 	Labels       map[string]string  `json:"labels,omitempty"`
+	Disabled     bool               `json:"disabled,omitempty"`
 	Status       NodeStatus         `json:"status"`
 	Version      Version            `json:"version,omitempty"`
 	Capabilities []string           `json:"capabilities,omitempty"`

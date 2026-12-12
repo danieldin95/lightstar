@@ -889,6 +889,7 @@
   "node state unreachable": "Unreachable",
   "node state legacy": "Legacy",
   "node state unknown": "Unknown",
+  "node state disabled": "Disabled",
   "cluster summary": "{nodes} nodes · {running}/{total} instances running",
   "filter cluster instances": "Filter instances by name",
   "no cluster nodes": "No nodes.",

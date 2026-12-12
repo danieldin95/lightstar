@@ -424,3 +424,48 @@ func TestClusterWriteFailureRollsBack(t *testing.T) {
 		t.Fatal("failed delete removed the node")
 	}
 }
+
+func TestClusterDisableEnable(t *testing.T) {
+	c := clusterFixture(t)
+	addRemoteNode(t, c, "node-a", "https://10.0.0.5:10010", "lst_token_a")
+
+	// A successful probe first, so enabling can clear the cached state.
+	c.Observe("node-a", schema.NodeStatus{State: schema.NodeStateReady}, schema.Version{Version: "2.0.2"}, nil, nil)
+	if err := c.SetDisabled("node-a", true); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	node, _ := c.Get("node-a")
+	if !node.Disabled || node.Status.State != schema.NodeStateDisabled {
+		t.Fatalf("disabled node = %+v", node)
+	}
+	if node.Name != "node-a" || node.URL != "https://10.0.0.5:10010" || node.Token != "lst_token_a" {
+		t.Fatalf("disable lost registry fields: %+v", node)
+	}
+	// A late probe callback must not flip the parked node back to ready.
+	c.Observe("node-a", schema.NodeStatus{State: schema.NodeStateReady}, schema.Version{}, nil, nil)
+	c.ObserveFailure("node-a", "late failure")
+	if after, _ := c.Get("node-a"); after.Status.State != schema.NodeStateDisabled || !after.Disabled {
+		t.Fatalf("late probe changed disabled node: %+v", after)
+	}
+
+	reloaded := &Cluster{}
+	if err := reloaded.Load(c.Dir); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if after, ok := reloaded.Get("node-a"); !ok || !after.Disabled || after.Status.State != schema.NodeStateDisabled {
+		t.Fatalf("disabled state did not persist: %+v ok=%v", after, ok)
+	}
+
+	if err := reloaded.SetDisabled("node-a", false); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	if after, _ := reloaded.Get("node-a"); after.Disabled || after.Status.State != schema.NodeStateUnknown {
+		t.Fatalf("enabled node = %+v", after)
+	}
+	if err := reloaded.SetDisabled(schema.LocalNodeName, true); err == nil {
+		t.Fatal("local node was disabled")
+	}
+	if err := reloaded.SetDisabled("missing", true); err == nil {
+		t.Fatal("missing node was disabled")
+	}
+}

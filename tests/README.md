@@ -10,6 +10,29 @@ administrator access to the test server.
 `tests/scenario.sh` is the entry point and owns setup, cleanup, and the summary.
 The checks are split into `tests/scenarios/{access,dashboard,bridge,datastore,network,guest}.sh`.
 
+## PolarStar node-manager lifecycle
+
+`tests/polarstar-node-manager.sh` drives the PolarStar manager API through a
+full node lifecycle: **add → list → edit → disable → enable → delete**. It
+also checks that a disabled node is skipped by aggregated reads and that the
+deleted node is gone.
+
+The target node must already run a node-scoped LightStar service token; the
+script only changes the manager registration. It needs Bash, curl and Python 3.
+
+```bash
+POLARSTAR_URL=https://127.0.0.1:10011 \
+POLARSTAR_COOKIE=<admin session cookie> \
+POLARSTAR_NODE_NAME=polarstar-test-$$ \
+POLARSTAR_NODE_URL=https://10.0.0.11:10010 \
+POLARSTAR_NODE_TOKEN=lst_xxx \
+  tests/polarstar-node-manager.sh
+```
+
+Manager auth can be `POLARSTAR_TOKEN` (admin bearer), `POLARSTAR_COOKIE`
+(session cookie value) or `POLARSTAR_USER`/`POLARSTAR_PASSWORD`. The node is
+deleted at the end; set `POLARSTAR_KEEP=1` to stop after the enable check.
+
 ## Automation feature suite
 
 `tests/automation.sh` is the entry point for the `/api/v1` automation surface

@@ -14,6 +14,7 @@ const NODE_STATE_CLASS = {
     degraded: "st-paused",
     unreachable: "st-crashed",
     legacy: "st-shutdown",
+    disabled: "st-inactive",
     unknown: "st-unknown",
 };
 

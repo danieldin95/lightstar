@@ -889,6 +889,7 @@
   "node state unreachable": "不可达",
   "node state legacy": "旧版本",
   "node state unknown": "未知",
+  "node state disabled": "已禁用",
   "cluster summary": "{nodes} 个节点 · {running}/{total} 个实例运行中",
   "filter cluster instances": "按名称搜索实例",
   "no cluster nodes": "暂无节点。",

@@ -126,6 +126,8 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/nodes/{node}", Cluster{}.PatchNode).Methods("PATCH")
 	router.HandleFunc("/api/v1/nodes/{node}", Cluster{}.DeleteNode).Methods("DELETE")
 	router.HandleFunc("/api/v1/nodes/{node}/probe", Cluster{}.ProbeNode).Methods("POST")
+	router.HandleFunc("/api/v1/nodes/{node}/disable", Cluster{}.DisableNode).Methods("POST")
+	router.HandleFunc("/api/v1/nodes/{node}/enable", Cluster{}.EnableNode).Methods("POST")
 	router.HandleFunc("/api/v1/nodes/{node}/facts", Cluster{}.NodeFacts).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/instances", Cluster{}.Instances).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/instances/{id}", Cluster{}.Instance).Methods("GET")
@@ -348,7 +350,7 @@ func (Cluster) Instances(w http.ResponseWriter, r *http.Request) {
 	var wg sync.WaitGroup
 	var lock sync.Mutex
 	for _, node := range nodes {
-		if !selected(filter, node.Name) {
+		if node.Disabled || !selected(filter, node.Name) {
 			continue
 		}
 		wg.Add(1)
@@ -455,6 +457,14 @@ func refreshNode(name string) (schema.ClusterNode, error) {
 	node, ok := service.SERVICE.Cluster.Get(name)
 	if !ok {
 		return schema.ClusterNode{}, errClusterNodeNotFound
+	}
+	if node.Disabled {
+		service.SERVICE.Cluster.SetStatus(name, schema.NodeStatus{
+			State:   schema.NodeStateDisabled,
+			Message: "disabled by administrator",
+		})
+		updated, _ := service.SERVICE.Cluster.Get(name)
+		return updated, nil
 	}
 	previous := node.Status
 	identity := schema.NodeIdentity{}
@@ -771,7 +781,53 @@ func clusterTargetNode(w http.ResponseWriter, r *http.Request, name string) (sch
 		ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
 		return schema.ClusterNode{}, false
 	}
+	if node.Disabled {
+		ErrorJson(w, http.StatusConflict, "node_disabled", "node is disabled")
+		return schema.ClusterNode{}, false
+	}
 	return node, true
+}
+
+// DisableNode parks a node: it stays registered but is skipped by the probe
+// loop and aggregated reads until EnableNode. Idempotent on an already
+// disabled node.
+func (Cluster) DisableNode(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "node")
+	if name == schema.LocalNodeName {
+		ErrorJson(w, http.StatusBadRequest, "invalid_node", "the local node cannot be disabled")
+		return
+	}
+	if err := service.SERVICE.Cluster.SetDisabled(name, true); err != nil {
+		ErrorJson(w, http.StatusNotFound, "node_not_found", err.Error())
+		return
+	}
+	node, _ := service.SERVICE.Cluster.Get(name)
+	ResponseJson(w, sanitizeNode(node))
+}
+
+// EnableNode resumes a parked node and immediately re-probes it so the
+// dashboard does not wait for the next background interval.
+func (Cluster) EnableNode(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "node")
+	if name == schema.LocalNodeName {
+		ErrorJson(w, http.StatusBadRequest, "invalid_node", "the local node cannot be disabled")
+		return
+	}
+	if err := service.SERVICE.Cluster.SetDisabled(name, false); err != nil {
+		ErrorJson(w, http.StatusNotFound, "node_not_found", err.Error())
+		return
+	}
+	node, err := refreshNode(name)
+	if err != nil {
+		node, _ = service.SERVICE.Cluster.Get(name)
+	}
+	ResponseJson(w, sanitizeNode(node))
 }
 
 func writeClusterOpError(w http.ResponseWriter, err error) {
@@ -1077,7 +1133,7 @@ func aggregateNodeRead(r *http.Request, local func() (int, error), remote func(s
 	var wg sync.WaitGroup
 	var lock sync.Mutex
 	for _, node := range nodes {
-		if !selected(filter, node.Name) {
+		if node.Disabled || !selected(filter, node.Name) {
 			continue
 		}
 		wg.Add(1)

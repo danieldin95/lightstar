@@ -112,6 +112,8 @@ Dashboard / startctl / curl
 | POST | `/api/v1/nodes` | 登记 `{name,url,token,labels}` | 同名幂等；token 只写不回显 |
 | GET | `/api/v1/nodes/{node}` | 节点详情（凭据脱敏） | — |
 | PATCH | `/api/v1/nodes/{node}` | labels / url / token 轮换 | 改 url 触发重探测 |
+| POST | `/api/v1/nodes/{node}/disable` | 停用节点：停止探测、聚合读跳过，保留注册与最后事实 | 幂等 |
+| POST | `/api/v1/nodes/{node}/enable` | 启用节点并立即探测 | 恢复 ready 后重新参与聚合 |
 | DELETE | `/api/v1/nodes/{node}` | 注销（仅移除注册，不删除节点数据） | 需二次确认 |
 | POST | `/api/v1/nodes/{node}/probe` | 立即探测 | 结果写回状态 |
 | GET | `/api/v1/nodes/{node}/facts` | facts（缓存 10s） | `?fresh=true` 绕过缓存 |
@@ -161,7 +163,8 @@ Dashboard / startctl / curl
   - `ready`：最近一次探测成功且 `lastSeen < 90s`；
   - `degraded`：`lastSeen ≥ 90s` 但不足 3 次连续失败；
   - `unreachable`：连续 3 次失败；
-  - `legacy`：节点无 `facts` 能力（2.0.1），只展示 liveness/版本，不参与实例聚合，UI 标「需升级」。
+  - `legacy`：节点无 `facts` 能力（2.0.1），只展示 liveness/版本，不参与实例聚合，UI 标「需升级」；
+  - `disabled`：管理员停用，探测循环和聚合读都跳过，注册、token、labels 与最后事实保留；单节点操作返回 409 `node_disabled`。
 - **不自动摘除**：`unreachable` 保留注册与最后事实；恢复后自动回 `ready`。
 - 探测结果只存内存（重启后重新探测）；注册表持久化到 `nodes.json`。
 
@@ -342,6 +345,16 @@ UI 验证（当前 PolarStar 镜像）：headless Chrome 以管理员会话访�
 
 4. 证书可信时用 `-cluster:ca <ca.pem>`；`-cluster:insecure` 只用于实验环境。
 5. `startctl cluster node list` 显示 `ready` 即接入成功。
+6. 节点生命周期：
+
+   ```bash
+   startctl cluster node disable node-a   # 停用：跳过探测与聚合
+   startctl cluster node enable node-a    # 立即探测并恢复聚合
+   startctl cluster node update node-a --label site=sh-b
+   startctl cluster node remove node-a
+   ```
+
+   对应的 HTTP 端点为 `POST /api/v1/nodes/{node}/disable` 与 `/enable`。
 
 ### 11.5 回滚
 

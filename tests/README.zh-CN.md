@@ -276,6 +276,28 @@ LIGHTSTAR_TEST_LIBVIRT_CONTAINER=lightstar-libvirtd \
   tests/scenario.sh --url https://127.0.0.1:10010 --password secret
 ```
 
+## PolarStar 节点管理生命周期
+
+`tests/polarstar-node-manager.sh` 通过 PolarStar 管理 API 跑完整节点生命周期：
+**add → list → edit → disable → enable → delete**，并验证停用节点不参与聚合读、
+删除后节点消失。
+
+需要目标节点已具备带 node scope 的 service token；脚本只改管理面登记，不会
+修改节点数据。依赖 Bash、curl、Python 3。
+
+```bash
+POLARSTAR_URL=https://127.0.0.1:10011 \
+POLARSTAR_COOKIE=<管理员会话 cookie> \
+POLARSTAR_NODE_NAME=polarstar-test-$$ \
+POLARSTAR_NODE_URL=https://10.0.0.11:10010 \
+POLARSTAR_NODE_TOKEN=lst_xxx \
+  tests/polarstar-node-manager.sh
+```
+
+管理面认证可用 `POLARSTAR_TOKEN`（管理员 bearer）、`POLARSTAR_COOKIE`（会话
+cookie）或 `POLARSTAR_USER`/`POLARSTAR_PASSWORD`。成功后自动删除测试节点；
+`POLARSTAR_KEEP=1` 保留节点便于排查。
+
 ## 覆盖范围
 
 - 登录、无会话访问、虚拟机监控程序和客户机统计、网桥，以及带 CSV 导出的

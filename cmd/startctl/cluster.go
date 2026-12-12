@@ -39,7 +39,7 @@ func (c *commands) cluster(args []string) int {
 
 func (c *commands) clusterNode(args []string) int {
 	if len(args) == 0 {
-		return c.missing("cluster node list|show|add|update|remove|probe|facts ...")
+		return c.missing("cluster node list|show|add|update|disable|enable|remove|probe|facts ...")
 	}
 	action, rest := args[0], args[1:]
 	switch action {
@@ -65,6 +65,16 @@ func (c *commands) clusterNode(args []string) int {
 			return c.missing("cluster node remove <name>")
 		}
 		return c.clusterNodeRemove(rest[0])
+	case "disable":
+		if len(rest) != 1 {
+			return c.missing("cluster node disable <name>")
+		}
+		return c.clusterNodeToggle(rest[0], "disable")
+	case "enable":
+		if len(rest) != 1 {
+			return c.missing("cluster node enable <name>")
+		}
+		return c.clusterNodeToggle(rest[0], "enable")
 	case "probe":
 		if len(rest) != 1 {
 			return c.missing("cluster node probe <name>")
@@ -196,6 +206,15 @@ func (c *commands) clusterNodeRemove(name string) int {
 	return c.actionResult(raw, "removed", path)
 }
 
+func (c *commands) clusterNodeToggle(name, action string) int {
+	raw, err := c.client.Post(nodePath(name)+"/"+action, nil)
+	if err != nil {
+		return c.fail(err)
+	}
+	node := schema.ClusterNode{}
+	return c.print(raw, &node, func() { c.renderNode(node) })
+}
+
 func (c *commands) clusterNodeProbe(name string) int {
 	raw, err := c.client.Post(nodePath(name)+"/probe", nil)
 	if err != nil {
@@ -300,6 +319,7 @@ func (c *commands) renderNode(node schema.ClusterNode) {
 	fmt.Printf("name         %s\n", dash(node.Name))
 	fmt.Printf("url          %s\n", dash(node.URL))
 	fmt.Printf("state        %s\n", dash(node.Status.State))
+	fmt.Printf("disabled     %t\n", node.Disabled)
 	fmt.Printf("last seen    %s\n", dash(node.Status.LastSeenAt))
 	fmt.Printf("failures     %d\n", node.Status.ConsecutiveFailures)
 	fmt.Printf("message      %s\n", dash(node.Status.Message))
