@@ -34,17 +34,19 @@ type StarConfig struct {
 	ClusterCA       string        `json:"cluster.ca"`
 	ClusterInsecure bool          `json:"cluster.insecure"`
 	ClusterProbe    time.Duration `json:"cluster.probe"`
+	ClusterListen   string        `json:"cluster.listen"`
 }
 
 var cfg = StarConfig{
-	StaticDir:    "static",
-	CrtDir:       "cert",
-	ConfDir:      "/etc/lightstar",
-	Listen:       "0.0.0.0:10010",
-	Hyper:        "qemu:///system",
-	LogFile:      "-",
-	Verbose:      2,
-	ClusterProbe: 30 * time.Second,
+	StaticDir:     "static",
+	CrtDir:        "cert",
+	ConfDir:       "/etc/lightstar",
+	Listen:        "0.0.0.0:10010",
+	Hyper:         "qemu:///system",
+	LogFile:       "-",
+	Verbose:       2,
+	ClusterProbe:  30 * time.Second,
+	ClusterListen: "0.0.0.0:10011",
 }
 
 func pprof(file string) {
@@ -82,6 +84,7 @@ func main() {
 	flag.StringVar(&cfg.ClusterCA, "cluster:ca", env("LIGHTSTAR_CLUSTER_CA", ""), "CA file used to verify remote node certificates.")
 	flag.BoolVar(&cfg.ClusterInsecure, "cluster:insecure", false, "skip TLS verification for remote nodes (lab only).")
 	flag.DurationVar(&cfg.ClusterProbe, "cluster:probe", cfg.ClusterProbe, "interval between node probes.")
+	flag.StringVar(&cfg.ClusterListen, "cluster:listen", env("LIGHTSTAR_CLUSTER_LISTEN", cfg.ClusterListen), "the address the CentStar cluster dashboard listens on, empty disables it.")
 	flag.Parse()
 
 	libstar.PreNotify()
@@ -137,6 +140,13 @@ func main() {
 	}
 	// Start
 	go h.Start()
+	if cfg.ClusterListen != "" {
+		clusterServer := http.NewClusterServer(cfg.ClusterListen, cfg.StaticDir, authFile)
+		if _, err := os.Stat(cfg.CrtDir); !os.IsNotExist(err) {
+			clusterServer.SetCert(cfg.CrtDir+"/key", cfg.CrtDir+"/crt")
+		}
+		go clusterServer.Start()
+	}
 	go api.StartClusterProbe()
 	go autostart.Run(cfg.ConfDir)
 	libstar.SdNotify()

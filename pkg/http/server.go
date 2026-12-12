@@ -65,14 +65,15 @@ func (w *historyResponseWriter) Push(target string, opts *http.PushOptions) erro
 }
 
 type Server struct {
-	listen     string
-	server     *http.Server
-	crtFile    string
-	keyFile    string
-	pubDir     string
-	router     *mux.Router
-	adminToken string
-	adminFile  string
+	listen      string
+	server      *http.Server
+	crtFile     string
+	keyFile     string
+	pubDir      string
+	router      *mux.Router
+	adminToken  string
+	adminFile   string
+	clusterOnly bool
 }
 
 func NewServer(listen, staticDir, authFile string) (h *Server) {
@@ -154,6 +155,12 @@ func (h *Server) Initialize() {
 			Addr:    h.listen,
 			Handler: r,
 		}
+	}
+	// The cluster listener (CentStar) serves only the manager API and its own
+	// dashboard. It deliberately skips the node filesystem/libvirt bootstrap.
+	if h.clusterOnly {
+		h.LoadClusterRouter()
+		return
 	}
 	path := storage.PATH.RootXML()
 	if err := os.Mkdir(path, os.ModePerm); err != nil {

@@ -476,12 +476,6 @@ export class NavigationWid extends Widget {
                         <span class="nav-count" data-nav-count="devices">2</span>
                     </a>
                 </li>
-                <li class="nav-item">
-                    <a id="cluster" class="nav-link" href="${this.url('#/cluster')}" title="{{'cluster' | i}}">
-                        <i class="bi bi-hdd-rack" aria-hidden="true"></i>
-                        <span>{{'cluster' | i}}</span>
-                    </a>
-                </li>
                 {{/if}}
                 {{if showAutomation}}
                 <li class="nav-item">

@@ -15,6 +15,7 @@ level="${LIGHTSTAR_LOG_LEVEL:-2}"
 cluster_ca="${LIGHTSTAR_CLUSTER_CA:-}"
 cluster_insecure="${LIGHTSTAR_CLUSTER_INSECURE:-0}"
 cluster_probe="${LIGHTSTAR_CLUSTER_PROBE:-30s}"
+cluster_listen="${LIGHTSTAR_CLUSTER_LISTEN:-0.0.0.0:10011}"
 
 log() {
     echo "star: $*" >&2
@@ -52,6 +53,7 @@ args=(
     -hyper "$hyper"
     -log:level "$level"
     -cluster:probe "$cluster_probe"
+    -cluster:listen "$cluster_listen"
 )
 
 # Cluster mode: the manager verifies node certificates with the system roots or

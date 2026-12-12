@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg">
+    <title>CentStar</title>
+    <!-- Bootstrap CSS -->
+    <link rel="stylesheet" href="/static/asset/bootstrap/4.0.0/css/bootstrap.css">
+    <!-- Bootstrap icons -->
+    <link rel="stylesheet" href="/static/asset/bootstrap-icons-1.5.0/bootstrap-icons.css">
+    <!-- LightStar theme -->
+    <link rel="stylesheet" href="/static/css/boot.css">
+    <link rel="stylesheet" href="/static/css/main.css">
+    <link rel="stylesheet" href="/static/css/modal.css">
+    <link rel="stylesheet" href="/static/css/instance.css">
+    <style>
+        .centstar-head {
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+            padding: 14px 22px;
+            border-bottom: 1px solid rgba(127, 127, 127, .22);
+        }
+        .centstar-head .brand { font-size: 20px; font-weight: 700; letter-spacing: .4px; }
+        .centstar-head .sub { font-size: 12px; opacity: .65; }
+        .centstar-head .meta { margin-left: auto; font-size: 12px; opacity: .65; }
+        .centstar-head .meta a { margin-left: 12px; }
+    </style>
+</head>
+<body>
+<hyper name="CentStar" default="" alias="CentStar" user="{{.User.Name}}" role="{{.User.Type}}" scopes="{{.User.ScopeAttr}}" groups="{{.User.GroupAttr}}">
+    <!--Loading-->
+</hyper>
+<header class="centstar-head">
+    <span class="brand"><i class="bi bi-hdd-rack" aria-hidden="true"></i> CentStar</span>
+    <span class="sub">LightStar cluster manager</span>
+    <span class="meta">{{.Version.Version}} <a href="/ui/login">Log out</a></span>
+</header>
+<div class="context">
+    <div id="container" class="">
+        <!-- Loading -->
+    </div>
+</div>
+<!-- JQuery Javascript -->
+<script src="/static/asset/jquery-1.12.4.js"></script>
+<script src="/static/asset/ui/1.12.1/jquery-ui.js"></script>
+<script src="/static/asset/popper.js/1.12.9/umd/popper.js"></script>
+<!-- Bootstrap Javascript -->
+<script src="/static/asset/bootstrap/4.0.0/js/bootstrap.js"></script>
+<!-- ART Template Javascript -->
+<script src="/static/asset/template-web.js"></script>
+<!-- JQuery i18n Javascript -->
+<script src="/static/asset/jquery.i18n/libs/CLDRPluralRuleParser/src/CLDRPluralRuleParser.js"></script>
+<script src="/static/asset/jquery.i18n/src/jquery.i18n.js"></script>
+<script src="/static/asset/jquery.i18n/src/jquery.i18n.messagestore.js"></script>
+<script src="/static/asset/jquery.i18n/src/jquery.i18n.fallbacks.js"></script>
+<script src="/static/asset/jquery.i18n/src/jquery.i18n.parser.js"></script>
+<script src="/static/asset/jquery.i18n/src/jquery.i18n.emitter.js"></script>
+<script src="/static/asset/jquery.i18n/src/jquery.i18n.language.js"></script>
+<script src="/static/asset/jquery.cookie.js"></script>
+<!-- CentStar dashboard -->
+<script src="/static/js/centstar.js" type="module"></script>
+</body>
+</html>
