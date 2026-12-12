@@ -260,17 +260,21 @@ Dashboard / startctl / curl
 ### 11.3 254 部署记录
 
 - 主机：`100.100.5.254`（CentOS 7，LightStar 容器，host 网络）。
-- 镜像：`lightstar:2.0.2-polarstar-20261212-135652`（版本 `2.0.2`，commit `0ce4ee94`），同一镜像包含 `lightstar`、`polarstar`、`startctl` 三个二进制；上一镜像 `lightstar:2.0.2-polarstar-20261212-133523`（commit `2d254fbd`）、`lightstar:2.0.2-polarstar-20261212-130028`（commit `2a6a81fc`）与更早的 `lightstar:2.0.2-polarstar-20261212-124343`（commit `4cb6cda4`）保留用于回滚。
+- 镜像：`lightstar:2.0.2-polarstar-20261212-140315`（版本 `2.0.2`，commit `2144a6ac`），同一镜像包含 `lightstar`、`polarstar`、`startctl` 三个二进制；上一镜像 `lightstar:2.0.2-polarstar-20261212-135652`（commit `0ce4ee94`）、`lightstar:2.0.2-polarstar-20261212-133523`（commit `2d254fbd`）、`lightstar:2.0.2-polarstar-20261212-130028`（commit `2a6a81fc`）与更早的 `lightstar:2.0.2-polarstar-20261212-124343`（commit `4cb6cda4`）保留用于回滚。
 - 两个容器（host 网络）：
   - `lightstar`：节点，`LIGHTSTAR_CLUSTER_LISTEN=off`，只监听 10010；
   - `polarstar`：独立管理面，`LIGHTSTAR_ROLE=polarstar`，监听 10011；配置卷 `/opt/polarstar/conf`（0700），证书卷 `/opt/lightstar/cert` 只读。
 - 节点登记：`node-254` → `https://100.100.5.254:10010`，使用节点侧 service token `polarstar-node`（scope 含 `node:catalog:r`、`node:instances:rw`、`node:networks:rw`、`node:datastores:r` 等），登记后状态 `ready`。
 - 管理面状态：`/opt/polarstar/conf/{auth.json,secret.key,session.json,cluster/}`；`cluster/nodes.json` 保存加密后的节点 token。
 - 版本与 zone：节点与 PolarStar 均报告 `2.0.2`；zone 支持已移除，遗留的 `/opt/lightstar/conf/zone.json` 等已移至 `/root/lightstar-obsolete-20261212-124343/`，服务不再读取。
-- 构建暂存与回滚备份：`/root/polarstar-deploy/20261212-135652/`（源码包、compose 备份、新旧镜像 inspect 与 DEPLOY 记录）；上一版本备份在 `/root/polarstar-deploy/20261212-133523/` 与 `/root/polarstar-deploy/20261212-130028/`，`/opt/lightstar/docker-compose.yml.bak-20261212-130329` 仍保留。
+- 构建暂存与回滚备份：`/root/polarstar-deploy/20261212-140315/`（源码包、compose 备份、新旧镜像 inspect 与 DEPLOY 记录）；上一版本备份在 `/root/polarstar-deploy/20261212-135652/`、`/root/polarstar-deploy/20261212-133523/` 与 `/root/polarstar-deploy/20261212-130028/`，`/opt/lightstar/docker-compose.yml.bak-20261212-130329` 仍保留。
+- 第二个节点：`node-250` → `https://100.100.5.250:10010`（`k8s-3`，LightStar `2.0.2` commit `2d254fbd`）。节点侧新建 service token `polarstar-node`（scope：`node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r`、`node:catalog:r`），替换原先缺 node scope 的 `polar` token；登记后状态 `ready`，跨节点实例/网络/存储读取正常。
 - PolarStar 进程参数：`-conf /etc/polarstar -listen 0.0.0.0:10011 -cluster:probe 30s -cluster:insecure`。
 - 品牌：10011 使用 PolarStar 标识（左侧导航、`polarstar.svg`、`polarstar-favicon.svg`）；节点 10010 保持 LightStar 标识。
 - 入口隔离验证：`10010/api/v1/nodes` 与 `10010/api/v1/cluster/*` 返回 404；`10011/api/v1/node/identity` 返回 404；`10010/api/v1/node/identity` 200；`10011/api/health` 200；10011 的 `/api/v1/nodes` 只包含 `node-254`，不含 `localhost`；`/api/zone` 与 `/host/{node}/...` 在 10010/10011 均已返回 404。
+- 节点探测日志（2144a6ac）：
+  - 节点探测状态变化（ready/degraded/unreachable/legacy）会写入 PolarStar 容器日志，相同状态与消息的重复失败不重复刷屏；
+  - 升级重启后日志可见 `cluster probe node-250 recovered` / `cluster probe node-254 recovered`。
 - 采样与侧栏（0ce4ee94）：
   - HyperVisor 采样改为只在节点进程启动（`compute.StartSampler`）；PolarStar 不再尝试连接本机 libvirt，升级后 `docker logs polarstar` 中无 `HyperVisor.LoopForever` 警告；
   - 左侧菜单支持折叠并持久化，四个菜单显示节点/实例/网络/存储统计徽标；
