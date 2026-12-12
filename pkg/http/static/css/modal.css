@@ -48,11 +48,22 @@
     overflow-y: auto;
 }
 
-/* The guest creation wizard keeps its established size. */
-#createGuestModal .modal-lg {
+/* The create-instance wizard keeps its established size wherever it opens
+   (dashboard overview and instances page). Pin both dimensions: the wizard
+   switches steps in place, so a content-sized dialog would grow and shrink
+   as the step content changes. */
+#createGuestModal .modal-lg,
+#dashCreateModal .modal-lg {
     width: 800px;
     min-width: 680px;
     max-width: 94vw;
+}
+
+#createGuestModal .modal-content,
+#dashCreateModal .modal-content {
+    height: 30rem;
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
 }
 
 .modal-body .card {
