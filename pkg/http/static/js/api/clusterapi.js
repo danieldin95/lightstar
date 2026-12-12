@@ -32,6 +32,26 @@ export class ClusterApi extends V1Api {
         this.postJSON("/nodes", body, done, fail);
     }
 
+    // Edit a node: URL/token rotation and labels. An empty token keeps the
+    // stored credential, and the name is immutable.
+    updateNode(name, body, done, fail) {
+        this.request("PATCH", `/nodes/${segment(name)}`, body, done, fail);
+    }
+
+    deleteNode(name, done, fail) {
+        this.deleteJSON(`/nodes/${segment(name)}`, done, fail);
+    }
+
+    // Disable parks a node (no probes, excluded from aggregates) while keeping
+    // its registration; enable probes it immediately.
+    disableNode(name, done, fail) {
+        this.postJSON(`/nodes/${segment(name)}/disable`, {}, done, fail);
+    }
+
+    enableNode(name, done, fail) {
+        this.postJSON(`/nodes/${segment(name)}/enable`, {}, done, fail);
+    }
+
     // Instances across every reachable node. The manager caps limit at 1000;
     // the MVP table renders a single page, so ask for the maximum up front.
     instances(done, fail) {
