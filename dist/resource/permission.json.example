@@ -37,12 +37,6 @@
       "action": "permit"
     },
     {
-      "path": "/api/zone",
-      "type": "path",
-      "method": "get",
-      "action": "permit"
-    },
-    {
       "path": "/api/audit",
       "type": "path",
       "method": "get",
@@ -134,90 +128,6 @@
     },
     {
       "path": "/api/instance/{id}/resume",
-      "type": "path",
-      "method": "put",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/hyper",
-      "type": "path",
-      "method": "get",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/hyper/statics",
-      "type": "path",
-      "method": "get",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance",
-      "type": "path",
-      "method": "get",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance/stats",
-      "type": "path",
-      "method": "get",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance/{id}",
-      "type": "path",
-      "method": "get",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance/{id}/{device}",
-      "type": "path",
-      "method": "get",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance/{id}/snapshot/{name}",
-      "type": "path",
-      "method": "get",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance/{id}/title",
-      "type": "path",
-      "method": "put",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance/{id}/start",
-      "type": "path",
-      "method": "put",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance/{id}/shutdown",
-      "type": "path",
-      "method": "put",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance/{id}/reset",
-      "type": "path",
-      "method": "put",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance/{id}/destroy",
-      "type": "path",
-      "method": "put",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance/{id}/suspend",
-      "type": "path",
-      "method": "put",
-      "action": "permit"
-    },
-    {
-      "path": "/host/{host}/api/instance/{id}/resume",
       "type": "path",
       "method": "put",
       "action": "permit"

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="850" viewBox="0 0 1120 850" role="img" aria-labelledby="title description">
   <title id="title">LightStar 总体架构</title>
-  <desc id="description">核心链路为 Dashboard、startctl 和 CI 经统一 API 接入单进程 LightStar 管理服务，再由服务操作宿主机虚拟化资源。服务主要提供资源管理和自动化环境两类能力，以本地 JSON 文件保存管理状态，通过 Zone 代理访问其他 LightStar 节点。</desc>
+  <desc id="description">核心链路为 Dashboard、startctl 和 CI 经统一 API 接入单进程 LightStar 管理服务，再由服务操作宿主机虚拟化资源。服务主要提供资源管理和自动化环境两类能力，以本地 JSON 文件保存管理状态；跨节点的统一管理由独立的 PolarStar 管理面提供（见 docs/multi-node-management.md）。</desc>
   <defs>
     <marker id="main-arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M0 0 12 6 0 12Z" class="main-arrow"/>
@@ -93,8 +93,8 @@
 
   <path d="M792 514H840" class="side-link"/>
   <rect x="840" y="468" width="248" height="92" rx="12" class="secondary"/>
-  <text x="964" y="503" text-anchor="middle" class="heading">远程 LightStar</text>
-  <text x="964" y="534" text-anchor="middle" class="body">通过 Zone 代理访问</text>
+  <text x="964" y="503" text-anchor="middle" class="heading">多节点管理</text>
+  <text x="964" y="534" text-anchor="middle" class="body">PolarStar · 10011</text>
 
-  <text x="32" y="832" class="note canvas-text">本地资源由本节点管理；Zone 提供远程节点的统一访问入口。</text>
+  <text x="32" y="832" class="note canvas-text">本地资源由本节点管理；跨节点统一管理由 PolarStar 管理面提供。</text>
 </svg>

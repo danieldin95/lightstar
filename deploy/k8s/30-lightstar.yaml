@@ -72,7 +72,7 @@ spec:
               mountPath: /var/lib/libvirt/boot
             - name: lightstar
               mountPath: /lightstar
-            # Users, zones, permissions, sessions and history. The entrypoint
+            # Users, permissions, sessions and history. The entrypoint
             # seeds the packaged examples on first start.
             - name: conf
               mountPath: /etc/lightstar

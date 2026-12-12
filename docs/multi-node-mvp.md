@@ -32,7 +32,7 @@ MVP 要验证三个假设：
 | --- | --- | --- |
 | H1 | 统一只读视图对运维/AI 有真实价值 | 一个页面看到 N 个节点的健康、容量与实例，无需逐节点切换 |
 | H2 | 中心化管理面可以不进数据面 | 停掉 PolarStar，节点本地 UI/API/CLI/VM 全部正常（A1/A2） |
-| H3 | service token 能取代 zone 管理员密码 | 吊销单节点 token 只断该节点；磁盘无明文密码 |
+| H3 | service token 能取代共享管理员密码 | 吊销单节点 token 只断该节点；磁盘无明文密码 |
 
 **不做**（MVP 明确排除）：统一创建与放置、跨节点任务/事件、身份断言与授权快照、drain/维护/隔离、HA/mTLS、指标与证据聚合、多租户。
 
@@ -45,9 +45,9 @@ MVP 要验证三个假设：
 | PolarStar 侧 | 节点注册表（增删查改）、探测与状态、聚合实例列表、集群健康 | 聚合环境/任务/事件/指标/证据、统一创建 |
 | 入口 | Dashboard「集群」页（admin）；`startctl cluster node list`、`startctl cluster instances`；curl | 完整 CLI 子命令、guest 视图、跨节点写代理重构 |
 | 安全 | service token + TLS 校验 + URL/环校验 + 代理超时 | 用户断言、mTLS、授权快照 |
-| 兼容 | `zone.json` 只读迁移、`/host/{name}` 与 `/api/zone` 保留、2.0.1 节点降级展示 | 删除 legacy 路径 |
+| 兼容 | 不读取旧版远程节点配置、2.0.1 节点降级展示、节点本地 `/api/*`、`/api/v1/*` 不变 | 恢复旧跨节点代理路径 |
 
-**访问边界**：MVP 的 `/api/v1/cluster/*` 与 `/api/v1/nodes*` **仅管理员可用**（与现有 Zones 页面一致）。guest 用户继续走节点本地与 `/host` 现有语义。这样 MVP 不需要引入身份断言与授权快照（P2 再做）。
+**访问边界**：MVP 的 `/api/v1/cluster/*` 与 `/api/v1/nodes*` **仅管理员可用**。guest 用户继续走节点本地 API 的现有语义。这样 MVP 不需要引入身份断言与授权快照（P2 再做）。
 
 ## 2. 最小架构与数据流
 
@@ -74,7 +74,7 @@ Dashboard / startctl / curl
 2. **探测**：每 30s 拉 `node/identity` + `node/facts`，更新状态、`lastSeen`、容量摘要；失败 3 次进入 `unreachable`。
 3. **聚合读**：`GET /api/v1/cluster/instances` 对全部 `ready/degraded` 节点 fan-out 拉实例列表，2s 单节点 deadline，合并为带 `node` 字段的列表；任一节点失败返回 `partial:true` + 逐节点错误。
 
-**写路径不动**：实例启停/删除等仍走现有 `/host/{node}/...` 管理员透传，MVP 不新增写语义。
+**写路径不在 MVP 范围**：MVP 只做只读；实例启停/删除等写操作仍由管理员使用节点本地 API。
 
 ## 3. 接口契约
 
@@ -100,7 +100,7 @@ Dashboard / startctl / curl
   "instances": { "total": 12, "running": 9, "shutoff": 2, "other": 1,
                  "allocCpu": 24, "allocMemMiB": 49152 },
   "status": { "state": "ready" },
-  "labels": { "zone": "sh-a" }
+  "labels": { "site": "sh-a" }
 }
 ```
 
@@ -169,7 +169,7 @@ Dashboard / startctl / curl
 
 - **节点凭据**：管理员在节点上创建 service account（scope `node:identity:r`、`node:facts:r`），把 token 一次性加到 PolarStar；PolarStar 用本地密钥加密存 `nodes.json`，列表/详情永不回显。
 - **传输**：默认校验证书（系统根或 `-cluster:ca`）；生产禁止 `http://`；拒绝自指/回环 URL；代理无环、深度=1、有超时。
-- **兼容**：`zone.json` 一次性导入 `nodes.json`（`legacy_basic`），原文件只读保留；`/host/{name}` 与 `/api/zone` 行为不变；节点本地 `/api/*`、`/api/v1/*` 不变；2.0.1 节点降级为 `legacy` 而非报错。
+- **兼容**：不读取旧版远程节点配置（`zone.json` 已退役，可删除）；2.0.1 节点由管理员手工登记后以 `legacy` 只读降级、不参与实例聚合，或升级后再接入；节点本地 `/api/*`、`/api/v1/*` 不变。
 - **管理面单点**：MVP 接受单 PolarStar + 冷备（备份 `nodes.json` 与加密密钥），RTO 手工恢复 ≤ 5min。
 
 ## 6. 验收标准
@@ -180,8 +180,8 @@ Dashboard / startctl / curl
 | B | 节点故障 | 停 node-b：列表 `partial:true`、错误含 `node_timeout/unavailable`；恢复后 90s 内回 `ready` 且不再 partial |
 | C | 节点自治 | 停 PolarStar：两节点本地 UI/API/CLI/VM 全功能（对应设计稿 A1/A2） |
 | D | 凭据隔离 | 吊销 node-a 的 token：仅 node-a 报 `node_auth`，node-b 不受影响 |
-| E | 无明文密码 | `nodes.json` 无明文 token；旧 `zone.json` 密码处于只读保留窗口；TLS 默认校验生效 |
-| F | 兼容 | `/host/{name}`、`/api/zone`、节点本地 `/api/v1/*` 行为不变；`go test ./...` 通过 |
+| E | 无明文密码 | `nodes.json` 无明文 token；集群面不保存管理员密码；TLS 默认校验生效 |
+| F | 兼容 | 不读取旧版远程节点配置；节点本地 `/api/v1/*` 行为不变；`go test ./...` 通过 |
 | G | 性能 | 8 节点 × 50 实例：冷缓存 p95 <1.5s，命中缓存 p95 <300ms |
 | H | 稳定性 | 24h 探测无连接/goroutine 泄漏；节点反复宕机 100 次不误删注册、不重复实例 |
 
@@ -214,7 +214,7 @@ Dashboard / startctl / curl
 | PolarStar 单点 | 聚合页不可用 | 节点自治兜底；冷备 + 手工恢复；HA 留 P3 |
 | 仅管理员可见 | guest 无法用统一视图 | MVP 明确限制；P2 身份断言与授权快照后开放 |
 
-**前置**：第 6 项（TLS 校验 + URL/环校验 + 超时）必须先于其他项合入，它是现有 Zone 代码的安全修复，与多节点功能解耦。
+**前置**：第 6 项（TLS 校验 + URL/环校验 + 超时）必须先于其他项合入，它是节点 HTTP 客户端的安全修复，与多节点功能解耦。
 
 ## 9. 演示脚本（Demo Day）
 
@@ -228,7 +228,7 @@ Dashboard / startctl / curl
 ## 10. 与 P1/P2/P3 的关系
 
 - **MVP = P1 的第一刀**：只读、无放置、无身份委托；把「统一视图 + 自治不退化」先跑通、可演示、可回滚。
-- **P1 剩余**：聚合更多资源（网络/存储/镜像/模板/环境）、完整 CLI 与 Dashboard、`zone.json` 密码清理、审计补 WS、能力协商扩展。
+- **P1 剩余**：聚合更多资源（网络/存储/镜像/模板/环境）、完整 CLI 与 Dashboard、审计补 WS、能力协商扩展。
 - **P2**：统一创建与放置、join/心跳、drain/维护/隔离、Ed25519 断言与授权快照、集群任务与事件。
 - **P3**：PolarStar 只读副本 + 外部租约单写、`managerEpoch` fencing、mTLS/密钥轮换、滚动升级。
 
@@ -253,7 +253,7 @@ Dashboard / startctl / curl
 ### 11.2 与设计的差异（有意为之）
 
 - **PolarStar 以独立进程/容器运行**：节点容器（`LIGHTSTAR_ROLE=node`，`LIGHTSTAR_CLUSTER_LISTEN=off`）只在 10010 提供 LightStar 节点功能；PolarStar 是独立容器（`LIGHTSTAR_ROLE=polarstar`），监听 10011，使用自己的 `/opt/polarstar/conf`（用户、Token、注册表、密钥独立；初始管理员从节点复制以保持登录一致）。节点必须先登记到 PolarStar 注册表才会被管理；`10010` 不提供 `/api/v1/nodes` 与 `/api/v1/cluster/*`，`10011` 不提供 `/api/v1/node/*`。
-- **集群面仅管理员可用**：guest 维持节点本地/`/host` 现有语义，因此未引入身份断言与授权快照（P2）。
+- **集群面仅管理员可用**：guest 维持节点本地现有语义，因此未引入身份断言与授权快照（P2）。
 - **管理能力范围**：PolarStar 支持 guest/network 的创建（guest 选节点+模板+规格+启动，network 选节点+模式/网桥/地址/DHCP）与生命周期（guest 启停/重置/强制关机/删除，network 启停/删除）；datastore 只读。
 - **未实现**：datastore 创建、统一放置/配额/亲和、集群任务/事件合并、drain/维护/隔离、HA、多租户、缓存 TTL 配置。
 
@@ -280,7 +280,7 @@ Dashboard / startctl / curl
 | C 节点自治 | ✅ 升级未影响节点本地 API/VM/自动化能力 |
 | D 凭据隔离 | ✅ 仅 node scope 的 token 访问 `/api/v1/nodes`、`/cluster/*` 返回 403；admin token 200 |
 | E 无明文密码 | ✅ `nodes.json` 无明文 token；`cluster.key`/`node-id` 0600 |
-| F 兼容 | ✅ `/host`、`/api/zone`、节点本地 `/api/v1/*` 行为不变；受影响包测试通过 |
+| F 兼容 | ✅ 不读取旧版远程节点配置；节点本地 `/api/v1/*` 行为不变；受影响包测试通过 |
 | G 性能 | ⏳ 未做 8×50 压测；单节点并发页面请求已由 3s/2s 缓存收敛 |
 | H 长稳 | ⏳ 未做 24h 观察 |
 | I guest 管理 | ✅ 经 PolarStar 创建临时 VM（模板 `2n`，1 vCPU/512 MiB，`start=true`）→ running；强制关机→shutoff；删除→10011/10010 均查不到，磁盘被回收 |
@@ -316,7 +316,7 @@ UI 验证（当前 PolarStar 镜像）：headless Chrome 以管理员会话访�
 
    ```bash
    startctl --url https://100.100.5.254:10011 --user admin --password '<password>' \
-     cluster node add --name node-a --url https://10.0.0.11:10010 --token lst_xxx --label zone=sh-a
+     cluster node add --name node-a --url https://10.0.0.11:10010 --token lst_xxx --label site=sh-a
    ```
 
 4. 证书可信时用 `-cluster:ca <ca.pem>`；`-cluster:insecure` 只用于实验环境。

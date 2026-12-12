@@ -306,7 +306,6 @@ names and pass, fail, and skip counts.
 | `--verbose` | | show HTTP authentication and asset requests |
 | `--no-insecure` | `LIGHTSTAR_INSECURE=0` | verify TLS certificates |
 | | `LIGHTSTAR_STARTCTL` | `build/startctl` |
-| | `LIGHTSTAR_TEST_HOST` | optional configured zone for proxy checks. It must point to the same test server |
 | | `LIGHTSTAR_TEST_LIBVIRT_CONTAINER` | optional container with `virsh` connected to the tested hypervisor, for verifying that new directory datastores and guests have no libvirt pools |
 | | `LIGHTSTAR_TEST_BRIDGE_CONTAINER` | optional LightStar container with `ip` and `NET_ADMIN`, in the same network namespace as the tested service |
 | | `LIGHTSTAR_TEST_SERVICE_CONTAINER` | optional LightStar service container to restart, for the host-state and boot-id checks. It needs `LIGHTSTAR_TEST_BRIDGE_CONTAINER` as well |
@@ -323,7 +322,7 @@ LIGHTSTAR_TEST_LIBVIRT_CONTAINER=lightstar-libvirtd \
 ## Coverage
 
 - Sign-in, access without a session, hypervisor and guest statistics, bridges,
-  zone discovery, and audit with CSV export.
+  and audit with CSV export.
 - Directory datastore creation, autostart, stop/start, refresh, XML, and cleanup.
   Uploads a small ISO fixture, compares downloaded bytes, and verifies removal.
 - NAT and DHCP configuration, autostart, stop/start, XML, leases, and virtual ports.

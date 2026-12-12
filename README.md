@@ -128,8 +128,8 @@ When using the published image, run `docker compose pull lightstar` before the
 ## Dashboard and CLI
 
 The web Dashboard manages guest lifecycle and devices, snapshots, storage,
-virtual networks, Linux bridges, an audit log, user accounts, and remote node
-zones, with administrator and guest roles and per-guest instance assignments. See the
+virtual networks, Linux bridges, an audit log, and user accounts, with
+administrator and guest roles and per-guest instance assignments. See the
 [Dashboard guide](docs/dashboard.md) for features, roles, permissions, and
 screenshots.
 

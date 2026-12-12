@@ -101,7 +101,7 @@ LIGHTSTAR_SOCKET=/var/run/libvirt \
   docker compose -f docker/docker-compose.yml up -d lightstar
 ```
 
-The entrypoint seeds `/etc/lightstar/{auth,zone,permission}.json` from the
+The entrypoint seeds `/etc/lightstar/{auth,permission}.json` from the
 packaged examples on first start and then `exec`s the daemon, so `docker stop`
 delivers SIGTERM directly to LightStar (it flushes session and history on the
 way out).
@@ -133,7 +133,7 @@ docker run -d --name lightstar --restart unless-stopped \
 
 # 3. Take over :10010 from the systemd unit.
 systemctl stop lightstar && systemctl disable lightstar
-cp -a /etc/lightstar/{auth,permission,zone,history,session}.json /opt/lightstar/conf/
+cp -a /etc/lightstar/{auth,permission,history,session}.json /opt/lightstar/conf/
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:10010/ui/login
 
 # Rollback is the mirror image.
@@ -183,8 +183,8 @@ LightStar does not trust client-supplied forwarded headers to detect HTTPS.
 
 `docker/entrypoint.sh` (client):
 
-- seeds `auth.json`, `zone.json` and `permission.json` from the packaged
-  examples when the configuration volume is empty,
+- seeds `auth.json` and `permission.json` from the packaged examples when the
+  configuration volume is empty,
 - enables TLS only when both `<crt-dir>/crt` and `<crt-dir>/key` exist,
 - `exec`s the daemon, so `docker stop` delivers SIGTERM and sessions/history
   are flushed.
@@ -274,11 +274,10 @@ mount or its permissions are wrong.
   `/lightstar/datastore/libvirt`; without a `/lightstar` mount the first start
   logs `mkdir /lightstar/datastore/libvirt: no such file or directory` and the
   pool never appears.
-- **multi zone**: add remote LightStar instances from the Dashboard **Manage
-  nodes** page (or edit `zone.json`); nothing changes inside the container, but
-  the URLs must be reachable from it (host networking makes this the same as
-  running on the host). The manager stores node credentials owner-readable. Guests
-  only see instances assigned to them on those nodes.
+- **legacy zone config**: a legacy `zone.json` is no longer read by LightStar and
+  can be deleted. Multi-node management is provided by the separate PolarStar
+  cluster manager (port 10011); see
+  [multi-node management](../docs/multi-node-management.md).
 
 ## Shape B: libvirt in a container as well
 

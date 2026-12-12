@@ -31,7 +31,8 @@ Run the newer `.bin` (or `dist/install.sh --tar ...`) over the existing
 installation. The installer detects the existing deployment and upgrades it in
 place:
 
-- `/etc/lightstar/auth.json`, `permission.json` and `zone.json` are kept;
+- `/etc/lightstar/auth.json` and `permission.json` are kept; a legacy
+  `zone.json` is obsolete and can be deleted;
 - the TLS certificate in `/var/lightstar/cert` is kept, only missing files are
   seeded from the package;
 - `/etc/sysconfig/lightstar.cfg` is kept when present, so custom `OPTIONS` are

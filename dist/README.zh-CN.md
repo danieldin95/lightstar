@@ -30,7 +30,8 @@ sudo ./dist/install.sh --tar build/lightstar-<distribution>-2.0.1.tar.gz
 用新的 `.bin`（或 `dist/install.sh --tar ...`）覆盖安装即可。安装程序会
 识别已有部署并原地升级：
 
-- 保留 `/etc/lightstar/auth.json`、`permission.json`、`zone.json`；
+- 保留 `/etc/lightstar/auth.json`、`permission.json`；遗留的 `zone.json` 已
+  废弃，可以删除；
 - 保留 `/var/lightstar/cert` 中的 TLS 证书，只补齐安装包中缺失的文件；
 - 已存在 `/etc/sysconfig/lightstar.cfg` 时保留，避免丢失自定义 `OPTIONS`；
 - 二进制先复制到同目录临时文件再改名替换，服务运行中升级也不会出现

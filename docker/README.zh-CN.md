@@ -97,7 +97,7 @@ LIGHTSTAR_SOCKET=/var/run/libvirt \
 ```
 
 入口脚本会在首次启动时从打包的示例生成
-`/etc/lightstar/{auth,zone,permission}.json`，然后 `exec` 守护进程，因此
+`/etc/lightstar/{auth,permission}.json`，然后 `exec` 守护进程，因此
 `docker stop` 会将 SIGTERM 直接送达 LightStar（退出时会刷新会话和历史记录）。
 
 ### 迁移运行二进制安装包的宿主机
@@ -126,7 +126,7 @@ docker run -d --name lightstar --restart unless-stopped \
 
 # 3. 从 systemd 单元接管 :10010。
 systemctl stop lightstar && systemctl disable lightstar
-cp -a /etc/lightstar/{auth,permission,zone,history,session}.json /opt/lightstar/conf/
+cp -a /etc/lightstar/{auth,permission,history,session}.json /opt/lightstar/conf/
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:10010/ui/login
 
 # 回滚就是反向操作。
@@ -171,8 +171,7 @@ systemctl enable --now lightstar
 
 `docker/entrypoint.sh`（客户端）：
 
-- 当配置卷为空时，从打包示例生成 `auth.json`、`zone.json` 和
-  `permission.json`，
+- 当配置卷为空时，从打包示例生成 `auth.json` 和 `permission.json`，
 - 仅当 `<crt-dir>/crt` 和 `<crt-dir>/key` 同时存在时启用 TLS，
 - `exec` 守护进程，因此 `docker stop` 会送达 SIGTERM，并刷新会话/历史记录。
 
@@ -254,10 +253,9 @@ docker logs lightstar | tail
   `/lightstar/datastore/libvirt`；若没有 `/lightstar` 挂载，首次启动会记录
   `mkdir /lightstar/datastore/libvirt: no such file or directory`，且该
   存储池永远不会出现。
-- **多区域**：从 Dashboard 的 **管理节点** 页面添加远程 LightStar 实例（或
-  编辑 `zone.json`）；容器内部没有任何变化，但 URL 必须能从容器访问（使用
-  宿主机网络时，这与在宿主机上运行相同）。管理器以所有者可读方式存储节点
-  凭据。客户机只能看到这些节点上分配给自己的实例。
+- **遗留配置**：遗留的 `zone.json` 不再被 LightStar 读取，可以删除。
+  多节点管理由独立的 PolarStar 集群管理器（端口 10011）提供，见
+  [多节点管理](../docs/multi-node-management.md)。
 
 ## 形态 B：把 libvirt 也放进容器
 

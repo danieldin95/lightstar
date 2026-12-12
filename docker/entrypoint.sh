@@ -28,8 +28,8 @@ log() {
 mkdir -p "$conf" "$cert"
 
 # Seed the shipped examples once. An existing file is never overwritten, so
-# users, zones and permissions survive `docker compose up --force-recreate`.
-for name in auth zone permission; do
+# users and permissions survive `docker compose up --force-recreate`.
+for name in auth permission; do
     target="$conf/$name.json"
     if [[ ! -f "$target" ]]; then
         install -m 0600 "/usr/share/lightstar/$name.json" "$target"

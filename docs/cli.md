@@ -13,7 +13,7 @@
   - [修改密码](#修改密码)
   - [会话与凭据安全](#会话与凭据安全)
   - [角色与实例归属](#角色与实例归属)
-- [3. 查询资源与选择主机](#3-查询资源与选择主机)
+- [3. 查询资源](#3-查询资源)
 - [4. 虚拟机](#4-虚拟机)
   - [创建与检查](#创建与检查)
   - [电源、配置与删除](#电源配置与删除)
@@ -84,7 +84,6 @@ startctl [全局参数] <命令> [子命令] [位置参数] [该子命令的选�
 ```bash
 startctl --json guest list
 startctl --timeout 120 guest create demo-vm --cpu 2 --mem 2048 --disk 20GiB
-startctl --host node-a network list
 ```
 
 ### 全局参数
@@ -99,7 +98,6 @@ startctl --host node-a network list
 | `--insecure=false` | 无 | 同样开启证书校验；`--insecure` 默认是 `true` |
 | `--timeout <seconds>` | 无 | 每次 HTTP 请求的超时，默认 30 秒 |
 | `--json` | 无 | 输出服务端原始 JSON，适合脚本处理 |
-| `--host <name>` | 无 | 选择 Dashboard 中已配置的主机入口 |
 | `--help` | 无 | 显示完整命令帮助，不需要认证 |
 
 命令行参数覆盖对应环境变量。密码非空时直接使用；没有提供密码时，才读取凭据文件。客户端每次执行都会登录，当前没有独立的 `login` 命令或跨命令保存的登录凭据。
@@ -134,7 +132,7 @@ export LIGHTSTAR_PASSWORD="$LIGHTSTAR_NEW_PASSWORD"
 unset LIGHTSTAR_NEW_PASSWORD
 ```
 
-密码最长 72 字节，修改成功后旧会话失效。`passwd` 修改 `--url` 指向的服务器上的当前账号，不能与 `--host` 一起使用；要修改另一台服务器的账号，应直接指定其 `--url`。非管理员账号还需服务器权限规则允许调用改密接口。
+密码最长 72 字节，修改成功后旧会话失效。`passwd` 修改 `--url` 指向的服务器上的当前账号；要修改另一台服务器的账号，应直接指定其 `--url`。非管理员账号还需服务器权限规则允许调用改密接口。
 
 ### 会话与凭据安全
 
@@ -148,13 +146,12 @@ unset LIGHTSTAR_NEW_PASSWORD
 
 LightStar 只有 `admin` 和 `guest` 两种角色。`admin` 可以访问全部主机和实例；`guest` 只能看到并操作分配给自己的实例，或旧版按 `<用户名>.*` 名称规则归属于自己、且尚未改为显式分配列表的实例。CLI 受同样的限制：即使直接指定实例 UUID，越权查看详情、启动、关机、改标题、删除、下载 XML 或连接控制台都会被服务端拒绝。新建用户、调整角色、重置密码和分配实例请在 Dashboard 的「用户」页面完成，该接口仅管理员可用；修改角色、分配或密码后，该用户现有会话立即失效。Dashboard 的图形界面说明见 [Dashboard 指南](dashboard.zh-CN.md)。
 
-## 3. 查询资源与选择主机
+## 3. 查询资源
 
 ```bash
 startctl version
 startctl hyper          # address, hostname, hypervisor host, CPU and memory
 startctl hyper stats
-startctl zone
 startctl guest list
 startctl datastore list
 startctl network list
@@ -163,15 +160,14 @@ startctl bridge list
 
 虚拟机、数据存储和虚拟网络通常可用名称或 UUID 指定；脚本可从列表结果中取得 UUID。数据存储建议使用列表显示的完整别名，例如 `datastore@01`。Linux Bridge 使用接口名称，例如 `br-lab`。
 
-`--url` 选择接收请求的 LightStar 服务；`--host` 选择该服务的 `zone.json` 中已配置的主机：
+`--url` 选择接收请求的 LightStar 服务，未指定时使用 `LIGHTSTAR_URL` 或默认的回环地址：
 
 ```bash
-startctl --url https://manager.example.com:10010 --verify zone
-startctl --url https://manager.example.com:10010 --verify --host node-a guest list
-startctl --host node-a --json hyper
+startctl --url https://lightstar.example.com:10010 --verify hyper
+startctl --url https://lightstar.example.com:10010 --json guest list
 ```
 
-`node-a` 是 `zone` 返回的名称，不是临时指定的 IP。`zone` 始终查询入口服务；其他 API 请求通常会代理到指定主机。当前 CLI 只提供 `zone` 查询；添加、编辑或删除远端节点请使用 Dashboard 的 Zone 页面，或直接维护入口服务的 `zone.json`。
+CLI 一次只面向一个 LightStar 节点。需要统一管理多个节点时使用 PolarStar 集群管理器，见[多节点管理](multi-node-management.md)。
 
 ## 4. 虚拟机
 
@@ -320,7 +316,7 @@ startctl datastore create datastore@05 --type netfs \
   --host 192.0.2.20 --path /exports/lightstar
 ```
 
-这里名称后面的 `--host` 是 NFS 服务器；命令前面的全局 `--host` 才是 Zone 主机选择。NFS 导出和宿主机挂载条件需要事先准备好。
+这里名称后面的 `--host` 是 NFS 服务器主机；NFS 导出和宿主机挂载条件需要事先准备好。
 
 ```bash
 startctl datastore stop datastore@04
@@ -664,8 +660,7 @@ startctl task delete <taskId>
 | `Request not allowed` / HTTP 403 | 核对账号类型及服务器权限规则；桥接管理需要管理员 |
 | 证书校验失败 | 核对 URL 主机名、证书有效期及客户端信任的 CA；确认使用的是 HTTPS 地址 |
 | 连接被拒绝或 HTTP/HTTPS 不匹配 | 核对 `--url`、监听地址、10010 端口以及服务是否启用了证书 |
-| `<name>: not found` | 在相同 `--url`、`--host` 下执行对应 `list`；使用返回的名称或 UUID |
-| `host not found` | 执行 `zone`，核对全局 `--host` 是否为已配置入口名 |
+| `<name>: not found` | 在相同 `--url` 下执行对应 `list`；使用返回的名称或 UUID |
 | `guest must be inactive before removal` | 请求关机后查询状态；`--force` 会先强制停止再删除 |
 | 桥无法删除或成员无法加入 | 查看 `bridge show`，检查成员、IP 地址和虚拟网络占用 |
 | VF 已占用或无法确认占用 | 先解除原虚拟机绑定；查询失败时检查 libvirt 和虚拟机 XML，恢复后再试 |

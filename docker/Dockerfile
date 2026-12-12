@@ -61,7 +61,6 @@ COPY docker/entrypoint.sh /usr/local/bin/lightstar-entrypoint
 
 # Default configuration, used to seed an empty /etc/lightstar volume.
 COPY dist/resource/auth.json.example /usr/share/lightstar/auth.json
-COPY dist/resource/zone.json.example /usr/share/lightstar/zone.json
 COPY dist/resource/permission.json.example /usr/share/lightstar/permission.json
 
 # /lightstar is the daemon's own datastore root: it defines a pool "01" whose

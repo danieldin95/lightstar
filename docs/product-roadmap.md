@@ -50,7 +50,7 @@
 - **Phase 1 MVP 的目标**：让一个 CI 流水线能用 **一条命令 + 一份模板** 在 60 秒内拿到可 SSH 的测试机，失败可诊断、资源不泄漏。
 - **Phase 1 包含 9 个基础能力 + 2 个需求驱动能力**：基础能力为 API Token 与 v1 契约、标签/幂等/批量、模板与 linked clone、cloud-init 与 guest agent、就绪检测与 IP 发现、异步任务与事件、TTL 与清理、端口映射与 WebSSH、每 VM 指标；需求驱动能力为**项目引导（git 认证）**与**凭据存储**，见 §5.9。
 - **Phase 1 边界（v0.3 决策）**：镜像必须带 cloud-init（SSH key 注入的唯一路径）；项目凭据只支持服务端自动生成的 deploy key；非 cloud-init 镜像与 PAT/自带私钥留到后续阶段。
-- **不重写内核**：复用现有 VM/快照/网络/存储/zone/审计能力，核心新增是"任务与事件层"，以及把已有的 `pkg/proxy`、`sshy` 半成品接线。
+- **不重写内核**：复用现有 VM/快照/网络/存储/审计能力，核心新增是"任务与事件层"，以及把已有的 `sshy` 半成品接线。
 - **预计规模**：约 36–49 人日；单人 8–10 周，2–3 人并行 5–6 周左右。
 
 ---
@@ -92,7 +92,7 @@
 | 网络 | NAT / 隔离 / Linux bridge、DHCP、bridge/VLAN/VXLAN/STP、SR-IOV VF | `pkg/network`、`pkg/http/api` |
 | 存储 | 目录/NFS 数据存储、上传/下载/ISO、**qcow2 backing（克隆雏形）** | `pkg/storage`、`pkg/http/api/instance.go` |
 | 认证 | session cookie **与 HTTP Basic Auth 均支持**；admin/guest 角色 + 实例指派 | `pkg/http/api/utils.go` |
-| 多节点 | zone 配置 + `/host/{name}/api/` 反向代理 | `pkg/http/host.go` |
+| 多节点 | PolarStar 中心化管理面：节点注册表、聚合读、service token（监听 10011，`/api/v1/nodes`、`/api/v1/cluster`） | `cmd/polarstar`、`pkg/http/cluster_server.go`，设计见[多节点管理](multi-node-management.md) |
 | 可观测 | 宿主机 CPU/NIC 24h 采样、实例 CPU time、完整审计 + CSV | `pkg/metrics`、`pkg/service/history.go` |
 | 控制台 | noVNC Web 控制台（`/ui/console`、`/ui/lite`）+ ws 图形代理 + 审计 | `pkg/http/ext.go` |
 | 自启恢复 | autostart + 宿主机 `boot_id` 断点续跑 | `pkg/autostart` |
@@ -102,9 +102,8 @@
 
 | 半成品 | 现状 | 说明 |
 | --- | --- | --- |
-| `pkg/proxy` | 已实现"本机 TCP 监听 → websocket → 目标"的完整链路，但**没有任何地方 import** | 端口映射/远程访问的现成引擎 |
 | `pkg/http/static/sshy` | WebSSH 前端资源已随二进制分发、已加入免认证静态路径，但**没有路由、没有 UI 入口** | 浏览器内 SSH 终端的现成前端 |
-| `/api/proxy/tcp` | 只"列出" SSH(22)/RDP(3389) 目标，且仅对 NAT+DHCP 网络有效 | 与 `pkg/proxy` 接线即可形成能力 |
+| `/api/proxy/tcp` | 只"列出" SSH(22)/RDP(3389) 目标，且仅对 NAT+DHCP 网络有效 | 端口映射/TCP 代理需要另建转发引擎 |
 | `spice.html` | 静态页存在但未路由；UI 只走 noVNC | SPICE Web 控制台可后续接 |
 | `misc/learn` | 早期原型（websockify/代理/上传） | 历史参考，不直接产品化 |
 
@@ -132,7 +131,7 @@
 | 异步/事件 | 无 | 无 task、无 SSE/webhook | 批量长任务超时；无法事件驱动 | P1 |
 | TTL/清理 | 无 | 无过期时间、无 janitor | CI 失败即泄漏资源 | P1 |
 | 诊断留现场 | 无 | 无串口日志/屏幕截图/快照打点 | flaky 测试无法事后分析 | P1 |
-| 端口映射 | `pkg/proxy` 未接线 | 无 per-VM hostPort→guestPort API | 浏览器预览/IDE 访问要手工搭 | P1 |
+| 端口映射 | 无独立转发引擎 | 无 per-VM hostPort→guestPort API | 浏览器预览/IDE 访问要手工搭 | P1 |
 | WebSSH | sshy 未接线 | 无浏览器内终端 | 开发者只能用 noVNC | P1 |
 | 每 VM 指标 | 仅宿主机采样 + 实例 CPU time | 无 per-VM CPU/内存/IO/网络指标、无 Prometheus | 无法监控/告警/flaky 归因 | P1 |
 | health/契约 | 无 | 无 `/api/health`、无版本前缀 | 编排系统无法健康检查 | P1 |
@@ -187,7 +186,7 @@
 5. 支持 `ttl`，到期自动回收；支持按 label 批量删除；**0 残留**（janitor 可验证）。
 6. 失败时 `POST /api/v1/instance/{id}/forensics` 产出快照 + 串口日志 + 屏幕截图。
 7. 可创建端口映射（hostPort → guestPort），并打印可访问地址。
-8. 浏览器可打开 WebSSH 终端（复用 `sshy` + `pkg/proxy`）。
+8. 浏览器可打开 WebSSH 终端（复用 `sshy` 与端口映射能力）。
 9. `GET /metrics` 输出 per-VM CPU/内存/状态等 Prometheus 指标。
 10. `startctl` 覆盖上述能力；E2E 场景新增覆盖；文档更新。
 11. 给定镜像 + 项目（git SSH/token/无认证）+ 用户 SSH 公钥，能创建环境并返回可用的 ssh 命令；SSH 登录成功（见 §5.9）。
@@ -270,7 +269,7 @@
 
 #### 5.3.8 端口映射与 WebSSH（M5）
 
-- **端口映射**：`POST /api/v1/instance/{id}/portmap {"guestPort":8080,"protocol":"tcp"}` → `{"host":"127.0.0.1","port":9000,"url":"http://127.0.0.1:9000"}`；`GET`/`DELETE`。实现直接接线 `pkg/proxy`（端口池 9000+，默认只绑 `127.0.0.1`；绑定地址可配）。
+- **端口映射**：`POST /api/v1/instance/{id}/portmap {"guestPort":8080,"protocol":"tcp"}` → `{"host":"127.0.0.1","port":9000,"url":"http://127.0.0.1:9000"}`；`GET`/`DELETE`。实现端口转发引擎（端口池 9000+，默认只绑 `127.0.0.1`；绑定地址可配）。
 - **WebSSH**：UI 增加"SSH 终端"入口；前端复用 `sshy`，后端复用 `/ext/ws/tcp`（补上权限校验、审计 `console.open type=ssh`、空闲超时）；`startctl guest ssh <name>` 输出一次性 URL 或直接打开本地映射端口。
 - **WebSSH 登录方式**：浏览器内支持密码与私钥（Ed25519 / RSA，本地签名、私钥不出浏览器）；暂不支持带口令的私钥与 ECDSA；私钥登录不改变端到端加密模型。
 - 权限：仅实例 owner/admin；guest 角色按现有实例指派规则校验；审计字段补 `type`。
@@ -358,10 +357,10 @@ IP        string            // 最近一次已知 IP（缓存）
 | 就绪/IP | `pkg/compute/domain.go`（`domifaddr`）、新 `pkg/http/api/status.go`、`pkg/http/api/interface.go` |
 | 任务/事件 | 新 `pkg/task/`、新 `pkg/event/`、`pkg/http/api/task.go`、`pkg/http/api/events.go`、`pkg/http/server.go`（SSE） |
 | TTL/janitor/留现场 | 新 `pkg/janitor/`、`cmd/lightstar/main.go`（启动 goroutine）、`pkg/http/api/instance.go`、`pkg/http/api/snapshot.go` |
-| 端口映射/WebSSH | `pkg/proxy/`（接线）、`pkg/http/api/proxy.go`、`pkg/http/ui.go`、`pkg/http/ext.go`、`pkg/service/permis.go`（规则） |
+| 端口映射/WebSSH | `pkg/http/api/proxy.go`、`pkg/http/ui.go`、`pkg/http/ext.go`、`pkg/service/permis.go`（规则） |
 | 指标 | `pkg/metrics/`、新 `pkg/http/api/metrics.go`、`pkg/compute/domain.go`（`domstats`） |
 | 项目引导/凭据 | 新 `pkg/bootstrap/`（git `ls-remote` 预检、bootstrap 脚本渲染）、新 `pkg/service/secret.go`、新 `pkg/http/api/secret.go`、新 `pkg/http/api/environment.go` |
-| SSH 接入与公网地址 | `pkg/http/api/environment.go`、`pkg/http/api/proxy.go`、`pkg/proxy`（接线）、`cmd/lightstar/main.go`（`--public:host`） |
+| SSH 接入与公网地址 | `pkg/http/api/environment.go`、`pkg/http/api/proxy.go`、`cmd/lightstar/main.go`（`--public:host`） |
 | startctl | `cmd/startctl/*`（新子命令与 `--wait`、`--ttl`、`--label`，以及 `secret`/`environment` 子命令） |
 | 测试 | `tests/scenarios/{template,cloudinit,ttl,portmap,metrics,webssh}.sh`、`tests/README.md` |
 
@@ -391,7 +390,7 @@ IP        string            // 最近一次已知 IP（缓存）
 | `virsh` 并发与 fork 开销 | 批量 10+ 台变慢 | 任务队列限流（默认并发 4）、批量串行、后续可加连接池 |
 | linked clone 依赖 backing 链 | 模板删除破坏实例 | 模板 `protected` + 引用检查（复用现有 backing 保护逻辑） |
 | Token / user-data 泄露 | 凭据风险 | 只存哈希；user-data 不进日志/审计；端口映射可逐条选择绑定地址（默认 0.0.0.0，建议配合防火墙） |
-| SSE/webhook 仅进程内 | 多节点/重启丢事件 | 事件定位为"通知"；关键状态以 API 查询为准；Phase 2 再做 zone 转发 |
+| SSE/webhook 仅进程内 | 多节点/重启丢事件 | 事件定位为"通知"；关键状态以 API 查询为准；多节点聚合由 PolarStar 承担（见[多节点管理](multi-node-management.md)） |
 | userspace proxy 性能 | 大流量场景不适用 | 明确适用边界；后续 nftables 直连模式 |
 | 现有权限规则需扩展 | 新接口默认拒绝 | 在 `pkg/service/permis.go` 为新路径补规则并加测试 |
 | git 凭据泄露 | 仓库权限/密钥安全 | Secret 加密存储；guest 内 clone 后清理；审计只记 secretRef；日志统一脱敏 |
@@ -445,7 +444,7 @@ IP        string            // 最近一次已知 IP（缓存）
    - `ssh_deploy_key`：服务端生成 ed25519 keypair，返回公钥让用户加到 git 服务；私钥存 Secret，注入 guest 临时使用，clone 后删除。
    - Phase 1 不支持 PAT / 用户自带私钥（列为 Phase 2 候选）；公开仓库可不建 Secret。
 3. **SSH 接入信息产品化**：不只返回状态，返回可直接粘贴的 ssh 命令 + `~/.ssh/config` 片段 + `known_hosts` 行 + WebSSH 链接。
-4. **对外地址配置**：新增 `LIGHTSTAR_PUBLIC_HOST`（或 zone 字段 `publicHost`）；未配置时只返回 WebSSH 链接与 `127.0.0.1` 端口，避免误暴露。
+4. **对外地址配置**：新增 `LIGHTSTAR_PUBLIC_HOST`；未配置时只返回 WebSSH 链接与 `127.0.0.1` 端口，避免误暴露。
 5. **创建前预检**：在宿主机用 `git ls-remote` 验证项目 URL/凭据，失败立即 422，不启动 VM；临时凭据通过 `GIT_SSH_COMMAND` 传入，不落盘、不落日志。
 6. **Environment 是 Phase 2 Sandbox 的单机前置**：Phase 1 只做单 VM 项目环境；Phase 2 的 `sandbox` 复用同一模型扩展多 VM 拓扑。
 
@@ -546,7 +545,7 @@ type Environment struct {
 | Secret 加密存储 | 新 `pkg/service/secret.go`、新 `pkg/schema/secret.go`、新 `pkg/http/api/secret.go` |
 | 项目模型/预检/脚本 | 新 `pkg/bootstrap/`（`ls-remote` 预检、脚本渲染）、新 `pkg/schema/environment.go`、新 `pkg/http/api/environment.go` |
 | 注入路径 | `pkg/cloudinit/`（用户 SSH key、deploy key、clone 脚本）、`pkg/http/api/environment.go` |
-| SSH 接入 | `pkg/http/api/environment.go`、`pkg/http/api/proxy.go`、`pkg/proxy`（接线）、`cmd/lightstar/main.go`（`--public:host`） |
+| SSH 接入 | `pkg/http/api/environment.go`、`pkg/http/api/proxy.go`、`cmd/lightstar/main.go`（`--public:host`） |
 | startctl | `cmd/startctl/`（`secret`/`environment` 子命令） |
 
 #### 5.9.8 验收（本需求）
@@ -615,7 +614,7 @@ type Environment struct {
 - 幂等缓存是进程内的，重启后丢失；资源级去重仍由 name 唯一性兜底。
 - Token 由管理员创建，可指定任意已有账号为 owner（用户管理 → 访问令牌，或 `POST /api/v1/token` 的 `user` 字段）；创建时可用四个权限组（`instance-read`/`instance-write`/`catalog-read`/`catalog-write`）代替细粒度 scope，服务端展开后存储并返回 `groups`。令牌所有者可用它登录 Dashboard（登录页访问令牌模式 / HTTP Basic / cookie 会话），会话携带 token scope 并在吊销或过期后失效；guest 名下 Token 可在本地 `/api/v1` 按 scope 管理 catalog/secret，非 Token 会话仍要求管理员角色。Token 管理本身仍要求 `admin` scope；`template:r`/`image:r` 暂不限制读取（读接口对已认证身份开放）。
 - 实例 metadata 使用 `instances.json` 侧车文件，尚未同步 libvirt `<metadata>`（避免改动 libvirt XML 语义，M7/M9 再评估）。
-- 事件不持久化、不跨 zone，但环形缓冲区内的水位可用 `Last-Event-ID` 续传；批量任务串行执行（队列并发度在 M6 调整）。
+- 事件不持久化、不跨节点，但环形缓冲区内的水位可用 `Last-Event-ID` 续传；批量任务串行执行（队列并发度在 M6 调整）。
 - `startctl` 已补齐 `guest wait`/`forensics`（`guest bundle`）以及诊断、日志、漂移命令。
 - 镜像注册只引用数据存储内已有文件；删除镜像只注销记录，文件保留，避免误删共享镜像。
 - `full` 克隆依赖宿主机 `qemu-img`（容器镜像与二进制安装已包含）。
@@ -623,13 +622,13 @@ type Environment struct {
 - cloud-init seed 依赖宿主机 `genisoimage`（Docker 镜像已安装；二进制安装需自行安装）；也可用 `cloudInit.seedIso` 指定预生成的 seed。
 - 目标镜像需内置 cloud-init 与 sshd；guest agent 可选，缺失时 IP 回退到 NAT DHCP lease。
 - 端口映射是进程内状态，服务重启后需要重建；实例重启换 IP 时会清掉旧映射。
-- WebSSH 目前仅支持本地节点；远程 zone 的 ws 代理需要后续阶段扩展。
+- WebSSH 目前仅支持本地节点；跨节点的 ws 代理需要后续阶段扩展（由[多节点管理](multi-node-management.md)的设计覆盖）。
 - `/ext/ws/proxy` 只允许连接到当前用户可访问实例的 IP，管理员同样受限，避免 SSRF。
 - 项目环境创建依赖宿主机 `git`/`openssh-client`/`genisoimage`；客户机镜像需 cloud-init + sshd，bootstrap 会尝试安装 `git`。
 - deploy key 在首次 clone 后删除，环境内后续 `git pull` 需要重新配置；仓库克隆完成与否不进入 ready（ready 仅表示 SSH 可达）。
 - 目前仅支持 SSH deploy key 认证；PAT/用户自带私钥与 TTL 回收留到后续阶段。
 - cloud-init seed ISO 在实例生命周期内保留且包含一次性 deploy key；应使用只读可轮换的 Deploy Key，环境删除后确认清理。
-- `/api/v1` 不参与 GET 响应缓存（自动化语义与 SSE 需要实时）。Token 身份在本地 `/api/v1` 按 scope 授权（含 guest 所属 Token）；远程 `/host/{host}/api/v1/**` 仍受 guest 路径策略限制，完整的多租户 guest v1 权限矩阵留到 M10。
+- `/api/v1` 不参与 GET 响应缓存（自动化语义与 SSE 需要实时）。Token 身份在 `/api/v1` 按 scope 授权（含 guest 所属 Token）；完整的多租户 guest v1 权限矩阵留到 M10。
 
 **快速试用**：
 

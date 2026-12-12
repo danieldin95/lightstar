@@ -18,7 +18,7 @@
       text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #24364d; }
       .title { font-size: 32px; font-weight: 700; fill: #1f3f63; }
       .subtitle { font-size: 17px; fill: #53657a; }
-      .zone { font-size: 24px; font-weight: 700; fill: #244b78; }
+      .section { font-size: 24px; font-weight: 700; fill: #244b78; }
       .name { font-size: 20px; font-weight: 700; }
       .name-sm { font-size: 17px; font-weight: 700; }
       .small { font-size: 13px; fill: #5c6c7f; }
@@ -52,7 +52,7 @@
       .legend-boundary { stroke: #b85c5c; stroke-width: 2; stroke-dasharray: 8 6; }
 
       @media (prefers-color-scheme: dark) {
-        .title, .zone, .name, .name-sm { fill: #eaf1fb; }
+        .title, .section, .name, .name-sm { fill: #eaf1fb; }
         .subtitle, .small, .tiny, .legend { fill: #b9c6d8; }
         .host { fill: #142a30; stroke: #4f8b98; }
         .cluster { fill: #17202b; stroke: #5f7fa3; }
@@ -95,7 +95,7 @@
 
   <!-- LightStar host. -->
   <rect x="40" y="180" width="420" height="500" rx="16" class="host"/>
-  <text x="60" y="214" class="zone">LightStar 宿主</text>
+  <text x="60" y="214" class="section">LightStar 宿主</text>
   <rect x="60" y="235" width="380" height="70" rx="9" class="box-host"/>
   <text x="250" y="266" text-anchor="middle" class="name">lightstar</text>
   <text x="250" y="288" text-anchor="middle" class="tiny">/api/v1</text>
@@ -114,7 +114,7 @@
 
   <!-- AI cluster. Guard sits next to LightStar, which is the point. -->
   <rect x="520" y="180" width="840" height="500" rx="16" class="cluster"/>
-  <text x="540" y="214" class="zone">AI 交付集群</text>
+  <text x="540" y="214" class="section">AI 交付集群</text>
   <rect x="540" y="235" width="800" height="44" rx="8" class="box"/>
   <text x="940" y="262" text-anchor="middle" class="small">接入：REST / SSE / 审批 / 指标</text>
 

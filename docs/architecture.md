@@ -38,7 +38,7 @@ LightStar 是**面向 AI 的自动化测试平台**，以 Linux/libvirt 宿主�
   - [5.2 创建项目环境](#52-创建项目环境)
   - [5.3 就绪检测、SSH 与端口映射](#53-就绪检测ssh-与端口映射)
   - [5.4 宿主重启后的恢复](#54-宿主重启后的恢复)
-- [6. 认证、权限与远程节点](#6-认证权限与远程节点)
+- [6. 认证与权限](#6-认证与权限)
 - [7. 部署与运行依赖](#7-部署与运行依赖)
 - [8. 可观测性与当前边界](#8-可观测性与当前边界)
 - [9. 开发与验证入口](#9-开发与验证入口)
@@ -50,12 +50,13 @@ LightStar 是**面向 AI 的自动化测试平台**，以 Linux/libvirt 宿主�
 
 核心链路是 **AI Agent / CI / Dashboard / startctl → 统一 API → LightStar 管理服务
 → 宿主机资源与事实层**。服务提供资源执行、自动化环境与环境事实三类能力；管理
-状态保存在本地 JSON 文件中。后台任务和事件总线也在同一进程内运行。Zone 负责将
-请求转发给另一台 LightStar，形成多个节点的统一访问入口。当前没有跨节点的
-调度器、共享任务队列或管理面高可用协调机制。
+状态保存在本地 JSON 文件中。后台任务和事件总线也在同一进程内运行。LightStar 的
+作用范围是单个 libvirt 宿主节点，跨节点的统一管理与聚合读由独立的 PolarStar
+组件提供（监听 10011，`/api/v1/nodes`、`/api/v1/cluster`），设计见
+[多节点管理](multi-node-management.md)。
 
 主要入口：[服务启动](../cmd/lightstar/main.go)、[HTTP 服务](../pkg/http/server.go)、
-[v1 路由](../pkg/http/api/v1.go)、[Zone 代理](../pkg/http/host.go)。
+[v1 路由](../pkg/http/api/v1.go)。
 
 ### 1.1 面向 AI 的自动化测试平台
 
@@ -123,9 +124,8 @@ lightstar/
 ├── pkg/
 │   ├── http/
 │   │   ├── api/         # 资源 API、v1 自动化 API、资源访问检查
-│   │   ├── client/      # Go HTTP 客户端，供 CLI 与远程节点访问使用
 │   │   └── static/      # Dashboard 页面、JS、CSS、控制台与 SSHy
-│   ├── service/         # 用户、会话、权限、Zone、镜像/模板/环境元数据
+│   ├── service/         # 用户、会话、权限、镜像/模板/环境元数据
 │   ├── schema/          # API 数据结构、资源模型与自动启动注册表
 │   ├── compute/         # 虚拟机、设备、快照和 Domain XML
 │   ├── network/         # libvirt 网络、Linux 网桥、VLAN/VXLAN、SR-IOV
@@ -158,7 +158,7 @@ lightstar/
 
 `pkg/http` 使用 Gorilla mux 注册路由、登录页、静态文件和代理。Dashboard 的
 HTML 位于 `static/ui`，交互逻辑位于 `static/js`，采用 JavaScript 模块、jQuery、
-Bootstrap 与模板资源。页面由 Go 模板注入用户和节点等初始信息，再调用 API 获取资源。
+Bootstrap 与模板资源。页面由 Go 模板注入用户和初始配置信息，再调用 API 获取资源。
 静态文件通过 `-static:dir` 指定目录提供，部署时需随服务分发。
 
 `cmd/startctl` 解析 CLI 参数并通过 HTTP 调用服务；管理工作站无需安装 libvirt。
@@ -200,7 +200,7 @@ LightStar「面向 AI 的自动化测试平台」定位的核心契约：AI 控�
 `cmd/lightstar/main.go` 的初始化顺序如下：
 
 1. 解析监听地址、libvirt URI、配置/静态文件/证书目录等参数，初始化日志和指标采样。
-2. 加载 `service.SERVICE` 中的用户、会话、权限、Zone 和自动化元数据，启动周期落盘。
+2. 加载 `service.SERVICE` 中的用户、会话、权限和自动化元数据，启动周期落盘。
 3. 加载任务记录，初始化计算与存储连接，导入已有编号目录池或创建默认目录数据存储。
 4. 加载自动启动注册表与宿主网络状态，初始化虚拟网络连接。
 5. 设置控制台连接地址、端口映射公开地址和证书，启动 HTTP 服务。
@@ -213,12 +213,12 @@ libvirt 检查结果，调用方需要检查其中的 `libvirt.ok`。
 ### 3.2 请求链路
 
 请求进入服务后，依次完成身份识别、路由权限判断、适用的 GET 缓存查询和 handler
-执行。handler 再检查具体资源归属及 v1 scope，调用本地模块或远程 Zone；响应后
+执行。handler 再检查具体资源归属及 v1 scope，调用本地模块；响应后
 记录适用的写操作审计。WebSocket handler 还会检查控制台或 TCP 隧道目标的访问权限。
 
 传统 `/api/...` 的部分 GET 响应采用按用户及请求 URI 区分的短期内存缓存，过软过期
 时间后可先返回旧值并在后台刷新，硬过期后重新查询。`/api/` 下的写操作会使读缓存
-失效；`/api/v1/...`、Zone 列表、上传和历史指标等路径不走该缓存。
+失效；`/api/v1/...`、上传和历史指标等路径不走该缓存。
 实现见[缓存策略](../pkg/http/cache.go)。
 
 ### 3.3 接口分工
@@ -228,7 +228,6 @@ libvirt 检查结果，调用方需要检查其中的 `libvirt.ok`。
 | `/ui`、`/static/...` | Dashboard 页面与静态资源 | 浏览器 |
 | `/api/instance`、`/api/network`、`/api/datastore` 等 | 原有虚拟化资源管理接口 | Dashboard、CLI |
 | `/api/v1/...` | Token、镜像/模板、项目环境、批量实例、状态、任务和事件 | AI Agent、自动化中心、CLI、CI |
-| `/host/{name}/api/...`、`/host/{name}/ext/...` | 转发到已配置的远程 LightStar | 节点切换、CLI `--host` |
 | `/ext/ws/...` | 图形控制台与 TCP 的 WebSocket 转发 | noVNC、WebSSH |
 
 v1 在原有 API 旁增量提供自动化能力，现有资源操作继续复用传统 API。
@@ -243,7 +242,7 @@ v1 在原有 API 旁增量提供自动化能力，现有资源操作继续复用
 | VM 定义、运行状态、快照、虚拟网络 | libvirt/QEMU 及其配置目录 | LightStar 查询和操作这些资源 |
 | 编号目录数据存储 | `datastores.json` + `/lightstar/datastore/<ID>/` | 显示别名如 `datastore@01` |
 | 镜像、实例磁盘、seed ISO | 数据存储中的实际文件 | 必须保留路径，并与 QEMU 看到的路径一致 |
-| 用户、会话、权限、Zone | 配置目录中的 JSON | LightStar 管理面的状态 |
+| 用户、会话、权限 | 配置目录中的 JSON | LightStar 管理面的状态 |
 | 镜像目录、模板、环境、实例附加信息 | 配置目录中的 JSON | 将自动化定义与实际 libvirt 资源关联 |
 | 指标、事件、端口转发、读缓存、幂等记录 | 进程内存 | 进程重启后需要重新采样、查询或创建 |
 
@@ -260,7 +259,6 @@ Git 项目、SSH 公钥、所有者及已创建的实例标识。
 | `auth.json` | 用户、密码凭据、角色、实例分配与认证版本 |
 | `permission.json` | 非管理员的路由访问规则 |
 | `session.json` | 不透明登录会话及有效期 |
-| `zone.json` | 远程 LightStar 地址和连接凭据 |
 | `history.json` | 审计历史 |
 | `tokens.json` | API Token 元数据、哈希、scope 与有效期 |
 | `instances.json` | 实例标签、所有者及 SSH 等附加信息 |
@@ -366,7 +364,7 @@ SSH 信息 API 还支持为没有 cloud-init 的实例登记手工地址。WebSS
 才应用资源自动启动。恢复记录已完成的资源步骤，并重试失败的恢复过程。
 实现见[自动恢复](../pkg/autostart/run.go)与[进度记录](../pkg/autostart/progress.go)。
 
-## 6. 认证、权限与远程节点
+## 6. 认证与权限
 
 认证入口支持 Bearer Token、Cookie 会话与 HTTP Basic。用户有 `admin`、`guest`
 两种角色；普通用户受路由规则与实例分配限制，v1 Token 还受到 scope 和有效期约束。
@@ -382,12 +380,10 @@ owner、scope 与有效期，供 CI 自检。创建 Token 时可用权限组预�
 密码凭据使用哈希保存，Token 明文仅在创建时返回，会话关联认证版本，使账号权限或
 密码变更能够使旧会话失效。具体规则见[Dashboard 权限说明](dashboard.zh-CN.md)。
 
-Zone 是远程 LightStar API 的代理配置。管理节点去掉本地 Cookie，使用保存的
-远程凭据发起请求，再按当前用户的远程实例分配检查操作和过滤适用响应。
-Zone 不会把所有节点合并成一个 libvirt 资源池；资源与元数据仍由各节点维护。
-远程 URL 应指向 LightStar HTTP 服务，而非 libvirt URI。
+跨节点的身份与多节点管理不属于本服务的职责；需要统一管理多个 LightStar 节点时
+使用 PolarStar，见[多节点管理](multi-node-management.md)。
 
-写 API、认证和控制台等操作形成审计记录，包含用户或 Token 名、节点、动作、目标、
+写 API、认证和控制台等操作形成审计记录，包含用户或 Token 名、动作、目标、
 HTTP 状态和结果。Token、密码和项目初始化内容需要经过相应脱敏处理；实现入口见
 [审计模块](../pkg/http/audit.go)与[认证工具](../pkg/http/api/utils.go)。
 

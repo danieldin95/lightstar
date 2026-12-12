@@ -258,7 +258,7 @@ prepare_stage() {
   STAGE_DIR="$TMP_DIR/stage"
   cp -a "$PAYLOAD_ROOT" "$STAGE_DIR"
 
-  for file in auth permission zone; do
+  for file in auth permission; do
     if [[ -e "$ROOT/etc/lightstar/$file.json" ]]; then
       rm -f "$STAGE_DIR/etc/lightstar/$file.json"
     fi
@@ -319,7 +319,7 @@ post_install() {
     return 0
   fi
   # Seed editable configuration from the shipped examples on a first install.
-  for file in auth permission zone; do
+  for file in auth permission; do
     if [[ ! -e "$etc_dir/$file.json" && -e "$etc_dir/$file.json.example" ]]; then
       cp "$etc_dir/$file.json.example" "$etc_dir/$file.json"
       log "Seeded $etc_dir/$file.json from the shipped example."

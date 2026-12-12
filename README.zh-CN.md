@@ -112,8 +112,8 @@ docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ## Dashboard 与 CLI
 
 Web Dashboard 管理客户机生命周期与设备、快照、存储、虚拟网络、Linux 网桥、
-审计日志、用户账号和远程节点区域，并支持管理员与客户机两种角色以及按客户机
-实例分配。功能、角色、权限和截图见 [Dashboard 指南](docs/dashboard.zh-CN.md)。
+审计日志和用户账号，并支持管理员与客户机两种角色以及按客户机实例分配。功能、
+角色、权限和截图见 [Dashboard 指南](docs/dashboard.zh-CN.md)。
 
 `startctl` 在 shell 中提供相同的管理功能，并且包含在容器镜像中。认证、命令、
 脚本和故障排查见 [startctl CLI 指南](docs/cli.md)。

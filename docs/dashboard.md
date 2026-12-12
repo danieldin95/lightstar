@@ -19,7 +19,6 @@ dashboard clock and the performance chart all follow this rule.
 - [Screenshots](#screenshots)
 - [Overview](#overview)
 - [Resource monitoring](#resource-monitoring)
-- [Zones and remote nodes](#zones-and-remote-nodes)
 - [Roles and user management](#roles-and-user-management)
 - [Audit log](#audit-log)
 - [Virtual networks](#virtual-networks)
@@ -106,34 +105,6 @@ shows up in the monitoring cards exactly like a name-based assignment (the
 instance list already honours both). The same sampled data is available from
 `startctl guest usage`.
 
-## Zones and remote nodes
-
-The zone selector in the top navigation switches the Dashboard between
-hypervisors. `localhost` is the node that serves the page; remote nodes are
-other LightStar instances configured in the manager's `zone.json`.
-
-Administrators can manage remote nodes from the zone selector's **Manage
-nodes** action (page `#/zones`): add a node with a name, URL and login
-credentials, edit its URL and credentials, test the connection, or remove it.
-The list shows a Local or Remote badge, the machine hostname fetched from the
-node's `/api/hyper`, and its username; the URL is kept as secondary information.
-New node URLs default to `https://host:10010` when the scheme or port is omitted.
-The local node is built in and cannot be edited or removed. Zone credentials are
-stored owner-readable in `zone.json` (mode `0600`) and are never returned by the
-API. A remote node named `default` becomes the node the Dashboard opens by
-default.
-
-Selecting a remote node routes Dashboard requests through the manager's
-`/host/<name>/...` proxy using the stored credentials, so guests, datastores,
-networks, devices and console follow the same permission rules as on the local
-node. Administrators see all remote resources; guests see only instances
-assigned to them on that node. Removing a node stops proxying immediately; if it
-is the currently selected node the Dashboard falls back to `localhost`.
-
-Remote nodes must be reachable from the manager host or container, and the
-configured URL must point at the remote LightStar API, including the scheme and
-usually the port, for example `https://10.0.0.5:10010`.
-
 ## Roles and user management
 
 LightStar has two roles. Administrators see every host, guest, datastore,
@@ -143,15 +114,15 @@ the dashboard and the instances granted to them; the navigation hides
 administrator-only sections and instance management actions.
 
 The Users page lists every account with its role and assigned instances. The
-instance picker loads the local instances plus the instances of every
-configured Zone, so an administrator can grant a guest access to remote guests
-as well. An explicit assignment list grants nothing when empty. Accounts
+instance picker loads the instances of the node, so an administrator can grant
+a guest access to specific guests. An explicit assignment list grants nothing
+when empty. Accounts
 migrated from older configuration keep the legacy `<username>.*` name ownership
 until an administrator edits them; the edit dialog can replace that legacy
 ownership with an explicit list.
 
-Instance ownership is enforced for every direct guest read and action, for the
-remote host proxy, and for the console WebSocket, so a guest cannot reach an
+Instance ownership is enforced for every direct guest read and action, and for
+the console WebSocket, so a guest cannot reach an
 unassigned instance by guessing its UUID or opening a console URL. A guest also
 owns the instances it creates itself (guest create, template instantiation or a
 project environment): the creator is recorded in the instance automation
@@ -161,9 +132,9 @@ assignments, or password revokes that user's existing sessions immediately.
 
 The Users page also owns **API access tokens**. Its **Access Tokens** tab
 (`#/users?tab=tokens`) lists the tokens of every account, or of one owner when
-opened with `&user=<name>`. Tokens are always administered on the local node.
-The create dialog offers an owner select for any existing account (administrator
-tokens can be issued for themselves or for a guest that runs CI), and a token's
+opened with `&user=<name>`. The create dialog offers an owner select for any
+existing account (administrator tokens can be issued for themselves or for a
+guest that runs CI), and a token's
 permission groups, expanded scopes, creation, expiry and last use are shown in
 the row and its detail dialog. The secret is displayed exactly once, with a copy
 button; the list stays usable, and revocation takes effect immediately. Selecting one user in the
@@ -214,13 +185,13 @@ Automation Center and the normal administrator-role rules.
 Audit is part of the navigation rail: everyone sees their own recent records
 there with click-through details, and administrators can open the full audit log
 from the rail's expand button. The full view provides text search plus filters
-for user, action, node, method, status class and a date/time range, with
+for user, action, method, status class and a date/time range, with
 server-side paging and CSV export of the filtered result.
 
 The log records authentication events (successful and failed logins, logouts),
 console sessions, and API writes such as guest lifecycle, user management,
-zones, storage, networks and Linux bridges, together with the user, client
-address, node, derived action, target, HTTP status and result. Guests see only
+storage, networks and Linux bridges, together with the user, client
+address, derived action, target, HTTP status and result. Guests see only
 their own audit records; the full filter view and CSV export are
 administrator-only. Records are append-only from the API, kept owner-readable on disk, and the
 oldest entries are dropped after 20,000 records.
@@ -310,8 +281,7 @@ place instead of being scattered across the Dashboard:
 
 The submenu is deep-linkable: each tab has its own URL
 (`#/automation?tab=templates`, `?tab=images`, `?tab=environments`,
-`?tab=secrets`, `?tab=tasks`), the
-zone selector is preserved across tabs, and the rail count shows the combined
+`?tab=secrets`, `?tab=tasks`), and the rail count shows the combined
 number of registered images and templates. API tokens are managed from the
 **Users** page instead (see [Roles and user management](#roles-and-user-management)).
 A token session only sees the tabs its scopes allow: **Deploy Keys** requires
@@ -361,11 +331,12 @@ running, completed and failed tasks. Filter by state and search by task ID,
 operation, user, failure reason or a created instance name. Click anywhere in a
 task row (or its ID) to open its details: status, progress, creation/start/finish
 times, full failure reason and links to the instances already created. Instance
-links keep the selected node, including partial results from a failed batch.
+links open the corresponding details, including partial results from a failed
+batch.
 
 **Project Environments → New Environment** also creates an `environment.create`
-task. Submission opens its task details on the current node, with repository
-preflight, instance creation and environment persistence stages. Repository
+task. Submission opens its task details, with repository preflight, instance
+creation and environment persistence stages. Repository
 authentication failures remain in the task with their error code and message;
 no guest is created. Validation errors retain the form inputs. Concurrent
 creation of the same environment is rejected, and service restarts mark
