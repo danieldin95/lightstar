@@ -265,13 +265,11 @@ export class Guest extends Container {
         let isAdmin = Role.isAdmin();
         let adminOnly = isAdmin ? '' : ' d-none';
         let disabled = (v.state === 'running' || v.state === 'paused' ) ? '' : 'disabled';
-        let host = String(Api.host() || "");
-        if (host === "undefined" || host === "null") {
-            host = "";
-        }
+        // Hosts were removed with the zone cleanup; the console always opens
+        // the guest on the node that served this dashboard.
         let pass = Utils.graphic(v, 'vnc', 'password');
-        let vncUrl = `/ui/console?id=${v.uuid}&password=${pass}&node=${host}&title=${v.name}`;
-        let liteUrl = `/ui/lite?id=${v.uuid}&password=${pass}&node=${host}&title=${v.name}`;
+        let vncUrl = `/ui/console?id=${v.uuid}&password=${pass}&title=${v.name}`;
+        let liteUrl = `/ui/lite?id=${v.uuid}&password=${pass}&title=${v.name}`;
         let dumpUrl = Api.path(`/api/instance/${v.uuid}?format=xml`);
         let os = Utils.os();
         let localUrl = Api.path(`/api/instance/${v.uuid}/graphics?format=vv&os=${os}`);
