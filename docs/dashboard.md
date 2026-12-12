@@ -187,12 +187,12 @@ CLI; the dialog and badges show the capability name:
 
 | Group id | Expands to | Dashboard label |
 | --- | --- | --- |
-| `ci-read` | `instance:r` | Guest instances · read only |
-| `ci-write` | `instance:rw` | Guest instances · read/write |
-| `admin-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
-| `admin-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
+| `instance-read` | `instance:r` | Guest instances · read only |
+| `instance-write` | `instance:rw` | Guest instances · read/write |
+| `catalog-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
+| `catalog-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
 
-The create dialog offers one checkbox per group, defaults to `ci-write`, and
+The create dialog offers one checkbox per group, defaults to `instance-write`, and
 shows the fine scopes each preset grants; the token list and detail dialog show
 the groups as badges plus the expanded scopes. Fine scopes can still be passed
 to the API directly, and a token created that way reports every group whose
@@ -204,7 +204,7 @@ token carries any scope, **Deploy Keys** additionally needs `secret:r` or
 `secret:rw`, and create/delete actions are shown only for the matching scope
 (`template:rw` for templates, `image:rw` for images, `instance:rw` for
 environments, tasks and template instantiation). On the API side a guest-owned
-token with `admin-read`/`admin-write` can read or manage templates, images and
+token with `catalog-read`/`catalog-write` can read or manage templates, images and
 deploy keys without the account being an administrator, while `ci-*` tokens are
 rejected there. Password guest sessions keep the previous behaviour: no
 Automation Center and the normal administrator-role rules.

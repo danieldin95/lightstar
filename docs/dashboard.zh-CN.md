@@ -153,12 +153,12 @@ scope，因此 v1 接口执行与 Bearer 请求完全相同的 scope 校验；�
 
 | 权限组标识 | 展开为 | Dashboard 显示 |
 | --- | --- | --- |
-| `ci-read` | `instance:r` | 客户机实例 · 只读 |
-| `ci-write` | `instance:rw` | 客户机实例 · 读写 |
-| `admin-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
-| `admin-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
+| `instance-read` | `instance:r` | 客户机实例 · 只读 |
+| `instance-write` | `instance:rw` | 客户机实例 · 读写 |
+| `catalog-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
+| `catalog-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
 
-创建对话框为每个权限组提供一个复选框（默认 `ci-write`），并显示该组展开后的
+创建对话框为每个权限组提供一个复选框（默认 `instance-write`），并显示该组展开后的
 scope；令牌列表和详情对话框用徽章显示权限组，同时保留展开后的 scope 明细。API
 也接受细粒度 scope，这类令牌同样会显示其完整持有的权限组。
 
@@ -167,7 +167,7 @@ scope；令牌列表和详情对话框用徽章显示权限组，同时保留展
 `secret:r` 或 `secret:rw`；创建/删除按钮只在对应 scope 存在时出现（模板
 `template:rw`、镜像 `image:rw`、环境/任务/实例化 `instance:rw`）。只读 Token 保留
 列表、行详情、SSH、日志与诊断。API 侧同样按 scope 授权：guest 名下的
-`admin-read`/`admin-write` Token 可以读取或管理模板、镜像与部署密钥，不需要把账号
+`catalog-read`/`catalog-write` Token 可以读取或管理模板、镜像与部署密钥，不需要把账号
 提升为管理员；`ci-*` Token 仍被这些接口以 403 拒绝。密码登录的客户机角色行为
 不变：看不到自动化中心，仍按管理员角色规则校验。
 

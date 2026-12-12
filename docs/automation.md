@@ -297,7 +297,7 @@ cloud-init user-data 与 deploy key 不会进入证据包。
 `admin` scope 覆盖全部资源。Token 管理本身仍然只对管理员开放，其余能力都可以用
 最小 scope 组合出来。
 
-### 4.1 权限组（ci-read / ci-write / admin-read / admin-write）
+### 4.1 权限组（instance-read / instance-write / catalog-read / catalog-write）
 
 日常签发 Token 不需要记细粒度 scope，可以直接用四个权限组；服务端在创建时把它们
 展开为已有的 scope，令牌保存展开后的列表，API 响应同时返回 `groups`。组标识符对
@@ -305,18 +305,18 @@ API/CLI 稳定，Dashboard 用实际能力名称展示：
 
 | 权限组标识 | 展开为 | Dashboard 显示 |
 | --- | --- | --- |
-| `ci-read` | `instance:r` | 客户机实例 · 只读 |
-| `ci-write` | `instance:rw` | 客户机实例 · 读写 |
-| `admin-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
-| `admin-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
+| `instance-read` | `instance:r` | 客户机实例 · 只读 |
+| `instance-write` | `instance:rw` | 客户机实例 · 读写 |
+| `catalog-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
+| `catalog-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
 
 权限组可以和细粒度 scope 混用、会自动去重，顺序按组的定义展开；未知名称仍然报错。
-也接受描述性别名 `instance-read`、`instance-write`、`catalog-read`、`catalog-write`，
-它们解析到同样的稳定标识。例如 CI 需要读写客户机并读取镜像/模板/部署密钥时：
+旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受，
+解析到同样的预设。例如 CI 需要读写客户机并读取镜像/模板/部署密钥时：
 
 ```bash
 startctl --url "$LS" --password "$LIGHTSTAR_PASSWORD" \
-  token create ci --scope ci-write --scope admin-read --expires 720h
+  token create ci --scope instance-write --scope catalog-read --expires 720h
 # 等价于 instance:rw template:r image:r secret:r
 ```
 
@@ -326,8 +326,8 @@ startctl --url "$LS" --password "$LIGHTSTAR_PASSWORD" \
 
 ### 4.2 客户机角色的 Token 与自动化中心
 
-Token 身份在 `/api/v1` 上按 scope 授权：guest 账号名下的 `admin-read` /
-`admin-write` Token 可以读取或管理模板、镜像与部署密钥，不需要把账号提升为管理员；
+Token 身份在 `/api/v1` 上按 scope 授权：guest 账号名下的 `catalog-read` /
+`catalog-write` Token 可以读取或管理模板、镜像与部署密钥，不需要把账号提升为管理员；
 `ci-*` Token 仍然被这些接口以 403 拒绝。非 Token 的密码会话保持旧规则（需要
 管理员角色）。
 

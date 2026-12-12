@@ -475,14 +475,14 @@ startctl --json guest show demo-vm | jq -r '.state'
 ### 创建与使用 Token
 
 ```bash
-startctl token create ci --scope ci-write --expires 24h
+startctl token create ci --scope instance-write --expires 24h
 # 输出中的 token 只显示一次，请立即保存
 export LIGHTSTAR_TOKEN=lst_...
 startctl --token "$LIGHTSTAR_TOKEN" health
 ```
 
 - 也可以使用全局参数 `--token`；设置后不再需要密码或会话。
-- 权限组：`ci-read`（客户机实例只读，展开为 `instance:r`）、`ci-write`（客户机实例读写，`instance:rw`）、`admin-read`（目录与部署密钥只读，`template:r`、`image:r`、`secret:r`）、`admin-write`（目录与部署密钥读写，`template:rw`、`image:rw`、`secret:rw`）。标识符对 API/CLI 稳定，Dashboard 显示实际能力名称；也接受描述性别名 `instance-read`、`instance-write`、`catalog-read`、`catalog-write`。权限组可直接作为 `--scope` 或 `--group` 使用，也可与下面的细粒度 scope 混用（创建时展开并去重）；`token create` 会额外输出展开后的 scope 与匹配的 `groups`，`token list` 有 `GROUPS` 列，`token whoami` 同时显示 `groups` 与 scopes。
+- 权限组：`instance-read`（客户机实例只读，展开为 `instance:r`）、`instance-write`（客户机实例读写，`instance:rw`）、`catalog-read`（目录与部署密钥只读，`template:r`、`image:r`、`secret:r`）、`catalog-write`（目录与部署密钥读写，`template:rw`、`image:rw`、`secret:rw`）。Dashboard 显示实际能力名称；旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受。权限组可直接作为 `--scope` 或 `--group` 使用，也可与下面的细粒度 scope 混用（创建时展开并去重）；`token create` 会额外输出展开后的 scope 与匹配的 `groups`，`token list` 有 `GROUPS` 列，`token whoami` 同时显示 `groups` 与 scopes。
 - scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`secret:r`、`secret:rw`、`admin`。
 - scope 强制点：实例写接口需要 `instance:rw`；镜像注册/删除需要 `image:rw`；模板创建/删除需要 `template:rw`；deploy-key secret 的读取需要 `secret:r`，创建/删除需要 `secret:rw`；Token 管理仍要求管理员且具备 `admin` scope。`admin` scope 覆盖全部资源。
 - 镜像/模板的读接口对已认证身份开放；`template:r`、`image:r` 目前不改变读取权限，保留给未来的按资源读取隔离。secret 的读接口要求 `secret:r` 或 `secret:rw`。

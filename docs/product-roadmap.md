@@ -590,7 +590,7 @@ type Environment struct {
 | guest agent | ✅ | `pkg/compute/agent.go`、`Instance2XML` | 默认 `org.qemu.guest_agent.0` 通道；`domifaddr --source agent` 取 IP |
 | 就绪状态 | ✅ | `GET /api/v1/instance/{id}/status`、`startctl guest wait` | agent IP → DHCP lease 回退；SSH 22 探测；首次 ready 发 `instance.ready` |
 | Dashboard 自动化菜单 | ✅ | `static/js/container/automation.js`、`static/js/container/users.js`、`static/js/widget/user/tokenspage.js`、`static/js/lib/permission.js` | 统一 **Automation** 菜单 + 子菜单：Templates / Images / Environments / Deploy Keys / Tasks；API Token 管理合并到 **用户 → 访问令牌**（`#/users?tab=tokens`，可按 owner 过滤并支持深链接） |
-| Token 权限组与 guest Token 自动化 | ✅ | `pkg/service/tokens.go`、`pkg/http/api/utils.go`、`static/js/lib/permission.js`、`pkg/http/static/ui/index.html` | 四个预设 `ci-read`/`ci-write`/`admin-read`/`admin-write` 展开为细粒度 scope，令牌存展开结果、API 返回 `groups`；Token 会话在 `/api/me`、`/api/hyper` 与 `<hyper scopes groups>` 暴露权限；guest Token 可见自动化中心并按 scope 控制标签/写操作，密码 guest 不变 |
+| Token 权限组与 guest Token 自动化 | ✅ | `pkg/service/tokens.go`、`pkg/http/api/utils.go`、`static/js/lib/permission.js`、`pkg/http/static/ui/index.html` | 四个预设 `instance-read`/`instance-write`/`catalog-read`/`catalog-write` 展开为细粒度 scope，令牌存展开结果、API 返回 `groups`；Token 会话在 `/api/me`、`/api/hyper` 与 `<hyper scopes groups>` 暴露权限；guest Token 可见自动化中心并按 scope 控制标签/写操作，密码 guest 不变 |
 | Dashboard 诊断面板 | ✅ | `static/js/widget/instance/diagnostics.js`、`static/js/api/automationapi.js` | 客户机操作栏与项目环境详情打开 **诊断**：判定、日志（sha256/查看/下载）、漂移、证据包（采集/条目下载/二次确认删除）；所有 API 文本按纯文本转义 |
 | Dashboard 创建集成 | ✅ | `static/js/widget/instance/instancecreate.js`、`static/js/api/instanceapi.js` | 创建实例时可选模板、传 SSH 公钥/用户/hostname；创建后轮询就绪并提示 SSH 地址 |
 | SSH 接入信息 | ✅ | `GET /api/v1/instance/{id}/ssh`、`startctl guest ssh` | 返回 user/ip/port、ssh 命令、config 片段、WebSSH 链接；登录用户从模板推断 |
@@ -613,7 +613,7 @@ type Environment struct {
 **实现边界（与设计的差异，后续阶段收敛）**：
 
 - 幂等缓存是进程内的，重启后丢失；资源级去重仍由 name 唯一性兜底。
-- Token 由管理员创建，可指定任意已有账号为 owner（用户管理 → 访问令牌，或 `POST /api/v1/token` 的 `user` 字段）；创建时可用四个权限组（`ci-read`/`ci-write`/`admin-read`/`admin-write`）代替细粒度 scope，服务端展开后存储并返回 `groups`。令牌所有者可用它登录 Dashboard（登录页访问令牌模式 / HTTP Basic / cookie 会话），会话携带 token scope 并在吊销或过期后失效；guest 名下 Token 可在本地 `/api/v1` 按 scope 管理 catalog/secret，非 Token 会话仍要求管理员角色。Token 管理本身仍要求 `admin` scope；`template:r`/`image:r` 暂不限制读取（读接口对已认证身份开放）。
+- Token 由管理员创建，可指定任意已有账号为 owner（用户管理 → 访问令牌，或 `POST /api/v1/token` 的 `user` 字段）；创建时可用四个权限组（`instance-read`/`instance-write`/`catalog-read`/`catalog-write`）代替细粒度 scope，服务端展开后存储并返回 `groups`。令牌所有者可用它登录 Dashboard（登录页访问令牌模式 / HTTP Basic / cookie 会话），会话携带 token scope 并在吊销或过期后失效；guest 名下 Token 可在本地 `/api/v1` 按 scope 管理 catalog/secret，非 Token 会话仍要求管理员角色。Token 管理本身仍要求 `admin` scope；`template:r`/`image:r` 暂不限制读取（读接口对已认证身份开放）。
 - 实例 metadata 使用 `instances.json` 侧车文件，尚未同步 libvirt `<metadata>`（避免改动 libvirt XML 语义，M7/M9 再评估）。
 - 事件不持久化、不跨 zone，但环形缓冲区内的水位可用 `Last-Event-ID` 续传；批量任务串行执行（队列并发度在 M6 调整）。
 - `startctl` 已补齐 `guest wait`/`forensics`（`guest bundle`）以及诊断、日志、漂移命令。

@@ -77,8 +77,8 @@ class TokenCreateWid extends FormModalWid {
         if (form && typeof form.reset === "function") {
             form.reset();
         }
-        // ci-write covers creating and operating guests, the usual CI preset.
-        this.view.find("input[name='scopes'][value='ci-write']").prop("checked", true);
+        // instance-write covers creating and operating guests, the usual CI preset.
+        this.view.find("input[name='scopes'][value='instance-write']").prop("checked", true);
         this.populateOwners();
     }
 

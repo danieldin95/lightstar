@@ -375,10 +375,10 @@ func assertStringList(t *testing.T, label string, got, want []string) {
 // password sessions keep both fields absent.
 func TestTokenSessionExposesPermissions(t *testing.T) {
 	tokenLoginFixture(t)
-	_, plain := fixtureToken(t, "perm-ci", "admin", []string{service.GroupCIRead, service.GroupAdminRead})
+	_, plain := fixtureToken(t, "perm-instance", "admin", []string{service.GroupInstanceRead, service.GroupCatalogRead})
 	cookie := tokenLogin(t, plain)
 	wantScopes := []string{service.ScopeInstanceR, service.ScopeTemplateR, service.ScopeImageR, service.ScopeSecretR}
-	wantGroups := []string{service.GroupCIRead, service.GroupAdminRead}
+	wantGroups := []string{service.GroupInstanceRead, service.GroupCatalogRead}
 
 	// /api/me returns the caller's transient permissions.
 	req := httptest.NewRequest("GET", "http://lightstar/api/me", nil)
@@ -434,7 +434,7 @@ func TestTokenSessionExposesPermissions(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{
 		`scopes="instance:r template:r image:r secret:r"`,
-		`groups="ci-read admin-read"`,
+		`groups="instance-read catalog-read"`,
 		`role="admin"`,
 		`user="admin"`,
 	} {
@@ -501,8 +501,8 @@ func TestDashboardShellTemplateWiresPermissions(t *testing.T) {
 // path policy.
 func TestTokenGuestMiddlewareScopeGate(t *testing.T) {
 	tokenLoginFixture(t)
-	_, ciPlain := fixtureToken(t, "bob-ci", "bob", []string{service.GroupCIWrite})
-	_, adminReadPlain := fixtureToken(t, "bob-admin-read", "bob", []string{service.GroupAdminRead})
+	_, ciPlain := fixtureToken(t, "bob-ci", "bob", []string{service.GroupInstanceWrite})
+	_, adminReadPlain := fixtureToken(t, "bob-catalog-read", "bob", []string{service.GroupCatalogRead})
 
 	server := NewServer("", "", "")
 	router := mux.NewRouter()
@@ -524,7 +524,7 @@ func TestTokenGuestMiddlewareScopeGate(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+ciPlain)
 	w := serve(req)
 	if w.Code != http.StatusForbidden {
-		t.Fatalf("ci-write local secret = %d %s", w.Code, w.Body.String())
+		t.Fatalf("instance-write local secret = %d %s", w.Code, w.Body.String())
 	}
 	var envelope struct {
 		Error struct {
@@ -532,17 +532,17 @@ func TestTokenGuestMiddlewareScopeGate(t *testing.T) {
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil || envelope.Error.Code != "forbidden" {
-		t.Fatalf("ci-write local secret was not the handler scope error: %s", w.Body.String())
+		t.Fatalf("instance-write local secret was not the handler scope error: %s", w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), "Request not allowed") {
 		t.Fatal("middleware blocked the local v1 token request")
 	}
 
-	// The same token still reads secrets when granted admin-read.
+	// The same token still reads secrets when granted catalog-read.
 	req = httptest.NewRequest("GET", "http://lightstar/api/v1/secret", nil)
 	req.Header.Set("Authorization", "Bearer "+adminReadPlain)
 	if w := serve(req); w.Code != http.StatusOK {
-		t.Fatalf("admin-read local secret = %d %s", w.Code, w.Body.String())
+		t.Fatalf("catalog-read local secret = %d %s", w.Code, w.Body.String())
 	}
 
 	// Remote host proxies stay behind the guest path policy for token

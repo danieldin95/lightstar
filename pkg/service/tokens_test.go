@@ -214,24 +214,24 @@ func TestNormalizeScopes(t *testing.T) {
 		{"dedupe", []string{ScopeInstanceRW, ScopeInstanceRW}, []string{ScopeInstanceRW}, false},
 		{"unknown", []string{"instance:write-everything"}, nil, true},
 		{"admin", []string{ScopeAdmin}, []string{ScopeAdmin}, false},
-		{"group ci-read", []string{GroupCIRead}, []string{ScopeInstanceR}, false},
-		{"group ci-write", []string{GroupCIWrite}, []string{ScopeInstanceRW}, false},
-		{"group admin-read", []string{GroupAdminRead}, []string{ScopeTemplateR, ScopeImageR, ScopeSecretR}, false},
-		{"group admin-write", []string{GroupAdminWrite}, []string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, false},
-		{"mixed groups and fine scopes", []string{GroupCIRead, ScopeInstanceR, GroupAdminRead},
+		{"group instance-read", []string{GroupInstanceRead}, []string{ScopeInstanceR}, false},
+		{"group instance-write", []string{GroupInstanceWrite}, []string{ScopeInstanceRW}, false},
+		{"group catalog-read", []string{GroupCatalogRead}, []string{ScopeTemplateR, ScopeImageR, ScopeSecretR}, false},
+		{"group catalog-write", []string{GroupCatalogWrite}, []string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, false},
+		{"mixed groups and fine scopes", []string{GroupInstanceRead, ScopeInstanceR, GroupCatalogRead},
 			[]string{ScopeInstanceR, ScopeTemplateR, ScopeImageR, ScopeSecretR}, false},
-		{"mixed expansion order", []string{GroupAdminWrite, GroupCIWrite},
+		{"mixed expansion order", []string{GroupCatalogWrite, GroupInstanceWrite},
 			[]string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW, ScopeInstanceRW}, false},
-		{"group repeated", []string{GroupCIRead, GroupCIRead},
+		{"group repeated", []string{GroupInstanceRead, GroupInstanceRead},
 			[]string{ScopeInstanceR}, false},
-		{"alias instance-read", []string{"instance-read"}, []string{ScopeInstanceR}, false},
-		{"alias instance-write", []string{"instance-write"}, []string{ScopeInstanceRW}, false},
-		{"alias catalog-read", []string{"catalog-read"},
+		{"legacy alias ci-read", []string{"ci-read"}, []string{ScopeInstanceR}, false},
+		{"legacy alias ci-write", []string{"ci-write"}, []string{ScopeInstanceRW}, false},
+		{"legacy alias admin-read", []string{"admin-read"},
 			[]string{ScopeTemplateR, ScopeImageR, ScopeSecretR}, false},
-		{"alias catalog-write", []string{"catalog-write"},
+		{"legacy alias admin-write", []string{"admin-write"},
 			[]string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, false},
-		{"alias and canonical dedupe", []string{"catalog-write", GroupAdminWrite},
-			[]string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, false},
+		{"legacy alias and canonical dedupe", []string{"ci-write", GroupInstanceWrite},
+			[]string{ScopeInstanceRW}, false},
 		{"unknown group", []string{"ci-everything"}, nil, true},
 	}
 	for _, c := range cases {
@@ -273,7 +273,7 @@ func assertStrings(t *testing.T, label string, got, want []string) {
 // The four permission groups are fixed presets over the existing fine scopes;
 // the helpers describe them in canonical order and return copies.
 func TestScopeGroupDefinitions(t *testing.T) {
-	want := []string{GroupCIRead, GroupCIWrite, GroupAdminRead, GroupAdminWrite}
+	want := []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite}
 	names := ScopeGroupNames()
 	assertStrings(t, "ScopeGroupNames", names, want)
 	// The caller must not be able to mutate the canonical order.
@@ -281,10 +281,10 @@ func TestScopeGroupDefinitions(t *testing.T) {
 	assertStrings(t, "ScopeGroupNames after mutation", ScopeGroupNames(), want)
 
 	wants := map[string][]string{
-		GroupCIRead:     {ScopeInstanceR},
-		GroupCIWrite:    {ScopeInstanceRW},
-		GroupAdminRead:  {ScopeTemplateR, ScopeImageR, ScopeSecretR},
-		GroupAdminWrite: {ScopeTemplateRW, ScopeImageRW, ScopeSecretRW},
+		GroupInstanceRead:  {ScopeInstanceR},
+		GroupInstanceWrite: {ScopeInstanceRW},
+		GroupCatalogRead:   {ScopeTemplateR, ScopeImageR, ScopeSecretR},
+		GroupCatalogWrite:  {ScopeTemplateRW, ScopeImageRW, ScopeSecretRW},
 	}
 	for _, group := range want {
 		if !IsScopeGroup(group) {
@@ -297,13 +297,13 @@ func TestScopeGroupDefinitions(t *testing.T) {
 			assertStrings(t, "ScopeGroupScopes("+group+") after mutation", ScopeGroupScopes(group), wants[group])
 		}
 	}
-	// The descriptive names describe what the preset really grants; they
-	// resolve to the same stable identifiers.
+	// The original identifiers stay accepted as aliases for existing clients
+	// while the API reports the capability names.
 	for alias, canonical := range map[string]string{
-		"instance-read":  GroupCIRead,
-		"instance-write": GroupCIWrite,
-		"catalog-read":   GroupAdminRead,
-		"catalog-write":  GroupAdminWrite,
+		"ci-read":     GroupInstanceRead,
+		"ci-write":    GroupInstanceWrite,
+		"admin-read":  GroupCatalogRead,
+		"admin-write": GroupCatalogWrite,
 	} {
 		if !IsScopeGroup(alias) {
 			t.Fatalf("IsScopeGroup(%q) = false", alias)
@@ -326,18 +326,18 @@ func TestScopeGroupDefinitions(t *testing.T) {
 		want   []string
 	}{
 		{"empty", nil, nil},
-		{"ci-read", []string{ScopeInstanceR}, []string{GroupCIRead}},
-		{"ci-write", []string{ScopeInstanceRW}, []string{GroupCIWrite}},
-		{"admin-read", []string{ScopeTemplateR, ScopeImageR, ScopeSecretR}, []string{GroupAdminRead}},
-		{"admin-write", []string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, []string{GroupAdminWrite}},
-		{"canonical order", []string{ScopeInstanceRW, ScopeInstanceR}, []string{GroupCIRead, GroupCIWrite}},
-		{"incomplete admin-read", []string{ScopeTemplateR, ScopeImageR}, nil},
+		{"instance-read", []string{ScopeInstanceR}, []string{GroupInstanceRead}},
+		{"instance-write", []string{ScopeInstanceRW}, []string{GroupInstanceWrite}},
+		{"catalog-read", []string{ScopeTemplateR, ScopeImageR, ScopeSecretR}, []string{GroupCatalogRead}},
+		{"catalog-write", []string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, []string{GroupCatalogWrite}},
+		{"canonical order", []string{ScopeInstanceRW, ScopeInstanceR}, []string{GroupInstanceRead, GroupInstanceWrite}},
+		{"incomplete catalog-read", []string{ScopeTemplateR, ScopeImageR}, nil},
 		{"no match", []string{ScopeImageR}, nil},
 		{"admin scope alone", []string{ScopeAdmin}, nil},
 		{"all scopes", []string{
 			ScopeInstanceR, ScopeInstanceRW, ScopeTemplateR, ScopeImageR, ScopeSecretR,
 			ScopeTemplateRW, ScopeImageRW, ScopeSecretRW,
-		}, []string{GroupCIRead, GroupCIWrite, GroupAdminRead, GroupAdminWrite}},
+		}, []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -350,7 +350,7 @@ func TestScopeGroupDefinitions(t *testing.T) {
 // response re-derives the groups.
 func TestTokenCreateWithPermissionGroups(t *testing.T) {
 	tokens := tokenFixture(t)
-	token, plain, err := tokens.Create("ci-groups", "admin", []string{GroupCIRead, GroupAdminRead}, time.Time{})
+	token, plain, err := tokens.Create("ci-groups", "admin", []string{GroupInstanceRead, GroupCatalogRead}, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,14 +367,14 @@ func TestTokenCreateWithPermissionGroups(t *testing.T) {
 		t.Fatalf("List = %+v", items)
 	}
 	assertStrings(t, "List scopes", items[0].Scopes, wantScopes)
-	assertStrings(t, "List groups", items[0].Groups, []string{GroupCIRead, GroupAdminRead})
+	assertStrings(t, "List groups", items[0].Groups, []string{GroupInstanceRead, GroupCatalogRead})
 
 	// Group names are a creation-time convenience only.
 	data, err := os.ReadFile(tokens.File)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, group := range []string{GroupCIRead, GroupAdminRead} {
+	for _, group := range []string{GroupInstanceRead, GroupCatalogRead} {
 		if strings.Contains(string(data), group) {
 			t.Fatalf("group name %q persisted to tokens.json", group)
 		}
@@ -391,7 +391,7 @@ func TestTokenCreateWithPermissionGroups(t *testing.T) {
 	}
 	for _, item := range reloaded.List("admin") {
 		if item.Id == fine.Id {
-			assertStrings(t, "fine token groups", item.Groups, []string{GroupCIWrite})
+			assertStrings(t, "fine token groups", item.Groups, []string{GroupInstanceWrite})
 		}
 	}
 }

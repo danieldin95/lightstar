@@ -394,10 +394,10 @@ func TestTokenPermissionGroupsAPI(t *testing.T) {
 	password := v1Fixture(t)
 	router := v1Router()
 
-	created := createTokenAsAdmin(t, router, password, `{"name":"group-ci","scopes":["ci-read","admin-read"]}`)
+	created := createTokenAsAdmin(t, router, password, `{"name":"group-ci","scopes":["instance-read","catalog-read"]}`)
 	assertGroupStrings(t, "create scopes", created.Scopes,
 		[]string{service.ScopeInstanceR, service.ScopeTemplateR, service.ScopeImageR, service.ScopeSecretR})
-	assertGroupStrings(t, "create groups", created.Groups, []string{service.GroupCIRead, service.GroupAdminRead})
+	assertGroupStrings(t, "create groups", created.Groups, []string{service.GroupInstanceRead, service.GroupCatalogRead})
 	if !strings.HasPrefix(created.Token, service.TokenPlainPrefix) {
 		t.Fatalf("plaintext token = %q", created.Token)
 	}
@@ -422,7 +422,7 @@ func TestTokenPermissionGroupsAPI(t *testing.T) {
 	}
 	assertGroupStrings(t, "list scopes", listed.Scopes,
 		[]string{service.ScopeInstanceR, service.ScopeTemplateR, service.ScopeImageR, service.ScopeSecretR})
-	assertGroupStrings(t, "list groups", listed.Groups, []string{service.GroupCIRead, service.GroupAdminRead})
+	assertGroupStrings(t, "list groups", listed.Groups, []string{service.GroupInstanceRead, service.GroupCatalogRead})
 	if strings.Contains(w.Body.String(), created.Token) || strings.Contains(w.Body.String(), "hash") {
 		t.Fatalf("token list leaked secret material: %s", w.Body.String())
 	}
@@ -440,12 +440,12 @@ func TestTokenPermissionGroupsAPI(t *testing.T) {
 	}
 	assertGroupStrings(t, "self scopes", self.Scopes,
 		[]string{service.ScopeInstanceR, service.ScopeTemplateR, service.ScopeImageR, service.ScopeSecretR})
-	assertGroupStrings(t, "self groups", self.Groups, []string{service.GroupCIRead, service.GroupAdminRead})
+	assertGroupStrings(t, "self groups", self.Groups, []string{service.GroupInstanceRead, service.GroupCatalogRead})
 
 	// The legacy user-manager create path reports groups the same way.
 	userRouter := tokenUserRouter()
 	req = httptest.NewRequest("POST", "http://lightstar/api/user/bob/token",
-		strings.NewReader(`{"name":"bob-groups","scopes":["ci-write","admin-read"]}`))
+		strings.NewReader(`{"name":"bob-groups","scopes":["instance-write","catalog-read"]}`))
 	req.SetBasicAuth("admin", password)
 	w = httptest.NewRecorder()
 	userRouter.ServeHTTP(w, req)
@@ -458,12 +458,21 @@ func TestTokenPermissionGroupsAPI(t *testing.T) {
 	}
 	assertGroupStrings(t, "bob scopes", bobToken.Scopes,
 		[]string{service.ScopeInstanceRW, service.ScopeTemplateR, service.ScopeImageR, service.ScopeSecretR})
-	assertGroupStrings(t, "bob groups", bobToken.Groups, []string{service.GroupCIWrite, service.GroupAdminRead})
+	assertGroupStrings(t, "bob groups", bobToken.Groups, []string{service.GroupInstanceWrite, service.GroupCatalogRead})
 
 	// A token created with fine scopes still reports the matching preset.
 	fine := createTokenAsAdmin(t, router, password, `{"name":"fine-only","scopes":["instance:rw"]}`)
 	assertGroupStrings(t, "fine scopes", fine.Scopes, []string{service.ScopeInstanceRW})
-	assertGroupStrings(t, "fine groups", fine.Groups, []string{service.GroupCIWrite})
+	assertGroupStrings(t, "fine groups", fine.Groups, []string{service.GroupInstanceWrite})
+
+	// The pre-rename identifiers are still accepted for compatibility, but the
+	// response reports the canonical capability names.
+	legacy := createTokenAsAdmin(t, router, password,
+		`{"name":"legacy-groups","scopes":["ci-read","admin-write"]}`)
+	assertGroupStrings(t, "legacy scopes", legacy.Scopes,
+		[]string{service.ScopeInstanceR, service.ScopeTemplateRW, service.ScopeImageRW, service.ScopeSecretRW})
+	assertGroupStrings(t, "legacy groups", legacy.Groups,
+		[]string{service.GroupInstanceRead, service.GroupCatalogWrite})
 }
 
 func assertGroupStrings(t *testing.T, label string, got, want []string) {
@@ -479,7 +488,7 @@ func assertGroupStrings(t *testing.T, label string, got, want []string) {
 }
 
 // A guest-owned token is authorized by its scopes on the v1 catalog/secret
-// endpoints: admin-read/admin-write tokens work without the guest account
+// endpoints: catalog-read/catalog-write tokens work without the guest account
 // having the administrator role, while ci-* tokens stay denied and password
 // guests still need the admin role.
 func TestTokenScopeAuthorizesCatalogAndSecrets(t *testing.T) {
@@ -487,14 +496,14 @@ func TestTokenScopeAuthorizesCatalogAndSecrets(t *testing.T) {
 	router := v1Router()
 
 	adminWrite := createTokenAsAdmin(t, router, password,
-		`{"name":"bob-admin-write","user":"bob","scopes":["admin-write"]}`)
+		`{"name":"bob-catalog-write","user":"bob","scopes":["catalog-write"]}`)
 	if adminWrite.User != "bob" {
-		t.Fatalf("admin-write token owner = %q", adminWrite.User)
+		t.Fatalf("catalog-write token owner = %q", adminWrite.User)
 	}
 	adminRead := createTokenAsAdmin(t, router, password,
-		`{"name":"bob-admin-read","user":"bob","scopes":["admin-read"]}`)
+		`{"name":"bob-catalog-read","user":"bob","scopes":["catalog-read"]}`)
 	ciWrite := createTokenAsAdmin(t, router, password,
-		`{"name":"bob-ci-write","user":"bob","scopes":["ci-write"]}`)
+		`{"name":"bob-instance-write","user":"bob","scopes":["instance-write"]}`)
 
 	serve := func(req *http.Request) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -502,7 +511,7 @@ func TestTokenScopeAuthorizesCatalogAndSecrets(t *testing.T) {
 		return w
 	}
 
-	// Reading deploy keys is granted by admin-read/admin-write scopes even for
+	// Reading deploy keys is granted by catalog-read/catalog-write scopes even for
 	// a guest-owned token.
 	for _, token := range []createdTokenGroups{adminRead, adminWrite} {
 		w := serve(bearerTokenRequest("GET", "http://lightstar/api/v1/secret", token.Token, ""))
@@ -514,11 +523,11 @@ func TestTokenScopeAuthorizesCatalogAndSecrets(t *testing.T) {
 		}
 	}
 
-	// admin-write can reach template creation; validation (not authorization)
+	// catalog-write can reach template creation; validation (not authorization)
 	// rejects the empty body.
 	w := serve(bearerTokenRequest("POST", "http://lightstar/api/v1/template", adminWrite.Token, `{}`))
 	if w.Code == http.StatusForbidden {
-		t.Fatalf("admin-write token was denied template creation: %d %s", w.Code, w.Body.String())
+		t.Fatalf("catalog-write token was denied template creation: %d %s", w.Code, w.Body.String())
 	}
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("template create status = %d %s", w.Code, w.Body.String())
@@ -542,7 +551,7 @@ func TestTokenScopeAuthorizesCatalogAndSecrets(t *testing.T) {
 			t.Fatalf("%s listed secrets: %d %s", token.Name, w.Code, w.Body.String())
 		}
 		if envelope := decodeError(t, w.Body.String()); envelope.Error.Code != "forbidden" {
-			t.Fatalf("ci-write secret error = %+v", envelope.Error)
+			t.Fatalf("instance-write secret error = %+v", envelope.Error)
 		}
 		w = serve(bearerTokenRequest("POST", "http://lightstar/api/v1/template", token.Token, `{}`))
 		if w.Code != http.StatusForbidden {
@@ -550,10 +559,10 @@ func TestTokenScopeAuthorizesCatalogAndSecrets(t *testing.T) {
 		}
 	}
 
-	// admin-read may read secrets but must not write the catalog.
+	// catalog-read may read secrets but must not write the catalog.
 	w = serve(bearerTokenRequest("POST", "http://lightstar/api/v1/template", adminRead.Token, `{}`))
 	if w.Code != http.StatusForbidden {
-		t.Fatalf("admin-read created a template: %d %s", w.Code, w.Body.String())
+		t.Fatalf("catalog-read created a template: %d %s", w.Code, w.Body.String())
 	}
 
 	// Non-token guests keep requiring the administrator role, and admin

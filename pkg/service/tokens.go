@@ -51,36 +51,45 @@ var tokenScopes = map[string]struct{}{
 // expanded fine-grained scopes, so authorization keeps using HasScope; the
 // groups are only a creation/display convenience and are derived from scopes.
 const (
-	GroupCIRead     = "ci-read"
-	GroupCIWrite    = "ci-write"
-	GroupAdminRead  = "admin-read"
-	GroupAdminWrite = "admin-write"
+	GroupInstanceRead  = "instance-read"
+	GroupInstanceWrite = "instance-write"
+	GroupCatalogRead   = "catalog-read"
+	GroupCatalogWrite  = "catalog-write"
+)
+
+// Deprecated: the original identifiers are still accepted as aliases so API
+// clients, CLI scripts and docs written before the rename keep working.
+const (
+	GroupCIRead     = GroupInstanceRead
+	GroupCIWrite    = GroupInstanceWrite
+	GroupAdminRead  = GroupCatalogRead
+	GroupAdminWrite = GroupCatalogWrite
 )
 
 // scopeGroupOrder is the canonical ordering used for expansion and for the
 // groups reported by the API.
-var scopeGroupOrder = []string{GroupCIRead, GroupCIWrite, GroupAdminRead, GroupAdminWrite}
+var scopeGroupOrder = []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite}
 
 var scopeGroups = map[string][]string{
-	GroupCIRead:     {ScopeInstanceR},
-	GroupCIWrite:    {ScopeInstanceRW},
-	GroupAdminRead:  {ScopeTemplateR, ScopeImageR, ScopeSecretR},
-	GroupAdminWrite: {ScopeTemplateRW, ScopeImageRW, ScopeSecretRW},
+	GroupInstanceRead:  {ScopeInstanceR},
+	GroupInstanceWrite: {ScopeInstanceRW},
+	GroupCatalogRead:   {ScopeTemplateR, ScopeImageR, ScopeSecretR},
+	GroupCatalogWrite:  {ScopeTemplateRW, ScopeImageRW, ScopeSecretRW},
 }
 
-// scopeGroupAliases are the descriptive names for the same presets. The short
-// identifiers above stay stable for existing API/CLI clients and the groups
-// reported by the API; either spelling is accepted when creating a token.
-var scopeGroupAliases = map[string]string{
-	"instance-read":  GroupCIRead,
-	"instance-write": GroupCIWrite,
-	"catalog-read":   GroupAdminRead,
-	"catalog-write":  GroupAdminWrite,
+// legacyScopeGroupAliases maps the pre-rename identifiers to the canonical
+// capability names. They are accepted anywhere a group is accepted, but the
+// groups returned by the API always use the canonical names.
+var legacyScopeGroupAliases = map[string]string{
+	"ci-read":     GroupInstanceRead,
+	"ci-write":    GroupInstanceWrite,
+	"admin-read":  GroupCatalogRead,
+	"admin-write": GroupCatalogWrite,
 }
 
-// resolveScopeGroup maps a canonical or descriptive group name to its preset.
+// resolveScopeGroup maps a canonical or legacy group name to its preset.
 func resolveScopeGroup(name string) (string, []string, bool) {
-	if canonical, ok := scopeGroupAliases[name]; ok {
+	if canonical, ok := legacyScopeGroupAliases[name]; ok {
 		name = canonical
 	}
 	scopes, ok := scopeGroups[name]
@@ -88,14 +97,14 @@ func resolveScopeGroup(name string) (string, []string, bool) {
 }
 
 // IsScopeGroup reports whether name is a token permission group, including its
-// descriptive alias.
+// legacy identifier.
 func IsScopeGroup(name string) bool {
 	_, _, ok := resolveScopeGroup(name)
 	return ok
 }
 
 // ScopeGroupScopes returns the fine-grained scopes a permission group grants.
-// A descriptive alias resolves to the same preset.
+// A legacy identifier resolves to the same preset.
 func ScopeGroupScopes(name string) []string {
 	_, scopes, ok := resolveScopeGroup(name)
 	if !ok {
@@ -209,9 +218,10 @@ func (t *Tokens) Save() error {
 }
 
 // NormalizeScopes validates the requested scopes and applies the default.
-// Permission groups (ci-read, ci-write, admin-read, admin-write) expand to
-// their fine-grained scopes; groups and scopes may be mixed and duplicates are
-// dropped in input order.
+// Permission groups (instance-read, instance-write, catalog-read, catalog-write;
+// the legacy ci-*/admin-* aliases are also accepted) expand to their
+// fine-grained scopes; groups and scopes may be mixed and duplicates are dropped
+// in input order.
 func NormalizeScopes(scopes []string) ([]string, error) {
 	out := make([]string, 0, len(scopes))
 	seen := make(map[string]struct{}, len(scopes))

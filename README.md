@@ -77,7 +77,7 @@ surface that an agent or CI orchestrator drives:
 
 Two properties make this safe for AI control loops: environment facts are
 read-only and separated from business verdicts, and every action is available
-through a scoped API token (`ci-read`, `ci-write`, `admin-read`, `admin-write`)
+through a scoped API token (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`)
 with deterministic task, event and error contracts. `startctl` and the Python SDK
 expose the same API, so an AI agent, a CI job and a human operator share one
 contract. See the [architecture guide](docs/architecture.md) for how LightStar
@@ -158,7 +158,7 @@ delete everything again without touching the Dashboard.
 | --- | --- | --- |
 | Image library | Register an existing qcow2/raw datastore file, detect its format and record its sha256 | `startctl image ...`, `/api/v1/image` |
 | Guest templates | Image, CPU/memory, NIC and initial-user defaults; protected while guests or environments reference it | `startctl template ...`, `/api/v1/template` |
-| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from four permission-group presets (`ci-read`, `ci-write`, `admin-read`, `admin-write`); also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `startctl token ...`, `/api/v1/token` |
+| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from four permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`); also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `startctl token ...`, `/api/v1/token` |
 | Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries, wait for SSH | `startctl guest ...`, `/api/v1/instance` |
 | SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding, WebSSH | `startctl guest ssh` / `startctl guest portmap`, `/api/v1/instance/{id}/ssh` |
 | Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `startctl environment ...`, `/api/v1/environment` |
@@ -205,22 +205,22 @@ capability name so the label matches what the group really grants:
 
 | Group id | Expands to | Dashboard label |
 | --- | --- | --- |
-| `ci-read` | `instance:r` | Guest instances · read only |
-| `ci-write` | `instance:rw` | Guest instances · read/write |
-| `admin-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
-| `admin-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
+| `instance-read` | `instance:r` | Guest instances · read only |
+| `instance-write` | `instance:rw` | Guest instances · read/write |
+| `catalog-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
+| `catalog-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
 
 Group names are accepted wherever a scope is: `startctl token create ci
---scope ci-write --scope admin-read ...` or the four checkboxes in the Dashboard
-create dialog. The descriptive aliases `instance-read`, `instance-write`,
-`catalog-read` and `catalog-write` are accepted as well. Fine scopes can still be
-mixed in, and a token created with only fine scopes reports every group whose
-complete scope set it holds.
+--scope instance-write --scope catalog-read ...` or the four checkboxes in the Dashboard
+create dialog. The legacy identifiers `ci-read`, `ci-write`, `admin-read` and
+`admin-write` are still accepted as aliases. Fine scopes can still be mixed in,
+and a token created with only fine scopes reports every group whose complete
+scope set it holds.
 
 A guest signed in with a token gets a permission-gated **Automation Center**:
 the rail entry appears as soon as the token carries any scope, the Deploy Keys
 tab needs `secret:r` or `secret:rw`, and create/write actions appear only for
-the matching scope (for example `ci-write` can create guests and environments
+the matching scope (for example `instance-write` can create guests and environments
 but cannot register images or deploy keys). Token identities on the catalog and
 secret endpoints are authorized by their scopes even when the token is owned by
 a guest account; non-token password sessions still require the administrator
@@ -239,7 +239,7 @@ Automation Center.
 Scopes compose, so a CI token can combine presets with repeated flags:
 
 ```bash
-startctl token create ci --scope ci-write --scope admin-read --expires 720h
+startctl token create ci --scope instance-write --scope catalog-read --expires 720h
 # expands to: instance:rw template:r image:r secret:r
 ```
 
@@ -253,7 +253,7 @@ scopes and expiry of the current token and is the quickest way to diagnose a
 
 ```bash
 # once per host: sign the CI token as an administrator
-startctl token create ci --scope ci-write --scope admin-write --expires 720h
+startctl token create ci --scope instance-write --scope catalog-write --expires 720h
 export LIGHTSTAR_TOKEN=...        # or pass --token on every call
 
 # once per image: register the file and build a template

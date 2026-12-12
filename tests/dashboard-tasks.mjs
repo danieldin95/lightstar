@@ -55,12 +55,12 @@ let tokens = structuredClone(baseTokens);
 // Token permission groups are presets the server expands into fine scopes;
 // mirror that contract in the mock so the UI is tested against real payloads.
 const TOKEN_GROUP_SCOPES = {
-    "ci-read": ["instance:r"],
-    "ci-write": ["instance:rw"],
-    "admin-read": ["template:r", "image:r", "secret:r"],
-    "admin-write": ["template:rw", "image:rw", "secret:rw"],
+    "instance-read": ["instance:r"],
+    "instance-write": ["instance:rw"],
+    "catalog-read": ["template:r", "image:r", "secret:r"],
+    "catalog-write": ["template:rw", "image:rw", "secret:rw"],
 };
-const TOKEN_GROUP_ORDER = ["ci-read", "ci-write", "admin-read", "admin-write"];
+const TOKEN_GROUP_ORDER = ["instance-read", "instance-write", "catalog-read", "catalog-write"];
 
 function expandTokenScopes(values) {
     const out = [];
@@ -226,7 +226,7 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
             const navGuest = params.get('nav-guest') === '1';
             if (navToken || navGuest) {
                 const scopes = navToken ? 'instance:rw' : '';
-                const groups = navToken ? 'ci-write' : '';
+                const groups = navToken ? 'instance-write' : '';
                 document.body.insertAdjacentHTML('beforeend',
                     '<hyper role="guest" user="bob" scopes="' + scopes + '" groups="' + groups + '"></hyper>');
             }
@@ -985,14 +985,14 @@ try {
         await check('guest token navigation exposes the Automation Center and its group', `
             $('#navigation #automation').length === 1 &&
             $('#navigation [data-token-groups]').length === 1 &&
-            $('#navigation [data-token-group="ci-write"]').length === 1 &&
-            $('#navigation [data-token-group="ci-read"]').length === 0`);
+            $('#navigation [data-token-group="instance-write"]').length === 1 &&
+            $('#navigation [data-token-group="instance-read"]').length === 0`);
         await send('Page.navigate', {url: url.replace('/?lang=', '/?navigation=1&nav-guest=1&lang=')}, sessionId);
         await waitFor("window.navigationWidget && $('#navigation #instances').length === 1");
         await check('password guest navigation keeps the Automation Center hidden', `
             $('#navigation #automation').length === 0 &&
             $('#navigation [data-token-groups]').length === 0 &&
-            $('#navigation [data-token-group="ci-write"]').length === 0`);
+            $('#navigation [data-token-group="instance-write"]').length === 0`);
     }
     if (!process.env.LIGHTSTAR_TEST_NAV_ONLY && !process.env.LIGHTSTAR_TEST_KEYS_ONLY && !process.env.LIGHTSTAR_TEST_TASKS_ONLY) {
         // Guest token Automation Center: tabs and actions follow the scopes the
@@ -1004,37 +1004,37 @@ try {
             .replace('/?lang=', `/?page=automation-token&scopes=${encodeURIComponent(scopes)}&groups=${encodeURIComponent(groups)}${extra}&lang=`)
             .replace('#/automation?tab=tasks&node=edge', '#/automation?tab=' + tab);
         await send("Emulation.setDeviceMetricsOverride", {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false}, sessionId);
-        await send('Page.navigate', {url: automationTokenURL('instance:rw', 'ci-write', 'environments')}, sessionId);
+        await send('Page.navigate', {url: automationTokenURL('instance:rw', 'instance-write', 'environments')}, sessionId);
         await waitFor("window.automationPage && $('#automation-content [data-table] tr[data-detail]').length === 1");
-        await check('ci-write token opens Automation with scope-gated tabs', `
+        await check('instance-write token opens Automation with scope-gated tabs', `
             $('.devices-tab').length === 4 &&
             $('.devices-tab[href*="tab=secrets"]').length === 0 &&
             $('.devices-tab[href*="tab=environments"]').hasClass('is-active') &&
             $('#automation-content #create').length === 1`);
         await evaluate("$('#automation-content [data-select-row]').first().click()");
-        await check('ci-write token gets the environment write actions', `
+        await check('instance-write token gets the environment write actions', `
             $('[data-table-actions] .dropdown-item').length === 5 &&
             $('[data-table-actions]').text().includes('复制环境')`);
-        await send('Page.navigate', {url: automationTokenURL('instance:r', 'ci-read', 'environments')}, sessionId);
+        await send('Page.navigate', {url: automationTokenURL('instance:r', 'instance-read', 'environments')}, sessionId);
         await waitFor("window.automationPage && $('#automation-content [data-table] tr[data-detail]').length === 1");
-        await check('ci-read token sees the Automation Center read-only', `
+        await check('instance-read token sees the Automation Center read-only', `
             $('.devices-tab').length === 4 &&
             $('#automation-content #create').length === 0 &&
             $('#automation-content [data-table]').text().includes('app-dev')`);
         await evaluate("$('#automation-content [data-select-row]').first().click()");
-        await check('ci-read token gets no catalog or guest write actions', `
+        await check('instance-read token gets no catalog or guest write actions', `
             $('[data-table-actions] .dropdown-item').length === 3 &&
             !$('[data-table-actions]').text().includes('复制环境') &&
             !$('[data-table-actions]').text().includes('删除')`);
-        await send('Page.navigate', {url: automationTokenURL('template:rw image:rw secret:rw', 'admin-write', 'templates', '&view=templates')}, sessionId);
+        await send('Page.navigate', {url: automationTokenURL('template:rw image:rw secret:rw', 'catalog-write', 'templates', '&view=templates')}, sessionId);
         await waitFor("window.automationPage && $('#automation-content [data-table] tr[data-detail]').length > 0");
-        await check('admin-write token manages the catalog and sees deploy keys', `
+        await check('catalog-write token manages the catalog and sees deploy keys', `
             $('.devices-tab').length === 5 &&
             $('.devices-tab[href*="tab=secrets"]').length === 1 &&
             $('#automation-content #create').length === 1`);
-        await send('Page.navigate', {url: automationTokenURL('template:rw image:rw secret:rw', 'admin-write', 'images', '&view=images')}, sessionId);
+        await send('Page.navigate', {url: automationTokenURL('template:rw image:rw secret:rw', 'catalog-write', 'images', '&view=images')}, sessionId);
         await waitFor("window.automationPage && $('#automation-content #uploadImage').length === 1");
-        await check('admin-write token may register images', `
+        await check('catalog-write token may register images', `
             $('#automation-content #uploadImage').length === 1 &&
             $('.devices-tab[href*="tab=secrets"]').length === 1`);
     }
@@ -1307,7 +1307,7 @@ try {
             $('[data-detail-title]').text() === '访问令牌详情' &&
             $('[data-detail-content]').text().includes('instance:rw') && $('[data-detail-content]').text().includes('最近使用') &&
             $('[data-detail-content]').text().includes('<b>instance:r</b>') && $('[data-detail-content] b').length === 0 &&
-            $('[data-detail-content] [data-token-group="ci-write"]').length === 1`);
+            $('[data-detail-content] [data-token-group="instance-write"]').length === 1`);
         await click('[data-detail-close]');
         await waitFor("!$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning");
 
@@ -1327,8 +1327,8 @@ try {
             $('#users-content .automation-page.card').length === 0 &&
             $('#users-content [data-table]').text().includes('ci-runner') &&
             $('#users-content [data-table]').text().includes('readonly') &&
-            $('#users-content [data-token-group="ci-write"]').length === 1 &&
-            $('#users-content [data-token-group="ci-read"]').length === 1 &&
+            $('#users-content [data-token-group="instance-write"]').length === 1 &&
+            $('#users-content [data-token-group="instance-read"]').length === 1 &&
             $('[data-token-user-filter]').length === 0`);
         await click('#users-content #create');
         await waitFor("$('#users-content #createDialogModal').hasClass('show') && !$('#users-content #createDialogModal').data('bs.modal')._isTransitioning");
@@ -1338,8 +1338,8 @@ try {
         await check('token create dialog uses the four permission groups', `
             $('#users-content #createDialogModal input[name="scopes"]').length === 4 &&
             $('#users-content #createDialogModal input[name="scopes"]:checked').length === 1 &&
-            $('#users-content #createDialogModal input[value="ci-write"]').prop('checked') === true &&
-            $('#users-content #createDialogModal input[value="admin-read"]').prop('checked') === false`);
+            $('#users-content #createDialogModal input[value="instance-write"]').prop('checked') === true &&
+            $('#users-content #createDialogModal input[value="catalog-read"]').prop('checked') === false`);
         await click('#users-content #createDialogModal [name=cancel-btn]');
         await waitFor("!$('#users-content #createDialogModal').hasClass('show') && !$('#users-content #createDialogModal').data('bs.modal')._isTransitioning");
 
@@ -1361,13 +1361,13 @@ try {
         assert.equal(localTokenRequests.length, 1, 'one local token create request');
         assert.equal(localTokenRequests[0].name, 'bob-ui');
         assert.equal(localTokenRequests[0].user, 'bob', 'the locked owner must travel in the create body');
-        assert.deepEqual(localTokenRequests[0].scopes, ['ci-write'], 'the dialog posts group names, not fine scopes');
+        assert.deepEqual(localTokenRequests[0].scopes, ['instance-write'], 'the dialog posts group names, not fine scopes');
         await check('new token is revealed once with its group and added to the owner filter', `
             $('#tokenPlain').val().startsWith('lst_') &&
-            $('#tokenReveal').text().includes('ci-write') && $('#tokenReveal').text().includes('instance:rw') &&
+            $('#tokenReveal').text().includes('instance-write') && $('#tokenReveal').text().includes('instance:rw') &&
             $('#users-content [data-table]').text().includes('bob-ui') &&
             $('#users-content [data-table]').text().includes('readonly') &&
-            $('#users-content [data-token-group="ci-write"]').length === 1`);
+            $('#users-content [data-token-group="instance-write"]').length === 1`);
         // Reload the filtered page: modal transitions can overlap after the
         // create dialog closes, and a reload leaves a clean list to revoke from.
         await send('Page.navigate', {url: usersURL('#/users?tab=tokens&user=bob', '&after=1')}, sessionId);

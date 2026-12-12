@@ -3,23 +3,35 @@ import {I18N} from "./i18n.js";
 // Token permission groups are coarse presets. The server stores the expanded
 // fine-grained scopes and the API reports both scopes and the derived groups.
 // The mapping below must stay in sync with pkg/service/tokens.go.
-const GROUP_ORDER = ["ci-read", "ci-write", "admin-read", "admin-write"];
+const GROUP_ORDER = ["instance-read", "instance-write", "catalog-read", "catalog-write"];
 
 const GROUP_SCOPE_MAP = {
-    "ci-read": ["instance:r"],
-    "ci-write": ["instance:rw"],
-    "admin-read": ["template:r", "image:r", "secret:r"],
-    "admin-write": ["template:rw", "image:rw", "secret:rw"],
+    "instance-read": ["instance:r"],
+    "instance-write": ["instance:rw"],
+    "catalog-read": ["template:r", "image:r", "secret:r"],
+    "catalog-write": ["template:rw", "image:rw", "secret:rw"],
 };
 
-// Compact capability names for badges. They describe what the preset really
-// grants; the identifiers above stay stable for the API, CLI and stored tokens.
-const GROUP_SHORT_LABELS = {
-    "ci-read": "instances:r",
-    "ci-write": "instances:rw",
-    "admin-read": "catalog:r",
-    "admin-write": "catalog:rw",
+// The pre-rename identifiers are still accepted by the API and may appear in
+// cached responses from an older server; normalize them to the canonical names.
+const LEGACY_GROUP_ALIASES = {
+    "ci-read": "instance-read",
+    "ci-write": "instance-write",
+    "admin-read": "catalog-read",
+    "admin-write": "catalog-write",
 };
+
+// Compact capability names for badges.
+const GROUP_SHORT_LABELS = {
+    "instance-read": "instances:r",
+    "instance-write": "instances:rw",
+    "catalog-read": "catalog:r",
+    "catalog-write": "catalog:rw",
+};
+
+function canonicalGroup(name) {
+    return LEGACY_GROUP_ALIASES[name] || name;
+}
 
 export const GROUPS = GROUP_ORDER;
 
@@ -74,7 +86,7 @@ export class Permission {
     // groups. Password sessions send neither, which clears the token state.
     static set(scopes, groups) {
         const list = Array.isArray(scopes) ? scopes.map(String) : split(scopes);
-        const derived = Array.isArray(groups) ? groups.map(String) : split(groups);
+        const derived = (Array.isArray(groups) ? groups.map(String) : split(groups)).map(canonicalGroup);
         state.scopes = uniq(list);
         state.groups = uniq(derived);
         if (!state.groups.length) {
@@ -99,7 +111,7 @@ export class Permission {
         state.token = false;
         if (hyper.length) {
             state.scopes = uniq(split(hyper.attr("scopes")));
-            state.groups = uniq(split(hyper.attr("groups")));
+            state.groups = uniq(split(hyper.attr("groups")).map(canonicalGroup));
             if (!state.groups.length) {
                 state.groups = this.deriveGroups(state.scopes);
             }
@@ -163,7 +175,7 @@ export class Permission {
     }
 
     static groupScopes(name) {
-        return (GROUP_SCOPE_MAP[name] || []).slice();
+        return (GROUP_SCOPE_MAP[canonicalGroup(name)] || []).slice();
     }
 
     // Derive the groups whose complete scope set is present. Used for API
@@ -175,18 +187,18 @@ export class Permission {
     }
 
     static groupLabel(name) {
-        const key = "permission group " + name;
+        const key = "permission group " + canonicalGroup(name);
         return I18N.i(key) || name;
     }
 
     // Short capability name shown in badges; the raw group id stays in the
     // data attribute and tooltip for API/CLI compatibility.
     static groupShortLabel(name) {
-        return GROUP_SHORT_LABELS[name] || name;
+        return GROUP_SHORT_LABELS[canonicalGroup(name)] || name;
     }
 
     static groupDescription(name) {
-        const key = "permission group " + name + " description";
+        const key = "permission group " + canonicalGroup(name) + " description";
         return I18N.i(key) || "";
     }
 }

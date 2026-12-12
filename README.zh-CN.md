@@ -64,8 +64,8 @@ LightStar 是 AI 驱动测试交付的**执行底座与事实底座**。Dashboar
    保留且可校验。
 
 两条性质让 AI 控制循环可以安全使用：环境事实是只读的，并与业务判定严格分层；
-所有动作都通过限权 API Token（`ci-read`、`ci-write`、`admin-read`、
-`admin-write`）执行，任务、事件与错误契约确定。`startctl`、Python SDK 与
+所有动作都通过限权 API Token（`instance-read`、`instance-write`、`catalog-read`、
+`catalog-write`）执行，任务、事件与错误契约确定。`startctl`、Python SDK 与
 Dashboard 共用同一套 API，AI Agent、CI 任务和人工操作遵循同一契约。LightStar
 如何实现这层底座见[架构说明](docs/architecture.md)，上层控制循环（事实
 sidecar、护栏网关、证据与交付门禁）见
@@ -136,7 +136,7 @@ Dashboard。
 | --- | --- | --- |
 | 镜像库 | 把数据存储中已有的 qcow2/raw 文件注册为镜像，识别格式并记录 sha256 | `startctl image ...`、`/api/v1/image` |
 | 实例模板 | 固化镜像、CPU/内存、网卡与初始用户；被实例或环境引用时自动受保护 | `startctl template ...`、`/api/v1/template` |
-| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `ci-read`/`ci-write`/`admin-read`/`admin-write` 四个权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`startctl token ...`、`/api/v1/token` |
+| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write` 四个权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`startctl token ...`、`/api/v1/token` |
 | 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试与等待 SSH | `startctl guest ...`、`/api/v1/instance` |
 | SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发与 WebSSH | `startctl guest ssh`、`startctl guest portmap`、`/api/v1/instance/{id}/ssh` |
 | 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `startctl environment ...`、`/api/v1/environment` |
@@ -174,20 +174,20 @@ Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 
 | 权限组标识 | 展开为 | Dashboard 显示 |
 | --- | --- | --- |
-| `ci-read` | `instance:r` | 客户机实例 · 只读 |
-| `ci-write` | `instance:rw` | 客户机实例 · 读写 |
-| `admin-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
-| `admin-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
+| `instance-read` | `instance:r` | 客户机实例 · 只读 |
+| `instance-write` | `instance:rw` | 客户机实例 · 读写 |
+| `catalog-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
+| `catalog-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
 
 凡接受 scope 的地方都可以直接使用权限组名：`startctl token create ci
---scope ci-write --scope admin-read ...`，或 Dashboard 创建对话框里的四个复选
-框。也接受描述性别名 `instance-read`、`instance-write`、`catalog-read`、
-`catalog-write`。也可以混用细粒度 scope；只用细粒度 scope 创建的 Token 同样会
-报告其完整持有的权限组。
+--scope instance-write --scope catalog-read ...`，或 Dashboard 创建对话框里的四个复选
+框。旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为
+兼容别名接受。也可以混用细粒度 scope；只用细粒度 scope 创建的 Token 同样会报告
+其完整持有的权限组。
 
 以 Token 登录的客户机角色会看到按权限控制的 **自动化中心**：Token 带任意 scope
 就会出现导航入口，**部署密钥** 标签页需要 `secret:r` 或 `secret:rw`，创建/写入
-操作只在与 scope 匹配时出现（例如 `ci-write` 可以创建客户机与环境，但不能注册
+操作只在与 scope 匹配时出现（例如 `instance-write` 可以创建客户机与环境，但不能注册
 镜像或管理部署密钥）。目录与部署密钥接口对 Token 身份按 scope 授权，即使 Token
 属于客户机账号；非 Token 的密码会话仍然要求管理员角色。密码登录的客户机角色
 行为不变，仍然看不到自动化中心。
@@ -204,7 +204,7 @@ Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 scope 可组合，CI Token 可以用重复的 `--scope` 组合权限组：
 
 ```bash
-startctl token create ci --scope ci-write --scope admin-read --expires 720h
+startctl token create ci --scope instance-write --scope catalog-read --expires 720h
 # 展开为：instance:rw template:r image:r secret:r
 ```
 
@@ -217,7 +217,7 @@ owner、scope 与过期时间，是排查 403 最快的方式。客户机、镜�
 
 ```bash
 # 每台宿主一次：管理员签出 CI Token
-startctl token create ci --scope ci-write --scope admin-write --expires 720h
+startctl token create ci --scope instance-write --scope catalog-write --expires 720h
 export LIGHTSTAR_TOKEN=...        # 也可以每条命令带 --token
 
 # 每个镜像一次：注册文件并建模板
