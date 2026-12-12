@@ -776,6 +776,8 @@ data: {"id":"ce-1043","seq":1043,"type":"instance.ready","time":"...",
 
 ### 13.1 P1：统一只读 + 去密码（约 1–1.5 人月）
 
+> 第一刀是[多节点管理 MVP](multi-node-mvp.md)：只读集群视图 + CentStar 最小进程 + service token，约 23 人日；本文 P1 的其余项在其后交付。
+
 - 交付：CentStar 作为独立组件交付（独立二进制/镜像 `cmd/centstar`，含 **role 门禁**：跳过 autostart/storage/network/metrics/libvirt，保留 tasks/evidence/event/cluster；`-role=manager` 为同契约轻量形态）；`cluster/` 注册表与 `zone.json` 迁移（保留密码窗口）；节点 `identity/facts`、service token 与 scope；管理面聚合读（instances/networks/datastores/images/templates/environments/health）与 `partial` 契约；代理超时/并发上限/环检测；集群健康页；审计补 WS。
 - 先行子项（独立 PR，不依赖多节点功能）：TLS 默认校验（D10）。
 - 关键取舍：先读后写；节点本地授权逻辑不动；`legacy_basic` 节点以 `legacy:true` 只读降级；P1 的 service token 在透传/legacy 路径上仍等价 admin（W5，残余风险 R13），`node:*` scope 只对新联邦面生效，P2 切断言后收回。
