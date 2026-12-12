@@ -56,8 +56,34 @@ export class Cluster extends Container {
         this.refresh();
     }
 
+    // A node can be briefly unreachable while the page is open (probe,
+    // restart, network). Retry aggregated reads on a timer so the instance
+    // table fills in by itself instead of waiting for a manual refresh.
+    scheduleRetry() {
+        if (this.retryTimer) {
+            return;
+        }
+        this.retryTimer = window.setTimeout(() => {
+            this.retryTimer = null;
+            this.refresh();
+        }, 15000);
+    }
+
+    clearRetry() {
+        if (this.retryTimer) {
+            window.clearTimeout(this.retryTimer);
+            this.retryTimer = null;
+        }
+    }
+
+    destroy() {
+        this.clearRetry();
+        this.seq = 0;
+    }
+
     refresh() {
         const seq = ++this.seq;
+        this.clearRetry();
         this.nodesLoaded = false;
         this.instancesLoaded = false;
         this.updatedAt = "";
@@ -106,6 +132,9 @@ export class Cluster extends Container {
             this.updateInstanceSummary();
             // Keep the active name filter applied across refreshes.
             this.filter($(this.id("#filter")).val() || "");
+            if (this.meta.partial === true) {
+                this.scheduleRetry();
+            }
         }, (err) => {
             if (seq !== this.seq) {
                 return;
@@ -118,6 +147,7 @@ export class Cluster extends Container {
             this.renderTableError("#instance-body", 6, I18N.i("failed to load cluster instances"), err);
             this.renderUpdated();
             this.updateInstanceSummary();
+            this.scheduleRetry();
         });
 
         // Health only supplies the freshness timestamp; a failure here is not
@@ -198,10 +228,10 @@ export class Cluster extends Container {
         $(this.id("#node-body")).html(this.compile(`
             {{each items v}}
             <tr class="js-node-row" data-name="{{v.name}}">
-                <td class="cell-zone-name">
-                    <span class="zone-name">{{v.name}}</span>
-                    {{if v.local}}<span class="zone-role-badge is-local">{{'local' | i}}</span>{{/if}}
-                    {{if v.url}}<span class="zone-url" title="{{v.url}}">{{v.url}}</span>{{/if}}
+                <td class="cell-node-name">
+                    <span class="node-name">{{v.name}}</span>
+                    {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
+                    {{if v.url}}<span class="node-url" title="{{v.url}}">{{v.url}}</span>{{/if}}
                 </td>
                 <td>
                     <span class="{{v.stateClass}}" data-state="{{v.state}}" title="{{v.stateMessage}}">{{v.stateLabel}}</span>
@@ -231,9 +261,9 @@ export class Cluster extends Container {
             {{/if}}
             {{each items v}}
             <tr class="js-instance-row" data-search="{{v.search}}" data-node="{{v.node}}" data-state="{{v.state}}">
-                <td class="cell-zone-name">
-                    <span class="zone-name">{{v.node}}</span>
-                    {{if v.local}}<span class="zone-role-badge is-local">{{'local' | i}}</span>{{/if}}
+                <td class="cell-node-name">
+                    <span class="node-name">{{v.node}}</span>
+                    {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                 </td>
                 <td>{{v.name}}</td>
                 <td><span class="st-{{v.state}}">{{v.state}}</span></td>
