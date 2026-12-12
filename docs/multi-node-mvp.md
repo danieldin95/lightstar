@@ -242,30 +242,31 @@ Dashboard / startctl / curl
 
 | 层 | 实现 | 位置 |
 | --- | --- | --- |
-| 节点侧 | `GET /api/v1/node/identity`、`/facts`、`/instances`；scope `node:identity:r`、`node:facts:r`、`node:instances:r`；facts 3s、实例 2s 进程内缓存 | `pkg/http/api/node.go` |
-| 管理面 | `GET/POST /api/v1/nodes`、`GET/PATCH/DELETE /api/v1/nodes/{node}`、`POST /nodes/{node}/probe`、`GET /nodes/{node}/facts`、`GET /api/v1/cluster/instances`、`GET /api/v1/cluster/health` | `pkg/http/api/cluster.go` |
+| 节点侧 | `GET /api/v1/node/{identity,facts,instances,networks,datastores}`；`GET /node/instances/{id}`、`POST /node/instances/{id}/action`、`DELETE /node/instances/{id}`、`POST /node/networks/{name}/action`、`DELETE /node/networks/{name}`；scope `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r`；facts 3s、实例 2s 进程内缓存 | `pkg/http/api/node.go`、`pkg/http/api/cluster_ops.go` |
+| 管理面 | 节点注册/探测/健康；聚合实例、虚拟网络、数据存储；guest 电源动作与删除、network 启停/删除（按 `node` 路由到所属节点） | `pkg/http/api/cluster.go` |
 | 注册表 | `nodes.json`（service token 用 AES-GCM 加密，密钥 `cluster.key` 0600）；`node-id` 稳定标识；探测态只存内存 | `pkg/service/cluster.go` |
 | 探测与聚合 | 30s 探测、单节点 2s 超时、连续 3 次失败→`unreachable`、恢复→`ready`；本地节点 `localhost` 进程内聚合；`partial`/`stale`/`errors[]` 契约 | `pkg/http/api/cluster.go` |
-| 入口 | 节点 Dashboard（10010）不再包含集群页；PolarStar 独立 Dashboard（10011，品牌标识 + `PolarStar` 页头 + 集群视图）；`startctl cluster …`（指向 10011）；curl | `pkg/http/cluster_server.go`、`pkg/http/static/ui/polarstar.html`、`pkg/http/static/images/polarstar.svg`、`pkg/http/static/images/polarstar-favicon.svg`、`pkg/http/static/js/polarstar.js`、`cmd/startctl/cluster.go` |
-| 容器 | entrypoint 支持 `LIGHTSTAR_CLUSTER_CA`、`LIGHTSTAR_CLUSTER_INSECURE`、`LIGHTSTAR_CLUSTER_PROBE` | `docker/entrypoint.sh` |
-| 测试 | `pkg/service`、`pkg/http/api`、`cmd/startctl` 新增单元/集成测试；受影响包全部通过 | 各 `*_test.go` |
+| 入口 | 节点 Dashboard（10010）不再包含集群页；PolarStar 独立 Dashboard（10011，品牌标识 + 四个页签 Cluster / Guests / Networks / Datastores）；`startctl cluster …`（指向 10011）；curl | `pkg/http/cluster_server.go`、`pkg/http/static/ui/polarstar.html`、`pkg/http/static/js/polarstar.js`、`pkg/http/static/js/container/polarstar-*.js`、`pkg/http/static/images/polarstar*.svg`、`cmd/startctl/cluster.go` |
+| 容器 | entrypoint 支持 `LIGHTSTAR_CLUSTER_LISTEN`、`LIGHTSTAR_CLUSTER_CA`、`LIGHTSTAR_CLUSTER_INSECURE`、`LIGHTSTAR_CLUSTER_PROBE` | `docker/entrypoint.sh` |
+| 测试 | `pkg/service`、`pkg/http/api`、`cmd/startctl` 新增单元/集成测试；覆盖注册表加密、探测状态机、聚合 partial、远程转发、scope 与 action 白名单；全量通过 | 各 `*_test.go` |
 
 ### 11.2 与设计的差异（有意为之）
 
 - **管理面形态为同进程的独立 PolarStar 监听**：MVP 由同一个 LightStar 进程同时启动两个监听——节点 `10010` 与 PolarStar `10011`——但 API 命名空间、页面与入口完全分离：`10010` 不提供 `/api/v1/nodes` 与 `/api/v1/cluster/*`，`10011` 不提供 `/api/v1/node/*`，PolarStar 有独立页头与 `Log out`。它与节点共享进程、配置与用户库；完全独立的 PolarStar 进程/容器与 `-role` 门禁留到 P1 后续，API 契约与状态格式保持一致。
 - **集群面仅管理员可用**：guest 维持节点本地/`/host` 现有语义，因此未引入身份断言与授权快照（P2）。
+- **管理能力范围**：PolarStar 负责已存在资源的生命周期——guest 启停/重置/强制关机/删除、network 启停/删除、datastore 只读；**创建仍走节点 Dashboard/CLI**（统一创建与放置属于 P2）。
 - **未实现**：统一创建与放置、集群任务/事件合并、drain/维护/隔离、HA、多租户、缓存 TTL 配置。
 
 ### 11.3 254 部署记录
 
 - 主机：`100.100.5.254`（CentOS 7，LightStar 容器，host 网络）。
-- 镜像：`lightstar:2.1.0-mvp-20261212-102850`（commit `ee23656b7d65-mvp`；`VERSION` 仍为 2.0.1）。
+- 镜像：`lightstar:2.1.0-mvp-20261212-111812`（commit `b867e164507d-mvp`；`VERSION` 仍为 2.0.1）。
 - 监听：节点 Dashboard `https://100.100.5.254:10010`；PolarStar Dashboard `https://100.100.5.254:10011`。
 - compose：`/opt/lightstar/docker-compose.yml`，已增加 `LIGHTSTAR_CLUSTER_LISTEN: "0.0.0.0:10011"` 与 `LIGHTSTAR_CLUSTER_INSECURE: "1"`。**仅实验环境**：该机证书已于 2024-09 过期，生产接入真实节点前应换证书并用 CA。
 - 管理面状态：`/opt/lightstar/conf/cluster/{cluster.key,node-id,nodes.json}`（目录 0700，文件 0600；`nodes.json` 在首次注册节点时生成）。
 - 构建暂存与回滚备份：`/root/lightstar-mvp/<timestamp>/`、`/opt/lightstar/docker-compose.yml.bak-<timestamp>`、`/opt/lightstar/container-before-upgrade-<timestamp>.json`。
 - 容器进程参数：`-cluster:listen 0.0.0.0:10011 -cluster:probe 30s -cluster:insecure`。
-- 品牌：该镜像构建于 PolarStar 改名与标识落地之前，10011 页头仍是改名前的品牌与图标；按当前 master 重新构建镜像后即为 PolarStar 标识（不影响 API、配置与状态）。
+- 品牌：10011 使用 PolarStar 标识（页头 `PolarStar`、`polarstar.svg`、`polarstar-favicon.svg`）；节点 10010 保持 LightStar 标识。
 - 入口隔离验证：`10010/api/v1/nodes` 与 `10010/api/v1/cluster/*` 返回 404；`10011/api/v1/node/identity` 返回 404；`10010/api/v1/node/identity` 200；`10011/api/health` 200；节点 Dashboard 不再出现 Cluster 导航项。
 
 **验收对照 §6**：
@@ -280,22 +281,29 @@ Dashboard / startctl / curl
 | F 兼容 | ✅ `/host`、`/api/zone`、节点本地 `/api/v1/*` 行为不变；受影响包测试通过 |
 | G 性能 | ⏳ 未做 8×50 压测；单节点并发页面请求已由 3s/2s 缓存收敛 |
 | H 长稳 | ⏳ 未做 24h 观察 |
+| I guest 管理 | ✅ 节点创建临时 VM 后，经 PolarStar 启动→running、强制关机→shutoff、删除→10011/10010 均查不到，磁盘被回收 |
+| J network 管理 | ✅ 节点创建临时 NAT 网络后，经 PolarStar 停止→inactive、启动→active、删除→网络与临时网桥均消失 |
+| K datastore 管理 | ✅ 只读列表返回容量/可用/使用率（datastore@01：794 GiB / 465 GiB / 41.5%） |
 
-UI 验证（改名前的镜像）：headless Chrome 以管理员会话访问 `https://100.100.5.254:10011/ui`，独立管理面页头（版本、Log out）、节点表（1 节点、`5/10` running、版本 `2.1.0-mvp`）、实例表（10 条）均正常渲染，且页面无节点 Dashboard 导航。
+UI 验证（当前 PolarStar 镜像）：headless Chrome 以管理员会话访问 `https://100.100.5.254:10011/ui`，四个页签均正常：
+- Cluster：PolarStar 页头（版本、Log out）、节点表（1 节点、`5/10` running、版本 `2.1.0-mvp`）、实例表 10 条；
+- Guests：10 行，含 NODE/STATE/VCPU/MEMORY/OWNER 与 Start/Shutdown/Reset/Force off/Delete；
+- Networks：2 行（private、vxlan），含 Start/Stop/Delete；
+- Datastores：1 行（`datastore@01`，794.10 GiB / 464.51 GiB / 41.5%）。
 
-验证用的临时 `node-b` 容器、`legacy-250` 注册、测试 token 均已删除；当前注册表只有本机 `localhost`。
+验证用的临时 `node-b` 容器、`legacy-250` 注册、测试 token 均已删除；临时 guest `mvp-pol-guest`、临时网络 `mvp-pol-net` 及其网桥也已清理，当前注册表只有本机 `localhost`。
 
 ### 11.4 接入真实节点
 
 > 集群管理命令（`startctl cluster …`、`/api/v1/nodes`、`/api/v1/cluster/*`）只存在于 **PolarStar 10011**；节点自身的资源命令继续用 10010。
 
-1. 节点升级到同一版本（节点侧只需新增的三个只读端点）。
+1. 节点升级到同一版本（节点侧新增身份/事实/实例/网络/数据存储的联邦端点与动作端点）。
 2. 在节点上创建 service token：
 
    ```bash
    curl -sk -X POST https://<node>:10010/api/v1/token \
      -H "Authorization: Bearer <admin token>" -H "Content-Type: application/json" \
-     -d '{"name":"cluster-svc","scopes":["node:identity:r","node:facts:r","node:instances:r"],"expires":"720h"}'
+     -d '{"name":"cluster-svc","scopes":["node:identity:r","node:facts:r","node:instances:r","node:instances:rw","node:networks:r","node:networks:rw","node:datastores:r"],"expires":"720h"}'
    ```
 
 3. 在**管理面 10011** 登记（`localhost` 自动包含，不要手工注册）：
@@ -322,5 +330,7 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar
 
 - 证书过期导致必须 `-cluster:insecure`（仅实验环境）；生产需更新证书或提供 CA。
 - 集群面仅管理员可见；guest 无统一视图。
-- 无放置/创建/事件合并/HA；探测态只在内存，管理面重启后需一次探测恢复。
+- guest/network 的**创建**仍走节点入口；PolarStar 只做已存在资源的生命周期与删除，datastore 只读；统一创建与放置属 P2。
+- PolarStar 与节点共享进程、配置与用户库（同域会话），独立进程/容器与独立账号库为后续步骤。
+- 无事件合并/HA；探测态只在内存，管理面重启后需一次探测恢复。
 - 无 24h 长稳与 8 节点压测数据。
