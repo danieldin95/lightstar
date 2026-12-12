@@ -875,7 +875,7 @@
   "read only": "只读",
   "read/write": "读写",
   "cluster": "集群",
-  "cluster description": "节点健康与跨节点实例",
+  "cluster description": "已登记节点的健康状态",
   "cluster instances": "跨节点实例",
   "cluster instances description": "各节点聚合的实例视图",
   "partial cluster": "部分节点不可达",

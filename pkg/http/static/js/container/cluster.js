@@ -17,6 +17,8 @@ const NODE_STATE_CLASS = {
     unknown: "st-unknown",
 };
 
+// The Cluster page is the node registry and health view. Guest details live on
+// the Guests page, so this page intentionally does not aggregate instances.
 export class Cluster extends Container {
     // {
     //    parent: "#container",
@@ -31,13 +33,8 @@ export class Cluster extends Container {
         this.current = "#index";
         this.api = new ClusterApi({silent: true});
         this.nodes = [];
-        this.instances = [];
-        this.errors = [];
-        this.meta = {};
         this.updatedAt = "";
-        this.stale = false;
         this.nodesLoaded = false;
-        this.instancesLoaded = false;
         // Any in-flight refresh older than this sequence number is discarded.
         this.seq = 0;
 
@@ -51,9 +48,6 @@ export class Cluster extends Container {
         $(this.id("#refresh")).off("click").on("click", () => this.refresh());
         $(this.id("#add-node")).off("click").on("click", () => this.openAddNode());
         $(this.id("#add-node-submit")).off("click").on("click", () => this.submitAddNode());
-        $(this.id("#filter")).off("input").on("input", (e) => {
-            this.filter($(e.currentTarget).val() || "");
-        });
 
         this.refresh();
     }
@@ -96,45 +90,17 @@ export class Cluster extends Container {
         });
     }
 
-    // A node can be briefly unreachable while the page is open (probe,
-    // restart, network). Retry aggregated reads on a timer so the instance
-    // table fills in by itself instead of waiting for a manual refresh.
-    scheduleRetry() {
-        if (this.retryTimer) {
-            return;
-        }
-        this.retryTimer = window.setTimeout(() => {
-            this.retryTimer = null;
-            this.refresh();
-        }, 15000);
-    }
-
-    clearRetry() {
-        if (this.retryTimer) {
-            window.clearTimeout(this.retryTimer);
-            this.retryTimer = null;
-        }
-    }
-
     destroy() {
-        this.clearRetry();
         this.seq = 0;
     }
 
     refresh() {
         const seq = ++this.seq;
-        this.clearRetry();
         this.nodesLoaded = false;
-        this.instancesLoaded = false;
         this.updatedAt = "";
-        this.stale = false;
-        $(this.id("#cluster-banner")).addClass("d-none").empty();
         $(this.id("#cluster-updated")).text("").removeAttr("title");
         $(this.id("#node-body")).html(
             `<tr><td colspan="5" class="text-center text-muted">${I18N.i("loading nodes")}</td></tr>`);
-        $(this.id("#instance-body")).html(
-            `<tr><td colspan="6" class="text-center text-muted">${I18N.i("loading instances")}</td></tr>`);
-        $(this.id("#instance-summary")).text("");
 
         this.api.nodes((resp) => {
             if (seq !== this.seq) {
@@ -154,44 +120,8 @@ export class Cluster extends Container {
             this.renderTableError("#node-body", 5, I18N.i("failed to load cluster nodes"), err);
         });
 
-        this.api.instances((resp) => {
-            if (seq !== this.seq) {
-                return;
-            }
-            this.meta = (resp && resp.metadata) || {};
-            this.errors = (resp && Array.isArray(resp.errors)) ? resp.errors : [];
-            this.instances = this.normalizeInstances(resp);
-            this.instancesLoaded = true;
-            this.stale = this.meta.stale === true;
-            if (!this.updatedAt && this.meta.generatedAt) {
-                this.updatedAt = String(this.meta.generatedAt);
-            }
-            this.renderPartial();
-            this.renderInstances();
-            this.renderUpdated();
-            this.updateInstanceSummary();
-            // Keep the active name filter applied across refreshes.
-            this.filter($(this.id("#filter")).val() || "");
-            if (this.meta.partial === true) {
-                this.scheduleRetry();
-            }
-        }, (err) => {
-            if (seq !== this.seq) {
-                return;
-            }
-            this.instances = [];
-            this.errors = [];
-            this.meta = {};
-            this.instancesLoaded = false;
-            $(this.id("#cluster-banner")).addClass("d-none").empty();
-            this.renderTableError("#instance-body", 6, I18N.i("failed to load cluster instances"), err);
-            this.renderUpdated();
-            this.updateInstanceSummary();
-            this.scheduleRetry();
-        });
-
-        // Health only supplies the freshness timestamp; a failure here is not
-        // fatal because both tables have their own error states.
+        // Health only supplies the freshness timestamp; per-node state is
+        // already in the nodes response.
         this.api.health((resp) => {
             if (seq !== this.seq) {
                 return;
@@ -236,26 +166,6 @@ export class Cluster extends Container {
         });
     }
 
-    normalizeInstances(resp) {
-        const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
-        return items.map((item) => {
-            item = item || {};
-            const node = item.node ? String(item.node) : "";
-            const name = item.name ? String(item.name) : "";
-            const state = item.state ? String(item.state).toLowerCase() : "unknown";
-            return {
-                node,
-                name,
-                local: node === "localhost",
-                state,
-                maxCpu: Number(item.maxCpu) || 0,
-                maxMem: Number(item.maxMem) || 0,
-                owner: item.owner ? String(item.owner) : "—",
-                search: name.toLowerCase(),
-            };
-        });
-    }
-
     renderNodes() {
         if (this.nodes.length === 0) {
             $(this.id("#node-body")).html(this.compile(`
@@ -291,72 +201,14 @@ export class Cluster extends Container {
             {{/each}}`, {items: this.nodes}));
     }
 
-    renderInstances() {
-        $(this.id("#instance-body")).html(this.compile(`
-            {{if (items.length === 0)}}
-            <tr id="instance-empty"><td colspan="6" class="text-center text-muted">
-                <i class="bi bi-window" aria-hidden="true"></i>
-                {{'no cluster instances' | i}}
-            </td></tr>
-            {{/if}}
-            {{each items v}}
-            <tr class="js-instance-row" data-search="{{v.search}}" data-node="{{v.node}}" data-state="{{v.state}}">
-                <td class="cell-node-name">
-                    <span class="node-name">{{v.node}}</span>
-                    {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
-                </td>
-                <td>{{v.name}}</td>
-                <td><span class="st-{{v.state}}">{{v.state}}</span></td>
-                <td class="cell-num">{{v.maxCpu}}</td>
-                <td>{{if v.maxMem}}{{v.maxMem | prettyKiB}}{{else}}—{{/if}}</td>
-                <td>{{v.owner}}</td>
-            </tr>
-            {{/each}}
-            <tr id="instance-filter-empty" class="d-none">
-                <td colspan="6" class="text-center text-muted">{{'no matching entries' | i}}</td>
-            </tr>`, {items: this.instances}));
-    }
-
-    renderPartial() {
-        const banner = $(this.id("#cluster-banner"));
-        if (this.meta.partial !== true && this.errors.length === 0) {
-            banner.addClass("d-none").empty();
-            return;
-        }
-        const errors = this.errors.map((item) => {
-            item = item || {};
-            return {
-                node: item.node ? String(item.node) : "",
-                code: item.code ? String(item.code) : "",
-                message: item.message ? String(item.message) : "",
-            };
-        });
-        banner.removeClass("d-none").html(this.compile(`
-            <div class="alert alert-warning" role="status">
-                <div>
-                    <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
-                    <b>{{'partial cluster' | i}}</b>
-                    <span>{{'partial cluster hint' | i}}</span>
-                </div>
-                <div class="mt-1">
-                    {{each items v}}
-                    <span class="badge badge-warning m-1" title="{{v.message}}">{{v.node}} · {{v.code}}</span>
-                    {{/each}}
-                </div>
-            </div>`, {items: errors}));
-    }
-
     renderUpdated() {
         const el = $(this.id("#cluster-updated"));
         if (!this.updatedAt) {
             el.text("").removeAttr("title");
             return;
         }
-        let text = `${I18N.i("updated")} ${formatClock(this.updatedAt)}`;
-        if (this.stale) {
-            text += ` · ${I18N.i("stale cluster data")}`;
-        }
-        el.text(text).attr("title", this.updatedAt);
+        el.text(`${I18N.i("updated")} ${formatClock(this.updatedAt)}`)
+            .attr("title", this.updatedAt);
     }
 
     updateSummary() {
@@ -375,30 +227,6 @@ export class Cluster extends Container {
             .replace("{nodes}", String(this.nodes.length))
             .replace("{running}", String(running))
             .replace("{total}", String(total)));
-    }
-
-    updateInstanceSummary() {
-        const el = $(this.id("#instance-summary"));
-        if (!this.instancesLoaded) {
-            el.text("");
-            return;
-        }
-        el.text(I18N.i("instances count").replace("{count}", String(this.instances.length)));
-    }
-
-    filter(value) {
-        const needle = String(value || "").trim().toLowerCase();
-        let visible = 0;
-        $(this.id("#instance-body")).find("tr.js-instance-row").each((i, el) => {
-            const hay = String($(el).attr("data-search") || "").toLowerCase();
-            const show = !needle || hay.indexOf(needle) >= 0;
-            $(el).toggleClass("d-none", !show);
-            if (show) {
-                visible++;
-            }
-        });
-        $(this.id("#instance-empty")).toggleClass("d-none", !!needle);
-        $(this.id("#instance-filter-empty")).toggleClass("d-none", !(needle && visible === 0));
     }
 
     renderTableError(target, cols, label, err) {
@@ -434,7 +262,6 @@ export class Cluster extends Container {
                 </button>
             </div>
             <div class="card-body">
-                <div id="cluster-banner" class="d-none"></div>
                 <div class="row card-body-hdl">
                     <div class="col-auto mr-auto">
                         <span id="cluster-summary" class="text-muted">—</span>
@@ -462,49 +289,6 @@ export class Cluster extends Container {
                         </thead>
                         <tbody id="node-body">
                         <tr><td colspan="5" class="text-center text-muted">{{'loading nodes' | i}}</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-        <div id="cluster-instances" class="card shadow">
-            <div class="card-header">
-                <button class="btn btn-link btn-block btn-sm page-head" type="button">
-                    <span class="page-mark tone-sky"><i class="bi bi-window" aria-hidden="true"></i></span>
-                    <span class="page-head-text">
-                        <span class="page-head-title">{{'cluster instances' | i}}</span>
-                        <span class="page-head-desc">{{'cluster instances description' | i}}</span>
-                    </span>
-                </button>
-            </div>
-            <div class="card-body">
-                <div class="row card-body-hdl">
-                    <div class="col-auto mr-auto">
-                        <span id="instance-summary" class="text-muted"></span>
-                    </div>
-                    <div class="col-auto list-toolbar-right">
-                        <div class="list-filter">
-                            <i class="bi bi-search" aria-hidden="true"></i>
-                            <input id="filter" type="search" class="form-control form-control-sm"
-                                   autocomplete="off" placeholder="{{'filter cluster instances' | i}}"
-                                   aria-label="{{'filter cluster instances' | i}}">
-                        </div>
-                    </div>
-                </div>
-                <div class="card-body-tbl">
-                    <table class="table table-striped">
-                        <thead>
-                        <tr>
-                            <th>{{'node' | i}}</th>
-                            <th>{{'name' | i}}</th>
-                            <th>{{'state' | i}}</th>
-                            <th>{{'processor' | i}}</th>
-                            <th>{{'memory' | i}}</th>
-                            <th>{{'owner' | i}}</th>
-                        </tr>
-                        </thead>
-                        <tbody id="instance-body">
-                        <tr><td colspan="6" class="text-center text-muted">{{'loading instances' | i}}</td></tr>
                         </tbody>
                     </table>
                 </div>

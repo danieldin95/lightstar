@@ -875,7 +875,7 @@
   "read only": "Read only",
   "read/write": "Read/write",
   "cluster": "Cluster",
-  "cluster description": "Node health and instances across nodes",
+  "cluster description": "Node health across registered nodes",
   "cluster instances": "Cluster instances",
   "cluster instances description": "Instances aggregated across nodes",
   "partial cluster": "Some nodes are unreachable",
