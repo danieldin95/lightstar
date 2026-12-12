@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="720" viewBox="0 0 1400 720" role="img" aria-labelledby="title description">
+  <title id="title">LightStar 多节点统一管理架构</title>
+  <desc id="description">CentStar 中心化管理面提供节点注册表、聚合读、路由写与放置，N 个自治节点各自持有 LightStar、libvirt 与本地 JSON/存储，是唯一事实源；节点本地入口不经过 CentStar。</desc>
+  <defs>
+    <marker id="aw" markerWidth="13" markerHeight="13" refX="11" refY="6.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 13 6.5 0 13Z" fill="#c05621"/>
+    </marker>
+    <marker id="ar" markerWidth="11" markerHeight="11" refX="9" refY="5.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 11 5.5 0 11Z" fill="#2866ba"/>
+    </marker>
+    <marker id="ac" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 9 4.5 0 9Z" fill="#62758d"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #24364d; }
+      .title { font-size: 32px; font-weight: 700; fill: #1f3f63; }
+      .subtitle { font-size: 17px; fill: #53657a; }
+      .zone { font-size: 22px; font-weight: 700; fill: #244b78; }
+      .name { font-size: 20px; font-weight: 700; }
+      .name-sm { font-size: 16px; font-weight: 700; }
+      .small { font-size: 14px; fill: #5c6c7f; }
+      .tiny { font-size: 12px; fill: #6b7d91; }
+      .legend { font-size: 13px; fill: #53657a; }
+      .badge { font-size: 13px; font-weight: 700; fill: #ffffff; }
+      .key-warn { font-size: 17px; font-weight: 700; fill: #8a4514; }
+      .key-read { font-size: 17px; font-weight: 700; fill: #2866ba; }
+
+      .plane { fill: #fdf1e3; stroke: #c47a39; stroke-width: 3; }
+      .chip { fill: #ffffff; stroke: #d59a63; stroke-width: 1.4; }
+      .node { fill: #ffffff; stroke: #4b8794; stroke-width: 2; }
+      .client { fill: #e6e9ee; stroke: #9aa7b7; stroke-width: 1.3; }
+      .strip { fill: #f1f3f6; stroke: #c8b39a; stroke-width: 1; }
+      .local { fill: #eef7f9; stroke: #4b8794; stroke-width: 1.6; stroke-dasharray: 6 4; }
+      .rw { fill: #c05621; stroke: #8a4514; stroke-width: 1.2; }
+      .source { fill: #fdf1e3; stroke: #c47a39; stroke-width: 1.4; }
+      .link-write { fill: none; stroke: #c05621; stroke-width: 4; stroke-linejoin: round; marker-end: url(#aw); }
+      .link-read { fill: none; stroke: #2866ba; stroke-width: 2.4; stroke-dasharray: 7 5; stroke-linejoin: round; marker-end: url(#ar); }
+      .link-ctl { fill: none; stroke: #62758d; stroke-width: 1.6; stroke-dasharray: 3 4; marker-end: url(#ac); }
+      .legend-write { stroke: #c05621; stroke-width: 4; }
+      .legend-read { stroke: #2866ba; stroke-width: 2.4; stroke-dasharray: 7 5; }
+      .legend-ctl { stroke: #62758d; stroke-width: 1.6; stroke-dasharray: 3 4; }
+
+      @media (prefers-color-scheme: dark) {
+        .title, .zone, .name, .name-sm { fill: #eaf1fb; }
+        .subtitle, .small, .tiny, .legend { fill: #b9c6d8; }
+        .plane { fill: #33251a; stroke: #b9793f; }
+        .chip { fill: #241d16; stroke: #a9764a; }
+        .node { fill: #1c2c33; stroke: #4f8b98; }
+        .client { fill: #26313e; stroke: #617286; }
+        .strip { fill: #1b222b; stroke: #7a6248; }
+        .local { fill: #142a30; stroke: #4f8b98; }
+        .source { fill: #33251a; stroke: #b9793f; }
+        .key-warn { fill: #f0b27a; }
+        .key-read { fill: #6aafff; }
+        .link-read { stroke: #6aafff; }
+      }
+    </style>
+  </defs>
+
+  <text x="40" y="54" class="title">LightStar 多节点统一管理架构</text>
+  <text x="40" y="86" class="subtitle">CentStar 中心化管理面　·　N 个自治节点　·　节点是唯一事实源</text>
+
+  <line x1="1080" y1="48" x2="1122" y2="48" class="legend-write"/>
+  <text x="1132" y="53" class="legend">路由写（单节点）</text>
+  <line x1="1080" y1="76" x2="1122" y2="76" class="legend-read"/>
+  <text x="1132" y="81" class="legend">聚合读 / 事件</text>
+  <line x1="1080" y1="104" x2="1122" y2="104" class="legend-ctl"/>
+  <text x="1132" y="109" class="legend">控制面调用</text>
+
+  <!-- Clients. -->
+  <text x="40" y="142" class="small">调用方</text>
+  <rect x="40" y="160" width="200" height="64" rx="10" class="client"/>
+  <text x="140" y="189" text-anchor="middle" class="name-sm">AI Agent / CI</text>
+  <text x="140" y="209" text-anchor="middle" class="tiny">受控 Token</text>
+  <rect x="40" y="244" width="200" height="64" rx="10" class="client"/>
+  <text x="140" y="273" text-anchor="middle" class="name-sm">Dashboard</text>
+  <text x="140" y="293" text-anchor="middle" class="tiny">集群视图</text>
+  <rect x="40" y="328" width="200" height="64" rx="10" class="client"/>
+  <text x="140" y="357" text-anchor="middle" class="name-sm">startctl / SDK</text>
+  <text x="140" y="377" text-anchor="middle" class="tiny">cluster 子命令</text>
+
+  <!-- CentStar: the centralized control plane, deliberately the visual anchor. -->
+  <rect x="300" y="150" width="600" height="380" rx="16" class="plane"/>
+  <text x="324" y="190" class="zone">CentStar 中心化管理面</text>
+  <rect x="740" y="166" width="112" height="28" rx="14" class="rw"/>
+  <text x="796" y="185" text-anchor="middle" class="badge">中心化组件</text>
+
+  <rect x="324" y="212" width="264" height="76" rx="10" class="chip"/>
+  <text x="344" y="244" class="name-sm">节点注册表</text>
+  <text x="344" y="268" class="tiny">身份 · 健康 · 能力</text>
+  <rect x="612" y="212" width="264" height="76" rx="10" class="chip"/>
+  <text x="632" y="244" class="name-sm">聚合读</text>
+  <text x="632" y="268" class="tiny">fan-out · TTL · partial</text>
+  <rect x="324" y="306" width="264" height="76" rx="10" class="chip"/>
+  <text x="344" y="338" class="name-sm">路由写</text>
+  <text x="344" y="362" class="tiny">单节点 · 幂等透传</text>
+  <rect x="612" y="306" width="264" height="76" rx="10" class="chip"/>
+  <text x="632" y="338" class="name-sm">放置 · 断言</text>
+  <text x="632" y="362" class="tiny">admission · 签名</text>
+
+  <rect x="324" y="404" width="552" height="42" rx="8" class="strip"/>
+  <text x="600" y="431" text-anchor="middle" class="small">集群任务　·　事件水位　·　审计</text>
+
+  <text x="324" y="484" class="key-warn">不持有资源权威副本　·　不直连 libvirt　·　不进数据面</text>
+
+  <!-- Autonomous nodes: each is a complete LightStar and the source of truth. -->
+  <text x="1000" y="142" class="small">自治节点</text>
+  <rect x="1000" y="160" width="360" height="110" rx="12" class="node"/>
+  <text x="1020" y="196" class="name">node-a</text>
+  <text x="1020" y="224" class="tiny">LightStar · libvirt · 本地 JSON / 存储</text>
+  <rect x="1230" y="174" width="108" height="28" rx="14" class="source"/>
+  <text x="1284" y="193" text-anchor="middle" class="name-sm">事实源</text>
+
+  <rect x="1000" y="292" width="360" height="110" rx="12" class="node"/>
+  <text x="1020" y="328" class="name">node-b</text>
+  <text x="1020" y="356" class="tiny">LightStar · libvirt · 本地 JSON / 存储</text>
+  <rect x="1230" y="306" width="108" height="28" rx="14" class="source"/>
+  <text x="1284" y="325" text-anchor="middle" class="name-sm">事实源</text>
+
+  <rect x="1000" y="424" width="360" height="110" rx="12" class="node"/>
+  <text x="1020" y="460" class="name">node-c</text>
+  <text x="1020" y="488" class="tiny">LightStar · libvirt · 本地 JSON / 存储</text>
+  <rect x="1230" y="438" width="108" height="28" rx="14" class="source"/>
+  <text x="1284" y="457" text-anchor="middle" class="name-sm">事实源</text>
+
+  <!-- Local entry bypasses the control plane: the autonomy guarantee. -->
+  <rect x="1000" y="560" width="360" height="48" rx="10" class="local"/>
+  <text x="1180" y="582" text-anchor="middle" class="name-sm">节点本地入口</text>
+  <text x="1180" y="600" text-anchor="middle" class="tiny">Dashboard / API / CLI 直连，不经过 CentStar</text>
+
+  <!-- Clients -> control plane. -->
+  <path d="M240 192 H298" class="link-ctl"/>
+  <path d="M240 276 H298" class="link-ctl"/>
+  <path d="M240 360 H298" class="link-ctl"/>
+  <text x="246" y="154" class="tiny">HTTPS · Bearer</text>
+
+  <!-- Control plane -> nodes: one write path, one aggregate/event path per node. -->
+  <path d="M900 199 H998" class="link-write"/>
+  <path d="M900 231 H998" class="link-read"/>
+  <path d="M900 331 H998" class="link-write"/>
+  <path d="M900 363 H998" class="link-read"/>
+  <path d="M900 463 H998" class="link-write"/>
+  <path d="M900 495 H998" class="link-read"/>
+
+  <!-- Node local entry is independent of the control plane. -->
+  <path d="M1180 534 V558" class="link-ctl"/>
+
+  <text x="40" y="650" class="key-warn">节点 = 事实源：本地 libvirt · JSON · 任务 · 事件 · 证据</text>
+  <text x="40" y="682" class="key-read">CentStar = 控制面：注册 · 聚合 · 路由 · 放置；故障不影响节点本地使用</text>
+</svg>
