@@ -1,0 +1,26 @@
+Warning: Permanently added '192.168.236.140' (ED25519) to the list of known hosts.
+openlan-autotest
++ hostname
++ date -u
+Wed Dec  9 15:02:27 UTC 2026
++ uname -a
+Linux openlan-autotest 5.15.0-161-generic #171-Ubuntu SMP Sat Oct 11 08:17:01 UTC 2025 x86_64 x86_64 x86_64 GNU/Linux
+4
++ nproc
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:            7937         197        5803           1        1936        7448
+Swap:              0           0           0
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        20G  2.9G   17G  15% /
+go version go1.24.12 linux/amd64
+origin	git@github.com:luscis/openlan.git (fetch)
+origin	git@github.com:luscis/openlan.git (push)
+65c7f3bd2dfebd1e937e9d5071826bd292d2df02 2026-12-09 20:30:17 +0800 test(mcp): serve deterministic sample orders from the fixture
++ df -h /
++ /usr/local/go/bin/go version
++ cd /home/ubuntu/openlan
++ git remote -v
++ git log -1 '--format=%H %ci %s'
++ git status --short
++ head

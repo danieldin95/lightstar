@@ -1,0 +1,34 @@
+url=https://127.0.0.1:10010
+user=ciadmin
+image=datastore@01:images/debian-12-genericcloud-amd64.qcow2
+imageName=lt-img-1206161927
+git=git://192.168.240.1/lightstar-repo.git
+bridge=virbr3
+osFamily=linux
+cloudUser=debian
+startctl=/root/lightstar-autotest/build/startctl
+skipBoot=1
+verifyClone=1
+template=lt-tpl-1206161927
+guest=lt-vm-1206161927
+guestIp=
+environment=
+passed=316
+failed=0
+skipped=15
+modules:
+  health pass=28 fail=0 skip=1
+  catalog pass=56 fail=0 skip=0
+  token pass=32 fail=0 skip=0
+  instance pass=66 fail=0 skip=3
+  ssh pass=27 fail=0 skip=2
+  environment pass=51 fail=0 skip=1
+  cli pass=56 fail=0 skip=2
+  gaps pass=0 fail=0 skip=6
+designGaps:
+  - TTL renewal (POST /api/v1/instance/{id}/renew) [HTTP 404]
+  - janitor GC (POST /api/v1/gc) [HTTP 404]
+  - forensics (POST /api/v1/instance/{id}/forensics) [HTTP 404]
+  - Prometheus metrics (GET /metrics) [HTTP 404]
+  - label batch delete (DELETE /api/v1/instance?label=...) [HTTP 405]
+  - live snapshots (POST /api/v1/instance/{id}/snapshot) [HTTP 404]
