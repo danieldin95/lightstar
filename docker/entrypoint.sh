@@ -12,10 +12,14 @@ cert="${LIGHTSTAR_CRT:-/var/lightstar/cert}"
 listen="${LIGHTSTAR_LISTEN:-0.0.0.0:10010}"
 hyper="${LIGHTSTAR_HYPER:-qemu:///system}"
 level="${LIGHTSTAR_LOG_LEVEL:-2}"
+role="${LIGHTSTAR_ROLE:-node}"
 cluster_ca="${LIGHTSTAR_CLUSTER_CA:-}"
 cluster_insecure="${LIGHTSTAR_CLUSTER_INSECURE:-0}"
 cluster_probe="${LIGHTSTAR_CLUSTER_PROBE:-30s}"
-cluster_listen="${LIGHTSTAR_CLUSTER_LISTEN:-0.0.0.0:10011}"
+cluster_listen="${LIGHTSTAR_CLUSTER_LISTEN-0.0.0.0:10011}"
+if [[ "$cluster_listen" == "off" || "$cluster_listen" == "none" ]]; then
+    cluster_listen=""
+fi
 
 log() {
     echo "star: $*" >&2
@@ -32,6 +36,29 @@ for name in auth zone permission; do
         log "seeded $target from the packaged example"
     fi
 done
+
+# Standalone PolarStar: no libvirt, no node data; only the cluster API and its
+# own dashboard on its own port.
+if [[ "$role" == "polarstar" ]]; then
+    args=(
+        -conf "$conf"
+        -static:dir "$static"
+        -listen "$listen"
+        -log:level "$level"
+        -cluster:probe "$cluster_probe"
+    )
+    if [[ -s "$cert/crt" && -s "$cert/key" ]]; then
+        args+=(-crt:dir "$cert")
+        log "serving https with $cert/crt"
+    fi
+    if [[ -n "$cluster_ca" ]]; then
+        args+=(-cluster:ca "$cluster_ca")
+    fi
+    if [[ "$cluster_insecure" == "1" || "$cluster_insecure" == "true" ]]; then
+        args+=(-cluster:insecure)
+    fi
+    exec polarstar "${args[@]}"
+fi
 
 # The image ships virsh, but a wrong base image would fail much later with a
 # confusing "virsh: executable file not found" on the first request.

@@ -3,12 +3,15 @@ package api
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
+	"strings"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/network"
 	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/storage"
 )
 
@@ -182,4 +185,89 @@ func localDatastoreList() (schema.ListDataStore, error) {
 	list.Metadata.Size = len(list.Items)
 	list.Metadata.Total = len(list.Items)
 	return list, nil
+}
+
+// localCatalogTemplates returns the templates registered on this node.
+func localCatalogTemplates() schema.ListTemplate {
+	list := schema.ListTemplate{Items: []schema.Template{}}
+	if service.SERVICE.Templates == nil {
+		return list
+	}
+	list.Items = service.SERVICE.Templates.List()
+	list.Total = len(list.Items)
+	return list
+}
+
+// localCatalogImages returns the images registered on this node.
+func localCatalogImages() schema.ListImage {
+	list := schema.ListImage{Items: []schema.Image{}}
+	if service.SERVICE.Images == nil {
+		return list
+	}
+	list.Items = service.SERVICE.Images.List()
+	list.Total = len(list.Items)
+	return list
+}
+
+// createNetwork defines and starts a virtual network. It is shared by the node
+// dashboard, the node federation surface and the PolarStar manager.
+func createNetwork(conf schema.Network) (int, error) {
+	if strings.TrimSpace(conf.Name) == "" {
+		return http.StatusBadRequest, fmt.Errorf("network name is required")
+	}
+	xmlObj, err := Network2XML(conf)
+	if err != nil {
+		return http.StatusBadRequest, err
+	}
+	libstar.Debug("createNetwork %s", libstar.XML.Encode(xmlObj))
+	hyper, err := network.GetHyper()
+	if err != nil {
+		return http.StatusInternalServerError, err
+	}
+	netVir, err := hyper.NetworkDefineXML(libstar.XML.Encode(xmlObj))
+	if err != nil {
+		return http.StatusInternalServerError, err
+	}
+	defer netVir.Free()
+	if err := netVir.Create(); err != nil {
+		return http.StatusInternalServerError, err
+	}
+	if err := netVir.SetAutostart(true); err != nil {
+		return http.StatusInternalServerError, err
+	}
+	return 0, nil
+}
+
+// localCreateNetwork creates a network on this node.
+func localCreateNetwork(conf schema.Network) (int, error) {
+	return createNetwork(conf)
+}
+
+// localCreateInstance creates a guest from a template (or an explicit disk) on
+// this node. It mirrors the v1 create path without the HTTP/idempotency layer,
+// so the node and PolarStar share one implementation.
+func localCreateInstance(conf *schema.Instance, owner string) (schema.Instance, int, error) {
+	if err := ValidateLabels(conf.Labels); err != nil {
+		return schema.Instance{}, http.StatusUnprocessableEntity, err
+	}
+	if conf.Template != "" {
+		if status, code, err := applyTemplate(conf); err != nil {
+			return schema.Instance{}, status, fmt.Errorf("%s: %w", code, err)
+		}
+	}
+	if !storage.ValidFileName(strings.TrimSpace(conf.Name)) {
+		return schema.Instance{}, http.StatusBadRequest, fmt.Errorf("a valid guest name is required")
+	}
+	dom, _, status, err := createInstance(conf)
+	if err != nil {
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		return schema.Instance{}, status, err
+	}
+	defer dom.Free()
+	inst := compute.NewInstance(*dom)
+	saveInstanceMeta(&inst, owner, conf.Labels)
+	publishInstanceEvent("instance.created", owner, inst)
+	return inst, http.StatusCreated, nil
 }

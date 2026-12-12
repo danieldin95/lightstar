@@ -44,6 +44,10 @@ func (Node) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/node/networks/{name}/action", Node{}.NetworkAction).Methods("POST")
 	router.HandleFunc("/api/v1/node/networks/{name}", Node{}.NetworkDelete).Methods("DELETE")
 	router.HandleFunc("/api/v1/node/datastores", Node{}.Datastores).Methods("GET")
+	router.HandleFunc("/api/v1/node/templates", Node{}.Templates).Methods("GET")
+	router.HandleFunc("/api/v1/node/images", Node{}.Images).Methods("GET")
+	router.HandleFunc("/api/v1/node/instances", Node{}.CreateInstance).Methods("POST")
+	router.HandleFunc("/api/v1/node/networks", Node{}.CreateNetwork).Methods("POST")
 }
 
 // nodeScopeAllowed accepts an administrator session or a service token that
@@ -397,4 +401,65 @@ func (Node) Datastores(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ResponseJson(w, list)
+}
+
+// Templates returns the node's template catalog to a cluster manager.
+func (Node) Templates(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeCatalogR) {
+		return
+	}
+	ResponseJson(w, localCatalogTemplates())
+}
+
+// Images returns the node's image catalog to a cluster manager.
+func (Node) Images(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeCatalogR) {
+		return
+	}
+	ResponseJson(w, localCatalogImages())
+}
+
+// CreateInstance creates a guest for a cluster manager.
+func (Node) CreateInstance(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeInstancesRW) {
+		return
+	}
+	user, _ := GetUser(r)
+	conf := schema.Instance{}
+	if err := GetData(r, &conf); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	inst, status, err := localCreateInstance(&conf, user.Name)
+	if err != nil {
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		ErrorJson(w, status, "instance_create_failed", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	ResponseJson(w, inst)
+}
+
+// CreateNetwork creates a virtual network for a cluster manager.
+func (Node) CreateNetwork(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeNetworksRW) {
+		return
+	}
+	conf := schema.Network{}
+	if err := GetData(r, &conf); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	status, err := localCreateNetwork(conf)
+	if err != nil {
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		ErrorJson(w, status, "network_create_failed", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	ResponseMsg(w, 0, conf.Name+" success")
 }

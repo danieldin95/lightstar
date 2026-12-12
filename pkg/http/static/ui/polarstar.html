@@ -15,65 +15,149 @@
     <link rel="stylesheet" href="/static/css/modal.css">
     <link rel="stylesheet" href="/static/css/instance.css">
     <style>
-        .polarstar-head {
+        /* Standalone shell: a fixed left rail with the brand and the four
+           sections, and the page content on the right. */
+        .polarstar-shell {
+            display: flex;
+            min-height: 100vh;
+        }
+        .polarstar-side {
+            flex: 0 0 210px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 14px 10px;
+            border-right: 1px solid rgba(127, 127, 127, .22);
+            position: sticky;
+            top: 0;
+            height: 100vh;
+            overflow-y: auto;
+        }
+        .polarstar-brand {
             display: flex;
             align-items: center;
-            gap: 10px;
-            padding: 14px 22px;
-            border-bottom: 1px solid rgba(127, 127, 127, .22);
-        }
-        .polarstar-head .brand {
-            display: inline-flex;
-            align-items: center;
             gap: 9px;
-            font-size: 20px;
+            padding: 2px 10px 16px;
+            color: inherit;
+            font-size: 19px;
             font-weight: 700;
-            letter-spacing: .4px;
+            letter-spacing: .3px;
+            text-decoration: none;
         }
-        .polarstar-head .brand img {
+        .polarstar-brand:hover,
+        .polarstar-brand:focus {
+            color: inherit;
+            text-decoration: none;
+        }
+        .polarstar-brand img {
+            flex: 0 0 auto;
             width: 30px;
             height: 30px;
             border-radius: 9px;
-            flex: 0 0 auto;
         }
-        .polarstar-head .sub { font-size: 12px; opacity: .65; }
-        .polarstar-head .meta { margin-left: auto; font-size: 12px; opacity: .65; }
-        .polarstar-head .meta a { margin-left: 12px; }
-
-        /* Section tabs sit directly under the brand row; the content keeps its
-           normal card gutter below them. */
-        .polarstar-tabs {
+        .polarstar-menu {
             display: flex;
+            flex: 1 1 auto;
+            flex-direction: column;
             gap: 2px;
-            padding: 0 22px;
-            border-bottom: 1px solid rgba(127, 127, 127, .22);
         }
         .polarstar-tab {
-            padding: 7px 14px 6px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 11px;
+            border: 1px solid transparent;
+            border-radius: 8px;
             color: inherit;
             font-size: 13px;
             text-decoration: none;
-            opacity: .62;
-            border-bottom: 2px solid transparent;
-            margin-bottom: -1px;
+            opacity: .66;
+        }
+        .polarstar-tab .bi {
+            width: 17px;
+            font-size: 15px;
+            text-align: center;
         }
         .polarstar-tab:hover,
         .polarstar-tab:focus {
             color: inherit;
             text-decoration: none;
-            opacity: .92;
+            opacity: .95;
+            background: rgba(127, 127, 127, .10);
         }
         .polarstar-tab.active {
             opacity: 1;
             font-weight: 600;
-            border-bottom-color: #38bdf8;
+            background: rgba(56, 189, 248, .13);
+            border-color: rgba(56, 189, 248, .35);
+        }
+        .polarstar-side-foot {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 10px;
+            font-size: 11px;
+            opacity: .6;
+        }
+        .polarstar-side-foot a {
+            color: inherit;
+        }
+        .polarstar-main {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+        /* The node dashboard offsets .context for its own rail; the PolarStar
+           rail is part of the flex shell, so no extra offset applies. */
+        .polarstar-main .context {
+            margin-left: 0;
         }
 
-        /* Standalone shell: the node dashboard's sidebar offset does not
-           apply, so the content starts at the header gutter. */
-        .polarstar .context {
-            margin-left: 0;
-            padding-top: .75rem;
+        /* Narrow screens collapse the rail into a top bar. */
+        @media (max-width: 767.98px) {
+            .polarstar-shell {
+                display: block;
+            }
+            .polarstar-side {
+                position: static;
+                flex-direction: row;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 4px;
+                height: auto;
+                overflow: visible;
+                padding: 8px 12px;
+                border-right: none;
+                border-bottom: 1px solid rgba(127, 127, 127, .22);
+            }
+            .polarstar-brand {
+                padding: 2px 8px;
+                font-size: 16px;
+            }
+            .polarstar-brand img {
+                width: 22px;
+                height: 22px;
+                border-radius: 7px;
+            }
+            .polarstar-menu {
+                flex-direction: row;
+                flex-wrap: wrap;
+                justify-content: flex-end;
+                flex: 1 1 auto;
+                gap: 2px;
+            }
+            .polarstar-tab {
+                padding: 5px 9px;
+            }
+            .polarstar-tab .bi {
+                width: 14px;
+                font-size: 13px;
+            }
+            .polarstar-side-foot {
+                flex-basis: 100%;
+                justify-content: flex-end;
+                padding: 2px 8px;
+            }
         }
     </style>
 </head>
@@ -81,21 +165,42 @@
 <hyper name="PolarStar" default="" alias="PolarStar" user="{{.User.Name}}" role="{{.User.Type}}" scopes="{{.User.ScopeAttr}}" groups="{{.User.GroupAttr}}">
     <!--Loading-->
 </hyper>
-<header class="polarstar-head">
-    <span class="brand"><img src="/static/images/polarstar.svg" alt="" width="30" height="30"> PolarStar</span>
-    <span class="sub">LightStar cluster manager</span>
-    <span class="meta">{{.Version.Version}} <a href="/ui/login">Log out</a></span>
-</header>
-<nav id="polarstar-tabs" class="polarstar-tabs" aria-label="PolarStar sections">
-    <a class="polarstar-tab active" href="#/cluster" data-tab="cluster">Cluster</a>
-    <a class="polarstar-tab" href="#/guests" data-tab="guests">Guests</a>
-    <a class="polarstar-tab" href="#/networks" data-tab="networks">Networks</a>
-    <a class="polarstar-tab" href="#/datastores" data-tab="datastores">Datastores</a>
-</nav>
-<div class="context">
-    <div id="container" class="">
-        <!-- Loading -->
-    </div>
+<div class="polarstar-shell">
+    <aside class="polarstar-side">
+        <a class="polarstar-brand" href="#/cluster">
+            <img src="/static/images/polarstar.svg" alt="" width="30" height="30">
+            <span>PolarStar</span>
+        </a>
+        <nav id="polarstar-tabs" class="polarstar-menu" aria-label="PolarStar sections">
+            <a class="polarstar-tab active" href="#/cluster" data-tab="cluster">
+                <i class="bi bi-hdd-rack" aria-hidden="true"></i>
+                <span class="polarstar-tab-label">Cluster</span>
+            </a>
+            <a class="polarstar-tab" href="#/guests" data-tab="guests">
+                <i class="bi bi-window" aria-hidden="true"></i>
+                <span class="polarstar-tab-label">Guests</span>
+            </a>
+            <a class="polarstar-tab" href="#/networks" data-tab="networks">
+                <i class="bi bi-diagram-3" aria-hidden="true"></i>
+                <span class="polarstar-tab-label">Networks</span>
+            </a>
+            <a class="polarstar-tab" href="#/datastores" data-tab="datastores">
+                <i class="bi bi-hdd-stack" aria-hidden="true"></i>
+                <span class="polarstar-tab-label">Datastores</span>
+            </a>
+        </nav>
+        <div class="polarstar-side-foot">
+            <span>{{.Version.Version}}</span>
+            <a href="/ui/login">Log out</a>
+        </div>
+    </aside>
+    <main class="polarstar-main">
+        <div class="context">
+            <div id="container" class="">
+                <!-- Loading -->
+            </div>
+        </div>
+    </main>
 </div>
 <!-- JQuery Javascript -->
 <script src="/static/asset/jquery-1.12.4.js"></script>

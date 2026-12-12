@@ -210,33 +210,12 @@ func (net Network) Post(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if conf.Name == "" {
-		http.Error(w, "network name is required", http.StatusBadRequest)
-		return
-	}
-	xmlObj, err := Network2XML(conf)
+	status, err := createNetwork(conf)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	libstar.Debug("Network.Post %s", libstar.XML.Encode(xmlObj))
-	hyper, err := network.GetHyper()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	netVir, err := hyper.NetworkDefineXML(libstar.XML.Encode(xmlObj))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	defer netVir.Free()
-	if err := netVir.Create(); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := netVir.SetAutostart(true); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
 	ResponseMsg(w, 0, conf.Name+" success")

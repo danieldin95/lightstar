@@ -928,5 +928,22 @@
   "no-state": "no-state",
   "building": "building",
   "degraded": "degraded",
-  "inaccessible": "inaccessible"
+  "inaccessible": "inaccessible",
+  "create guest": "Create guest",
+  "memory mib": "Memory (MiB)",
+  "start after creation": "Start after creation",
+  "select template": "Select template",
+  "loading templates": "Loading templates...",
+  "no available templates": "No templates on this node",
+  "failed to load templates": "Failed to load templates",
+  "no ready nodes": "No ready nodes",
+  "prefix": "Prefix",
+  "mode nat": "NAT",
+  "mode bridge": "Bridge",
+  "range start": "Range start",
+  "range end": "Range end",
+  "nat mode hint": "Address and prefix configure the NAT bridge; the DHCP range is optional.",
+  "bridge mode hint": "Attach the network to an existing host bridge; address settings do not apply.",
+  "auto bridge placeholder": "Auto-created bridge",
+  "network created": "Network created"
 }

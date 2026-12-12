@@ -1,4 +1,6 @@
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
+import {I18N} from "../lib/i18n.js";
+import {Alert} from "../lib/alert.js";
 
 // Virtual networks aggregated across nodes. Start/stop and remove are routed by
 // the manager to the owning node; a network is node-scoped, so the row carries
@@ -22,6 +24,225 @@ export class Networks extends PolarStarPage {
         }, props || {}));
         this.render();
         this.loading();
+    }
+
+    toolbar() {
+        return `
+        <button id="create" type="button" class="btn btn-outline-info btn-sm mr-2">
+            <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'create network' | i}}
+        </button>`;
+    }
+
+    modals() {
+        return `<div id="create-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>`;
+    }
+
+    loading() {
+        super.loading();
+        this.renderCreate();
+        $(this.id("#create")).off("click").on("click", () => this.openCreate());
+    }
+
+    // The create dialog is rendered once; the node list and the bridge hints
+    // are refreshed on every open.
+    renderCreate() {
+        const modal = this.formModal("#create-modal");
+        modal.html(this.compile(`
+        <div class="modal-dialog modal-dialog-centered" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h7 class="modal-title page-head">
+                        <span class="page-mark tone-emerald">
+                            <i class="bi bi-plus-lg" aria-hidden="true"></i>
+                        </span>
+                        <span>{{'create network' | i}}</span>
+                    </h7>
+                    <button type="button" class="close" data-dismiss="modal"
+                            aria-label="{{'cancel' | i}}"><span aria-hidden="true">&times;</span></button>
+                </div>
+                <div class="modal-body">
+                    <form autocomplete="off">
+                        <div class="form-group">
+                            <label for="create-net-node">{{'node' | i}}</label>
+                            <select id="create-net-node" name="node"
+                                    class="form-control form-control-sm"></select>
+                        </div>
+                        <div class="form-group">
+                            <label for="create-net-name">{{'network name' | i}}</label>
+                            <input id="create-net-name" name="name" type="text"
+                                   class="form-control form-control-sm" autocomplete="off" required>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group col">
+                                <label for="create-net-mode">{{'mode' | i}}</label>
+                                <select id="create-net-mode" name="mode"
+                                        class="form-control form-control-sm">
+                                    <option value="nat">{{'mode nat' | i}}</option>
+                                    <option value="bridge">{{'mode bridge' | i}}</option>
+                                </select>
+                            </div>
+                            <div class="form-group col">
+                                <label for="create-net-bridge">{{'bridge' | i}}</label>
+                                <input id="create-net-bridge" name="bridge" type="text"
+                                       class="form-control form-control-sm" list="create-net-bridges"
+                                       autocomplete="off">
+                                <datalist id="create-net-bridges"></datalist>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group col">
+                                <label for="create-net-address">{{'address' | i}}</label>
+                                <input id="create-net-address" name="address" type="text"
+                                       class="form-control form-control-sm" autocomplete="off"
+                                       placeholder="192.168.100.1">
+                            </div>
+                            <div class="form-group col-auto">
+                                <label for="create-net-prefix">{{'prefix' | i}}</label>
+                                <select id="create-net-prefix" name="prefix"
+                                        class="form-control form-control-sm"></select>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group col">
+                                <label for="create-net-range-start">{{'range start' | i}}</label>
+                                <input id="create-net-range-start" name="rangeStart" type="text"
+                                       class="form-control form-control-sm" autocomplete="off"
+                                       placeholder="192.168.100.100">
+                            </div>
+                            <div class="form-group col">
+                                <label for="create-net-range-end">{{'range end' | i}}</label>
+                                <input id="create-net-range-end" name="rangeEnd" type="text"
+                                       class="form-control form-control-sm" autocomplete="off"
+                                       placeholder="192.168.100.200">
+                            </div>
+                        </div>
+                        <small class="form-text text-muted" data-mode-hint></small>
+                    </form>
+                </div>
+                <div class="modal-footer">
+                    <button name="cancel-btn" type="button" class="btn btn-outline-dark btn-sm"
+                            data-dismiss="modal">{{'cancel' | i}}</button>
+                    <button name="finish-btn" type="button" class="btn btn-outline-success btn-sm" disabled>
+                        {{'create' | i}}
+                    </button>
+                </div>
+            </div>
+        </div>`));
+        const prefix = modal.find("[name=prefix]");
+        prefix.empty();
+        for (let i = 8; i <= 30; i++) {
+            // Mark /24 as the default option so form.reset() keeps it.
+            prefix.append(new Option(`/${i}`, String(i), i === 24, i === 24));
+        }
+        this.bindFormDismiss(modal);
+        modal.find("[name=mode]").off("change").on("change", () => this.applyCreateMode());
+        modal.find("[name=finish-btn]").off("click").on("click", () => this.submitCreate());
+    }
+
+    openCreate() {
+        const modal = this.openForm("#create-modal");
+        const form = modal.find("form");
+        if (form.length > 0 && typeof form[0].reset === "function") {
+            form[0].reset();
+        }
+        modal.find("[name=finish-btn]").prop("disabled", true);
+        this.applyCreateMode();
+        this.loadReadyNodes(modal.find("[name=node]"), (names) => {
+            if (!this.alive) {
+                return;
+            }
+            this.applyCreateMode();
+            modal.find("[name=finish-btn]").prop("disabled", names.length === 0);
+        });
+    }
+
+    // Bridge mode attaches the network to an existing host bridge and keeps no
+    // address; a NAT network configures its own bridge address.
+    applyCreateMode() {
+        const modal = this.formModal("#create-modal");
+        const bridgeMode = String(modal.find("[name=mode]").val() || "") === "bridge";
+        modal.find("[name=address], [name=prefix], [name=rangeStart], [name=rangeEnd]")
+            .prop("disabled", bridgeMode);
+        modal.find("[name=address]").attr("required", bridgeMode ? null : "required");
+        modal.find("[name=bridge]")
+            .attr("required", bridgeMode ? "required" : null)
+            .attr("placeholder", I18N.i(bridgeMode ? "select a bridge" : "auto bridge placeholder"));
+        modal.find("[data-mode-hint]")
+            .text(I18N.i(bridgeMode ? "bridge mode hint" : "nat mode hint"));
+        this.refreshCreateBridges();
+    }
+
+    // Suggests the bridges this page already saw on the selected node.
+    refreshCreateBridges() {
+        const modal = this.formModal("#create-modal");
+        const list = modal.find("#create-net-bridges");
+        if (list.length === 0) {
+            return;
+        }
+        const node = String(modal.find("[name=node]").val() || "");
+        const seen = {};
+        list.empty();
+        for (const item of this.items) {
+            if (!item || item.node !== node) {
+                continue;
+            }
+            const bridge = String(item.bridge || "");
+            if (bridge === "" || bridge === "—" || seen[bridge]) {
+                continue;
+            }
+            seen[bridge] = true;
+            list.append($("<option>").attr("value", bridge));
+        }
+    }
+
+    submitCreate() {
+        if (this.isFormBusy("#create-modal")) {
+            return;
+        }
+        const modal = this.formModal("#create-modal");
+        const form = modal.find("form");
+        if (form.length > 0 && typeof form[0].reportValidity === "function" &&
+            !form[0].checkValidity()) {
+            form[0].reportValidity();
+            return;
+        }
+        const node = String(modal.find("[name=node]").val() || "");
+        const name = String(modal.find("[name=name]").val() || "").trim();
+        const mode = String(modal.find("[name=mode]").val() || "nat");
+        const bridge = String(modal.find("[name=bridge]").val() || "").trim();
+        if (node === "" || name === "" || (mode === "bridge" && bridge === "")) {
+            return;
+        }
+        const body = {node: node, name: name, mode: mode, bridge: bridge};
+        if (mode !== "bridge") {
+            const address = String(modal.find("[name=address]").val() || "").trim();
+            const rangeStart = String(modal.find("[name=rangeStart]").val() || "").trim();
+            const rangeEnd = String(modal.find("[name=rangeEnd]").val() || "").trim();
+            if (address !== "") {
+                body.address = address;
+                // schema.Network carries the prefix as text ("24").
+                body.prefix = String(modal.find("[name=prefix]").val() || "24");
+                if (rangeStart !== "" && rangeEnd !== "") {
+                    body.range = [{start: rangeStart, end: rangeEnd}];
+                }
+            }
+        }
+        this.setFormBusy("#create-modal", true);
+        this.api.createNetwork(body, () => {
+            if (!this.alive) {
+                return;
+            }
+            this.setFormBusy("#create-modal", false);
+            this.closeForm("#create-modal");
+            Alert.success(this.api.tasks, I18N.i("network created"));
+            this.refresh();
+        }, (err) => {
+            if (!this.alive) {
+                return;
+            }
+            this.setFormBusy("#create-modal", false);
+            this.alertFailure(err);
+        });
     }
 
     headers() {

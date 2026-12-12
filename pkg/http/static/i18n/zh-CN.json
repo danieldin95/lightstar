@@ -928,5 +928,22 @@
   "no-state": "无状态",
   "building": "构建中",
   "degraded": "降级",
-  "inaccessible": "不可访问"
+  "inaccessible": "不可访问",
+  "create guest": "新建来宾",
+  "memory mib": "内存 (MiB)",
+  "start after creation": "创建后启动",
+  "select template": "选择模板",
+  "loading templates": "正在加载模板...",
+  "no available templates": "该节点暂无模板",
+  "failed to load templates": "模板加载失败",
+  "no ready nodes": "没有就绪节点",
+  "prefix": "前缀",
+  "mode nat": "NAT",
+  "mode bridge": "网桥",
+  "range start": "范围起始",
+  "range end": "范围结束",
+  "nat mode hint": "地址与前缀用于配置 NAT 网桥；DHCP 范围可选。",
+  "bridge mode hint": "将网络桥接到已存在的宿主网桥；地址配置不适用。",
+  "auto bridge placeholder": "自动创建网桥",
+  "network created": "网络已创建"
 }

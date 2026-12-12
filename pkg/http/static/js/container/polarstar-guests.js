@@ -69,6 +69,10 @@ export class PolarStarPage extends Container {
         this.loaded = false;
         // Any in-flight refresh older than this sequence number is discarded.
         this.seq = 0;
+        // Catalog loads belong to a dialog instance, not to the table refresh.
+        this.nodeSeq = 0;
+        this.templateSeq = 0;
+        this.createTemplates = {};
         // Tab switches destroy the page; late callbacks must not touch the
         // DOM of the page that replaced it.
         this.alive = true;
@@ -241,6 +245,94 @@ export class PolarStarPage extends Container {
         modal.modal("show");
     }
 
+    // ---- create-dialog support -------------------------------------------
+    // The management pages may add a button to the toolbar and a modal of their
+    // own; both are optional extension points of the shared card layout.
+    toolbar() {
+        return "";
+    }
+
+    modals() {
+        return "";
+    }
+
+    formModal(suffix) {
+        return $(this.id(suffix));
+    }
+
+    openForm(suffix) {
+        const modal = this.formModal(suffix);
+        // A previous request could have left the buttons disabled.
+        this.setFormBusy(suffix, false);
+        this.openModal(modal);
+        return modal;
+    }
+
+    closeForm(suffix) {
+        hideModal(this.formModal(suffix));
+    }
+
+    // A create request disables its submit and cancel buttons until the
+    // manager answers, so a slow node cannot be asked for the same resource
+    // twice.
+    setFormBusy(suffix, busy) {
+        const modal = this.formModal(suffix);
+        modal.find("[name=finish-btn], [name=cancel-btn]").prop("disabled", !!busy);
+        modal.attr("data-busy", busy ? "true" : "false");
+    }
+
+    isFormBusy(suffix) {
+        return this.formModal(suffix).attr("data-busy") === "true";
+    }
+
+    // Bootstrap ignores hide() while the opening transition is still running,
+    // so every dismiss control of a form dialog goes through hideModal.
+    bindFormDismiss(modal) {
+        modal.find('[data-dismiss="modal"]').off("click.polarstar").on("click.polarstar", () => {
+            hideModal(modal);
+        });
+    }
+
+    // Fills a select with the registered nodes that report ready.
+    loadReadyNodes(select, done) {
+        const seq = ++this.nodeSeq;
+        select.prop("disabled", true).empty()
+            .append(new Option(I18N.i("loading nodes"), ""));
+        this.api.nodes((resp) => {
+            if (!this.alive || seq !== this.nodeSeq) {
+                return;
+            }
+            const names = ((resp && Array.isArray(resp.items)) ? resp.items : [])
+                .filter((node) => node && node.status && node.status.state === "ready")
+                .map((node) => node.name ? String(node.name) : "")
+                .filter((name) => name !== "");
+            select.empty();
+            if (names.length === 0) {
+                select.append(new Option(I18N.i("no ready nodes"), ""));
+                select.prop("disabled", true);
+            } else {
+                for (const name of names) {
+                    select.append(new Option(name, name));
+                }
+                select.prop("disabled", false);
+            }
+            if (typeof done === "function") {
+                done(names);
+            }
+        }, (err) => {
+            if (!this.alive || seq !== this.nodeSeq) {
+                return;
+            }
+            select.empty().append(new Option(I18N.i("failed to load nodes"), ""));
+            select.prop("disabled", true);
+            this.alertFailure(err);
+        });
+    }
+
+    alertFailure(err) {
+        Alert.danger(this.api.tasks, this.reason(err));
+    }
+
     renderSummary(items) {
         const el = $(this.id("#summary"));
         if (!this.loaded) {
@@ -343,6 +435,7 @@ export class PolarStarPage extends Container {
                 <div id="banner" class="d-none"></div>
                 <div class="row card-body-hdl">
                     <div class="col-auto mr-auto">
+                        ${this.toolbar()}
                         <span id="summary" class="text-muted">—</span>
                     </div>
                     <div class="col-auto list-toolbar-right">
@@ -371,6 +464,7 @@ export class PolarStarPage extends Container {
             </div>
         </div>
         <div id="confirm-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
+        ${this.modals()}
         </div>`, {
             title: this.props.title,
             description: this.props.description,
@@ -401,6 +495,219 @@ export class Guests extends PolarStarPage {
         }, props || {}));
         this.render();
         this.loading();
+    }
+
+    toolbar() {
+        return `
+        <button id="create" type="button" class="btn btn-outline-info btn-sm mr-2">
+            <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'create guest' | i}}
+        </button>`;
+    }
+
+    modals() {
+        return `<div id="create-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>`;
+    }
+
+    loading() {
+        super.loading();
+        this.renderCreate();
+        $(this.id("#create")).off("click").on("click", () => this.openCreate());
+    }
+
+    // The create dialog is rendered once; only its selects are refreshed on
+    // every open, so the field bindings cannot stack.
+    renderCreate() {
+        const modal = this.formModal("#create-modal");
+        modal.html(this.compile(`
+        <div class="modal-dialog modal-dialog-centered" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h7 class="modal-title page-head">
+                        <span class="page-mark tone-sky"><i class="bi bi-plus-lg" aria-hidden="true"></i></span>
+                        <span>{{'create guest' | i}}</span>
+                    </h7>
+                    <button type="button" class="close" data-dismiss="modal"
+                            aria-label="{{'cancel' | i}}"><span aria-hidden="true">&times;</span></button>
+                </div>
+                <div class="modal-body">
+                    <form autocomplete="off">
+                        <div class="form-group">
+                            <label for="create-guest-node">{{'node' | i}}</label>
+                            <select id="create-guest-node" name="node"
+                                    class="form-control form-control-sm"></select>
+                        </div>
+                        <div class="form-group">
+                            <label for="create-guest-template">{{'template' | i}}</label>
+                            <select id="create-guest-template" name="template"
+                                    class="form-control form-control-sm"></select>
+                        </div>
+                        <div class="form-group">
+                            <label for="create-guest-name">{{'guest name' | i}}</label>
+                            <input id="create-guest-name" name="name" type="text"
+                                   class="form-control form-control-sm" autocomplete="off" required>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group col">
+                                <label for="create-guest-cpu">{{'vcpu' | i}}</label>
+                                <input id="create-guest-cpu" name="maxCpu" type="number" min="1" step="1"
+                                       class="form-control form-control-sm">
+                            </div>
+                            <div class="form-group col">
+                                <label for="create-guest-memory">{{'memory mib' | i}}</label>
+                                <input id="create-guest-memory" name="maxMem" type="number" min="64" step="64"
+                                       class="form-control form-control-sm">
+                            </div>
+                        </div>
+                        <div class="form-group d-flex align-items-center mb-0">
+                            <input id="create-guest-start" name="start" type="checkbox"
+                                   class="mr-2" checked>
+                            <label for="create-guest-start" class="mb-0">
+                                {{'start after creation' | i}}
+                            </label>
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer">
+                    <button name="cancel-btn" type="button" class="btn btn-outline-dark btn-sm"
+                            data-dismiss="modal">{{'cancel' | i}}</button>
+                    <button name="finish-btn" type="button" class="btn btn-outline-success btn-sm" disabled>
+                        {{'create' | i}}
+                    </button>
+                </div>
+            </div>
+        </div>`));
+        this.bindFormDismiss(modal);
+        modal.find("[name=node]").off("change").on("change", () => this.loadCreateTemplates());
+        modal.find("[name=template]").off("change").on("change", () => this.applyTemplateDefaults());
+        modal.find("[name=finish-btn]").off("click").on("click", () => this.submitCreate());
+    }
+
+    openCreate() {
+        const modal = this.openForm("#create-modal");
+        const form = modal.find("form");
+        if (form.length > 0 && typeof form[0].reset === "function") {
+            form[0].reset();
+        }
+        this.createTemplates = {};
+        modal.find("[name=template]").prop("disabled", true).empty()
+            .append(new Option(I18N.i("select template"), ""));
+        modal.find("[name=finish-btn]").prop("disabled", true);
+        this.loadReadyNodes(modal.find("[name=node]"), (names) => {
+            if (this.alive && names.length > 0) {
+                this.loadCreateTemplates();
+            }
+        });
+    }
+
+    // Templates are node scoped: only the selected node's catalog is offered.
+    loadCreateTemplates() {
+        const modal = this.formModal("#create-modal");
+        const node = String(modal.find("[name=node]").val() || "");
+        const select = modal.find("[name=template]");
+        const finish = modal.find("[name=finish-btn]");
+        const seq = ++this.templateSeq;
+        this.createTemplates = {};
+        finish.prop("disabled", true);
+        select.prop("disabled", true).empty()
+            .append(new Option(I18N.i("loading templates"), ""));
+        if (node === "") {
+            select.empty().append(new Option(I18N.i("no ready nodes"), ""));
+            return;
+        }
+        this.api.templates((resp) => {
+            if (!this.alive || seq !== this.templateSeq) {
+                return;
+            }
+            const templates = ((resp && Array.isArray(resp.items)) ? resp.items : [])
+                .filter((item) => item && String(item.node || "") === node &&
+                    String(item.name || "") !== "")
+                .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+            select.empty();
+            if (templates.length === 0) {
+                select.append(new Option(I18N.i("no available templates"), ""));
+                return;
+            }
+            for (const item of templates) {
+                const name = String(item.name);
+                this.createTemplates[name] = {
+                    defaultCpu: Number(item.defaultCpu) || 0,
+                    defaultMem: Number(item.defaultMem) || 0,
+                };
+                const version = item.version ? ` (${String(item.version)})` : "";
+                select.append(new Option(`${name}${version}`, name));
+            }
+            select.prop("disabled", false);
+            finish.prop("disabled", false);
+            this.applyTemplateDefaults();
+        }, (err) => {
+            if (!this.alive || seq !== this.templateSeq) {
+                return;
+            }
+            select.empty().append(new Option(I18N.i("failed to load templates"), ""));
+            this.alertFailure(err);
+        });
+    }
+
+    applyTemplateDefaults() {
+        const modal = this.formModal("#create-modal");
+        const name = String(modal.find("[name=template]").val() || "");
+        const defaults = this.createTemplates[name];
+        if (!defaults) {
+            return;
+        }
+        modal.find("[name=maxCpu]").val(defaults.defaultCpu > 0 ? defaults.defaultCpu : "");
+        modal.find("[name=maxMem]").val(defaults.defaultMem > 0 ? defaults.defaultMem : "");
+    }
+
+    submitCreate() {
+        if (this.isFormBusy("#create-modal")) {
+            return;
+        }
+        const modal = this.formModal("#create-modal");
+        const form = modal.find("form");
+        if (form.length > 0 && typeof form[0].reportValidity === "function" &&
+            !form[0].checkValidity()) {
+            form[0].reportValidity();
+            return;
+        }
+        const node = String(modal.find("[name=node]").val() || "");
+        const template = String(modal.find("[name=template]").val() || "");
+        const name = String(modal.find("[name=name]").val() || "").trim();
+        if (node === "" || template === "" || name === "") {
+            return;
+        }
+        const body = {
+            node: node,
+            name: name,
+            template: template,
+            start: modal.find("[name=start]").prop("checked") ? "true" : "false",
+        };
+        const cpu = Number(modal.find("[name=maxCpu]").val()) || 0;
+        const memory = Number(modal.find("[name=maxMem]").val()) || 0;
+        if (cpu > 0) {
+            body.maxCpu = cpu;
+        }
+        // The API measures memory in KiB while the dialog asks for MiB;
+        // omitting it lets the node apply the template default.
+        if (memory > 0) {
+            body.maxMem = memory * 1024;
+        }
+        this.setFormBusy("#create-modal", true);
+        this.api.createInstance(body, () => {
+            if (!this.alive) {
+                return;
+            }
+            this.setFormBusy("#create-modal", false);
+            this.closeForm("#create-modal");
+            Alert.success(this.api.tasks, I18N.i("guest created"));
+            this.refresh();
+        }, (err) => {
+            if (!this.alive) {
+                return;
+            }
+            this.setFormBusy("#create-modal", false);
+            this.alertFailure(err);
+        });
     }
 
     headers() {

@@ -176,3 +176,42 @@ type ListClusterDataStore struct {
 	Metadata ClusterMeta        `json:"metadata"`
 	Errors   []ClusterError     `json:"errors,omitempty"`
 }
+
+// ClusterInstanceCreate is the request body for creating a guest through the
+// cluster manager. The embedded Instance uses the same fields as /api/v1/instance.
+type ClusterInstanceCreate struct {
+	Node string `json:"node"`
+	Instance
+}
+
+// ClusterNetworkCreate is the request body for creating a virtual network.
+type ClusterNetworkCreate struct {
+	Node string `json:"node"`
+	Network
+}
+
+// ClusterTemplate is one template in the aggregated catalog view.
+type ClusterTemplate struct {
+	Node string `json:"node"`
+	Template
+}
+
+// ListClusterTemplate is the aggregated template list response.
+type ListClusterTemplate struct {
+	Items    []ClusterTemplate `json:"items"`
+	Metadata ClusterMeta       `json:"metadata"`
+	Errors   []ClusterError    `json:"errors,omitempty"`
+}
+
+// ClusterImage is one image in the aggregated catalog view.
+type ClusterImage struct {
+	Node string `json:"node"`
+	Image
+}
+
+// ListClusterImage is the aggregated image list response.
+type ListClusterImage struct {
+	Items    []ClusterImage `json:"items"`
+	Metadata ClusterMeta    `json:"metadata"`
+	Errors   []ClusterError `json:"errors,omitempty"`
+}

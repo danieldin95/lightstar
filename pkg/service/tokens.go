@@ -38,6 +38,7 @@ const (
 	ScopeNodeNetworksR   = "node:networks:r"
 	ScopeNodeNetworksRW  = "node:networks:rw"
 	ScopeNodeDatastoresR = "node:datastores:r"
+	ScopeNodeCatalogR    = "node:catalog:r"
 )
 
 // TokenPlainPrefix marks API tokens so a leaked value is easy to recognise.
@@ -62,6 +63,7 @@ var tokenScopes = map[string]struct{}{
 	ScopeNodeNetworksR:   {},
 	ScopeNodeNetworksRW:  {},
 	ScopeNodeDatastoresR: {},
+	ScopeNodeCatalogR:    {},
 }
 
 // Token permission groups are coarse presets. A token always stores the

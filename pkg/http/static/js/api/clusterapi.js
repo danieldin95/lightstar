@@ -63,6 +63,31 @@ export class ClusterApi extends V1Api {
         this.getJSON("/cluster/datastores", done, fail);
     }
 
+    // Template catalog aggregated across nodes; the create dialog filters the
+    // items by the selected node.
+    templates(done, fail) {
+        this.getJSON("/cluster/templates", done, fail);
+    }
+
+    // Image catalog aggregated across nodes.
+    images(done, fail) {
+        this.getJSON("/cluster/images", done, fail);
+    }
+
+    // Creates a guest on the selected node. The body follows schema.Instance:
+    // maxMem is KiB (the dialog collects MiB) and start is the string
+    // "true"/"false", the same wire format as /api/v1/instance. The template is
+    // applied by the node, so omitted maxCpu/maxMem fall back to its defaults.
+    createInstance(body, done, fail) {
+        this.postJSON("/cluster/instances", body, done, fail);
+    }
+
+    // Creates a virtual network on the selected node. mode is nat or bridge;
+    // prefix is the string form ("24"), matching schema.Network.
+    createNetwork(body, done, fail) {
+        this.postJSON("/cluster/networks", body, done, fail);
+    }
+
     // Manager-side node health summary; the page uses generatedAt as the
     // "updated" timestamp.
     health(done, fail) {

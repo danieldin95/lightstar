@@ -2,7 +2,9 @@
 // overview and the guest/network/datastore management pages. It shares the
 // static assets with the node dashboard but not its navigation or page graph.
 // The section lives in the hash (#/cluster, #/guests, #/networks,
-// #/datastores) so a reload keeps it and a link can point at a page.
+// #/datastores) so a reload keeps it and a link can point at a page. The
+// sidebar is rendered by polarstar.html; this module only marks the active
+// entry and translates its label.
 import {I18N} from "./lib/i18n.js";
 import {Template} from "./lib/template.js";
 import {Container} from "./container/container.js";
@@ -20,8 +22,8 @@ const PAGES = {
 
 const DEFAULT_PAGE = "cluster";
 
-// Tab labels reuse the page names where the catalog already has them and the
-// short form otherwise.
+// Navigation labels reuse the page names where the catalog already has them
+// and the short form otherwise.
 const TAB_LABELS = {
     cluster: "cluster",
     guests: "guests",
@@ -49,8 +51,8 @@ export class PolarStarRouter {
     }
 
     // activate normalizes the hash, rebuilds the page container and marks the
-    // matching tab. The previous page is destroyed first so late API callbacks
-    // cannot write into the table that replaced it.
+    // matching navigation entry. The previous page is destroyed first so late
+    // API callbacks cannot write into the table that replaced it.
     activate(name) {
         if (!name) {
             window.history.replaceState(null, "", `#/${DEFAULT_PAGE}`);
@@ -91,11 +93,12 @@ $(function () {
         new Template();
         Container.alias("PolarStar");
 
+        // Replace only the label: the icon markup stays part of the shell.
         $("#polarstar-tabs .polarstar-tab").each(function () {
             const tab = $(this);
             const key = TAB_LABELS[tab.attr("data-tab")];
             if (key) {
-                tab.text(I18N.i(key));
+                tab.find(".polarstar-tab-label").text(I18N.i(key));
             }
         });
 

@@ -38,6 +38,16 @@ var clusterTLS struct {
 
 var clusterProbeInterval = 30 * time.Second
 
+// localNodeEnabled reports whether "localhost" is a real node for this
+// process. The embedded dashboard has it; the standalone PolarStar does not.
+var localNodeEnabled = true
+
+// SetLocalNodeEnabled disables the in-process localhost node for standalone
+// PolarStar deployments, where only registered remote nodes are aggregated.
+func SetLocalNodeEnabled(enabled bool) {
+	localNodeEnabled = enabled
+}
+
 var errClusterNodeNotFound = errors.New("node not found")
 
 // SetClusterTLS configures how the manager verifies node certificates. The CA
@@ -101,6 +111,10 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/cluster/networks/{name}/action", Cluster{}.NetworkAction).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/networks/{name}", Cluster{}.DeleteNetwork).Methods("DELETE")
 	router.HandleFunc("/api/v1/cluster/datastores", Cluster{}.Datastores).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/templates", Cluster{}.Templates).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/images", Cluster{}.Images).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/instances", Cluster{}.CreateInstance).Methods("POST")
+	router.HandleFunc("/api/v1/cluster/networks", Cluster{}.CreateNetwork).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/health", Cluster{}.Health).Methods("GET")
 }
 
@@ -134,7 +148,10 @@ func (Cluster) ListNodes(w http.ResponseWriter, r *http.Request) {
 	if !clusterAdminAllowed(w, r) {
 		return
 	}
-	items := []schema.ClusterNode{localNodeView()}
+	items := make([]schema.ClusterNode, 0, 8)
+	if localNodeEnabled {
+		items = append(items, localNodeView())
+	}
 	for _, node := range service.SERVICE.Cluster.List() {
 		items = append(items, sanitizeNode(node))
 	}
@@ -171,6 +188,10 @@ func (Cluster) GetNode(w http.ResponseWriter, r *http.Request) {
 	}
 	name, _ := GetArg(r, "node")
 	if name == schema.LocalNodeName {
+		if !localNodeEnabled {
+			ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+			return
+		}
 		ResponseJson(w, localNodeView())
 		return
 	}
@@ -221,6 +242,10 @@ func (Cluster) ProbeNode(w http.ResponseWriter, r *http.Request) {
 	}
 	name, _ := GetArg(r, "node")
 	if name == schema.LocalNodeName {
+		if !localNodeEnabled {
+			ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+			return
+		}
 		ResponseJson(w, localNodeView())
 		return
 	}
@@ -242,6 +267,10 @@ func (Cluster) NodeFacts(w http.ResponseWriter, r *http.Request) {
 	}
 	name, _ := GetArg(r, "node")
 	if name == schema.LocalNodeName {
+		if !localNodeEnabled {
+			ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+			return
+		}
 		ResponseJson(w, collectLocalFacts())
 		return
 	}
@@ -271,7 +300,7 @@ func (Cluster) Instances(w http.ResponseWriter, r *http.Request) {
 	results := make([]schema.ClusterNodeResult, 0, 8)
 	errs := make([]schema.ClusterError, 0, 4)
 
-	if selected(filter, schema.LocalNodeName) {
+	if localNodeEnabled && selected(filter, schema.LocalNodeName) {
 		start := time.Now()
 		local := collectLocalInstances()
 		for _, item := range local.Items {
@@ -350,7 +379,10 @@ func (Cluster) Health(w http.ResponseWriter, r *http.Request) {
 	if !clusterAdminAllowed(w, r) {
 		return
 	}
-	items := []schema.ClusterNode{localNodeView()}
+	items := make([]schema.ClusterNode, 0, 8)
+	if localNodeEnabled {
+		items = append(items, localNodeView())
+	}
 	for _, node := range service.SERVICE.Cluster.List() {
 		items = append(items, sanitizeNode(node))
 	}
@@ -480,7 +512,7 @@ func nodeRequestJSON(node schema.ClusterNode, method, path string, body interfac
 		return classifyNetError(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		probe := &probeError{status: resp.StatusCode}
 		switch resp.StatusCode {
@@ -488,9 +520,14 @@ func nodeRequestJSON(node schema.ClusterNode, method, path string, body interfac
 			probe.code = "node_auth"
 			probe.message = fmt.Sprintf("node rejected the service token (HTTP %d): %.200s", resp.StatusCode, strings.TrimSpace(string(body)))
 		case http.StatusNotFound:
-			probe.code = "capability_missing"
-			probe.legacy = true
-			probe.message = "node does not expose the /api/v1/node federation surface (HTTP 404); upgrade the node"
+			if method == http.MethodGet {
+				probe.code = "capability_missing"
+				probe.legacy = true
+				probe.message = "node does not expose the /api/v1/node federation surface (HTTP 404); upgrade the node"
+			} else {
+				probe.code = "node_error"
+				probe.message = "node does not expose this operation (HTTP 404); upgrade the node"
+			}
 		case http.StatusServiceUnavailable:
 			probe.code = "capability_missing"
 			probe.message = "node is unavailable (HTTP 503)"
@@ -666,6 +703,10 @@ func clusterTargetNode(w http.ResponseWriter, r *http.Request, name string) (sch
 		return schema.ClusterNode{}, false
 	}
 	if name == schema.LocalNodeName {
+		if !localNodeEnabled {
+			ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+			return schema.ClusterNode{}, false
+		}
 		return schema.ClusterNode{Name: schema.LocalNodeName}, true
 	}
 	node, ok := service.SERVICE.Cluster.Get(name)
@@ -964,7 +1005,7 @@ func aggregateNodeRead(r *http.Request, local func() (int, error), remote func(s
 	filter := nodeFilter(r)
 	results := make([]schema.ClusterNodeResult, 0, 8)
 	errs := make([]schema.ClusterError, 0, 4)
-	if selected(filter, schema.LocalNodeName) {
+	if localNodeEnabled && selected(filter, schema.LocalNodeName) {
 		start := time.Now()
 		count, err := local()
 		if err != nil {
@@ -1029,4 +1070,157 @@ func newClusterMeta(total int, results []schema.ClusterNodeResult, errs []schema
 		GeneratedAt: time.Now().Format(time.RFC3339),
 		Nodes:       results,
 	}
+}
+
+// Templates aggregates the template catalog across nodes.
+func (Cluster) Templates(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	items := make([]schema.ClusterTemplate, 0, 32)
+	var itemsLock sync.Mutex
+	results, errs := aggregateNodeRead(r,
+		func() (int, error) {
+			list := localCatalogTemplates()
+			itemsLock.Lock()
+			for _, item := range list.Items {
+				items = append(items, schema.ClusterTemplate{Node: schema.LocalNodeName, Template: item})
+			}
+			itemsLock.Unlock()
+			return len(list.Items), nil
+		},
+		func(node schema.ClusterNode) (int, error) {
+			list := schema.ListTemplate{}
+			if err := nodeGetJSON(node, "/api/v1/node/templates", &list); err != nil {
+				return 0, err
+			}
+			itemsLock.Lock()
+			for _, item := range list.Items {
+				items = append(items, schema.ClusterTemplate{Node: node.Name, Template: item})
+			}
+			itemsLock.Unlock()
+			return len(list.Items), nil
+		})
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Node != items[j].Node {
+			return items[i].Node < items[j].Node
+		}
+		return items[i].Name < items[j].Name
+	})
+	ResponseJson(w, schema.ListClusterTemplate{
+		Items:    items,
+		Metadata: newClusterMeta(len(items), results, errs),
+		Errors:   errs,
+	})
+}
+
+// Images aggregates the image catalog across nodes.
+func (Cluster) Images(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	items := make([]schema.ClusterImage, 0, 32)
+	var itemsLock sync.Mutex
+	results, errs := aggregateNodeRead(r,
+		func() (int, error) {
+			list := localCatalogImages()
+			itemsLock.Lock()
+			for _, item := range list.Items {
+				items = append(items, schema.ClusterImage{Node: schema.LocalNodeName, Image: item})
+			}
+			itemsLock.Unlock()
+			return len(list.Items), nil
+		},
+		func(node schema.ClusterNode) (int, error) {
+			list := schema.ListImage{}
+			if err := nodeGetJSON(node, "/api/v1/node/images", &list); err != nil {
+				return 0, err
+			}
+			itemsLock.Lock()
+			for _, item := range list.Items {
+				items = append(items, schema.ClusterImage{Node: node.Name, Image: item})
+			}
+			itemsLock.Unlock()
+			return len(list.Items), nil
+		})
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Node != items[j].Node {
+			return items[i].Node < items[j].Node
+		}
+		return items[i].Name < items[j].Name
+	})
+	ResponseJson(w, schema.ListClusterImage{
+		Items:    items,
+		Metadata: newClusterMeta(len(items), results, errs),
+		Errors:   errs,
+	})
+}
+
+// CreateInstance creates a guest on the selected node.
+func (Cluster) CreateInstance(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	body := schema.ClusterInstanceCreate{}
+	if err := GetData(r, &body); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	node, ok := clusterTargetNode(w, r, body.Node)
+	if !ok {
+		return
+	}
+	user, _ := GetUser(r)
+	instance := schema.Instance{}
+	if node.Name == schema.LocalNodeName {
+		value, status, err := localCreateInstance(&body.Instance, user.Name)
+		if err != nil {
+			if status == 0 {
+				status = http.StatusInternalServerError
+			}
+			ErrorJson(w, status, "instance_create_failed", err.Error())
+			return
+		}
+		instance = value
+	} else {
+		if err := nodeRequestJSON(node, http.MethodPost, "/api/v1/node/instances", body.Instance, &instance); err != nil {
+			writeClusterOpError(w, err)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusCreated)
+	ResponseJson(w, schema.ClusterInstance{Node: node.Name, Instance: instance})
+}
+
+// CreateNetwork creates a virtual network on the selected node.
+func (Cluster) CreateNetwork(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	body := schema.ClusterNetworkCreate{}
+	if err := GetData(r, &body); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	node, ok := clusterTargetNode(w, r, body.Node)
+	if !ok {
+		return
+	}
+	if node.Name == schema.LocalNodeName {
+		status, err := createNetwork(body.Network)
+		if err != nil {
+			if status == 0 {
+				status = http.StatusInternalServerError
+			}
+			ErrorJson(w, status, "network_create_failed", err.Error())
+			return
+		}
+	} else {
+		if err := nodeRequestJSON(node, http.MethodPost, "/api/v1/node/networks", body.Network, nil); err != nil {
+			writeClusterOpError(w, err)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusCreated)
+	ResponseJson(w, schema.ClusterNetwork{Node: node.Name, Network: body.Network})
 }
