@@ -246,7 +246,7 @@ Dashboard / startctl / curl
 | 管理面 | `GET/POST /api/v1/nodes`、`GET/PATCH/DELETE /api/v1/nodes/{node}`、`POST /nodes/{node}/probe`、`GET /nodes/{node}/facts`、`GET /api/v1/cluster/instances`、`GET /api/v1/cluster/health` | `pkg/http/api/cluster.go` |
 | 注册表 | `nodes.json`（service token 用 AES-GCM 加密，密钥 `cluster.key` 0600）；`node-id` 稳定标识；探测态只存内存 | `pkg/service/cluster.go` |
 | 探测与聚合 | 30s 探测、单节点 2s 超时、连续 3 次失败→`unreachable`、恢复→`ready`；本地节点 `localhost` 进程内聚合；`partial`/`stale`/`errors[]` 契约 | `pkg/http/api/cluster.go` |
-| 入口 | 节点 Dashboard（10010）不再包含集群页；PolarStar 独立 Dashboard（10011，`PolarStar` 页头 + 集群视图）；`startctl cluster …`（指向 10011）；curl | `pkg/http/cluster_server.go`、`pkg/http/static/ui/polarstar.html`、`pkg/http/static/js/polarstar.js`、`cmd/startctl/cluster.go` |
+| 入口 | 节点 Dashboard（10010）不再包含集群页；PolarStar 独立 Dashboard（10011，品牌标识 + `PolarStar` 页头 + 集群视图）；`startctl cluster …`（指向 10011）；curl | `pkg/http/cluster_server.go`、`pkg/http/static/ui/polarstar.html`、`pkg/http/static/images/polarstar.svg`、`pkg/http/static/images/polarstar-favicon.svg`、`pkg/http/static/js/polarstar.js`、`cmd/startctl/cluster.go` |
 | 容器 | entrypoint 支持 `LIGHTSTAR_CLUSTER_CA`、`LIGHTSTAR_CLUSTER_INSECURE`、`LIGHTSTAR_CLUSTER_PROBE` | `docker/entrypoint.sh` |
 | 测试 | `pkg/service`、`pkg/http/api`、`cmd/startctl` 新增单元/集成测试；受影响包全部通过 | 各 `*_test.go` |
 
@@ -265,6 +265,7 @@ Dashboard / startctl / curl
 - 管理面状态：`/opt/lightstar/conf/cluster/{cluster.key,node-id,nodes.json}`（目录 0700，文件 0600；`nodes.json` 在首次注册节点时生成）。
 - 构建暂存与回滚备份：`/root/lightstar-mvp/<timestamp>/`、`/opt/lightstar/docker-compose.yml.bak-<timestamp>`、`/opt/lightstar/container-before-upgrade-<timestamp>.json`。
 - 容器进程参数：`-cluster:listen 0.0.0.0:10011 -cluster:probe 30s -cluster:insecure`。
+- 品牌：该镜像构建于 PolarStar 改名与标识落地之前，10011 页头仍是改名前的品牌与图标；按当前 master 重新构建镜像后即为 PolarStar 标识（不影响 API、配置与状态）。
 - 入口隔离验证：`10010/api/v1/nodes` 与 `10010/api/v1/cluster/*` 返回 404；`10011/api/v1/node/identity` 返回 404；`10010/api/v1/node/identity` 200；`10011/api/health` 200；节点 Dashboard 不再出现 Cluster 导航项。
 
 **验收对照 §6**：
@@ -280,7 +281,7 @@ Dashboard / startctl / curl
 | G 性能 | ⏳ 未做 8×50 压测；单节点并发页面请求已由 3s/2s 缓存收敛 |
 | H 长稳 | ⏳ 未做 24h 观察 |
 
-UI 验证：headless Chrome 以管理员会话访问 `https://100.100.5.254:10011/ui`，独立 PolarStar 页头（版本、Log out）、节点表（1 节点、`5/10` running、版本 `2.1.0-mvp`）、实例表（10 条）均正常渲染，且页面无节点 Dashboard 导航。
+UI 验证（改名前的镜像）：headless Chrome 以管理员会话访问 `https://100.100.5.254:10011/ui`，独立管理面页头（版本、Log out）、节点表（1 节点、`5/10` running、版本 `2.1.0-mvp`）、实例表（10 条）均正常渲染，且页面无节点 Dashboard 导航。
 
 验证用的临时 `node-b` 容器、`legacy-250` 注册、测试 token 均已删除；当前注册表只有本机 `localhost`。
 

@@ -750,7 +750,7 @@ data: {"id":"ce-1043","seq":1043,"type":"instance.ready","time":"...",
 
 ### 11.4 Dashboard 与 CLI
 
-- Dashboard：保留现有「节点切换」，新增**集群视图**（节点卡片/健康、跨节点实例/环境/任务列表、不可达横幅）；单节点页面仍走本地或节点代理，v1 自动化页面保持原语义。
+- Dashboard：保留现有「节点切换」，新增**集群视图**（节点卡片/健康、跨节点实例/环境/任务列表、不可达横幅）；单节点页面仍走本地或节点代理，v1 自动化页面保持原语义。独立 PolarStar Dashboard 使用 PolarStar 标识与 favicon（见[多节点管理 MVP](multi-node-mvp.md) §11.1），节点 Dashboard 保留 LightStar 标识。
 - `startctl`：新增 `startctl cluster node list|add|remove|probe|drain|undrain|maintenance|rotate|quarantine`、`startctl cluster task get/list`、`startctl cluster instance create --placement ...`；现有 `--host` 保持兼容。
 - AI Agent/CI：统一走 `/api/v1/cluster/*` 与 node 作用域的透传路径；用户 token 需要 `cluster:r` / `cluster:rw`（见 §9.3 与 §14.2 待决策 11）。
 

@@ -26,14 +26,14 @@ lightstar/
 │   ├── images/architecture.svg        # 总体架构图（SVG 源文件）
 │   ├── images/ai-test-delivery-architecture.svg  # AI 测试交付逻辑架构
 │   ├── images/ai-test-delivery-deployment.svg    # AI 测试交付部署拓扑
-│   ├── images/multi-node-architecture.svg        # 多节点统一管理架构图
+│   ├── images/multi-node-architecture.svg        # 多节点统一管理架构图（PolarStar 中心化管理面）
 │   ├── cli.md                         # startctl 命令、认证与自动化示例
 │   ├── automation.md                  # 自动化工作流实战（CLI 命令清单）
 │   ├── dashboard.md                   # Dashboard 英文指南
 │   ├── dashboard.zh-CN.md             # Dashboard 中文指南
 │   ├── ai-native-test-delivery.md     # AI 原生测试与交付平台架构设计
-│   ├── multi-node-management.md       # 多节点统一管理设计（单节点自治，设计稿）
-│   ├── multi-node-mvp.md              # 多节点管理 MVP（最小可用版本）
+│   ├── multi-node-management.md       # 多节点统一管理设计（PolarStar 中心化管理面，设计稿）
+│   ├── multi-node-mvp.md              # 多节点管理 MVP（PolarStar 最小进程，已实现）
 │   └── product-roadmap.md             # 产品方向、阶段目标与后续规划
 ├── docker/README*.md                  # 容器部署、升级与存储迁移
 ├── dist/README*.md                    # 原生二进制安装
@@ -50,8 +50,9 @@ lightstar/
 CI，直接从[自动化工作流实战](automation.md)开始；要把 LightStar 事实层接入
 AI 控制循环，读[AI 原生测试与交付架构](ai-native-test-delivery.md)；要规划多节点
 部署与统一管理，读[多节点统一管理设计](multi-node-management.md)（设计稿，尚未
-实现），并先看[多节点管理 MVP](multi-node-mvp.md) 的交付切片。部署和测试文档分布
-在对应目录，链接见下表；产品路线图包含规划内容，当前架构以架构说明和代码为准。
+实现；中心化管理面为 PolarStar），并先看[多节点管理 MVP](multi-node-mvp.md) 的
+交付切片。部署和测试文档分布在对应目录，链接见下表；产品路线图包含规划内容，
+当前架构以架构说明和代码为准。
 
 ## 项目文档
 
@@ -63,8 +64,8 @@ AI 控制循环，读[AI 原生测试与交付架构](ai-native-test-delivery.md
 | startctl CLI 指南 | [docs/cli.md](cli.md) | 无英文版本（仅有中文） |
 | 自动化工作流实战 | [docs/automation.md](automation.md) | 无英文版本（仅有中文） |
 | AI 原生测试与交付架构 | [docs/ai-native-test-delivery.md](ai-native-test-delivery.md) | 无英文版本（仅有中文） |
-| 多节点统一管理设计（设计稿） | [docs/multi-node-management.md](multi-node-management.md) | 无英文版本（仅有中文） |
-| 多节点管理 MVP（最小可用版本） | [docs/multi-node-mvp.md](multi-node-mvp.md) | 无英文版本（仅有中文） |
+| 多节点统一管理设计（PolarStar 中心化管理面，设计稿） | [docs/multi-node-management.md](multi-node-management.md) | 无英文版本（仅有中文） |
+| 多节点管理 MVP（PolarStar，最小可用版本） | [docs/multi-node-mvp.md](multi-node-mvp.md) | 无英文版本（仅有中文） |
 | Python SDK | [python/README.md](../python/README.md) | 无英文版本（仅有中文） |
 | 产品路线图 | [docs/product-roadmap.md](product-roadmap.md) | 无英文版本（仅有中文） |
 | 容器与迁移指南 | [docker/README.zh-CN.md](../docker/README.zh-CN.md) | [docker/README.md](../docker/README.md) |
