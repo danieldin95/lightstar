@@ -2,14 +2,16 @@
 // overview and the guest/network/datastore management pages. It shares the
 // static assets with the node dashboard but not its navigation or page graph.
 // The section lives in the hash (#/cluster, #/guests, #/networks,
-// #/datastores) so a reload keeps it and a link can point at a page. The
-// sidebar is rendered by polarstar.html; this module only marks the active
-// entry and translates its label.
+// #/datastores) so a reload keeps it and a link can point at a page. Guests
+// also have a detail view at #/guests/<node>/<uuid>; the sidebar is rendered by
+// polarstar.html, this module only marks the active entry and translates its
+// label.
 import {I18N} from "./lib/i18n.js";
 import {Template} from "./lib/template.js";
 import {Container} from "./container/container.js";
 import {Cluster} from "./container/cluster.js";
 import {Guests} from "./container/polarstar-guests.js";
+import {GuestDetail} from "./container/polarstar-guest-detail.js";
 import {Networks} from "./container/polarstar-networks.js";
 import {DataStores} from "./container/polarstar-datastores.js";
 
@@ -31,12 +33,32 @@ const TAB_LABELS = {
     datastores: "tab datastores",
 };
 
-// #/guests and #/guests?x=1 both name the guests page; unknown values are
-// reported as empty so the caller can fall back to the default page.
-function currentPage() {
-    const raw = String(window.location.hash || "").replace(/^#/, "");
-    const path = raw.split("?")[0].replace(/^\/+/, "").replace(/\/+$/, "").toLowerCase();
-    return PAGES[path] ? path : "";
+// #/guests and #/guests?x=1 both name the guests list; #/guests/<node>/<uuid>
+// names one guest. Unknown values are reported as empty so the caller can fall
+// back to the default page.
+function parseRoute() {
+    const raw = String(window.location.hash || "").replace(/^#/, "").split("?")[0];
+    const parts = raw.split("/").filter(Boolean).map((part) => decodeURIComponent(part));
+    const page = parts.length > 0 ? parts[0].toLowerCase() : "";
+    return {page, parts: parts.slice(1)};
+}
+
+// resolveRoute maps a parsed hash to a page constructor key and its props.
+// Only the guest detail view exists today; networks and datastores stay on
+// their list pages until their detail endpoints land.
+function resolveRoute(route) {
+    const page = route && PAGES[route.page] ? route.page : "";
+    if (!page) {
+        return null;
+    }
+    const parts = route.parts || [];
+    if (parts.length === 0) {
+        return {page, view: "list", parts: []};
+    }
+    if (page === "guests" && parts.length === 2 && parts[0] && parts[1]) {
+        return {page, view: "guest-detail", parts};
+    }
+    return null;
 }
 
 export class PolarStarRouter {
@@ -47,18 +69,22 @@ export class PolarStarRouter {
         this.parent = props.parent;
         this.page = null;
         this.shown = "";
-        window.addEventListener("hashchange", () => this.activate(currentPage()));
+        window.addEventListener("hashchange", () => this.activate(parseRoute()));
     }
 
     // activate normalizes the hash, rebuilds the page container and marks the
     // matching navigation entry. The previous page is destroyed first so late
     // API callbacks cannot write into the table that replaced it.
-    activate(name) {
-        if (!name) {
+    activate(route) {
+        let resolved = resolveRoute(route);
+        if (!resolved) {
             window.history.replaceState(null, "", `#/${DEFAULT_PAGE}`);
-            name = DEFAULT_PAGE;
+            resolved = resolveRoute({page: DEFAULT_PAGE, parts: []});
         }
-        if (name === this.shown) {
+        const key = resolved.view === "guest-detail"
+            ? `${resolved.page}/${resolved.parts[0]}/${resolved.parts[1]}`
+            : resolved.page;
+        if (key === this.shown) {
             return;
         }
         // A dialog left open by the previous page would keep its body backdrop.
@@ -67,11 +93,19 @@ export class PolarStarRouter {
         if (this.page && typeof this.page.destroy === "function") {
             this.page.destroy();
         }
-        this.shown = name;
-        this.page = new PAGES[name]({parent: this.parent});
+        this.shown = key;
+        if (resolved.view === "guest-detail") {
+            this.page = new GuestDetail({
+                parent: this.parent,
+                node: resolved.parts[0],
+                uuid: resolved.parts[1],
+            });
+        } else {
+            this.page = new PAGES[resolved.page]({parent: this.parent});
+        }
         $("#polarstar-tabs .polarstar-tab").each(function () {
             const tab = $(this);
-            const active = tab.attr("data-tab") === name;
+            const active = tab.attr("data-tab") === resolved.page;
             tab.toggleClass("active", active);
             if (active) {
                 tab.attr("aria-current", "page");
@@ -83,7 +117,7 @@ export class PolarStarRouter {
     }
 
     start() {
-        this.activate(currentPage());
+        this.activate(parseRoute());
     }
 }
 

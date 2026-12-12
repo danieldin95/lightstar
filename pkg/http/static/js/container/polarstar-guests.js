@@ -743,6 +743,9 @@ export class Guests extends PolarStarPage {
                 local: node === "localhost",
                 uuid: item.uuid ? String(item.uuid) : "",
                 name,
+                detailHref: item.uuid
+                    ? `#/guests/${encodeURIComponent(node)}/${encodeURIComponent(String(item.uuid))}`
+                    : "",
                 state,
                 stateClass: stateClass(state),
                 stateLabel: stateLabel(state),
@@ -775,7 +778,9 @@ export class Guests extends PolarStarPage {
                     <span class="node-name">{{v.node}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                 </td>
-                <td title="{{v.title}}">{{v.name}}</td>
+                <td title="{{v.title}}">
+                    {{if v.detailHref}}<a href="{{v.detailHref}}">{{v.name}}</a>{{else}}{{v.name}}{{/if}}
+                </td>
                 <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>
                 <td class="cell-num">{{v.vcpu}}</td>
                 <td class="text-nowrap">{{if v.memory}}{{v.memory | prettyKiB}}{{else}}—{{/if}}</td>

@@ -1,0 +1,389 @@
+import {I18N} from "../lib/i18n.js";
+import {Alert} from "../lib/alert.js";
+import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
+
+// One guest on one node. The manager already returns the full instance
+// (disks, interfaces, graphics) from
+// GET /api/v1/cluster/instances/{uuid}?node=<node>, so the page is read-only
+// apart from the power and delete actions that the guests table also offers.
+//
+// The node dashboard's guest page is the reference for the layout: an overview
+// with resource tiles and facts, then the device tables. Facts that need a
+// node-local endpoint (snapshots, diagnostics, console/WebSSH) are not shown
+// yet; the manager can add them once a narrow federation endpoint exists.
+export class GuestDetail extends PolarStarPage {
+    // {
+    //    parent: "#container",
+    //    node: "node-a",
+    //    uuid: "5f0c...",
+    // }
+    constructor(props) {
+        super(Object.assign({}, props, {
+            title: "guest details",
+            description: "cluster guest description",
+            icon: "bi-window",
+            tone: "tone-sky",
+            filter: "filter cluster guests",
+            loading: "loading",
+            empty: "no cluster guests",
+            failed: "failed to load cluster guests",
+            count: "cluster guests count",
+        }));
+        this.node = String(props.node || "");
+        this.uuid = String(props.uuid || "");
+        this.instance = null;
+        this.render();
+        this.loading();
+    }
+
+    loading() {
+        this.title(I18N.i("guest details"));
+        $(this.id("#refresh")).off("click").on("click", () => this.refresh());
+        this.refresh();
+    }
+
+    template() {
+        return this.compile(`
+        <div id="index">
+        <div id="guest-detail" class="card shadow">
+            <div class="card-header">
+                <div class="row align-items-center">
+                    <div class="col-auto mr-2">
+                        <a class="btn btn-outline-dark btn-sm" href="#/guests">
+                            <i class="bi bi-arrow-left" aria-hidden="true"></i>{{'guests' | i}}
+                        </a>
+                    </div>
+                    <div class="col-auto mr-auto">
+                        <div class="page-head">
+                            <span class="page-mark tone-sky"><i class="bi bi-window" aria-hidden="true"></i></span>
+                            <span class="page-head-text">
+                                <span class="page-head-title" id="guest-title">{{uuid}}</span>
+                                <span class="page-head-desc" id="guest-subtitle">{{'guest details' | i}}</span>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="col-auto">
+                        <span id="guest-state" class="res-state st-unknown">—</span>
+                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
+                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div id="guest-body" class="card-body"></div>
+        </div>
+        <div id="confirm-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
+        </div>`, {uuid: this.uuid});
+    }
+
+    refresh() {
+        const seq = ++this.seq;
+        $(this.id("#guest-state")).attr("class", "res-state st-unknown").text("—");
+        $(this.id("#guest-subtitle")).text(I18N.i("guest details"));
+        $(this.id("#guest-body")).html(`
+            <div class="text-center text-muted py-4">
+                <span class="spinner-border spinner-border-sm mr-2" role="status" aria-hidden="true"></span>
+                ${I18N.i("loading")}
+            </div>`);
+        this.api.instance(this.node, this.uuid, (resp) => {
+            if (!this.alive || seq !== this.seq) {
+                return;
+            }
+            this.instance = resp || {};
+            this.apply(this.instance);
+        }, (err) => {
+            if (!this.alive || seq !== this.seq) {
+                return;
+            }
+            this.renderError(err);
+        });
+    }
+
+    // renderError keeps the header and back link; only the body becomes the
+    // error card, so a missing guest or unreachable node still has an exit.
+    renderError(err) {
+        const reason = (err && (err.message || err.statusText)) || I18N.i("failed to load cluster guests");
+        $(this.id("#guest-body")).html(this.compile(`
+            <div class="alert alert-danger mb-0" role="alert">
+                <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                {{'failed to load cluster guests' | i}}
+                <span class="text-muted small d-block mt-1">{{reason}}</span>
+            </div>`, {reason: String(reason)}));
+    }
+
+    apply(inst) {
+        const state = String(inst.state || "");
+        const name = String(inst.name || this.uuid);
+        const labels = inst.labels ? Object.entries(inst.labels)
+            .map(([key, value]) => `${key}=${value}`).join(", ") : "";
+        const disks = Array.isArray(inst.disks) ? inst.disks : [];
+        const interfaces = Array.isArray(inst.interfaces) ? inst.interfaces : [];
+        const view = Object.assign({}, inst, {
+            node: inst.node || this.node,
+            name,
+            state,
+            stateClass: stateClass(state),
+            stateLabel: stateLabel(state),
+            titleText: inst.title || "—",
+            ownerText: inst.owner || "—",
+            cpuModeText: inst.cpuMode || "—",
+            createdAtText: inst.createdAt || "—",
+            labelsText: labels || "—",
+            archText: inst.arch || "—",
+            typeText: inst.type || "—",
+            disks: disks.map((disk) => this.diskRow(disk)),
+            interfaces: interfaces.map((item) => this.interfaceRow(item)),
+            diskCount: disks.length,
+            interfaceCount: interfaces.length,
+            canStart: state === "shutoff" || state === "crashed",
+            canShutdown: state === "running",
+            canReset: state === "running",
+            canDestroy: state === "running" || state === "paused",
+            canDelete: state === "shutoff",
+        });
+        this.title(name);
+        $(this.id("#guest-title")).text(name);
+        $(this.id("#guest-subtitle")).text(view.titleText === "—" ? this.node : view.titleText);
+        $(this.id("#guest-state")).attr("class", `res-state ${view.stateClass}`)
+            .attr("data-state", state).text(view.stateLabel);
+        $(this.id("#guest-body")).html(this.compile(this.detailTemplate, view));
+        this.bindActions();
+    }
+
+    // diskRow formats the address the same way the node dashboard shows it:
+    // PCI uses bus:slot.func, while drives use bus:target:unit.
+    diskRow(disk) {
+        let address = "—";
+        if (disk.addrType === "pci" && disk.addrBus && disk.addrSlot && disk.addrFunc !== undefined) {
+            address = `${disk.addrBus}:${disk.addrSlot}.${disk.addrFunc}`;
+        } else if (disk.addrType === "drive" && disk.addrBus && disk.addrTgt && disk.addrUnit) {
+            address = `${disk.addrBus}:${disk.addrTgt}:${disk.addrUnit}`;
+        }
+        // The federation instance detail carries the disk path as its name, so
+        // show the file name in the narrow ID column and keep the full path in
+        // the source column (and the title attribute).
+        const path = String(disk.name || disk.source || "");
+        const name = path ? path.split("/").filter(Boolean).pop() : (disk.seq || "");
+        return Object.assign({}, disk, {
+            capacityText: disk.volume && disk.volume.capacity ? disk.volume.capacity : 0,
+            allocationText: disk.volume && disk.volume.allocation ? disk.volume.allocation : 0,
+            addressText: address,
+            sourceText: disk.source || "—",
+            nameText: name || "—",
+        });
+    }
+
+    interfaceRow(item) {
+        return Object.assign({}, item, {
+            idText: item.seq || item.name || item.device || "—",
+            macText: item.address || "—",
+            ipText: item.ipAddr || "—",
+            sourceText: item.source || item.network || "—",
+            typeText: item.type || "—",
+            modelText: item.model || "—",
+            deviceText: item.device || "—",
+        });
+    }
+
+    get detailTemplate() {
+        return `
+        <div class="row card-body-hdl">
+            <div class="col-auto mr-auto" id="guest-actions">
+                <button data-action="start" type="button" class="btn btn-outline-dark btn-sm"
+                        {{if !canStart}}disabled{{/if}}>
+                    <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
+                </button>
+                <button data-action="shutdown" type="button" class="btn btn-outline-dark btn-sm"
+                        {{if !canShutdown}}disabled{{/if}}>
+                    <i class="bi bi-stop-fill" aria-hidden="true"></i>{{'shutdown guest' | i}}
+                </button>
+                <button data-action="reset" type="button" class="btn btn-outline-dark btn-sm"
+                        {{if !canReset}}disabled{{/if}}>
+                    <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'reset' | i}}
+                </button>
+                <button data-action="destroy" type="button" class="btn btn-outline-danger btn-sm"
+                        {{if !canDestroy}}disabled{{/if}}>
+                    <i class="bi bi-x-octagon" aria-hidden="true"></i>{{'force off' | i}}
+                </button>
+                <button data-action="delete" type="button" class="btn btn-outline-danger btn-sm"
+                        {{if !canDelete}}disabled{{/if}}>
+                    <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
+                </button>
+            </div>
+            <div class="col-auto text-muted">
+                <i class="bi bi-hdd-rack" aria-hidden="true"></i>
+                {{'node' | i}} <span class="node-name">{{node}}</span>
+            </div>
+        </div>
+        <div class="card-tab">
+            <ul class="nav nav-pills justify-content-start pb-1 card-header" id="guest-detail-tabs" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link active" id="guest-overview-tab" data-toggle="pill" href="#guest-overview"
+                       role="tab" aria-controls="guest-overview" aria-selected="true">{{'overview' | i}}</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link" id="guest-disks-tab" data-toggle="pill" href="#guest-disks"
+                       role="tab" aria-controls="guest-disks" aria-selected="false">{{'virtual disk' | i}}</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link" id="guest-interfaces-tab" data-toggle="pill" href="#guest-interfaces"
+                       role="tab" aria-controls="guest-interfaces" aria-selected="false">{{'network interface' | i}}</a>
+                </li>
+            </ul>
+            <div class="tab-content" id="guest-detail-content">
+                <div class="tab-pane fade show active" id="guest-overview" role="tabpanel"
+                     aria-labelledby="guest-overview-tab">
+                    <div class="res-overview">
+                        <div class="res-head">
+                            <span class="res-name" title="{{name}}">{{name}}</span>
+                            <span class="res-state {{stateClass}}" data-state="{{state}}">{{stateLabel}}</span>
+                        </div>
+                        <div class="res-metrics res-metrics-4">
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'processor' | i}}</span>
+                                <span class="res-metric-value">{{maxCpu}} <small>{{'cores' | i}}</small></span>
+                                <span class="res-metric-sub">{{'cpu mode' | i}}: {{cpuModeText}}</span>
+                            </div>
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'memory' | i}}</span>
+                                <span class="res-metric-value">{{maxMem | prettyKiB}}</span>
+                            </div>
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'virtual disk' | i}}</span>
+                                <span class="res-metric-value">{{diskCount}}</span>
+                                <span class="res-metric-sub">{{'network interface' | i}}: {{interfaceCount}}</span>
+                            </div>
+                            <div class="res-metric">
+                                <span class="res-metric-label">{{'arch' | i}}</span>
+                                <span class="res-metric-value">{{archText}}</span>
+                                <span class="res-metric-sub">{{typeText}}</span>
+                            </div>
+                        </div>
+                        <dl class="res-facts">
+                            <div class="res-fact">
+                                <dt>{{'uuid' | i}}</dt>
+                                <dd class="res-code">{{uuid}}</dd>
+                            </div>
+                            <div class="res-fact">
+                                <dt>{{'owner' | i}}</dt>
+                                <dd>{{ownerText}}</dd>
+                            </div>
+                            <div class="res-fact">
+                                <dt>{{'created at' | i}}</dt>
+                                <dd>{{createdAtText}}</dd>
+                            </div>
+                            <div class="res-fact">
+                                <dt>{{'title' | i}}</dt>
+                                <dd>{{titleText}}</dd>
+                            </div>
+                            <div class="res-fact">
+                                <dt>{{'labels' | i}}</dt>
+                                <dd>{{labelsText}}</dd>
+                            </div>
+                        </dl>
+                    </div>
+                </div>
+                <div class="tab-pane fade" id="guest-disks" role="tabpanel" aria-labelledby="guest-disks-tab">
+                    <div class="card-body-tbl">
+                        <table class="table table-striped">
+                            <thead>
+                            <tr>
+                                <th>{{'id' | i}}</th>
+                                <th>{{'bus' | i}}</th>
+                                <th>{{'device' | i}}</th>
+                                <th>{{'source' | i}}</th>
+                                <th>{{'format' | i}}</th>
+                                <th>{{'capacity' | i}}</th>
+                                <th>{{'allocation' | i}}</th>
+                                <th>{{'address' | i}}</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            {{if disks.length === 0}}
+                            <tr><td colspan="8" class="text-center text-muted">{{'no disks' | i}}</td></tr>
+                            {{/if}}
+                            {{each disks disk}}
+                            <tr class="js-row">
+                                <td class="text-truncate" title="{{disk.nameText}}">{{disk.nameText}}</td>
+                                <td>{{disk.bus}}</td>
+                                <td>{{disk.device}}</td>
+                                <td class="text-truncate" title="{{disk.sourceText}}">{{disk.sourceText}}</td>
+                                <td>{{disk.format}}</td>
+                                <td>{{if disk.capacityText}}{{disk.capacityText | prettyByte}}{{else}}—{{/if}}</td>
+                                <td>{{if disk.allocationText}}{{disk.allocationText | prettyByte}}{{else}}—{{/if}}</td>
+                                <td>{{disk.addressText}}</td>
+                            </tr>
+                            {{/each}}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="tab-pane fade" id="guest-interfaces" role="tabpanel"
+                     aria-labelledby="guest-interfaces-tab">
+                    <div class="card-body-tbl">
+                        <table class="table table-striped">
+                            <thead>
+                            <tr>
+                                <th>{{'id' | i}}</th>
+                                <th>{{'model' | i}}</th>
+                                <th>{{'device' | i}}</th>
+                                <th>{{'mac' | i}}</th>
+                                <th>{{'ip address' | i}}</th>
+                                <th>{{'source' | i}}</th>
+                                <th>{{'type' | i}}</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            {{if interfaces.length === 0}}
+                            <tr><td colspan="7" class="text-center text-muted">{{'no network interfaces' | i}}</td></tr>
+                            {{/if}}
+                            {{each interfaces item}}
+                            <tr class="js-row">
+                                <td>{{item.idText}}</td>
+                                <td>{{item.modelText}}</td>
+                                <td>{{item.deviceText}}</td>
+                                <td class="res-code">{{item.macText}}</td>
+                                <td>{{item.ipText}}</td>
+                                <td title="{{item.sourceText}}">{{item.sourceText}}</td>
+                                <td>{{item.typeText}}</td>
+                            </tr>
+                            {{/each}}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+    }
+
+    bindActions() {
+        $(this.id("#guest-actions"))
+            .off("click.polarstar", "[data-action]")
+            .on("click.polarstar", "[data-action]", (e) => {
+                e.preventDefault();
+                this.onAction($(e.currentTarget));
+            });
+    }
+
+    onAction(button) {
+        const action = String(button.attr("data-action") || "");
+        if (!action || button.prop("disabled")) {
+            return;
+        }
+        const name = this.instance && this.instance.name ? String(this.instance.name) : this.uuid;
+        if (action === "delete") {
+            this.confirm({title: "remove", prompt: "remove guest", name}, () => {
+                this.api.deleteInstance(this.uuid, this.node, () => {
+                    Alert.success(this.api.tasks, I18N.i("action completed"));
+                    window.location.hash = "#/guests";
+                }, (err) => {
+                    Alert.danger(this.api.tasks, this.reason(err));
+                });
+            });
+            return;
+        }
+        this.perform((done, fail) => {
+            this.api.instanceAction(this.uuid, this.node, action, done, fail);
+        });
+    }
+}

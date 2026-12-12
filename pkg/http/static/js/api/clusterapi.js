@@ -38,6 +38,12 @@ export class ClusterApi extends V1Api {
         this.getJSON("/cluster/instances?limit=1000", done, fail);
     }
 
+    // One guest, resolved on the node that owns it. Names and uuids are
+    // node-scoped, so the owning node is mandatory.
+    instance(node, uuid, done, fail) {
+        this.getJSON(`/cluster/instances/${segment(uuid)}?node=${segment(node)}`, done, fail);
+    }
+
     // Power action on the node that owns the guest. The node is required
     // because names are node-scoped and the manager must not guess.
     instanceAction(uuid, node, action, done, fail) {
