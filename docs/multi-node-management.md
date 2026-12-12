@@ -605,6 +605,8 @@ sequenceDiagram
 | `node:grants:rw` | 应用 manager 签名的授权快照 | 版本号必须单调 |
 | `node:proxy:r` | 只读代理节点 API（P1 过渡） | P2 起由断言与节点终审收敛 |
 
+当前 MVP 已实现的节点联邦 scope 为 `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r`、`node:catalog:r`；创建节点 service token 时可用权限组 `node-service` 一次授予全部（`startctl token create <name> --scope node-service --expires 720h`）。
+
 每节点独立 token，只在该节点有效，泄露不横向扩散；管理面侧用现有 `secret.key` 机制加密保存。节点审计记录 `token:<name>`，`GET /api/v1/token/self` 可自检（既有能力）。
 
 **P1 现实约束**：节点既有 `/api/*` 仍按角色放行（`pkg/http/server.go:292`），`HasScope` 只在 v1 handler 生效，因此 P1 的 service token 在透传路径上实际等价 admin；`node:*` scope 只对新增 `/api/v1/node/*` 联邦面生效。把既有路径 scope 化列为 P2 交付与验收（见 R13）。

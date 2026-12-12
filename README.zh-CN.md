@@ -147,7 +147,7 @@ Dashboard。
 | --- | --- | --- |
 | 镜像库 | 把数据存储中已有的 qcow2/raw 文件注册为镜像，识别格式并记录 sha256 | `startctl image ...`、`/api/v1/image` |
 | 实例模板 | 固化镜像、CPU/内存、网卡与初始用户；被实例或环境引用时自动受保护 | `startctl template ...`、`/api/v1/template` |
-| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write` 四个权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`startctl token ...`、`/api/v1/token` |
+| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write`/`node-service` 等权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`startctl token ...`、`/api/v1/token` |
 | 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试与等待 SSH | `startctl guest ...`、`/api/v1/instance` |
 | SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发与 WebSSH | `startctl guest ssh`、`startctl guest portmap`、`/api/v1/instance/{id}/ssh` |
 | 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `startctl environment ...`、`/api/v1/environment` |
@@ -179,7 +179,7 @@ Token 由管理员创建（在 **用户 → 访问令牌** 标签页为任意账
 或 HTTP Basic `用户名:令牌`。这样建立的会话携带该 Token 的 scope，并在 Token
 被吊销或过期后立即失效。
 
-Token 通常用四个权限组签发。创建时权限组会展开为下面的细粒度 scope，令牌保存
+Token 通常用权限组签发。创建时权限组会展开为下面的细粒度 scope，令牌保存
 展开后的列表，API 响应同时返回匹配的 `groups`。组标识符对 API/CLI 保持稳定，
 Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 
@@ -189,9 +189,10 @@ Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 | `instance-write` | `instance:rw` | 客户机实例 · 读写 |
 | `catalog-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
 | `catalog-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
+| `node-service` | `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r`、`node:catalog:r` | 节点服务 · 集群管理面 |
 
 凡接受 scope 的地方都可以直接使用权限组名：`startctl token create ci
---scope instance-write --scope catalog-read ...`，或 Dashboard 创建对话框里的四个复选
+--scope instance-write --scope catalog-read ...`，或 Dashboard 创建对话框里的复选
 框。旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为
 兼容别名接受。也可以混用细粒度 scope；只用细粒度 scope 创建的 Token 同样会报告
 其完整持有的权限组。

@@ -170,7 +170,7 @@ delete everything again without touching the Dashboard.
 | --- | --- | --- |
 | Image library | Register an existing qcow2/raw datastore file, detect its format and record its sha256 | `startctl image ...`, `/api/v1/image` |
 | Guest templates | Image, CPU/memory, NIC and initial-user defaults; protected while guests or environments reference it | `startctl template ...`, `/api/v1/template` |
-| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from four permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`); also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `startctl token ...`, `/api/v1/token` |
+| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from five permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`, `node-service`); also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `startctl token ...`, `/api/v1/token` |
 | Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries, wait for SSH | `startctl guest ...`, `/api/v1/instance` |
 | SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding, WebSSH | `startctl guest ssh` / `startctl guest portmap`, `/api/v1/instance/{id}/ssh` |
 | Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `startctl environment ...`, `/api/v1/environment` |
@@ -209,7 +209,7 @@ mode, paste the token into the password box, or pass HTTP Basic
 `username:token`. Such a session carries the token's scopes and is invalidated
 as soon as the token is revoked or expires.
 
-Tokens are usually issued from four permission-group presets. A group is
+Tokens are usually issued from permission-group presets. A group is
 expanded to the fine scopes below when the token is created, the stored token
 keeps the expanded list, and API responses also report the matching `groups`.
 The identifiers stay stable for the API and CLI; the Dashboard shows the
@@ -221,10 +221,11 @@ capability name so the label matches what the group really grants:
 | `instance-write` | `instance:rw` | Guest instances · read/write |
 | `catalog-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
 | `catalog-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
+| `node-service` | `node:identity:r`, `node:facts:r`, `node:instances:r/rw`, `node:networks:r/rw`, `node:datastores:r`, `node:catalog:r` | Node service · cluster manager |
 
 Group names are accepted wherever a scope is: `startctl token create ci
---scope instance-write --scope catalog-read ...` or the four checkboxes in the Dashboard
-create dialog. The legacy identifiers `ci-read`, `ci-write`, `admin-read` and
+--scope instance-write --scope catalog-read ...` or the checkboxes in the Dashboard create
+dialog. The legacy identifiers `ci-read`, `ci-write`, `admin-read` and
 `admin-write` are still accepted as aliases. Fine scopes can still be mixed in,
 and a token created with only fine scopes reports every group whose complete
 scope set it holds.

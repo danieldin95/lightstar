@@ -74,6 +74,13 @@ const (
 	GroupInstanceWrite = "instance-write"
 	GroupCatalogRead   = "catalog-read"
 	GroupCatalogWrite  = "catalog-write"
+
+	// GroupNodeService is the node-side federation surface a cluster manager
+	// needs: identity/facts and datastore/catalog reads, plus instance and
+	// network management. It exists for `startctl token create --scope
+	// node-service` and the Dashboard preset, which otherwise require
+	// enumerating eight fine-grained scopes by hand.
+	GroupNodeService = "node-service"
 )
 
 // Deprecated: the original identifiers are still accepted as aliases so API
@@ -87,13 +94,23 @@ const (
 
 // scopeGroupOrder is the canonical ordering used for expansion and for the
 // groups reported by the API.
-var scopeGroupOrder = []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite}
+var scopeGroupOrder = []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService}
 
 var scopeGroups = map[string][]string{
 	GroupInstanceRead:  {ScopeInstanceR},
 	GroupInstanceWrite: {ScopeInstanceRW},
 	GroupCatalogRead:   {ScopeTemplateR, ScopeImageR, ScopeSecretR},
 	GroupCatalogWrite:  {ScopeTemplateRW, ScopeImageRW, ScopeSecretRW},
+	GroupNodeService: {
+		ScopeNodeIdentityR,
+		ScopeNodeFactsR,
+		ScopeNodeInstancesR,
+		ScopeNodeInstancesRW,
+		ScopeNodeNetworksR,
+		ScopeNodeNetworksRW,
+		ScopeNodeDatastoresR,
+		ScopeNodeCatalogR,
+	},
 }
 
 // legacyScopeGroupAliases maps the pre-rename identifiers to the canonical

@@ -79,7 +79,7 @@ cloud-init、任务、事件和证据做成确定、可审计、可回放的执�
 - **确定性**：后台任务、幂等键、事件水位、就绪探测使重试和重连可判定；
 - **稳定词表**：`errorClass`/`stage`/`exitCode`/`envSide`/`suggestedAction` 不随模型输出漂移；
 - **证据闭环**：日志 SHA-256、证据包、快照引用让判定在客户机删除后仍可回放；
-- **最小权限**：`instance-read`/`instance-write`/`catalog-read`/`catalog-write` Token 与细粒度 scope 隔离读写；
+- **最小权限**：`instance-read`/`instance-write`/`catalog-read`/`catalog-write`/`node-service` Token 与细粒度 scope 隔离读写；
 - **分层判定**：LightStar 只给环境侧事实，业务 PASS/FAIL 与交付决策留给上层。
 
 ### 1.2 AI 控制循环与接口契约
@@ -373,8 +373,9 @@ scope 在具体 handler 内判定：实例写接口要 `instance:rw`，镜像注
 创建/删除要 `secret:rw`，Token 管理要 `admin` scope；`admin` scope 覆盖全部资源，
 镜像/模板读取对已认证身份开放。`GET /api/v1/token/self` 返回调用方 Token 的名称、
 owner、scope 与有效期，供 CI 自检。创建 Token 时可用权限组预设
-`instance-read`/`instance-write`（客户机实例读/读写）和 `catalog-read`/`catalog-write`（模板、
-镜像与部署密钥读/读写），服务端展开为细粒度 scope 后存储；旧标识符
+`instance-read`/`instance-write`（客户机实例读/读写）、`catalog-read`/`catalog-write`（模板、
+镜像与部署密钥读/读写）和 `node-service`（集群 manager 所需的 node scope 全量），
+服务端展开为细粒度 scope 后存储；旧标识符
 `ci-read`/`ci-write`/`admin-read`/`admin-write` 仍作为兼容别名接受。这组预设是 AI
 控制循环与 CI 的最小权限入口，Dashboard 只显示对应的能力名称。
 密码凭据使用哈希保存，Token 明文仅在创建时返回，会话关联认证版本，使账号权限或

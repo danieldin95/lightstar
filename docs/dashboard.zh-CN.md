@@ -123,7 +123,7 @@ API 令牌既用于自动化客户端，也能打开浏览器会话：登录页�
 scope，因此 v1 接口执行与 Bearer 请求完全相同的 scope 校验；令牌被吊销或过期后
 会话立即失效。删除账号会吊销该账号的全部令牌。
 
-令牌通常用四个权限组签发：服务端在创建时展开为细粒度 scope（令牌保存展开后的
+令牌通常用权限组签发：服务端在创建时展开为细粒度 scope（令牌保存展开后的
 列表），并在列表中返回 `groups`。组标识符对 API/CLI 保持稳定，对话框和徽章显示
 其实际能力名称：
 
@@ -133,6 +133,7 @@ scope，因此 v1 接口执行与 Bearer 请求完全相同的 scope 校验；�
 | `instance-write` | `instance:rw` | 客户机实例 · 读写 |
 | `catalog-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
 | `catalog-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
+| `node-service` | `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r`、`node:catalog:r` | 节点服务 · 集群管理面 |
 
 创建对话框为每个权限组提供一个复选框（默认 `instance-write`），并显示该组展开后的
 scope；令牌列表和详情对话框用徽章显示权限组，同时保留展开后的 scope 明细。API

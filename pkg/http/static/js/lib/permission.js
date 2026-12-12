@@ -3,13 +3,19 @@ import {I18N} from "./i18n.js";
 // Token permission groups are coarse presets. The server stores the expanded
 // fine-grained scopes and the API reports both scopes and the derived groups.
 // The mapping below must stay in sync with pkg/service/tokens.go.
-const GROUP_ORDER = ["instance-read", "instance-write", "catalog-read", "catalog-write"];
+const GROUP_ORDER = ["instance-read", "instance-write", "catalog-read", "catalog-write", "node-service"];
 
 const GROUP_SCOPE_MAP = {
     "instance-read": ["instance:r"],
     "instance-write": ["instance:rw"],
     "catalog-read": ["template:r", "image:r", "secret:r"],
     "catalog-write": ["template:rw", "image:rw", "secret:rw"],
+    "node-service": [
+        "node:identity:r", "node:facts:r",
+        "node:instances:r", "node:instances:rw",
+        "node:networks:r", "node:networks:rw",
+        "node:datastores:r", "node:catalog:r",
+    ],
 };
 
 // The pre-rename identifiers are still accepted by the API and may appear in
@@ -27,6 +33,7 @@ const GROUP_SHORT_LABELS = {
     "instance-write": "instances:rw",
     "catalog-read": "catalog:r",
     "catalog-write": "catalog:rw",
+    "node-service": "node:svc",
 };
 
 function canonicalGroup(name) {

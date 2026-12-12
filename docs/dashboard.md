@@ -151,7 +151,7 @@ exactly the same scope checks as a Bearer request, and it is invalidated as soon
 as the token is revoked or expires. Deleting an account revokes all of its
 tokens.
 
-Tokens are normally issued from four permission groups, which the server
+Tokens are normally issued from permission groups, which the server
 expands to the fine scopes at creation time (the token stores the expanded
 list) and reports back as `groups`. The identifiers stay stable for the API and
 CLI; the dialog and badges show the capability name:
@@ -162,6 +162,7 @@ CLI; the dialog and badges show the capability name:
 | `instance-write` | `instance:rw` | Guest instances · read/write |
 | `catalog-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
 | `catalog-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
+| `node-service` | `node:identity:r`, `node:facts:r`, `node:instances:r/rw`, `node:networks:r/rw`, `node:datastores:r`, `node:catalog:r` | Node service · cluster manager |
 
 The create dialog offers one checkbox per group, defaults to `instance-write`, and
 shows the fine scopes each preset grants; the token list and detail dialog show

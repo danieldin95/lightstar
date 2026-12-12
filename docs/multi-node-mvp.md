@@ -167,7 +167,7 @@ Dashboard / startctl / curl
 
 ## 5. 权限、安全与兼容
 
-- **节点凭据**：管理员在节点上创建 service account（scope `node:identity:r`、`node:facts:r`），把 token 一次性加到 PolarStar；PolarStar 用本地密钥加密存 `nodes.json`，列表/详情永不回显。
+- **节点凭据**：管理员在节点上创建 service account（`node-service` 权限组，展开为 `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r`、`node:catalog:r`），把 token 一次性加到 PolarStar；PolarStar 用本地密钥加密存 `nodes.json`，列表/详情永不回显。
 - **传输**：默认校验证书（系统根或 `-cluster:ca`）；生产禁止 `http://`；拒绝自指/回环 URL；代理无环、深度=1、有超时。
 - **兼容**：不读取旧版远程节点配置（`zone.json` 已退役，可删除）；2.0.1 节点由管理员手工登记后以 `legacy` 只读降级、不参与实例聚合，或升级后再接入；节点本地 `/api/*`、`/api/v1/*` 不变。
 - **管理面单点**：MVP 接受单 PolarStar + 冷备（备份 `nodes.json` 与加密密钥），RTO 手工恢复 ≤ 5min。
@@ -323,8 +323,12 @@ UI 验证（当前 PolarStar 镜像）：headless Chrome 以管理员会话访�
    ```bash
    curl -sk -X POST https://<node>:10010/api/v1/token \
      -H "Authorization: Bearer <admin token>" -H "Content-Type: application/json" \
-     -d '{"name":"cluster-svc","scopes":["node:identity:r","node:facts:r","node:instances:r","node:instances:rw","node:networks:r","node:networks:rw","node:datastores:r","node:catalog:r"],"expires":"720h"}'
+     -d '{"name":"cluster-svc","scopes":["node-service"],"expires":"720h"}'
    ```
+
+   `node-service` 是权限组，服务端创建时展开为 `node:identity:r`、`node:facts:r`、
+   `node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r`、`node:catalog:r`；
+   也可以改用 `startctl token create cluster-svc --scope node-service --expires 720h`。
 
 3. 在**管理面 10011** 登记（`localhost` 自动包含，不要手工注册）：
 

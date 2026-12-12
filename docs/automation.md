@@ -297,9 +297,9 @@ cloud-init user-data 与 deploy key 不会进入证据包。
 `admin` scope 覆盖全部资源。Token 管理本身仍然只对管理员开放，其余能力都可以用
 最小 scope 组合出来。
 
-### 4.1 权限组（instance-read / instance-write / catalog-read / catalog-write）
+### 4.1 权限组（instance-read / instance-write / catalog-read / catalog-write / node-service）
 
-日常签发 Token 不需要记细粒度 scope，可以直接用四个权限组；服务端在创建时把它们
+日常签发 Token 不需要记细粒度 scope，可以直接用权限组；服务端在创建时把它们
 展开为已有的 scope，令牌保存展开后的列表，API 响应同时返回 `groups`。组标识符对
 API/CLI 稳定，Dashboard 用实际能力名称展示：
 
@@ -309,6 +309,7 @@ API/CLI 稳定，Dashboard 用实际能力名称展示：
 | `instance-write` | `instance:rw` | 客户机实例 · 读写 |
 | `catalog-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
 | `catalog-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
+| `node-service` | `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r`、`node:catalog:r` | 节点服务 · 集群管理面 |
 
 权限组可以和细粒度 scope 混用、会自动去重，顺序按组的定义展开；未知名称仍然报错。
 旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受，

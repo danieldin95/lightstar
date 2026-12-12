@@ -218,6 +218,10 @@ func TestNormalizeScopes(t *testing.T) {
 		{"group instance-write", []string{GroupInstanceWrite}, []string{ScopeInstanceRW}, false},
 		{"group catalog-read", []string{GroupCatalogRead}, []string{ScopeTemplateR, ScopeImageR, ScopeSecretR}, false},
 		{"group catalog-write", []string{GroupCatalogWrite}, []string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, false},
+		{"group node-service", []string{GroupNodeService}, []string{
+			ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
+			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeCatalogR,
+		}, false},
 		{"mixed groups and fine scopes", []string{GroupInstanceRead, ScopeInstanceR, GroupCatalogRead},
 			[]string{ScopeInstanceR, ScopeTemplateR, ScopeImageR, ScopeSecretR}, false},
 		{"mixed expansion order", []string{GroupCatalogWrite, GroupInstanceWrite},
@@ -270,10 +274,10 @@ func assertStrings(t *testing.T, label string, got, want []string) {
 	}
 }
 
-// The four permission groups are fixed presets over the existing fine scopes;
-// the helpers describe them in canonical order and return copies.
+// The permission groups are fixed presets over the existing fine scopes; the
+// helpers describe them in canonical order and return copies.
 func TestScopeGroupDefinitions(t *testing.T) {
-	want := []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite}
+	want := []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService}
 	names := ScopeGroupNames()
 	assertStrings(t, "ScopeGroupNames", names, want)
 	// The caller must not be able to mutate the canonical order.
@@ -285,6 +289,10 @@ func TestScopeGroupDefinitions(t *testing.T) {
 		GroupInstanceWrite: {ScopeInstanceRW},
 		GroupCatalogRead:   {ScopeTemplateR, ScopeImageR, ScopeSecretR},
 		GroupCatalogWrite:  {ScopeTemplateRW, ScopeImageRW, ScopeSecretRW},
+		GroupNodeService: {
+			ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
+			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeCatalogR,
+		},
 	}
 	for _, group := range want {
 		if !IsScopeGroup(group) {
@@ -330,6 +338,10 @@ func TestScopeGroupDefinitions(t *testing.T) {
 		{"instance-write", []string{ScopeInstanceRW}, []string{GroupInstanceWrite}},
 		{"catalog-read", []string{ScopeTemplateR, ScopeImageR, ScopeSecretR}, []string{GroupCatalogRead}},
 		{"catalog-write", []string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, []string{GroupCatalogWrite}},
+		{"node-service", []string{
+			ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
+			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeCatalogR,
+		}, []string{GroupNodeService}},
 		{"canonical order", []string{ScopeInstanceRW, ScopeInstanceR}, []string{GroupInstanceRead, GroupInstanceWrite}},
 		{"incomplete catalog-read", []string{ScopeTemplateR, ScopeImageR}, nil},
 		{"no match", []string{ScopeImageR}, nil},
@@ -337,7 +349,9 @@ func TestScopeGroupDefinitions(t *testing.T) {
 		{"all scopes", []string{
 			ScopeInstanceR, ScopeInstanceRW, ScopeTemplateR, ScopeImageR, ScopeSecretR,
 			ScopeTemplateRW, ScopeImageRW, ScopeSecretRW,
-		}, []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite}},
+			ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
+			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeCatalogR,
+		}, []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -385,13 +399,27 @@ func TestTokenCreateWithPermissionGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The node-service preset is the one-shot way to mint a cluster manager
+	// token: all node scopes are stored, and the group is derived again.
+	node, _, err := tokens.Create("cluster-svc", "admin", []string{GroupNodeService}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNodeScopes := []string{
+		ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
+		ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeCatalogR,
+	}
+	assertStrings(t, "node-service scopes", node.Scopes, wantNodeScopes)
 	reloaded := &Tokens{}
 	if err := reloaded.Load(tokens.File); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range reloaded.List("admin") {
-		if item.Id == fine.Id {
+		switch item.Id {
+		case fine.Id:
 			assertStrings(t, "fine token groups", item.Groups, []string{GroupInstanceWrite})
+		case node.Id:
+			assertStrings(t, "node-service token groups", item.Groups, []string{GroupNodeService})
 		}
 	}
 }
