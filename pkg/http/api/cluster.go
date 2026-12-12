@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/network"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
@@ -455,6 +456,7 @@ func refreshNode(name string) (schema.ClusterNode, error) {
 	if !ok {
 		return schema.ClusterNode{}, errClusterNodeNotFound
 	}
+	previous := node.Status
 	identity := schema.NodeIdentity{}
 	if err := nodeGetJSON(node, "/api/v1/node/identity", &identity); err != nil {
 		probe := asProbeError(err)
@@ -466,10 +468,12 @@ func refreshNode(name string) (schema.ClusterNode, error) {
 				Message:    probe.message,
 			})
 			updated, _ := service.SERVICE.Cluster.Get(name)
+			logProbeTransition(name, previous, updated.Status)
 			return updated, nil
 		}
 		service.SERVICE.Cluster.ObserveFailure(name, probe.message)
 		updated, _ := service.SERVICE.Cluster.Get(name)
+		logProbeTransition(name, previous, updated.Status)
 		return updated, nil
 	}
 	facts := schema.NodeFacts{}
@@ -477,6 +481,7 @@ func refreshNode(name string) (schema.ClusterNode, error) {
 		probe := asProbeError(err)
 		service.SERVICE.Cluster.ObserveFailure(name, "facts: "+probe.message)
 		updated, _ := service.SERVICE.Cluster.Get(name)
+		logProbeTransition(name, previous, updated.Status)
 		return updated, nil
 	}
 	facts.Node = name
@@ -485,7 +490,26 @@ func refreshNode(name string) (schema.ClusterNode, error) {
 	status := schema.NodeStatus{State: schema.NodeStateReady, LastSeenAt: now}
 	service.SERVICE.Cluster.Observe(name, status, identity.Version, identity.Capabilities, &facts)
 	updated, _ := service.SERVICE.Cluster.Get(name)
+	logProbeTransition(name, previous, updated.Status)
 	return updated, nil
+}
+
+// logProbeTransition records a node changing probe state. The UI and the node
+// API carry the message as well, but operators watching container logs need
+// the same event without opening the dashboard; repeated failures with the
+// same state and message stay quiet to avoid a warning every probe interval.
+func logProbeTransition(name string, previous, current schema.NodeStatus) {
+	if previous.State == current.State && previous.Message == current.Message {
+		return
+	}
+	switch current.State {
+	case schema.NodeStateReady:
+		libstar.Info("cluster probe %s recovered", name)
+	case schema.NodeStateLegacy:
+		libstar.Warn("cluster probe %s is legacy: %s", name, current.Message)
+	default:
+		libstar.Warn("cluster probe %s is %s: %s", name, current.State, current.Message)
+	}
 }
 
 func fetchNodeFacts(node schema.ClusterNode) (schema.NodeFacts, error) {
