@@ -12,9 +12,6 @@ export class V1Api extends Api {
 
     url(suffix) {
         suffix = suffix || "";
-        if (this._host !== "") {
-            return `/host/${this._host}/api/v1${suffix}`;
-        }
         return `/api/v1${suffix}`;
     }
 

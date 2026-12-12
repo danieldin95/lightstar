@@ -106,8 +106,6 @@ func (h *Server) LoadRouter() {
 	WsGraphics{}.Router(router)
 	WsTcp{}.Router(router)
 	WsProxy{}.Router(router)
-	// zone router
-	Host{}.Router(router)
 	// ui router
 	UI{}.Router(router)
 	Login{}.Router(router)
@@ -127,7 +125,6 @@ func (h *Server) LoadRouter() {
 	api.Processor{}.Router(router)
 	api.Memory{}.Router(router)
 	api.Graphics{}.Router(router)
-	api.Zone{}.Router(router)
 	api.ProxyTcp{}.Router(router)
 	api.DHCPLease{}.Router(router)
 	api.Volume{}.Router(router)
@@ -244,7 +241,7 @@ func (h *Server) History(user schema.User, r *http.Request, status int, body str
 				result = http.StatusText(status)
 			}
 		}
-		node, action, target := auditRequest(method, r.URL.Path)
+		action, target := auditRequest(method, r.URL.Path)
 		auditUser := user.Name
 		if user.Token != "" {
 			auditUser = "token:" + user.Token
@@ -257,7 +254,6 @@ func (h *Server) History(user schema.User, r *http.Request, status int, body str
 			Client: r.RemoteAddr,
 			Result: auditResult(result),
 			Status: status,
-			Node:   node,
 			Action: action,
 			Target: target,
 		}
@@ -268,7 +264,7 @@ func (h *Server) History(user schema.User, r *http.Request, status int, body str
 // tokenMetadataRead lets a scoped token read the small local resource lists that
 // the Automation Center dialogs need to offer real choices: bridges for template
 // creation and datastores for image registration. It never opens the rest of the
-// legacy admin API, and remote /host/... proxies stay guest-gated.
+// legacy admin API.
 func tokenMetadataRead(user schema.User, r *http.Request) bool {
 	if user.Token == "" || r.Method != http.MethodGet {
 		return false
@@ -291,9 +287,7 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 			public := h.Filter(r)
 			// Versioned API handlers enforce role and token scopes themselves,
 			// so token identities are authorised by scope there instead of the
-			// guest path policy. Remote host proxies (/host/{host}/...) are
-			// deliberately excluded: they carry the node's own credentials, so
-			// the guest policy must keep gating them.
+			// guest path policy.
 			tokenV1 := user.Token != "" && strings.HasPrefix(r.URL.Path, "/api/v1/")
 			tokenMeta := tokenMetadataRead(user, r)
 			if user.Type == "admin" || tokenV1 || tokenMeta || public || service.SERVICE.Permission.Has(r) {

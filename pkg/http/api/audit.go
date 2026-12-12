@@ -55,7 +55,6 @@ func auditFilter(r *http.Request) (service.HistoryFilter, error) {
 	filter := service.HistoryFilter{
 		User:   strings.TrimSpace(query.Get("user")),
 		Action: strings.TrimSpace(query.Get("action")),
-		Node:   strings.TrimSpace(query.Get("node")),
 		Method: strings.TrimSpace(query.Get("method")),
 		Result: strings.TrimSpace(query.Get("result")),
 		Search: strings.TrimSpace(query.Get("q")),
@@ -125,12 +124,11 @@ func (a Audit) Meta(w http.ResponseWriter, r *http.Request) {
 	if !userAdmin(w, r) {
 		return
 	}
-	users, actions, nodes := service.SERVICE.History.Facets()
+	users, actions := service.SERVICE.History.Facets()
 	ResponseJson(w, struct {
 		Users   []string `json:"users"`
 		Actions []string `json:"actions"`
-		Nodes   []string `json:"nodes"`
-	}{Users: users, Actions: actions, Nodes: nodes})
+	}{Users: users, Actions: actions})
 }
 
 func csvSafe(value string) string {
@@ -161,17 +159,12 @@ func (a Audit) Export(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="audit-`+time.Now().Format("20060102-150405")+`.csv"`)
 	writer := csv.NewWriter(w)
-	_ = writer.Write([]string{"Date", "User", "Action", "Node", "Method", "URL", "Target", "Status", "Result", "Client"})
+	_ = writer.Write([]string{"Date", "User", "Action", "Method", "URL", "Target", "Status", "Result", "Client"})
 	for _, record := range records {
-		node := record.Node
-		if node == "" {
-			node = "localhost"
-		}
 		_ = writer.Write([]string{
 			csvSafe(record.Date),
 			csvSafe(record.User),
 			csvSafe(record.Action),
-			csvSafe(node),
 			csvSafe(record.Method),
 			csvSafe(record.Url),
 			csvSafe(record.Target),

@@ -43,7 +43,6 @@ type Index struct {
 	Version Version `json:"version"`
 	User    User    `json:"user"`
 	Hyper   Hyper   `json:"hyper"`
-	Default string  `json:"default"`
 }
 
 type StaticsInfo struct {

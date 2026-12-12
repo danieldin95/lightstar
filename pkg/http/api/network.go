@@ -116,7 +116,7 @@ func networkPortCount(user *schema.User, bridge string) networkPortStats {
 		return ports
 	}
 	domains := schema.ListInstance{Items: make([]schema.Instance, 0, 32)}
-	Instance{}.GetByUser(user, "", &domains)
+	Instance{}.GetByUser(user, &domains)
 	for _, dom := range domains.Items {
 		for _, port := range dom.Interfaces {
 			if port.Source != bridge {

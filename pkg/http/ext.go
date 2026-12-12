@@ -52,34 +52,6 @@ func (w WsGraphics) Router(router *mux.Router) {
 	router.Handle("/ext/ws/graphics", websocket.Handler(w.Handle))
 }
 
-func (w WsGraphics) GetRemote(user schema.User, name, id, typ string) string {
-	libstar.Debug("WsGraphics.GetRemote %s://%s@%s", typ, id, name)
-	node := service.SERVICE.Zone.Get(name)
-	if node == nil {
-		libstar.Error("WsGraphics.GetRemote %s", name)
-		return ""
-	}
-	inst, err := remoteInstance(node, id)
-	if err != nil {
-		libstar.Error("WsGraphics.GetRemote %s", err)
-		return ""
-	}
-	if !api.CanAccessInstance(&user, name, inst.UUID, inst.Name) {
-		libstar.Warn("WsGraphics.GetRemote %s/%s denied for %s", name, id, user.Name)
-		return ""
-	}
-	port := ""
-	for _, g := range inst.Graphics {
-		if typ == g.Type {
-			port = g.Port
-		}
-	}
-	if port == "" || port == "-1" {
-		return ""
-	}
-	return node.Hostname + ":" + port
-}
-
 // consoleHost overrides the address the console proxy dials. The hypervisor
 // address is "localhost" for qemu:///system, which only works when the daemon
 // shares the network namespace of libvirt/qemu; in a bridged container it has
@@ -102,7 +74,7 @@ func (w WsGraphics) GetLocal(user schema.User, id, typ string) string {
 		return ""
 	}
 	defer dom.Free()
-	if !api.CanAccessInstance(&user, "", dom.UUID, dom.Name) {
+	if !api.CanAccessInstance(&user, dom.UUID, dom.Name) {
 		libstar.Warn("WsGraphics.GetLocal %s denied for %s", id, user.Name)
 		return ""
 	}
@@ -134,11 +106,7 @@ func (w WsGraphics) GetTarget(r *http.Request) string {
 	if format == "" {
 		format = "vnc"
 	}
-	name := api.GetQueryOne(r, "node")
-	if name == "" {
-		return w.GetLocal(user, id, format)
-	}
-	return w.GetRemote(user, name, id, format)
+	return w.GetLocal(user, id, format)
 }
 
 // audit records one console session attempt in the audit log.
@@ -152,7 +120,6 @@ func (w WsGraphics) audit(req *http.Request, result string, status int) {
 		Client: req.RemoteAddr,
 		Result: auditResult(result),
 		Status: status,
-		Node:   api.GetQueryOne(req, "node"),
 		Action: "console.open",
 		Target: api.GetQueryOne(req, "id"),
 	})
@@ -201,38 +168,8 @@ func (t WsTcp) Local(host string, ws *websocket.Conn) {
 	proxy(ws, conn)
 }
 
-func (t WsTcp) Remote(host string, ws *websocket.Conn) {
-	r := ws.Request()
-	node := service.SERVICE.Zone.Get(host)
-	if node == nil {
-		libstar.Error("WsTcp.Remote host not found: %s", host)
-		return
-	}
-	query := r.URL.Query()
-	query.Set("host", "")
-	r.URL.RawQuery = query.Encode()
-	pri := libstar.ProxyWs{
-		Proxy: libstar.Proxy{
-			Server: node.Url,
-			Auth: libstar.Auth{
-				Type:     "basic",
-				Username: node.Username,
-				Password: node.Password,
-			},
-		},
-	}
-	pri.Initialize()
-	pri.Socket(ws)
-}
-
 func (t WsTcp) Handle(ws *websocket.Conn) {
-	r := ws.Request()
-	host := api.GetQueryOne(r, "host")
-	if host == "" {
-		t.Local("", ws)
-	} else {
-		t.Remote(host, ws)
-	}
+	t.Local("", ws)
 }
 
 type WsProxy struct {

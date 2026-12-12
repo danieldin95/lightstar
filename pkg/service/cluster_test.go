@@ -154,7 +154,7 @@ func TestClusterUpdateAndDelete(t *testing.T) {
 		Name:      "node-renamed",
 		URL:       "https://10.0.0.55:10010/",
 		TokenID:   "tok-1",
-		Labels:    map[string]string{"env": "test", " zone ": "a"},
+		Labels:    map[string]string{"env": "test", " room ": "a"},
 		UpdatedAt: "not-today",
 	}
 	if err := c.Update("node-a", patch); err != nil {
@@ -167,7 +167,7 @@ func TestClusterUpdateAndDelete(t *testing.T) {
 	if updated.Token != "lst_token_a" || updated.TokenID != "tok-1" {
 		t.Fatalf("update lost the token: %+v", updated)
 	}
-	if updated.Labels["env"] != "test" || updated.Labels["zone"] != "a" {
+	if updated.Labels["env"] != "test" || updated.Labels["room"] != "a" {
 		t.Fatalf("labels = %+v", updated.Labels)
 	}
 	if updated.CreatedAt == "" || updated.UpdatedAt == "not-today" {

@@ -319,18 +319,15 @@ func (u *Users) Update(name, role string, instances []string, password string) e
 	return nil
 }
 
-// CanAccessInstance understands host/UUID grants and legacy name/UUID grants.
-// A missing (null) list retains legacy username.* ownership. An explicit empty
-// list grants nothing, allowing administrators to revoke all instance access.
-func CanAccessInstance(user schema.User, host, uuid, name string) bool {
+// CanAccessInstance understands UUID and legacy name grants. A missing (null)
+// list retains legacy username.* ownership. An explicit empty list grants
+// nothing, allowing administrators to revoke all instance access.
+func CanAccessInstance(user schema.User, uuid, name string) bool {
 	if user.Type == "admin" {
 		return true
 	}
 	if user.Type != "guest" || user.Name == "" {
 		return false
-	}
-	if host == "" {
-		host = "localhost"
 	}
 	if user.Instances == nil {
 		return name != "" && strings.HasPrefix(name, user.Name+".")
@@ -340,10 +337,6 @@ func CanAccessInstance(user schema.User, host, uuid, name string) bool {
 		case uuid != "" && grant == uuid:
 			return true
 		case name != "" && grant == name:
-			return true
-		case uuid != "" && grant == host+"/"+uuid:
-			return true
-		case name != "" && grant == host+"/"+name:
 			return true
 		}
 	}

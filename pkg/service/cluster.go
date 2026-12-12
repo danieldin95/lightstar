@@ -22,7 +22,8 @@ import (
 )
 
 // clusterNamePattern matches the node names accepted by the cluster registry.
-// It is intentionally the same vocabulary as the legacy zone names.
+// Node names use the same lowercase, dot, dash and underscore rules as the
+// other LightStar resource names.
 var clusterNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 // clusterRecord is the on-disk form of a registered node. The service token is

@@ -171,42 +171,39 @@ func TestAdministratorGuards(t *testing.T) {
 
 func TestCanAccessInstanceGrants(t *testing.T) {
 	admin := schema.User{Name: "admin", Type: "admin"}
-	if !CanAccessInstance(admin, "z1", "uuid-1", "web.1") {
+	if !CanAccessInstance(admin, "uuid-1", "web.1") {
 		t.Fatal("administrator denied")
 	}
 	legacy := schema.User{Name: "alice", Type: "guest"}
-	if !CanAccessInstance(legacy, "", "uuid-1", "alice.web") {
+	if !CanAccessInstance(legacy, "uuid-1", "alice.web") {
 		t.Fatal("legacy name ownership denied")
 	}
-	if CanAccessInstance(legacy, "", "uuid-1", "bob.web") {
+	if CanAccessInstance(legacy, "uuid-1", "bob.web") {
 		t.Fatal("legacy prefix matched another user")
 	}
 	guest := schema.User{Name: "carol", Type: "guest", Instances: []string{}}
-	if CanAccessInstance(guest, "", "uuid-1", "carol.web") {
+	if CanAccessInstance(guest, "uuid-1", "carol.web") {
 		t.Fatal("explicit empty assignment fell back to legacy ownership")
 	}
-	guest.Instances = []string{"uuid-1", "z2/uuid-2", "z2/web.3", "named"}
-	if !CanAccessInstance(guest, "", "uuid-1", "whatever") {
+	guest.Instances = []string{"uuid-1", "named"}
+	if !CanAccessInstance(guest, "uuid-1", "whatever") {
 		t.Fatal("uuid grant missing")
 	}
 	cases := []struct {
-		host, uuid, name string
-		want             bool
+		uuid, name string
+		want       bool
 	}{
-		{"", "uuid-1", "x", true},
-		{"localhost", "uuid-1", "x", true},
-		{"", "named", "named", true},
-		{"z2", "uuid-2", "y", true},
-		{"z2", "uuid-9", "web.3", true},
-		{"z1", "uuid-2", "y", false},
-		{"z1", "uuid-9", "other", false},
+		{"uuid-1", "x", true},
+		{"named", "named", true},
+		{"uuid-2", "y", false},
+		{"uuid-9", "other", false},
 	}
 	for _, c := range cases {
-		if got := CanAccessInstance(guest, c.host, c.uuid, c.name); got != c.want {
-			t.Fatalf("guest %s/%s/%s = %v, want %v", c.host, c.uuid, c.name, got, c.want)
+		if got := CanAccessInstance(guest, c.uuid, c.name); got != c.want {
+			t.Fatalf("guest %s/%s = %v, want %v", c.uuid, c.name, got, c.want)
 		}
 	}
-	if CanAccessInstance(schema.User{Name: "nobody", Type: "guest", Instances: nil}, "", "u", "") {
+	if CanAccessInstance(schema.User{Name: "nobody", Type: "guest", Instances: nil}, "u", "") {
 		t.Fatal("empty guest name granted access")
 	}
 }

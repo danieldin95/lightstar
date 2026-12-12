@@ -34,10 +34,6 @@ func (ui UI) Home(w http.ResponseWriter, r *http.Request) {
 	// Dashboard upgrade is visible on the next load.
 	w.Header().Set("Cache-Control", "no-cache")
 	index := schema.Index{}
-	deft := service.SERVICE.Zone.Get("default")
-	if deft != nil && deft.Url != "" {
-		index.Default = "default"
-	}
 	index.User, _ = api.GetUser(r)
 	index.User = service.PublicUser(index.User)
 	index.Version = schema.NewVersion()

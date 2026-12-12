@@ -178,11 +178,6 @@ a:hover, a:focus {
     color: #e3e3e3;
 }
 
-#navigation #navs .nav-zone-top .nav-link {
-    color: #9c9c9c;
-    font-size: .9em;
-}
-
 #navigation #navs .nav-user .nav-link {
     display: flex;
     align-items: center;
@@ -314,14 +309,6 @@ a:hover, a:focus {
 #navigation #navs .nav-main .nav-item:hover .nav-link .bi,
 #navigation #navs .nav-main .nav-item.active .nav-link .bi {
     color: #38bdf8;
-}
-
-#navigation #navs .nav-zone-top {
-    margin-left: auto;
-}
-
-#navigation #navs .nav-zone-top .nav-link {
-    padding-right: .25rem;
 }
 
 .context {
@@ -720,20 +707,6 @@ ol, ul, dl {
         margin-bottom: .85rem;
     }
 
-    #navigation #navs .nav-top .nav-zone-top {
-        flex: 0 0 auto !important;
-        width: auto !important;
-        margin-left: auto;
-    }
-
-    #navigation #navs .nav-top .nav-zone-top .nav-item {
-        width: auto !important;
-    }
-
-    #navigation #navs .nav-zone-top .nav-link {
-        padding-right: .25rem;
-    }
-
     #navigation #navs .navbar-toggler {
         display: none;
     }
@@ -896,7 +869,6 @@ textarea {
 }
 
 .modal .form-control,
-.zones-page .form-control,
 .users-page .form-control,
 .audit-filters .form-control {
     background-color: #1c1c1c !important;

@@ -14,11 +14,11 @@ import (
 )
 
 const (
-	clusterNodeJSON = `{"name":"node-a","url":"https://10.0.0.2:10010","status":{"state":"ready","lastSeenAt":"2026-12-12T13:40:01+08:00","consecutiveFailures":0},"version":{"version":"2.1.0","commit":"abc123","commitShort":"abc123"},"capabilities":["identity","facts"],"instances":{"total":3,"running":2,"shutoff":1},"labels":{"zone":"sh-a"},"createdAt":"2026-12-12T13:00:00+08:00"}`
+	clusterNodeJSON = `{"name":"node-a","url":"https://10.0.0.2:10010","status":{"state":"ready","lastSeenAt":"2026-12-12T13:40:01+08:00","consecutiveFailures":0},"version":{"version":"2.1.0","commit":"abc123","commitShort":"abc123"},"capabilities":["identity","facts"],"instances":{"total":3,"running":2,"shutoff":1},"labels":{"room":"sh-a"},"createdAt":"2026-12-12T13:00:00+08:00"}`
 
 	clusterNodeListJSON = `{"items":[` + clusterNodeJSON + `],"metadata":{"total":1,"size":1,"offset":0}}`
 
-	clusterFactsJSON = `{"node":"node-a","nodeId":"nid-4c1f9a","schema":"lightstar.node-facts/1","collectedAt":"2026-12-12T13:40:01+08:00","version":{"version":"2.1.0"},"capabilities":["identity","facts"],"cpu":{"sockets":2,"cores":32,"load1":3.2,"utilPercent":21.5},"memory":{"totalMiB":131072,"freeMiB":96200},"storage":[{"name":"datastore@01","totalGiB":2000,"freeGiB":812}],"instances":{"total":3,"running":2,"shutoff":1,"other":0,"allocCpu":6,"allocMemMiB":6144},"status":{"state":"ready"},"labels":{"zone":"sh-a"}}`
+	clusterFactsJSON = `{"node":"node-a","nodeId":"nid-4c1f9a","schema":"lightstar.node-facts/1","collectedAt":"2026-12-12T13:40:01+08:00","version":{"version":"2.1.0"},"capabilities":["identity","facts"],"cpu":{"sockets":2,"cores":32,"load1":3.2,"utilPercent":21.5},"memory":{"totalMiB":131072,"freeMiB":96200},"storage":[{"name":"datastore@01","totalGiB":2000,"freeGiB":812}],"instances":{"total":3,"running":2,"shutoff":1,"other":0,"allocCpu":6,"allocMemMiB":6144},"status":{"state":"ready"},"labels":{"room":"sh-a"}}`
 
 	clusterInstancesJSON = `{"items":[{"node":"node-a","uuid":"5f0c3e2a-1111-2222-3333-444455556666","name":"env-1","state":"running","maxCpu":4,"maxMem":8388608,"owner":"alice"}],"metadata":{"total":1,"size":1,"offset":0,"partial":true,"stale":false,"generatedAt":"2026-12-12T13:40:03+08:00","nodes":[{"node":"node-a","result":"ok","latencyMs":12,"items":1},{"node":"node-b","result":"timeout","latencyMs":2001,"items":0,"error":"node_timeout"}]},"errors":[{"node":"node-b","code":"node_timeout","message":"deadline exceeded","retryable":true}]}`
 
@@ -162,7 +162,7 @@ func TestClusterNodeShow(t *testing.T) {
 	api.want(http.MethodGet, "/api/v1/nodes/node-a")
 	requireContains(t, out, "node-a", "https://10.0.0.2:10010", "ready",
 		"2.1.0 (abc123)", "identity,facts", "3 total, 2 running, 1 shutoff",
-		"zone=sh-a", "2026-12-12T13:00:00+08:00")
+		"room=sh-a", "2026-12-12T13:00:00+08:00")
 
 	code, out, _ = api.run(srv, "--json", "cluster", "node", "show", "node-a")
 	if code != 0 || strings.TrimSpace(out) != clusterNodeJSON {
@@ -176,7 +176,7 @@ func TestClusterNodeAdd(t *testing.T) {
 
 	code, out, errOut := api.run(srv, "cluster", "node", "add",
 		"--name", "node-a", "--url", "https://10.0.0.2:10010",
-		"--token", "lst_node", "--label", "zone=sh-a", "--label", "rack=r1")
+		"--token", "lst_node", "--label", "room=sh-a", "--label", "rack=r1")
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr: %s", code, errOut)
 	}
@@ -188,7 +188,7 @@ func TestClusterNodeAdd(t *testing.T) {
 	if body.Name != "node-a" || body.URL != "https://10.0.0.2:10010" || body.Token != "lst_node" {
 		t.Fatalf("request body = %+v", body)
 	}
-	if body.Labels["zone"] != "sh-a" || body.Labels["rack"] != "r1" {
+	if body.Labels["room"] != "sh-a" || body.Labels["rack"] != "r1" {
 		t.Fatalf("labels = %v", body.Labels)
 	}
 	requireContains(t, out, "node-a", "ready")
@@ -199,7 +199,7 @@ func TestClusterNodeUpdate(t *testing.T) {
 	defer srv.Close()
 
 	code, _, errOut := api.run(srv, "cluster", "node", "update", "node-a",
-		"--url", "https://10.0.0.3:10010", "--label", "zone=sh-b")
+		"--url", "https://10.0.0.3:10010", "--label", "room=sh-b")
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr: %s", code, errOut)
 	}
@@ -208,7 +208,7 @@ func TestClusterNodeUpdate(t *testing.T) {
 	if err := json.Unmarshal(api.last.body, &body); err != nil {
 		t.Fatalf("request body %s: %v", api.last.body, err)
 	}
-	if body.URL != "https://10.0.0.3:10010" || body.Labels["zone"] != "sh-b" {
+	if body.URL != "https://10.0.0.3:10010" || body.Labels["room"] != "sh-b" {
 		t.Fatalf("request body = %+v", body)
 	}
 	if body.Token != "" {
@@ -259,7 +259,7 @@ func TestClusterNodeFacts(t *testing.T) {
 	api.want(http.MethodGet, "/api/v1/nodes/node-a/facts")
 	requireContains(t, out, "node-a", "nid-4c1f9a", "lightstar.node-facts/1",
 		"2 sockets, 32 cores", "131072 MiB total, 96200 MiB free",
-		"datastore@01 812 GiB free of 2000 GiB", "3 total, 2 running", "zone=sh-a")
+		"datastore@01 812 GiB free of 2000 GiB", "3 total, 2 running", "room=sh-a")
 
 	code, out, _ = api.run(srv, "--json", "cluster", "node", "facts", "node-a")
 	if code != 0 || strings.TrimSpace(out) != clusterFactsJSON {
@@ -342,7 +342,7 @@ func TestClusterErrors(t *testing.T) {
 		{"missing show name", []string{"cluster", "node", "show"}, 2, []string{"expected cluster node show"}},
 		{"extra show argument", []string{"cluster", "node", "show", "node-a", "extra"}, 2, []string{"expected cluster node show"}},
 		{"add missing token", []string{"cluster", "node", "add", "--name", "node-a", "--url", "https://10.0.0.2:10010"}, 2, []string{"expected cluster node add"}},
-		{"add malformed label", []string{"cluster", "node", "add", "--name", "node-a", "--url", "https://10.0.0.2:10010", "--token", "t", "--label", "zone"}, 2, []string{"label must be key=value"}},
+		{"add malformed label", []string{"cluster", "node", "add", "--name", "node-a", "--url", "https://10.0.0.2:10010", "--token", "t", "--label", "room"}, 2, []string{"label must be key=value"}},
 		{"update without flags", []string{"cluster", "node", "update", "node-a"}, 2, []string{"expected cluster node update"}},
 		{"remove missing name", []string{"cluster", "node", "remove"}, 2, []string{"expected cluster node remove"}},
 		{"probe missing name", []string{"cluster", "node", "probe"}, 2, []string{"expected cluster node probe"}},
@@ -351,7 +351,6 @@ func TestClusterErrors(t *testing.T) {
 		{"instances extra argument", []string{"cluster", "instances", "extra"}, 2, []string{"expected"}},
 		{"api error", []string{"cluster", "node", "show", "missing"}, 1, []string{"node not found"}},
 		{"invalid json", []string{"cluster", "node", "show", "broken"}, 1, []string{"unexpected end"}},
-		{"host is manager only", []string{"--host", "zone-a", "cluster", "health"}, 2, []string{"drop --host"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, out, errOut := api.run(srv, tc.args...)

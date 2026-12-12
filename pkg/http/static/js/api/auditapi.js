@@ -1,6 +1,5 @@
-// Administrator audit log. The audit trail is local manager data, so these
-// calls use explicit /api/audit URLs and never the selected-zone Api.host()
-// prefix.
+// Administrator audit log. The audit trail is local server data, so these
+// calls use explicit /api/audit URLs.
 const BASE = "/api/audit";
 
 function normalizeList(value) {
@@ -28,7 +27,7 @@ export class AuditApi {
     params(filters) {
         let f = filters || {};
         let params = {};
-        for (let key of ["q", "user", "action", "node", "method", "statusClass"]) {
+        for (let key of ["q", "user", "action", "method", "statusClass"]) {
             let value = f[key] == null ? "" : String(f[key]).trim();
             if (value) {
                 params[key] = value;
@@ -86,9 +85,5 @@ export class AuditApi {
 
     static users(resp) {
         return normalizeList(resp && resp.users);
-    }
-
-    static nodes(resp) {
-        return normalizeList(resp && resp.nodes);
     }
 }

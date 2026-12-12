@@ -145,7 +145,7 @@ func collectLocalInstances() schema.ListInstance {
 func collectLocalInstancesUncached() schema.ListInstance {
 	admin := schema.User{Type: "admin", Name: "cluster"}
 	list := schema.ListInstance{Items: make([]schema.Instance, 0, 32)}
-	Instance{}.GetByUser(&admin, "", &list)
+	Instance{}.GetByUser(&admin, &list)
 	sort.SliceStable(list.Items, func(i, j int) bool {
 		return list.Items[i].Name < list.Items[j].Name
 	})

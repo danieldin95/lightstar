@@ -56,7 +56,7 @@ func (ins Instance) Usage(w http.ResponseWriter, r *http.Request) {
 	for _, item := range all {
 		// The instance list grants access by UUID or by name; pass both so a
 		// UUID assignment shows up in the monitoring cards too.
-		if CanAccessInstance(&user, "", item.UUID, item.Name) {
+		if CanAccessInstance(&user, item.UUID, item.Name) {
 			items = append(items, item)
 		}
 	}
@@ -97,7 +97,7 @@ func (ins Instance) UsageHistory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	series := guestUsageHistoryQuery(start, func(name string) bool {
-		return CanAccessInstance(&user, "", uuids[name], name)
+		return CanAccessInstance(&user, uuids[name], name)
 	})
 	if series == nil {
 		series = []metrics.GuestSeries{}

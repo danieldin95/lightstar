@@ -29,7 +29,6 @@ type Client struct {
 	Timeout  time.Duration
 	http     *http.Client
 	logged   bool
-	host     string
 }
 
 func NewClient(base, user, password string, insecure bool, timeout time.Duration) *Client {
@@ -90,10 +89,6 @@ func (c *Client) request(method, path string, body io.Reader, contentType string
 		if err := c.Login(); err != nil {
 			return fmt.Errorf("login: %w", err)
 		}
-	}
-	if c.host != "" && strings.HasPrefix(path, "/api/") &&
-		path != "/api/zone" && !strings.HasPrefix(path, "/api/audit") {
-		path = "/host/" + url.PathEscape(c.host) + path
 	}
 	req, err := http.NewRequest(method, c.Base+path, body)
 	if err != nil {
@@ -205,12 +200,6 @@ type hyperInfo struct {
 		CpuVendor string `json:"cpuVendor"`
 		MemTotal  uint64 `json:"memTotal"`
 	} `json:"hyper"`
-}
-
-type host struct {
-	Name     string `json:"name"`
-	Url      string `json:"url"`
-	Username string `json:"username"`
 }
 
 type guestDisk struct {

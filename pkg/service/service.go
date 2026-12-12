@@ -7,7 +7,6 @@ import (
 )
 
 type Service struct {
-	Zone         *Zone
 	Users        *Users
 	Permission   *Permission
 	History      *History
@@ -25,9 +24,6 @@ type Service struct {
 }
 
 var SERVICE = Service{
-	Zone: &Zone{
-		Host: make(map[string]*schema.Host, 32),
-	},
 	Users: &Users{
 		Users: make(map[string]*schema.User, 32),
 	},
@@ -69,9 +65,6 @@ var SERVICE = Service{
 
 func (s *Service) Load(path string) error {
 	s.Path = path
-	if err := s.Zone.Load(path + "/zone.json"); err != nil {
-		libstar.Error("Service.Load.Zone %s", err)
-	}
 	if err := s.Users.Load(path + "/auth.json"); err != nil {
 		return err
 	}

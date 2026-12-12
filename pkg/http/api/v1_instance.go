@@ -108,7 +108,7 @@ func (InstanceV1) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	all := schema.ListInstance{Items: make([]schema.Instance, 0, 32)}
-	Instance{}.GetByUser(&user, "", &all)
+	Instance{}.GetByUser(&user, &all)
 	items := make([]schema.Instance, 0, len(all.Items))
 	for _, inst := range all.Items {
 		loadInstanceMeta(&inst)
@@ -141,7 +141,7 @@ func (InstanceV1) GetByName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer dom.Free()
-	if !CanAccessInstance(&user, "", dom.UUID, dom.Name) {
+	if !CanAccessInstance(&user, dom.UUID, dom.Name) {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "guest belongs to another user")
 		return
 	}

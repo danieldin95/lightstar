@@ -1,11 +1,9 @@
 import {I18N} from "../../lib/i18n.js";
 
 // Shared instance-assignment picker used by the admin user dialogs. It lists
-// the local instances plus the instances of every configured remote zone and
-// keeps existing grants selected, including grants from older data that only
-// match an instance name or UUID.
+// the local instances and keeps existing grants selected, including grants
+// from older data that only match an instance name or UUID.
 
-const LOCAL = "";
 let CACHE = null;
 let CACHE_PROMISE = null;
 
@@ -25,7 +23,7 @@ function get(url, data) {
     });
 }
 
-function instanceOptions(resp, zone) {
+function instanceOptions(resp) {
     let options = [];
     for (let item of normalizeList(resp)) {
         let uuid = item && item.uuid ? String(item.uuid) : "";
@@ -34,29 +32,13 @@ function instanceOptions(resp, zone) {
         }
         let name = item && item.name ? String(item.name) : uuid;
         options.push({
-            value: zone ? `${zone}/${uuid}` : uuid,
+            value: uuid,
             uuid: uuid,
             name: name,
-            zone: zone || "",
-            label: zone ? `${name} — ${zone}` : `${name} — ${I18N.i("local")}`,
+            label: `${name} — ${I18N.i("local")}`,
         });
     }
     return options;
-}
-
-function finalize(local, groups, warning) {
-    let seen = new Set();
-    let options = [];
-    for (let list of [local].concat(groups)) {
-        for (let option of list) {
-            if (seen.has(option.value)) {
-                continue;
-            }
-            seen.add(option.value);
-            options.push(option);
-        }
-    }
-    return {options: options, warning: warning};
 }
 
 // Load once per page: the create and edit dialogs share the same list.
@@ -67,37 +49,13 @@ function loadOptions() {
     if (CACHE_PROMISE) {
         return CACHE_PROMISE;
     }
-    let warning = false;
     CACHE_PROMISE = get("/api/instance", {format: "schema"})
-        .then((resp) => instanceOptions(resp, LOCAL), () => {
-            warning = true;
-            return [];
-        })
-        .then((local) => get("/api/zone", {format: "schema"}).then((resp) => normalizeList(resp), () => {
-            warning = true;
-            return [];
-        }).then((zones) => {
-            let remotes = zones.filter((zone) => {
-                let url = zone && zone.url ? String(zone.url).trim() : "";
-                // The local node has an empty URL; it is covered by the local
-                // instance list above.
-                return !!(zone && zone.name && url !== "");
-            });
-            let tasks = remotes.map((zone) => {
-                let url = `/host/${encodeURIComponent(zone.name)}/api/instance`;
-                return get(url, {format: "schema"}).then((resp) => instanceOptions(resp, zone.name), () => {
-                    warning = true;
-                    return [];
-                });
-            });
-            return Promise.all(tasks).then((groups) => finalize(local, groups, warning));
-        }))
-        .then((result) => {
-            CACHE = result;
-            return result;
+        .then((resp) => {
+            CACHE = instanceOptions(resp);
+            return CACHE;
         }, () => {
             CACHE_PROMISE = null;
-            return {options: [], warning: true};
+            return [];
         });
     return CACHE_PROMISE;
 }
@@ -105,7 +63,7 @@ function loadOptions() {
 export class InstanceAssignWid {
     // {
     //   id: '#assign',
-    //   grants: ['uuid', 'zone/uuid'],
+    //   grants: ['uuid', 'name'],
     // }
     constructor(props) {
         this.id = props.id || "";
@@ -115,7 +73,6 @@ export class InstanceAssignWid {
         this.selected = new Set();
         this.filter = "";
         this.loaded = false;
-        this.warning = false;
 
         this.renderShell();
         this.load();
@@ -134,7 +91,6 @@ export class InstanceAssignWid {
                 <div class="instance-assign-list js-list" role="group" aria-label="${I18N.i("select instances")}">
                     <div class="instance-assign-empty">${I18N.i("loading instances")}</div>
                 </div>
-                <div class="instance-assign-warning js-warning d-none" role="status"></div>
             </div>`);
         this.view.find(".js-filter").off("input.instassign").on("input.instassign", (e) => {
             this.filter = ($(e.currentTarget).val() || "").trim().toLowerCase();
@@ -143,9 +99,8 @@ export class InstanceAssignWid {
     }
 
     load() {
-        loadOptions().then((result) => {
-            this.options = result.options || [];
-            this.warning = result.warning === true;
+        loadOptions().then((options) => {
+            this.options = options || [];
             this.loaded = true;
             this.applyGrants();
         });
@@ -170,10 +125,6 @@ export class InstanceAssignWid {
         let exact = this.options.find((option) => option.value === grant);
         if (exact) {
             return exact;
-        }
-        let zoneName = this.options.find((option) => option.zone && `${option.zone}/${option.name}` === grant);
-        if (zoneName) {
-            return zoneName;
         }
         let uuid = this.options.find((option) => option.uuid === grant);
         if (uuid) {
@@ -218,7 +169,7 @@ export class InstanceAssignWid {
         if (!this.filter) {
             return true;
         }
-        let hay = [option.label, option.value, option.name, option.uuid, option.zone]
+        let hay = [option.label, option.value, option.name, option.uuid]
             .filter((value) => !!value)
             .join(" ")
             .toLowerCase();
@@ -276,9 +227,6 @@ export class InstanceAssignWid {
                 this.selected.delete(value);
             }
         });
-        this.view.find(".js-warning")
-            .toggleClass("d-none", !this.warning)
-            .text(this.warning ? I18N.i("some zones could not be loaded") : "");
     }
 
     values() {

@@ -3,7 +3,6 @@ import {DataStoreApi} from "../api/datastoresapi.js";
 import {HyperApi} from "../api/hyperapi.js";
 import {InstanceApi} from "../api/instanceapi.js";
 import {NetworkApi} from "../api/networkapi.js";
-import {ZoneApi} from "../api/zoneapi.js";
 import {Location} from "../lib/location.js";
 import {ChangePasswordWid} from "./user/changepassword.js";
 import {PasswordApi} from "../api/passwordapi.js";
@@ -51,9 +50,6 @@ export class NavigationWid extends Widget {
         // navigation refreshes do not stack event handlers or modals.
         this.auditFull = null;
         this.countSeq = 0;
-        // The node management page asks for a refresh after every mutation.
-        $(window).off("lightstar:zones-changed.navigation")
-            .on("lightstar:zones-changed.navigation", () => this.node());
         this.refresh();
     }
 
@@ -110,7 +106,6 @@ export class NavigationWid extends Widget {
                 tokenGroups: tokenGroups,
             })));
             forceActive(this.active);
-            this.node();
             $(this.parent).html(this.view);
             this.auditPanel();
             this.bindCollapse();
@@ -158,7 +153,6 @@ export class NavigationWid extends Widget {
                 showAutomation: Permission.canAutomation(),
                 tokenGroups: Permission.isToken() ? Permission.groups() : [],
             }));
-            this.node();
             $(this.parent).html(this.view);
             this.auditPanel();
             this.bindCollapse();
@@ -302,75 +296,6 @@ export class NavigationWid extends Widget {
             () => update("automation", "—"));
     }
 
-    nodeName(host, view) {
-        view = view || this.view;
-        if (host === "") {
-            view.find("node-name").text('localhost');
-        } else {
-            view.find("node-name").text(host);
-        }
-    }
-
-    node() {
-        let view = this.view;
-        let host = Location.query('node');
-
-        this.nodeName(host);
-        new ZoneApi().list(this, (data) => {
-            let menu = view.find("#node");
-            if (menu.length === 0) {
-                return;
-            }
-            let zones = Array.isArray(data.resp) ? data.resp : ((data.resp && data.resp.items) || []);
-            menu.empty();
-            menu.append($("<div>").addClass("dropdown-header").text(I18N.i("zone")));
-            for (let zone of zones) {
-                let name = zone && zone.name ? String(zone.name) : "";
-                if (!name) {
-                    continue;
-                }
-                // The local node is addressed by an empty node query value.
-                let local = zone.url === '';
-                let value = local ? '' : name;
-                let item = $("<a>")
-                    .addClass("dropdown-item js-node-switch")
-                    .attr("data", value);
-                item.append($("<span>").addClass("node-zone-name").text(name));
-                item.append(
-                    $("<span>")
-                        .addClass("node-zone-badge " + (local ? "is-local" : "is-remote"))
-                        .text(I18N.i(local ? "local" : "remote"))
-                );
-                menu.append(item);
-            }
-            menu.find("a.js-node-switch").each(function () {
-                let value = $(this).attr("data") || "";
-                $(this).toggleClass("active", value === (host || ""));
-            });
-            menu.find("a.js-node-switch").on('click', function (e) {
-                let value = $(this).attr("data");
-                // reset host.
-                Location.query('node', value);
-                Api.host(value);
-                // force to instances
-                Location.set("/instances");
-            });
-            if (this.isAdmin) {
-                menu.append($("<div>").addClass("dropdown-divider"));
-                let manage = $("<a>")
-                    .addClass("dropdown-item js-manage-nodes")
-                    .attr("href", "javascript:void(0)")
-                    .append($("<i>").addClass("bi bi-hdd-network").attr("aria-hidden", "true"))
-                    .append($("<span>").text(I18N.i("manage nodes")));
-                manage.on('click', (e) => {
-                    e.preventDefault();
-                    Location.set("/zones");
-                });
-                menu.append(manage);
-            }
-        });
-    }
-
     fullscreen() {
         let el = document.documentElement;
         let rfs = el.requestFullScreen
@@ -414,18 +339,6 @@ export class NavigationWid extends Widget {
                 <img src="/static/images/lightstar.svg" width="30" height="30" alt="">
                 <span class="brand-name">{{'lightstar' | i}}</span>
             </a>
-            <!-- Zone -->
-            <ul class="navbar-nav nav-zone-top">
-                <li class="nav-item dropdown">
-                    <a id="nodeMore" class="nav-link dropdown-toggle" href="javascript:void(0)" data-toggle="dropdown" aria-haspopup="true"
-                       aria-expanded="false">
-                        <node-name>localhost</node-name>
-                    </a>
-                    <div id="node" class="dropdown-menu" aria-labelledby="nodeMore">
-                        <a class="dropdown-item" data="">default</a>
-                    </div>
-                </li>
-            </ul>
             <!-- Rail collapse (desktop only) -->
             <button id="nav-collapse" type="button" class="nav-collapse"
                     aria-label="{{'collapse navigation' | i}}" title="{{'collapse navigation' | i}}"

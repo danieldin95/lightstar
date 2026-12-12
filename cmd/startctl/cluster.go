@@ -21,13 +21,6 @@ func (c *commands) cluster(args []string) int {
 	if len(args) == 0 {
 		return c.missing("cluster node|instances|health ...")
 	}
-	// --host rewrites /api/ paths to /host/{name}/api/..., which is a node
-	// proxy. The cluster surface is manager-only, so refuse the combination
-	// instead of silently sending the request to the wrong endpoint.
-	if c.client.host != "" {
-		fmt.Fprintln(os.Stderr, "startctl: cluster commands target the manager itself; drop --host")
-		return 2
-	}
 	switch args[0] {
 	case "node":
 		return c.clusterNode(args[1:])

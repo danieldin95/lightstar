@@ -64,7 +64,7 @@ func (ConsoleV1) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer dom.Free()
-	if !CanAccessInstance(&user, "", dom.UUID, dom.Name) {
+	if !CanAccessInstance(&user, dom.UUID, dom.Name) {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "access to instance denied")
 		return
 	}

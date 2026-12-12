@@ -111,20 +111,4 @@ export class Location {
         this.href(this.url() + '#' + this.get() + (query ? '?' + query : ''));
     }
 
-    // The node= parameter selects the API host. A zone without a default URL
-    // must not invent an empty one, and the parameter is replaced instead of
-    // appended so reloading a page cannot pile up duplicate entries.
-    static node(defaultHost) {
-        const current = this.query('node');
-        if (current && current !== 'undefined' && current !== 'null') {
-            return current;
-        }
-        const fallback = defaultHost || "";
-        const listed = this.list().some(([key]) => key === 'node');
-        if (fallback || listed) {
-            this.replace('node', fallback);
-            return fallback || undefined;
-        }
-        return undefined;
-    }
 }

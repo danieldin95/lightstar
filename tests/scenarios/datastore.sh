@@ -63,9 +63,7 @@ scenario_datastore() {
     if cli_check "list ISO images" datastore iso "$alias"; then
         expect_item name "$ISO_NAME"
     fi
-    local target=()
-    [[ -z "$ZONE_HOST" ]] || target=(--host "$ZONE_HOST")
-    if cli "${target[@]}" datastore volume download "$CREATED_STORE" "$ISO_NAME" >"$WORK/download.iso" &&
+    if cli datastore volume download "$CREATED_STORE" "$ISO_NAME" >"$WORK/download.iso" &&
         cmp -s "$WORK/$ISO_NAME" "$WORK/download.iso"; then
         ok "downloaded ISO matches upload"
     else

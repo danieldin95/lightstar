@@ -4,7 +4,7 @@ import {Toast} from "../lib/toast.js";
 const BASE = "/api/user";
 
 // Admin-only user management. These calls use explicit /api/user URLs: users
-// are always managed on the local node, never through the selected zone.
+// are always managed on the local server.
 export class UsersApi {
     constructor(props) {
         this.props = props || {};

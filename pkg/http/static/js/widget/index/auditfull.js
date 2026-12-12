@@ -8,7 +8,7 @@ const MODAL_ID = "#auditFullModal";
 const DETAIL_ID = "#auditFullDetailModal";
 const PAGE_SIZE = 50;
 const FILTERS = [
-    '#af-q', '#af-user', '#af-action', '#af-node',
+    '#af-q', '#af-user', '#af-action',
     '#af-method', '#af-status', '#af-from', '#af-to',
 ];
 
@@ -44,7 +44,6 @@ export class AuditFullWid extends Widget {
             q: this.val('#af-q').trim(),
             user: this.val('#af-user'),
             action: this.val('#af-action'),
-            node: this.val('#af-node'),
             method: this.val('#af-method'),
             statusClass: this.val('#af-status'),
             from: this.val('#af-from'),
@@ -116,12 +115,6 @@ export class AuditFullWid extends Widget {
                                         </select>
                                     </div>
                                     <div class="form-group col-6 col-md-3">
-                                        <label class="audit-filter-label" for="af-node">{{'node' | i}}</label>
-                                        <select id="af-node" class="form-control form-control-sm">
-                                            <option value="">{{'any' | i}}</option>
-                                        </select>
-                                    </div>
-                                    <div class="form-group col-6 col-md-3">
                                         <label class="audit-filter-label" for="af-method">{{'method' | i}}</label>
                                         <select id="af-method" class="form-control form-control-sm">
                                             <option value="">{{'any' | i}}</option>
@@ -171,7 +164,6 @@ export class AuditFullWid extends Widget {
                                     <th>{{'time' | i}}</th>
                                     <th>{{'user' | i}}</th>
                                     <th>{{'action' | i}}</th>
-                                    <th>{{'node' | i}}</th>
                                     <th>{{'target' | i}}</th>
                                     <th>{{'method' | i}}</th>
                                     <th>{{'status' | i}}</th>
@@ -235,9 +227,6 @@ export class AuditFullWid extends Widget {
                             </div>
                             <div class="history-detail-fact">
                                 <dt>{{'action' | i}}</dt><dd data-af-detail="action"></dd>
-                            </div>
-                            <div class="history-detail-fact">
-                                <dt>{{'node' | i}}</dt><dd data-af-detail="node"></dd>
                             </div>
                             <div class="history-detail-fact">
                                 <dt>{{'method' | i}}</dt><dd data-af-detail="method"></dd>
@@ -364,7 +353,6 @@ export class AuditFullWid extends Widget {
         this.api.meta((resp) => {
             this.fillSelect('#af-user', AuditApi.users(resp));
             this.fillSelect('#af-action', AuditApi.actions(resp));
-            this.fillSelect('#af-node', AuditApi.nodes(resp));
         }, () => {
             // The filters still work without the distinct value lists.
         });
@@ -425,7 +413,6 @@ export class AuditFullWid extends Widget {
             dateDisplay: this.formatDate(item.date),
             user: item.user || "-",
             action: item.action || "-",
-            node: item.node || "localhost",
             method: method || "-",
             methodClass: this.methodClass(method),
             url: item.url || "-",
@@ -475,7 +462,6 @@ export class AuditFullWid extends Widget {
                 <td class="cell-audit-time">{{v.dateDisplay}}</td>
                 <td class="cell-audit-user">{{v.user}}</td>
                 <td class="cell-audit-action">{{v.action}}</td>
-                <td class="cell-audit-node">{{v.node}}</td>
                 <td class="cell-audit-target">
                     <span class="audit-target">{{v.target}}</span>
                     <span class="audit-url" title="{{v.url}}">{{v.url}}</span>
@@ -550,7 +536,7 @@ export class AuditFullWid extends Widget {
             .removeClass('is-ok is-fail')
             .addClass(failed ? 'is-fail' : 'is-ok')
             .text(item.status === "-" ? I18N.i("unknown") : String(item.status));
-        for (let field of ['date', 'user', 'action', 'node', 'method', 'url', 'target', 'status', 'result', 'client']) {
+        for (let field of ['date', 'user', 'action', 'method', 'url', 'target', 'status', 'result', 'client']) {
             let value = item[field] || "-";
             if (field === 'date') {
                 value = this.formatDate(item[field]);

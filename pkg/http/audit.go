@@ -34,20 +34,13 @@ func auditMethodVerb(method string) string {
 	}
 }
 
-// auditRequest derives the node, action and target of an API write from its
-// request path. Actions are stable product labels such as "instance.start",
-// "user.password" and "zone.delete" and are used for filtering the audit log.
-func auditRequest(method, rawPath string) (node, action, target string) {
+// auditRequest derives the action and target of an API write from its
+// request path. Actions are stable product labels such as "instance.start"
+// and "user.password" and are used for filtering the audit log.
+func auditRequest(method, rawPath string) (action, target string) {
 	path := rawPath
-	if strings.HasPrefix(path, "/host/") {
-		rest := strings.TrimPrefix(path, "/host/")
-		if idx := strings.IndexByte(rest, '/'); idx > 0 {
-			node = rest[:idx]
-			path = rest[idx:]
-		}
-	}
 	if !strings.HasPrefix(path, "/api/") {
-		return node, "", ""
+		return "", ""
 	}
 	parts := strings.Split(strings.TrimPrefix(path, "/api/"), "/")
 	// Versioned routes (/api/v1/...) keep the same audit vocabulary.
@@ -56,7 +49,7 @@ func auditRequest(method, rawPath string) (node, action, target string) {
 		parts = parts[1:]
 	}
 	if len(parts) == 0 || parts[0] == "" {
-		return node, "", ""
+		return "", ""
 	}
 	resource := parts[0]
 	rest := parts[1:]
@@ -66,15 +59,15 @@ func auditRequest(method, rawPath string) (node, action, target string) {
 	verb := auditMethodVerb(method)
 	for _, segment := range rest {
 		if _, ok := auditActionSegments[segment]; ok {
-			return node, resource + "." + segment, target
+			return resource + "." + segment, target
 		}
 	}
 	if len(rest) >= 2 {
 		if _, ok := auditSubresources[rest[1]]; ok {
-			return node, resource + "." + rest[1] + "." + verb, target
+			return resource + "." + rest[1] + "." + verb, target
 		}
 	}
-	return node, resource + "." + verb, target
+	return resource + "." + verb, target
 }
 
 // auditResult bounds the response message stored in the audit log.

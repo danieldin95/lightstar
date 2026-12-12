@@ -88,10 +88,6 @@ func cachePolicy(path string) (time.Duration, time.Duration, bool) {
 		return 0, 0, false
 	case strings.HasPrefix(path, "/api/proxy"):
 		return 0, 0, false
-	case strings.HasPrefix(path, "/api/zone"):
-		// The node list is in-memory and changes from the Zones page; never
-		// serve a stale list after adding, editing or deleting a node.
-		return 0, 0, false
 	case strings.HasPrefix(path, "/api/hyper/history"):
 		// Small in-memory query; the chart auto-refreshes and must see the
 		// current window end instead of a stale one.

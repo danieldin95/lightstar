@@ -46,7 +46,7 @@ func v1Guest(w http.ResponseWriter, r *http.Request) (*compute.Domain, schema.Us
 		ErrorJson(w, http.StatusNotFound, "not_found", "guest not found")
 		return nil, schema.User{}, false
 	}
-	if !CanAccessInstance(&user, "", dom.UUID, dom.Name) {
+	if !CanAccessInstance(&user, dom.UUID, dom.Name) {
 		_ = dom.Free()
 		ErrorJson(w, http.StatusForbidden, "forbidden", "access to instance denied")
 		return nil, schema.User{}, false

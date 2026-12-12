@@ -27,13 +27,11 @@ Options:
   --insecure           skip TLS verification (default true, use --verify to check)
   --timeout <seconds>  request timeout (default 30)
   --json               print the raw JSON answer
-  --host <name>        target a configured Dashboard host
 
 Commands:
   version                        server version and user
   hyper                          hypervisor address and capacity
   hyper stats                    Dashboard capacity and resource counts
-  zone                           configured zones
   audit [--csv]                   audit log with CSV export
   bridge list                    list node bridges and libvirt bridges
   bridge show <name>             show members and available interfaces
@@ -227,7 +225,6 @@ func run(args []string) int {
 	fs.BoolVar(&opts.json, "json", false, "")
 	fs.IntVar(&opts.timeout, "timeout", 30, "")
 	verify := fs.Bool("verify", false, "verify the TLS certificate")
-	host := fs.String("host", "", "target a configured Dashboard host")
 	help := fs.Bool("help", false, "show this help")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -253,7 +250,6 @@ func run(args []string) int {
 
 	c := NewClient(opts.url, opts.user, opts.password, opts.insecure, time.Duration(opts.timeout)*time.Second)
 	c.Token = opts.token
-	c.host = *host
 	cmd := &commands{client: c, json: opts.json}
 	rest := fs.Args()
 	switch rest[0] {
@@ -270,8 +266,6 @@ func run(args []string) int {
 		return cmd.bridge(rest[1:])
 	case "passwd":
 		return cmd.changePassword(rest[1:])
-	case "zone":
-		return cmd.zone()
 	case "guest":
 		return cmd.guest(rest[1:])
 	case "datastore":
@@ -365,28 +359,6 @@ func (c *commands) hyper() int {
 	fmt.Printf("host     %s\n", info.Hyper.Host)
 	fmt.Printf("cpu      %d\n", info.Hyper.CpuNum)
 	fmt.Printf("memory   %s\n", humanBytes(info.Hyper.MemTotal))
-	return 0
-}
-
-func (c *commands) zone() int {
-	raw, err := c.client.Get("/api/zone")
-	if err != nil {
-		return c.fail(err)
-	}
-	hosts := []host{}
-	if err := json.Unmarshal(raw, &hosts); err != nil {
-		return c.fail(err)
-	}
-	if c.json {
-		fmt.Println(string(raw))
-		return 0
-	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tURL\tUSER")
-	for _, h := range hosts {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", h.Name, h.Url, h.Username)
-	}
-	_ = w.Flush()
 	return 0
 }
 

@@ -8,9 +8,7 @@ import {Instances} from "./container/instances.js"
 import {Networks} from "./container/networks.js";
 import {DataStores} from "./container/datastores.js";
 import {Users} from "./container/users.js";
-import {Zones} from "./container/zones.js";
 import {Automation} from "./container/automation.js";
-import {Api} from "./api/api.js";
 import {Role} from "./lib/role.js";
 
 export class Routes {
@@ -119,16 +117,6 @@ export class Routes {
                 },
             },
             {
-                prefix: "/zones",
-                admin: true,
-                function: () => {
-                    new Zones({
-                        parent: props.container,
-                        name: props.hyper.attr('name'),
-                    });
-                },
-            },
-            {
                 // The cluster console moved to the standalone PolarStar
                 // listener. Keep old bookmarks working instead of landing on
                 // the node home page with no instance list.
@@ -154,8 +142,6 @@ export class Routes {
         ];
         this.render();
         window.onhashchange = (e) => {
-            let host = Location.query('node');
-            Api.host(host);
             if (this.props.onchange) {
                 this.props.onchange(e);
             }

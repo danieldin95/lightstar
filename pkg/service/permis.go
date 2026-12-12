@@ -52,7 +52,7 @@ func guestRules(history bool) []Rule {
 	}
 	reads := []string{
 		"/ui", "/ui/index", "/ui/console", "/ui/lite",
-		"/api/hyper", "/api/hyper/statics", "/api/zone",
+		"/api/hyper", "/api/hyper/statics",
 	}
 	if history {
 		reads = append(reads, "/api/history")
@@ -66,25 +66,18 @@ func guestRules(history bool) []Rule {
 		add(rulePath, "get", "path")
 	}
 	add("/api/user/{name}/password", "put", "path")
-	for _, prefix := range []string{"", "/host/{host}"} {
-		if prefix != "" {
-			add(prefix+"/api/hyper", "get", "path")
-			add(prefix+"/api/hyper/statics", "get", "path")
-		}
-		// Explicit collection and instance/device reads; ownership is
-		// enforced by the HTTP role guard, including console and remote-host
-		// requests.
-		for _, rulePath := range []string{
-			"/api/instance", "/api/instance/stats", "/api/instance/{id}",
-			"/api/instance/{id}/{device}", "/api/instance/{id}/snapshot/{name}",
-		} {
-			add(prefix+rulePath, "get", "path")
-		}
-		for _, action := range []string{
-			"title", "start", "shutdown", "reset", "destroy", "suspend", "resume",
-		} {
-			add(prefix+"/api/instance/{id}/"+action, "put", "path")
-		}
+	// Explicit collection and instance/device reads; ownership is enforced by
+	// the HTTP role guard, including console requests.
+	for _, rulePath := range []string{
+		"/api/instance", "/api/instance/stats", "/api/instance/{id}",
+		"/api/instance/{id}/{device}", "/api/instance/{id}/snapshot/{name}",
+	} {
+		add(rulePath, "get", "path")
+	}
+	for _, action := range []string{
+		"title", "start", "shutdown", "reset", "destroy", "suspend", "resume",
+	} {
+		add("/api/instance/{id}/"+action, "put", "path")
 	}
 	return rules
 }
@@ -112,6 +105,9 @@ func legacyGuestRules() []Rule {
 	for _, action := range []string{"", "/title", "/shutdown", "/start", "/reset", "/destroy"} {
 		rules = append(rules, Rule{Path: "/api/instance/{id}" + action, Method: "put", Type: "path", Action: "permit"})
 	}
+	// The /host rules are kept only as a fingerprint of the policy this project
+	// used to ship, so an existing permission.json can still be upgraded to the
+	// current default. The /host proxy no longer exists.
 	for _, action := range []string{"", "/shutdown", "/start", "/reset", "/destroy"} {
 		rules = append(rules, Rule{Path: "/host/{host}/api/instance/{id}" + action, Method: "put", Type: "path", Action: "permit"})
 	}

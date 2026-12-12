@@ -50,7 +50,6 @@ func TestGuestTokenReadsAutomationMetadata(t *testing.T) {
 		{"ci token may not list bridges", http.MethodGet, "/api/bridge", ciToken, "", "", http.StatusForbidden},
 		{"guest password may not list bridges", http.MethodGet, "/api/bridge", "", "bob", "bob-secret", http.StatusForbidden},
 		{"metadata read stays GET-only", http.MethodPost, "/api/bridge", templateToken, "", "", http.StatusForbidden},
-		{"remote proxy stays gated", http.MethodGet, "/host/edge/api/bridge", templateToken, "", "", http.StatusForbidden},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

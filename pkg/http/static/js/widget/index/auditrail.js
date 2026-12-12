@@ -148,13 +148,11 @@ export class AuditRailWid extends Widget {
 
     compactTitle(record, method, status, result) {
         let action = record.action ? `${record.action}${record.target ? " " + record.target : ""}` : "";
-        let node = record.node || "localhost";
         return [
             formatTime(record.date) || "",
             [record.user, record.client].filter(Boolean).join(" · "),
             action,
             `${method} ${record.url || ""}`.trim(),
-            `${I18N.i("node")}: ${node}`,
             status ? `${I18N.i("status")}: ${status}` : "",
             result || "-",
         ].filter(Boolean).join("\n");
@@ -221,9 +219,6 @@ export class AuditRailWid extends Widget {
                     <dt data-audit-label="action"></dt><dd data-audit-detail="action"></dd>
                   </div>
                   <div class="history-detail-fact">
-                    <dt data-audit-label="node"></dt><dd data-audit-detail="node"></dd>
-                  </div>
-                  <div class="history-detail-fact">
                     <dt data-audit-label="client"></dt><dd data-audit-detail="client"></dd>
                   </div>
                   <div class="history-detail-fact">
@@ -258,7 +253,7 @@ export class AuditRailWid extends Widget {
         modal.find("#auditDetailTitle").text(I18N.i("audit detail"));
         modal.find("[data-audit-close]").text(I18N.i("close"));
         modal.find(".close").attr("aria-label", I18N.i("close"));
-        for (const field of ["user", "action", "node", "client", "date", "method", "target", "status", "url", "result"]) {
+        for (const field of ["user", "action", "client", "date", "method", "target", "status", "url", "result"]) {
             modal.find(`[data-audit-label="${field}"]`).text(I18N.i(field));
         }
         modal.on("hidden.bs.modal", () => {
@@ -289,7 +284,6 @@ export class AuditRailWid extends Widget {
             .text((failed ? I18N.i("failed") : I18N.i("success")) + (status ? " · " + status : ""));
         modal.find("[data-audit-detail=\"user\"]").text(record.user || "-");
         modal.find("[data-audit-detail=\"action\"]").text(record.action || "-");
-        modal.find("[data-audit-detail=\"node\"]").text(record.node || "localhost");
         modal.find("[data-audit-detail=\"client\"]").text(record.client || "-");
         modal.find("[data-audit-detail=\"date\"]").text(record.date || "-");
         modal.find("[data-audit-detail=\"method\"]").text(method || "-");

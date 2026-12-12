@@ -2,7 +2,7 @@
 // a #on-all header checkbox and #on-one row checkboxes feeding a toolbar.
 //
 // Differences from lib/checkbox.js: rows may be non-selectable (the signed-in
-// user on the Users page, the local node on the Zones page) and filtering must
+// user on the Users page) and filtering must
 // clear the selection. Select-all therefore only covers visible, selectable
 // rows, and the handlers are rebound with a namespace so a table refresh never
 // stacks duplicate listeners.

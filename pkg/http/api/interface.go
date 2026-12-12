@@ -33,7 +33,7 @@ func (in Interface) List(w http.ResponseWriter, r *http.Request) {
 		Items: make([]schema.Instance, 0, 32),
 	}
 	// domains all instances.
-	Instance{}.GetByUser(&user, "", &domains)
+	Instance{}.GetByUser(&user, &domains)
 	for _, dom := range domains.Items {
 		for _, port := range dom.Interfaces {
 			if port.Source != uuid {

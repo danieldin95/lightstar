@@ -92,9 +92,9 @@ export class DataStores extends PolarStarPage {
             {{/if}}
             {{each items v}}
             <tr class="js-row" data-search="{{v.search}}" data-node="{{v.node}}" data-name="{{v.name}}">
-                <td class="cell-zone-name text-nowrap">
-                    <span class="zone-name">{{v.node}}</span>
-                    {{if v.local}}<span class="zone-role-badge is-local">{{'local' | i}}</span>{{/if}}
+                <td class="cell-node-name text-nowrap">
+                    <span class="node-name">{{v.node}}</span>
+                    {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                 </td>
                 <td>{{v.name}}</td>
                 <td>{{v.type}}</td>

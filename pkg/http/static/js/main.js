@@ -1,5 +1,3 @@
-import {Api} from "./api/api.js";
-import {Location} from "./lib/location.js";
 import {I18N} from "./lib/i18n.js";
 import {NavigationWid, restoreNavState} from "./widget/navigation.js";
 import {Container} from "./container/container.js";
@@ -12,12 +10,6 @@ $(function() {
     let alias = hyper.attr('alias');
     // Reapply the collapsed rail before the navigation renders.
     restoreNavState();
-    // The node= parameter selects the API host. Fall back to the zone default
-    // only when the zone has one: a bare URL must stay clean, and a reload
-    // must not append another empty node= entry.
-    let host = Location.node(hyper.attr('default'));
-
-    Api.host(host);
     Container.alias(alias);
 
     // Safety net: close a form dialog from its cancel button even when the

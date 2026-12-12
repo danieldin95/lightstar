@@ -21,17 +21,12 @@ export class Api {
         } else {
             this.uuids = [];
         }
-        this._host = Api.cleanHost(Api._host)
         // Silent APIs report failures to their caller only, no toast.
         this.silent = props.silent === true;
     }
 
     url(suffix) {
         suffix = suffix || "";
-        let host = Api.cleanHost(this._host);
-        if (host !== "") {
-            return `/host/${host}/api${suffix}`
-        }
         return `/api${suffix}`
     }
 
@@ -104,32 +99,6 @@ export class Api {
 
     // static func.
     static path(url) {
-        url = url || "";
-        let host = Api.cleanHost(this._host);
-        if (host !== "") {
-            return `/host/${host}/${url}`;
-        }
-        return url;
-    }
-
-    // cleanHost normalizes a host that may arrive as an array (repeated node
-    // parameters) or as the literal strings undefined/null.
-    static cleanHost(name) {
-        let host = String(name || "");
-        if (host === "undefined" || host === "null") {
-            return "";
-        }
-        return host;
-    }
-
-    static host(name) {
-        if (name !== undefined) {
-            // A missing route parameter can arrive as the literal string
-            // "undefined" (or as a repeated-parameter array); never turn that
-            // into a /host/undefined/ API prefix.
-            name = String(name)
-            this._host = (name === "undefined" || name === "null") ? "" : name
-        }
-        return this._host
+        return url || "";
     }
 }

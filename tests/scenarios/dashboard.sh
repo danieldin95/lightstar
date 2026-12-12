@@ -14,12 +14,6 @@ scenario_dashboard() {
         [[ "$(get at)" =~ ^[0-9]+$ ]] && ok "guest usage sample time" || bad "guest usage sample time missing"
         [[ "$(get metadata.total)" =~ ^[0-9]+$ ]] && ok "guest usage metadata" || bad "guest usage metadata missing"
     fi
-    if cli_check "configured zones" zone && [[ -n "$ZONE_HOST" ]]; then
-        expect_item name "$ZONE_HOST"
-        if cli_check "list guests through $ZONE_HOST" --host "$ZONE_HOST" guest list; then
-            [[ "$(get items)" == "["* ]] && ok "zone guest list is valid JSON" || bad "zone guest list is missing items"
-        fi
-    fi
     cli_check "host bridges" bridge list
     cli_check "all DHCP leases" network leases
     cli_check "audit log" audit

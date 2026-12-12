@@ -140,24 +140,6 @@ func TestCacheSkipsUploadsAndWrites(t *testing.T) {
 	}
 }
 
-func TestZoneListIsNotCached(t *testing.T) {
-	var calls int64
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt64(&calls, 1)
-		_, _ = w.Write([]byte(`[]`))
-	})
-	cache := newAPICache(8, 1<<20)
-	req := cacheRequest("/api/zone")
-	for i := 0; i < 2; i++ {
-		if cache.Serve(httptest.NewRecorder(), req, "admin", next) {
-			t.Fatal("/api/zone must not be cached")
-		}
-	}
-	if got := atomic.LoadInt64(&calls); got != 0 {
-		t.Fatalf("non-cacheable Serve called the handler %d times", got)
-	}
-}
-
 func TestCachePolicySkipsV1(t *testing.T) {
 	for _, path := range []string{"/api/v1/events", "/api/v1/instance", "/api/v1/token"} {
 		if _, _, ok := cachePolicy(path); ok {

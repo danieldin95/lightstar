@@ -12,7 +12,6 @@ type History struct {
 	Result string `json:"result"`
 
 	Status int    `json:"status,omitempty"` // HTTP status code
-	Node   string `json:"node,omitempty"`   // zone name; empty for the local node
 	Action string `json:"action,omitempty"` // derived operation, e.g. instance.start
 	Target string `json:"target,omitempty"` // guest UUID/name, user, datastore...
 }

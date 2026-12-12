@@ -101,22 +101,15 @@ func TestGuestOwnsInstanceFromMetadata(t *testing.T) {
 	}}
 
 	alice := schema.User{Name: "alice", Type: "guest", Instances: []string{}}
-	if !CanAccessInstance(&alice, "", "uuid-self", "self-created") {
+	if !CanAccessInstance(&alice, "uuid-self", "self-created") {
 		t.Fatal("metadata owner cannot reach the created instance")
 	}
-	if !CanAccessInstance(&alice, "localhost", "uuid-self", "self-created") {
-		t.Fatal("metadata owner cannot reach the created instance via localhost")
-	}
-	// A local metadata owner must not leak access to a remote zone's instance.
-	if CanAccessInstance(&alice, "edge", "uuid-self", "self-created") {
-		t.Fatal("metadata owner reached a remote instance")
-	}
 	bob := schema.User{Name: "bob", Type: "guest", Instances: []string{}}
-	if CanAccessInstance(&bob, "", "uuid-self", "self-created") {
+	if CanAccessInstance(&bob, "uuid-self", "self-created") {
 		t.Fatal("another guest reached the created instance")
 	}
 	admin := schema.User{Name: "admin", Type: "admin"}
-	if !CanAccessInstance(&admin, "", "uuid-self", "self-created") {
+	if !CanAccessInstance(&admin, "uuid-self", "self-created") {
 		t.Fatal("administrator denied by metadata owner check")
 	}
 }

@@ -14,7 +14,6 @@
 #   LIGHTSTAR_STORE     datastore@01     datastore used for the guest disk
 #   LIGHTSTAR_INSECURE  1                skip TLS verification
 #   LIGHTSTAR_STARTCTL  build/startctl   CLI binary
-#   LIGHTSTAR_TEST_HOST                 optional configured zone for proxy checks
 #   LIGHTSTAR_TEST_SERVICE_CONTAINER    optional LightStar container for restart checks
 #
 set -uo pipefail
@@ -30,7 +29,6 @@ TIMEOUT=60
 REPORT=""
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STARTCTL="${LIGHTSTAR_STARTCTL:-$ROOT/build/startctl}"
-ZONE_HOST="${LIGHTSTAR_TEST_HOST:-}"
 LIBVIRT_CONTAINER="${LIGHTSTAR_TEST_LIBVIRT_CONTAINER:-}"
 BRIDGE_TEST_CONTAINER="${LIGHTSTAR_TEST_BRIDGE_CONTAINER:-}"
 SERVICE_CONTAINER="${LIGHTSTAR_TEST_SERVICE_CONTAINER:-}"
@@ -50,7 +48,7 @@ TEMPLATE_NAME="lt-${SUFFIX}.raw"
 STORE_ALIAS=""
 
 usage() {
-    sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do

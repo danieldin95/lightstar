@@ -92,7 +92,6 @@ func (h *History) List(user string) <-chan *schema.History {
 type HistoryFilter struct {
 	User        string
 	Action      string
-	Node        string // "localhost" is treated as the local node
 	Method      string
 	Result      string
 	Search      string
@@ -112,15 +111,6 @@ func (f HistoryFilter) matches(record *schema.History) bool {
 	}
 	if f.Action != "" && record.Action != f.Action {
 		return false
-	}
-	if f.Node != "" {
-		node := f.Node
-		if node == "localhost" {
-			node = ""
-		}
-		if record.Node != node {
-			return false
-		}
 	}
 	if f.Method != "" && !strings.EqualFold(record.Method, f.Method) {
 		return false
@@ -145,7 +135,7 @@ func (f HistoryFilter) matches(record *schema.History) bool {
 	}
 	if f.Search != "" {
 		haystack := strings.ToLower(strings.Join([]string{
-			record.User, record.Action, record.Node, record.Method,
+			record.User, record.Action, record.Method,
 			record.Url, record.Target, record.Result, record.Client,
 		}, " "))
 		if !strings.Contains(haystack, strings.ToLower(f.Search)) {
@@ -194,14 +184,13 @@ func (h *History) Query(filter HistoryFilter) ([]schema.History, int) {
 }
 
 // Facets returns the distinct filter values currently present in the audit
-// log. The local node is reported as "localhost".
-func (h *History) Facets() (users, actions, nodes []string) {
+// log.
+func (h *History) Facets() (users, actions []string) {
 	h.Lock.RLock()
 	defer h.Lock.RUnlock()
 
 	uniqueUsers := make(map[string]struct{})
 	uniqueActions := make(map[string]struct{})
-	uniqueNodes := make(map[string]struct{})
 	for _, record := range h.History {
 		if record == nil {
 			continue
@@ -212,13 +201,8 @@ func (h *History) Facets() (users, actions, nodes []string) {
 		if record.Action != "" {
 			uniqueActions[record.Action] = struct{}{}
 		}
-		node := record.Node
-		if node == "" {
-			node = "localhost"
-		}
-		uniqueNodes[node] = struct{}{}
 	}
-	return sortedKeys(uniqueUsers), sortedKeys(uniqueActions), sortedKeys(uniqueNodes)
+	return sortedKeys(uniqueUsers), sortedKeys(uniqueActions)
 }
 
 func sortedKeys(values map[string]struct{}) []string {

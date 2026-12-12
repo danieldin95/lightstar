@@ -497,8 +497,7 @@ func TestDashboardShellTemplateWiresPermissions(t *testing.T) {
 }
 
 // Guest token sessions may reach the local v1 API (handlers enforce scopes),
-// while the remote host proxy and non-admin password sessions keep the guest
-// path policy.
+// while non-admin password sessions keep the guest path policy.
 func TestTokenGuestMiddlewareScopeGate(t *testing.T) {
 	tokenLoginFixture(t)
 	_, ciPlain := fixtureToken(t, "bob-ci", "bob", []string{service.GroupInstanceWrite})
@@ -508,9 +507,6 @@ func TestTokenGuestMiddlewareScopeGate(t *testing.T) {
 	router := mux.NewRouter()
 	router.Use(server.Middleware)
 	api.V1{}.Router(router)
-	// The real server proxies /host/{name}/api/ through its own route; register
-	// it so the middleware (not the mux 404) decides on the remote request.
-	Host{}.Router(router)
 
 	serve := func(req *http.Request) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -543,15 +539,6 @@ func TestTokenGuestMiddlewareScopeGate(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+adminReadPlain)
 	if w := serve(req); w.Code != http.StatusOK {
 		t.Fatalf("catalog-read local secret = %d %s", w.Code, w.Body.String())
-	}
-
-	// Remote host proxies stay behind the guest path policy for token
-	// identities as well.
-	req = httptest.NewRequest("GET", "http://lightstar/host/edge/api/v1/secret", nil)
-	req.Header.Set("Authorization", "Bearer "+adminReadPlain)
-	w = serve(req)
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "Request not allowed") {
-		t.Fatalf("remote proxy token gate = %d %s", w.Code, w.Body.String())
 	}
 
 	// Password guests keep the historical gate; administrators still pass.

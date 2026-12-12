@@ -71,7 +71,6 @@ func TestDefaultGuestPolicy(t *testing.T) {
 		{"GET", "/ui/lite"},
 		{"GET", "/api/hyper"},
 		{"GET", "/api/hyper/statics"},
-		{"GET", "/api/zone"},
 		{"GET", "/api/audit"},
 		{"GET", "/api/me"},
 		{"GET", "/api/instance"},
@@ -83,8 +82,6 @@ func TestDefaultGuestPolicy(t *testing.T) {
 		{"PUT", "/api/instance/abc/start"},
 		{"PUT", "/api/instance/abc/title"},
 		{"PUT", "/api/user/alice/password"},
-		{"GET", "/host/z1/api/instance"},
-		{"PUT", "/host/z1/api/instance/abc/shutdown"},
 	}
 	for _, c := range allowed {
 		if !hasPath(p, c.method, c.path) {
@@ -102,7 +99,6 @@ func TestDefaultGuestPolicy(t *testing.T) {
 		{"DELETE", "/api/instance/abc"},
 		{"PUT", "/api/instance/abc/undefine"},
 		{"POST", "/api/instance/abc/start"},
-		{"GET", "/host/z1/api/datastore"},
 		{"GET", "/api/instance/abc/../../api/user"},
 	}
 	for _, c := range denied {

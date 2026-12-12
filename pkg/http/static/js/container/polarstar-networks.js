@@ -309,9 +309,9 @@ export class Networks extends PolarStarPage {
             {{each items v}}
             <tr class="js-row" data-search="{{v.search}}" data-name="{{v.name}}"
                 data-node="{{v.node}}" data-state="{{v.state}}">
-                <td class="cell-zone-name text-nowrap">
-                    <span class="zone-name">{{v.node}}</span>
-                    {{if v.local}}<span class="zone-role-badge is-local">{{'local' | i}}</span>{{/if}}
+                <td class="cell-node-name text-nowrap">
+                    <span class="node-name">{{v.node}}</span>
+                    {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                 </td>
                 <td>{{v.name}}</td>
                 <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>

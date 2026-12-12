@@ -525,7 +525,7 @@ func AuthorizeSSHHost(user schema.User, host string) bool {
 	}
 	for _, dom := range listAccessibleDomains(&user) {
 		domain := dom
-		if !CanAccessInstance(&user, "", domain.UUID, domain.Name) {
+		if !CanAccessInstance(&user, domain.UUID, domain.Name) {
 			continue
 		}
 		if service.SERVICE.Meta != nil {
@@ -549,7 +549,7 @@ var listAccessibleDomains = func(user *schema.User) []compute.Domain {
 	}
 	out := make([]compute.Domain, 0, len(domains))
 	for _, dom := range domains {
-		if CanAccessInstance(user, "", dom.UUID, dom.Name) {
+		if CanAccessInstance(user, dom.UUID, dom.Name) {
 			out = append(out, dom)
 		}
 	}

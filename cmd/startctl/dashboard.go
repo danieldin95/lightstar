@@ -223,9 +223,6 @@ func (c *commands) guestDetail(args []string) int {
 		for _, graphics := range instance.Graphics {
 			if graphics.Type == "vnc" {
 				query := url.Values{"id": {instance.UUID}, "title": {instance.Name}, "password": {graphics.Password}}
-				if c.client.host != "" {
-					query.Set("node", c.client.host)
-				}
 				link := c.client.Base + "/ui/console?" + query.Encode()
 				if c.json {
 					return c.output([]byte(strconv.Quote(link)))
@@ -460,7 +457,7 @@ func networkList(value string) []string {
 
 func (c *commands) changePassword(args []string) int {
 	newPassword := os.Getenv("LIGHTSTAR_NEW_PASSWORD")
-	if len(args) != 0 || c.client.host != "" || newPassword == "" {
+	if len(args) != 0 || newPassword == "" {
 		return c.missing("passwd on the local server with LIGHTSTAR_NEW_PASSWORD set")
 	}
 	return c.send("PUT", "/api/user/"+url.PathEscape(c.client.User)+"/password",
@@ -503,14 +500,10 @@ func (c *commands) audit(args []string) int {
 		return c.fail(err)
 	}
 	writer := csv.NewWriter(os.Stdout)
-	_ = writer.Write([]string{"User", "Date", "Client", "Action", "Node", "Method", "URL", "Target", "Status", "Message"})
+	_ = writer.Write([]string{"User", "Date", "Client", "Action", "Method", "URL", "Target", "Status", "Message"})
 	for _, item := range records {
-		node := item.Node
-		if node == "" {
-			node = "localhost"
-		}
 		_ = writer.Write([]string{
-			item.User, item.Date, item.Client, item.Action, node,
+			item.User, item.Date, item.Client, item.Action,
 			item.Method, item.Url, item.Target,
 			strconv.Itoa(item.Status), item.Result,
 		})

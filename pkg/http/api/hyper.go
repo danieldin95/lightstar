@@ -46,7 +46,7 @@ func (h Hyper) Statics(w http.ResponseWriter, r *http.Request) {
 		Items: make([]schema.Instance, 0, 32),
 	}
 	user, _ := GetUser(r)
-	Instance{}.GetByUser(&user, "", &list)
+	Instance{}.GetByUser(&user, &list)
 	for _, obj := range list.Items {
 		switch obj.State {
 		case "running":

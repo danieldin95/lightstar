@@ -920,10 +920,8 @@ select {
         border-top: 1px solid #222222;
     }
 
-    /* Both rail menus open as floating popovers to the right of the rail:
-       the zone menu at the top, the account menu bottom-aligned. This keeps
-       them from covering the navigation and history list. */
-    #navigation #navs .nav-zone-top .dropdown-menu,
+    /* The account rail menu opens as a floating popover to the right of the
+       rail. This keeps it from covering the navigation and history list. */
     #navigation #navs .nav-user .dropdown-menu {
         position: absolute;
         z-index: 1050;
@@ -938,14 +936,6 @@ select {
         transform: none !important;
     }
 
-    #navigation #navs .nav-zone-top .dropdown-menu {
-        top: calc(100% + .5rem) !important;
-        bottom: auto !important;
-        left: 0 !important;
-        right: auto !important;
-        width: 200px;
-    }
-
     #navigation #navs .nav-user .dropdown-menu {
         top: auto !important;
         bottom: 0 !important;
@@ -954,7 +944,6 @@ select {
         width: 220px;
     }
 
-    #navigation #navs .nav-zone-top .dropdown-menu::before,
     #navigation #navs .nav-user .dropdown-menu::before {
         content: "";
         position: absolute;
@@ -965,17 +954,11 @@ select {
         transform: rotate(45deg);
     }
 
-    #navigation #navs .nav-zone-top .dropdown-menu::before {
-        top: -.34rem;
-        left: 2.1rem;
-    }
-
     #navigation #navs .nav-user .dropdown-menu::before {
         bottom: .9rem;
         left: -.34rem;
     }
 
-    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item,
     #navigation #navs .nav-user .dropdown-menu .dropdown-item {
         display: flex;
         align-items: center;
@@ -988,7 +971,6 @@ select {
         white-space: nowrap;
     }
 
-    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item i,
     #navigation #navs .nav-user .dropdown-menu .dropdown-item i {
         width: 1rem;
         color: #989898;
@@ -996,15 +978,12 @@ select {
         text-align: center;
     }
 
-    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item:hover,
-    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item:focus,
     #navigation #navs .nav-user .dropdown-menu .dropdown-item:hover,
     #navigation #navs .nav-user .dropdown-menu .dropdown-item:focus {
         background: #1b1b1b;
         color: #ffffff;
     }
 
-    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-header,
     #navigation #navs .nav-user .dropdown-menu .dropdown-header {
         padding: .25rem .55rem .2rem;
         color: #989898;
@@ -1033,20 +1012,11 @@ select {
         white-space: nowrap;
     }
 
-    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item.active,
     #navigation #navs .nav-user .dropdown-menu .dropdown-item.active {
         background: #1c1c1c;
         color: #ffffff;
     }
 
-    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-item.active::after {
-        content: "\2713";
-        margin-left: auto;
-        color: #38bdf8;
-        font-size: .75rem;
-    }
-
-    #navigation #navs .nav-zone-top .dropdown-menu .dropdown-divider,
     #navigation #navs .nav-user .dropdown-menu .dropdown-divider {
         margin: .3rem .25rem;
         border-top-color: #202020;
@@ -1108,7 +1078,6 @@ select {
         gap: .5rem;
     }
 
-    html.nav-collapsed #navigation #navs .nav-zone-top,
     html.nav-collapsed #navigation #navs .nav-history,
     html.nav-collapsed #navigation #navs .nav-user-name,
     html.nav-collapsed #navigation #navs .nav-count,
@@ -5114,81 +5083,16 @@ select {
     text-align: center;
 }
 
-.instance-assign-warning {
-    margin-top: .35rem;
-    color: #fbbf24;
-    font-size: .7rem;
-}
-
-/* Zone (node) management ------------------------------------------------- */
-#node .dropdown-item {
-    display: flex;
-    align-items: center;
-    gap: .45rem;
-}
-
-#node .dropdown-item.js-manage-nodes {
-    display: flex;
-    align-items: center;
-    gap: .5rem;
-}
-
-#node .dropdown-item.js-manage-nodes i {
-    width: 1rem;
-    color: #989898;
-    font-size: .85rem;
-    text-align: center;
-}
-
-.node-zone-name {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.node-zone-badge {
-    flex: 0 0 auto;
-    margin-left: auto;
-    padding: .02rem .32rem;
-    border: 1px solid #232323;
-    border-radius: 999px;
-    background: rgba(156, 156, 156, .1);
-    color: #a0a0a0;
-    font-size: .55rem;
-    font-weight: 600;
-    letter-spacing: .04em;
-    line-height: 1.5;
-    text-transform: uppercase;
-}
-
-.node-zone-badge.is-local {
-    border-color: rgba(52, 211, 153, .35);
-    background: rgba(52, 211, 153, .1);
-    color: #a7f3d0;
-}
-
-.node-zone-badge.is-remote {
-    border-color: rgba(56, 189, 248, .35);
-    background: rgba(56, 189, 248, .1);
-    color: #bae6fd;
-}
-
-#zones .card-body-tbl .table {
-    min-width: 860px;
-}
-
-.cell-zone-name {
+.cell-node-name {
     color: #f0f0f0;
     font-weight: 600;
 }
 
-.zone-name {
+.node-name {
     margin-right: .4rem;
 }
 
-.zone-role-badge {
+.node-role-badge {
     display: inline-flex;
     align-items: center;
     padding: .05rem .35rem;
@@ -5202,29 +5106,19 @@ select {
     text-transform: uppercase;
 }
 
-.zone-role-badge.is-local {
+.node-role-badge.is-local {
     border-color: rgba(52, 211, 153, .45);
     background: rgba(52, 211, 153, .12);
     color: #a7f3d0;
 }
 
-.zone-role-badge.is-remote {
+.node-role-badge.is-remote {
     border-color: rgba(56, 189, 248, .45);
     background: rgba(56, 189, 248, .12);
     color: #bae6fd;
 }
 
-.zone-hostname {
-    display: block;
-    max-width: 22rem;
-    overflow: hidden;
-    color: #f0f0f0;
-    font-size: .8rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.zone-url {
+.node-url {
     display: block;
     max-width: 24rem;
     margin-top: .1rem;
@@ -5234,22 +5128,6 @@ select {
     font-size: .68rem;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-
-.cell-zone-username {
-    color: #d6d6d6;
-}
-
-.zone-empty-hint td {
-    color: #a0a0a0;
-    font-size: .76rem;
-    text-align: center;
-    white-space: normal;
-}
-
-.zone-empty-hint i {
-    margin-right: .35rem;
-    color: #989898;
 }
 
 /* Dashboard user-management card ----------------------------------------- */
@@ -5321,10 +5199,9 @@ select {
     }
 }
 
-/* User/zone pages grow with their tables instead of being clipped by the
-   global .card-body max-height (the tables scroll horizontally only). */
-.users-page .card-body,
-.zones-page .card-body {
+/* User pages grow with their tables instead of being clipped by the global
+   .card-body max-height (the tables scroll horizontally only). */
+.users-page .card-body {
     max-height: none;
     overflow: visible;
 }
@@ -5470,11 +5347,6 @@ select {
 
 .cell-audit-action {
     color: #bae6fd;
-    font-size: .74rem;
-}
-
-.cell-audit-node {
-    color: #d6d6d6;
     font-size: .74rem;
 }
 

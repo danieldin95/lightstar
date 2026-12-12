@@ -19,17 +19,17 @@ func auditAPIFixture(t *testing.T) {
 	t.Cleanup(func() { service.SERVICE.History = oldHistory })
 	h := &service.History{}
 	base := time.Date(2026, 12, 6, 10, 0, 0, 0, time.Local)
-	add := func(user, method, path, action, node, target, result string, status int, offset time.Duration) {
+	add := func(user, method, path, action, target, result string, status int, offset time.Duration) {
 		h.Add(&schema.History{
 			User: user, Date: base.Add(offset).Format(time.RFC3339),
-			Method: method, Url: path, Action: action, Node: node,
+			Method: method, Url: path, Action: action,
 			Target: target, Result: result, Status: status, Client: "10.0.0.1:4444",
 		})
 	}
-	add("admin", "PUT", "/api/instance/vm-1/start", "instance.start", "", "vm-1", "success", 200, 0)
-	add("alice", "POST", "/api/zone", "zone.create", "", "node-a", "success", 200, time.Minute)
-	add("bob", "PUT", "/host/node-a/api/instance/vm-2/title", "instance.title", "node-a", "vm-2", "forbidden", 403, 2*time.Minute)
-	add("alice", "DELETE", "/api/user/bob", "user.delete", "", "bob", "conflict", 409, 3*time.Minute)
+	add("admin", "PUT", "/api/instance/vm-1/start", "instance.start", "vm-1", "success", 200, 0)
+	add("alice", "POST", "/api/template", "template.create", "tpl-1", "success", 200, time.Minute)
+	add("bob", "PUT", "/api/instance/vm-2/title", "instance.title", "vm-2", "forbidden", 403, 2*time.Minute)
+	add("alice", "DELETE", "/api/user/bob", "user.delete", "bob", "conflict", 409, 3*time.Minute)
 	service.SERVICE.History = h
 }
 
@@ -88,7 +88,7 @@ func TestAuditAPIAccessAndPaging(t *testing.T) {
 	}
 
 	query := url.Values{
-		"user": {"alice"}, "action": {"user.delete"}, "node": {"localhost"},
+		"user": {"alice"}, "action": {"user.delete"},
 		"method": {"delete"}, "statusClass": {"4"}, "q": {"conflict"},
 		"limit": {"2"}, "offset": {"0"},
 	}
@@ -102,7 +102,7 @@ func TestAuditAPIAccessAndPaging(t *testing.T) {
 	w = auditGet(t, "/api/audit?"+query.Encode(), "admin", "admin-pw")
 	list = decodeAudit(t, w)
 	if list.Metadata.Total != 4 || list.Metadata.Size != 2 || list.Metadata.Offset != 1 ||
-		list.Items[0].Action != "instance.title" || list.Items[1].Action != "zone.create" {
+		list.Items[0].Action != "instance.title" || list.Items[1].Action != "template.create" {
 		t.Fatalf("paged audit = %+v", list)
 	}
 
@@ -134,12 +134,11 @@ func TestAuditAPIMetaAndExport(t *testing.T) {
 	var meta struct {
 		Users   []string `json:"users"`
 		Actions []string `json:"actions"`
-		Nodes   []string `json:"nodes"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &meta); err != nil {
 		t.Fatal(err)
 	}
-	if len(meta.Users) != 3 || meta.Nodes[0] != "localhost" || len(meta.Actions) != 4 {
+	if len(meta.Users) != 3 || len(meta.Actions) != 4 {
 		t.Fatalf("meta = %+v", meta)
 	}
 
@@ -154,7 +153,7 @@ func TestAuditAPIMetaAndExport(t *testing.T) {
 		t.Fatalf("export content type = %q", w.Header().Get("Content-Type"))
 	}
 	body := w.Body.String()
-	if !strings.Contains(body, "Date,User,Action,Node,Method,URL,Target,Status,Result,Client") {
+	if !strings.Contains(body, "Date,User,Action,Method,URL,Target,Status,Result,Client") {
 		t.Fatalf("missing header: %s", body)
 	}
 	if strings.Count(body, "\n") != 3 { // header + two alice records
