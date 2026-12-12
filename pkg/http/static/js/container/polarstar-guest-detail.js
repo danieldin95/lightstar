@@ -519,6 +519,7 @@ export class GuestDetail extends PolarStarPage {
             this.confirm({title: "remove", prompt: "remove guest", name}, () => {
                 this.api.deleteInstance(this.uuid, this.node, () => {
                     Alert.success(this.api.tasks, I18N.i("action completed"));
+                    document.dispatchEvent(new Event("polarstar:stats"));
                     window.location.hash = "#/guests";
                 }, (err) => {
                     Alert.danger(this.api.tasks, this.reason(err));

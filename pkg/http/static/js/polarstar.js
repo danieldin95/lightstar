@@ -16,6 +16,7 @@ import {NetworkDetail} from "./container/polarstar-network-detail.js";
 import {DataStoreDetail} from "./container/polarstar-datastore-detail.js";
 import {Networks} from "./container/polarstar-networks.js";
 import {DataStores} from "./container/polarstar-datastores.js";
+import {initPolarStarMenu, restorePolarStarMenu} from "./widget/polarstar-menu.js";
 
 const PAGES = {
     cluster: Cluster,
@@ -158,6 +159,8 @@ $(function () {
             }
         });
 
+        restorePolarStarMenu();
+        initPolarStarMenu();
         new PolarStarRouter({parent: "#container"}).start();
     });
 });

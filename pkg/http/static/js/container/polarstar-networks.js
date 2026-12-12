@@ -235,6 +235,7 @@ export class Networks extends PolarStarPage {
             this.setFormBusy("#create-modal", false);
             this.closeForm("#create-modal");
             Alert.success(this.api.tasks, I18N.i("network created"));
+            document.dispatchEvent(new Event("polarstar:stats"));
             this.refresh();
         }, (err) => {
             if (!this.alive) {

@@ -5,6 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" type="image/svg+xml" href="/static/images/polarstar-favicon.svg">
     <title>PolarStar</title>
+    <script>
+        // Restore the collapsed rail before paint; the module keeps it in sync
+        // and owns the toggle. Storage may be unavailable in private mode.
+        try {
+            if (localStorage.getItem("polarstar.nav-collapsed") === "1") {
+                document.documentElement.classList.add("polarstar-collapsed");
+            }
+        } catch (e) {
+            // Keep the rail expanded.
+        }
+    </script>
     <!-- Bootstrap CSS -->
     <link rel="stylesheet" href="/static/asset/bootstrap/4.0.0/css/bootstrap.css">
     <!-- Bootstrap icons -->
@@ -166,6 +177,150 @@
             letter-spacing: .06em;
             font-size: 11.5px;
         }
+
+        /* Collapsible rail and per-menu counters. The state lives on <html>
+           so only CSS changes when the rail folds; the menu markup is not
+           re-rendered by the router. */
+        .polarstar-side {
+            transition: flex-basis .18s ease, width .18s ease, padding .18s ease;
+        }
+        .polarstar-brand-row {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            padding: 0 2px 14px;
+        }
+        .polarstar-brand-row .polarstar-brand {
+            flex: 1 1 auto;
+            min-width: 0;
+            padding: 2px 6px;
+        }
+        .polarstar-collapse {
+            flex: 0 0 auto;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 26px;
+            height: 26px;
+            padding: 0;
+            border: 1px solid transparent;
+            border-radius: 7px;
+            background: transparent;
+            color: #8a8a8a;
+            font-size: 11px;
+            line-height: 1;
+        }
+        .polarstar-collapse:hover,
+        .polarstar-collapse:focus {
+            color: #e3e3e3;
+            background: rgba(156, 156, 156, .12);
+            outline: none;
+        }
+        .polarstar-collapse .bi {
+            transition: transform .18s ease;
+        }
+        .polarstar-tab {
+            position: relative;
+        }
+        .polarstar-tab-count {
+            flex: 0 0 auto;
+            min-width: 2rem;
+            margin-left: auto;
+            padding: 0 .35rem;
+            border-radius: 999px;
+            background: rgba(156, 156, 156, .14);
+            color: #a0a0a0;
+            font-size: 10.5px;
+            font-weight: 600;
+            line-height: 1.55;
+            text-align: center;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+        .polarstar-tab.active .polarstar-tab-count {
+            background: rgba(56, 189, 248, .18);
+            color: #bae6fd;
+        }
+        .polarstar-side-foot {
+            flex-direction: column;
+            gap: 6px;
+        }
+        .polarstar-foot-logout {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        @media (min-width: 768px) {
+            html.polarstar-collapsed .polarstar-side {
+                flex-basis: 74px;
+                padding-left: 4px;
+                padding-right: 4px;
+            }
+            html.polarstar-collapsed .polarstar-brand-row {
+                justify-content: center;
+                gap: 2px;
+                padding: 0 0 14px;
+            }
+            html.polarstar-collapsed .polarstar-brand {
+                flex: 0 0 auto;
+                padding: 2px 0;
+                gap: 0;
+            }
+            html.polarstar-collapsed .polarstar-brand span,
+            html.polarstar-collapsed .polarstar-tab-label,
+            html.polarstar-collapsed .polarstar-foot-version,
+            html.polarstar-collapsed .polarstar-foot-logout span {
+                display: none;
+            }
+            html.polarstar-collapsed .polarstar-brand img {
+                width: 24px;
+                height: 24px;
+            }
+            html.polarstar-collapsed .polarstar-collapse {
+                width: 20px;
+                height: 20px;
+                font-size: 9px;
+            }
+            html.polarstar-collapsed .polarstar-collapse .bi {
+                transform: rotate(180deg);
+            }
+            html.polarstar-collapsed .polarstar-tab {
+                justify-content: center;
+                gap: 0;
+                padding: 8px 4px;
+            }
+            html.polarstar-collapsed .polarstar-tab .bi {
+                width: auto;
+                font-size: 16px;
+            }
+            html.polarstar-collapsed .polarstar-tab-count {
+                position: absolute;
+                top: 2px;
+                right: 2px;
+                min-width: 0;
+                margin: 0;
+                padding: 0 3px;
+                font-size: 9px;
+                line-height: 14px;
+            }
+            html.polarstar-collapsed .polarstar-side-foot {
+                justify-content: center;
+                padding: 8px 0;
+            }
+            html.polarstar-collapsed .polarstar-foot-logout {
+                gap: 0;
+                font-size: 14px;
+            }
+        }
+        @media (max-width: 767.98px) {
+            .polarstar-collapse {
+                display: none;
+            }
+            .polarstar-brand-row {
+                padding-bottom: 0;
+            }
+        }
     </style>
 </head>
 <body class="polarstar">
@@ -174,31 +329,43 @@
 </hyper>
 <div class="polarstar-shell">
     <aside class="polarstar-side">
-        <a class="polarstar-brand" href="#/cluster">
-            <img src="/static/images/polarstar.svg" alt="" width="30" height="30">
-            <span>PolarStar</span>
-        </a>
+        <div class="polarstar-brand-row">
+            <a class="polarstar-brand" href="#/cluster">
+                <img src="/static/images/polarstar.svg" alt="" width="30" height="30">
+                <span>PolarStar</span>
+            </a>
+            <button id="polarstar-collapse" type="button" class="polarstar-collapse"
+                    aria-expanded="true" aria-label="Collapse navigation" title="Collapse navigation">
+                <i class="bi bi-chevron-left" aria-hidden="true"></i>
+            </button>
+        </div>
         <nav id="polarstar-tabs" class="polarstar-menu" aria-label="PolarStar sections">
             <a class="polarstar-tab active" href="#/cluster" data-tab="cluster">
                 <i class="bi bi-hdd-rack" aria-hidden="true"></i>
                 <span class="polarstar-tab-label">Cluster</span>
+                <span class="polarstar-tab-count" data-tab-count="cluster" aria-label="">—</span>
             </a>
             <a class="polarstar-tab" href="#/guests" data-tab="guests">
                 <i class="bi bi-window" aria-hidden="true"></i>
                 <span class="polarstar-tab-label">Guests</span>
+                <span class="polarstar-tab-count" data-tab-count="guests" aria-label="">—</span>
             </a>
             <a class="polarstar-tab" href="#/networks" data-tab="networks">
                 <i class="bi bi-diagram-3" aria-hidden="true"></i>
                 <span class="polarstar-tab-label">Networks</span>
+                <span class="polarstar-tab-count" data-tab-count="networks" aria-label="">—</span>
             </a>
             <a class="polarstar-tab" href="#/datastores" data-tab="datastores">
                 <i class="bi bi-hdd-stack" aria-hidden="true"></i>
                 <span class="polarstar-tab-label">Datastores</span>
+                <span class="polarstar-tab-count" data-tab-count="datastores" aria-label="">—</span>
             </a>
         </nav>
         <div class="polarstar-side-foot">
-            <span>{{.Version.Version}}</span>
-            <a href="/ui/login">Log out</a>
+            <span class="polarstar-foot-version">{{.Version.Version}}</span>
+            <a class="polarstar-foot-logout" href="/ui/login">
+                <i class="bi bi-box-arrow-right" aria-hidden="true"></i><span>Log out</span>
+            </a>
         </div>
     </aside>
     <main class="polarstar-main">

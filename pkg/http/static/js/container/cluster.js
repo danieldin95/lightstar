@@ -89,6 +89,7 @@ export class Cluster extends Container {
         this.api.addNode({name: name, url: url, token: token}, () => {
             $(this.id("#add-node-modal")).modal("hide");
             Alert.success("tasks", I18N.i("node created"));
+            document.dispatchEvent(new Event("polarstar:stats"));
             this.refresh();
         }, (err) => {
             fail(ClusterApi.reason(err));
