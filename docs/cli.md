@@ -475,13 +475,14 @@ startctl --json guest show demo-vm | jq -r '.state'
 ### 创建与使用 Token
 
 ```bash
-startctl token create ci --scope instance:rw --expires 24h
+startctl token create ci --scope ci-write --expires 24h
 # 输出中的 token 只显示一次，请立即保存
 export LIGHTSTAR_TOKEN=lst_...
 startctl --token "$LIGHTSTAR_TOKEN" health
 ```
 
 - 也可以使用全局参数 `--token`；设置后不再需要密码或会话。
+- 权限组：`ci-read`（展开为 `instance:r`）、`ci-write`（`instance:rw`）、`admin-read`（`template:r`、`image:r`、`secret:r`）、`admin-write`（`template:rw`、`image:rw`、`secret:rw`）。权限组可直接作为 `--scope` 或 `--group` 使用，也可与下面的细粒度 scope 混用（创建时展开并去重）；`token create` 会额外输出展开后的 scope 与匹配的 `groups`，`token list` 有 `GROUPS` 列，`token whoami` 同时显示 `groups` 与 scopes。
 - scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`secret:r`、`secret:rw`、`admin`。
 - scope 强制点：实例写接口需要 `instance:rw`；镜像注册/删除需要 `image:rw`；模板创建/删除需要 `template:rw`；deploy-key secret 的读取需要 `secret:r`，创建/删除需要 `secret:rw`；Token 管理仍要求管理员且具备 `admin` scope。`admin` scope 覆盖全部资源。
 - 镜像/模板的读接口对已认证身份开放；`template:r`、`image:r` 目前不改变读取权限，保留给未来的按资源读取隔离。secret 的读接口要求 `secret:r` 或 `secret:rw`。
@@ -605,10 +606,13 @@ startctl secret create gh-deploy
 startctl secret list
 
 # 2) 创建项目环境：预检仓库 → 建客户机 → cloud-init 注入 key 并克隆 → 等待 SSH
-startctl environment create app-dev --template ubuntu \
+startctl environment create app-dev --template ubuntu --clone full \
   --project-url git@github.com:acme/app.git --ref main \
   --secret gh-deploy --ssh-key ~/.ssh/id_ed25519.pub \
   --path /home/ubuntu/app --post-create "make setup" --wait
+
+# 2b) 复制已有环境：沿用模板、项目、Deploy Key、SSH 公钥与克隆方式，只换名字
+startctl environment clone app-dev app-dev-2 --wait
 
 # 3) 查看与访问
 startctl environment list
@@ -622,10 +626,11 @@ startctl environment delete app-dev
 
 说明：
 
-- **实例模板是唯一来源**：镜像、CPU、内存、clone 模式、初始用户都取自 `--template`，环境只补充项目与用户 SSH 公钥，避免和 Create Guest 重复配置。
+- **实例模板提供镜像、CPU、内存与初始用户**：环境只补充项目与用户 SSH 公钥，避免和 Create Guest 重复配置；`--clone linked|full` 单独选择盘克隆方式，默认 `linked`（完整克隆不依赖模板镜像的 backing file，便于独立保留环境）。
 - 创建前会在宿主机执行 `git ls-remote` 预检 URL 与凭据，失败直接返回 422，不创建客户机。
 - REST API 可加 `?async=true`：立即返回 202 与 `taskId`，使用 `GET /api/v1/task/{id}` 或 `startctl task show <taskId>` 查看 `environment.create` 的目标、阶段、进度和错误。Dashboard 的 New Environment 使用此模式；不加参数的同步 API 和现有 CLI 创建流程保持兼容。
 - 兼容旧调用：仍可用 `--image/--cpu/--mem`，但新用法应使用 `--template`（两者不能同时传）。
+- `environment clone <source> <new-name>` 调用 `POST /api/v1/environment/{name}/clone`：复制源环境的模板/镜像、clone 方式、项目（URL/ref/path/postCreate/auth）与 SSH 公钥，新环境重新 clone 仓库并跑引导；客户机磁盘不复制，源环境保持不变。
 - deploy key 由服务端生成并以 AES-GCM 加密保存在 `secrets.json`（主密钥为 `secret.key`）；API 只返回公钥，私钥不外泄。
 - Deploy Key 的读（列表/下载公钥）需要 `secret:r`，创建/删除需要 `secret:rw`；`admin` scope 覆盖两者。这样 CI Token 不必拿 `admin` 也能管理自己的 deploy key。
 - cloud-init 在首次启动时写入 deployment key、`known_hosts` 并克隆仓库，随后删除私钥；`--post-create` 在仓库目录内执行。

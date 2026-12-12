@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 )
 
@@ -86,5 +87,36 @@ func TestAccessInstanceOwnership(t *testing.T) {
 				t.Fatal("denied request returned a domain")
 			}
 		})
+	}
+}
+
+// A guest that creates an instance (through the v1 API, a template or an
+// environment) becomes its metadata owner; that must grant the same access as an
+// explicit assignment, even before an administrator edits the account.
+func TestGuestOwnsInstanceFromMetadata(t *testing.T) {
+	oldMeta := service.SERVICE.Meta
+	t.Cleanup(func() { service.SERVICE.Meta = oldMeta })
+	service.SERVICE.Meta = &service.InstanceMetas{Instances: map[string]*service.InstanceMeta{
+		"self-created": {Name: "self-created", Owner: "alice"},
+	}}
+
+	alice := schema.User{Name: "alice", Type: "guest", Instances: []string{}}
+	if !CanAccessInstance(&alice, "", "uuid-self", "self-created") {
+		t.Fatal("metadata owner cannot reach the created instance")
+	}
+	if !CanAccessInstance(&alice, "localhost", "uuid-self", "self-created") {
+		t.Fatal("metadata owner cannot reach the created instance via localhost")
+	}
+	// A local metadata owner must not leak access to a remote zone's instance.
+	if CanAccessInstance(&alice, "edge", "uuid-self", "self-created") {
+		t.Fatal("metadata owner reached a remote instance")
+	}
+	bob := schema.User{Name: "bob", Type: "guest", Instances: []string{}}
+	if CanAccessInstance(&bob, "", "uuid-self", "self-created") {
+		t.Fatal("another guest reached the created instance")
+	}
+	admin := schema.User{Name: "admin", Type: "admin"}
+	if !CanAccessInstance(&admin, "", "uuid-self", "self-created") {
+		t.Fatal("administrator denied by metadata owner check")
 	}
 }

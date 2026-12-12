@@ -22,6 +22,7 @@ func (Token) Router(router *mux.Router) {
 
 type tokenRequest struct {
 	Name    string   `json:"name"`
+	User    string   `json:"user"` // optional owner; defaults to the caller
 	Scopes  []string `json:"scopes"`
 	Expires string   `json:"expires"` // Go duration (168h) or RFC3339
 }
@@ -40,6 +41,76 @@ func parseTokenExpiry(value string) (time.Time, error) {
 	return time.Time{}, &time.ParseError{Layout: "duration or RFC3339", Value: value}
 }
 
+// decodeTokenRequest parses and validates a token creation body. It writes the
+// v1 error envelope and reports false when the request is invalid.
+func decodeTokenRequest(w http.ResponseWriter, r *http.Request) (tokenRequest, time.Time, bool) {
+	body := tokenRequest{}
+	if err := GetData(r, &body); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return tokenRequest{}, time.Time{}, false
+	}
+	expires, err := parseTokenExpiry(body.Expires)
+	if err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_expires", err.Error())
+		return tokenRequest{}, time.Time{}, false
+	}
+	return body, expires, true
+}
+
+// tokenStoreReady reports whether the token store is available, writing the v1
+// error envelope when it is not.
+func tokenStoreReady(w http.ResponseWriter) bool {
+	if service.SERVICE.Tokens == nil {
+		ErrorJson(w, http.StatusInternalServerError, "token_store", "token store unavailable")
+		return false
+	}
+	return true
+}
+
+// createAPIToken creates a token owned by owner and writes the 201 response. The
+// plaintext value is returned exactly once; a v1 error envelope is written on
+// failure.
+func createAPIToken(w http.ResponseWriter, body tokenRequest, owner string, expires time.Time) bool {
+	if !tokenStoreReady(w) {
+		return false
+	}
+	token, plain, err := service.SERVICE.Tokens.Create(body.Name, owner, body.Scopes, expires)
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_token", err.Error())
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	ResponseJson(w, struct {
+		Id        string   `json:"id"`
+		Name      string   `json:"name"`
+		User      string   `json:"user"`
+		Token     string   `json:"token"`
+		Scopes    []string `json:"scopes"`
+		Groups    []string `json:"groups,omitempty"`
+		CreatedAt string   `json:"createdAt"`
+		Expires   string   `json:"expires,omitempty"`
+	}{
+		Id:        token.Id,
+		Name:      token.Name,
+		User:      token.User,
+		Token:     plain,
+		Scopes:    token.Scopes,
+		Groups:    service.GroupsForScopes(token.Scopes),
+		CreatedAt: token.CreatedAt,
+		Expires:   token.Expires,
+	})
+	return true
+}
+
+// writeTokenList writes the token metadata list response.
+func writeTokenList(w http.ResponseWriter, items []schema.ListToken) {
+	ResponseJson(w, struct {
+		Items []schema.ListToken `json:"items"`
+		Total int                `json:"total"`
+	}{Items: items, Total: len(items)})
+}
+
 // Post creates a token. The plaintext value is returned exactly once.
 func (Token) Post(w http.ResponseWriter, r *http.Request) {
 	user, ok := GetUser(r)
@@ -51,44 +122,23 @@ func (Token) Post(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role and admin scope required")
 		return
 	}
-	body := tokenRequest{}
-	if err := GetData(r, &body); err != nil {
-		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+	body, expires, ok := decodeTokenRequest(w, r)
+	if !ok {
 		return
 	}
-	expires, err := parseTokenExpiry(body.Expires)
-	if err != nil {
-		ErrorJson(w, http.StatusBadRequest, "invalid_expires", err.Error())
-		return
+	owner := user.Name
+	if requested := strings.TrimSpace(body.User); requested != "" {
+		if _, exists := service.SERVICE.Users.Get(requested); !exists {
+			ErrorJson(w, http.StatusUnprocessableEntity, "unknown_user", "token owner does not exist")
+			return
+		}
+		owner = requested
 	}
-	token, plain, err := service.SERVICE.Tokens.Create(body.Name, user.Name, body.Scopes, expires)
-	if err != nil {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_token", err.Error())
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	ResponseJson(w, struct {
-		Id        string   `json:"id"`
-		Name      string   `json:"name"`
-		User      string   `json:"user"`
-		Token     string   `json:"token"`
-		Scopes    []string `json:"scopes"`
-		CreatedAt string   `json:"createdAt"`
-		Expires   string   `json:"expires,omitempty"`
-	}{
-		Id:        token.Id,
-		Name:      token.Name,
-		User:      token.User,
-		Token:     plain,
-		Scopes:    token.Scopes,
-		CreatedAt: token.CreatedAt,
-		Expires:   token.Expires,
-	})
+	_ = createAPIToken(w, body, owner, expires)
 }
 
 // List returns token metadata. Administrators see every token, other users
-// only their own.
+// only their own. An optional ?user= filter narrows the result to one owner.
 func (Token) List(w http.ResponseWriter, r *http.Request) {
 	user, ok := GetUser(r)
 	if !ok {
@@ -99,11 +149,11 @@ func (Token) List(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role and admin scope required")
 		return
 	}
-	items := service.SERVICE.Tokens.List("")
-	ResponseJson(w, struct {
-		Items []schema.ListToken `json:"items"`
-		Total int                `json:"total"`
-	}{Items: items, Total: len(items)})
+	if !tokenStoreReady(w) {
+		return
+	}
+	owner := strings.TrimSpace(GetQueryOne(r, "user"))
+	writeTokenList(w, service.SERVICE.Tokens.List(owner))
 }
 
 // Self describes the calling API token: name, owner, scopes and expiry. It is
@@ -120,7 +170,14 @@ func (Token) Self(w http.ResponseWriter, r *http.Request) {
 			"this endpoint needs bearer token authentication")
 		return
 	}
-	token := schema.ListToken{Name: user.Token, User: user.Name, Scopes: append([]string{}, user.Scopes...)}
+	// Prefer the groups attached during authentication and let the stored token
+	// metadata (whose listing derives groups) win when it is available.
+	token := schema.ListToken{
+		Name:   user.Token,
+		User:   user.Name,
+		Scopes: append([]string{}, user.Scopes...),
+		Groups: append([]string{}, user.Groups...),
+	}
 	if service.SERVICE.Tokens != nil {
 		for _, item := range service.SERVICE.Tokens.List(user.Name) {
 			if item.Name == user.Token {
@@ -128,6 +185,9 @@ func (Token) Self(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+	}
+	if len(token.Groups) == 0 {
+		token.Groups = service.GroupsForScopes(token.Scopes)
 	}
 	ResponseJson(w, token)
 }

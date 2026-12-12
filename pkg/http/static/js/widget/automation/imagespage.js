@@ -321,16 +321,17 @@ export class ImagesPage extends AutomationPage {
     }
 
     template() {
+        const canWrite = this.can("image:rw");
         return this.layout({
             icon: "bi-disc",
             title: I18N.i("registered images"),
             description: I18N.i("image description"),
-            createLabel: I18N.i("register image"),
-            extraButtons: `
+            createLabel: canWrite ? I18N.i("register image") : "",
+            extraButtons: canWrite ? `
                 <button id="uploadImage" type="button" class="btn btn-outline-amber btn-sm"
                         data-toggle="modal" data-target="#uploadImageModal">
                     <i class="bi bi-cloud-arrow-up" aria-hidden="true"></i>${I18N.i("upload image")}
-                </button>`,
+                </button>` : "",
             modals: `
                 <div id="uploadImageModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>`,
             head: `
@@ -345,6 +346,9 @@ export class ImagesPage extends AutomationPage {
     }
 
     tableActions() {
+        if (!this.can("image:rw")) {
+            return [];
+        }
         return [this.removalAction({success: "image deleted", canForce: true})];
     }
 

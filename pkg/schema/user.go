@@ -1,5 +1,7 @@
 package schema
 
+import "strings"
+
 type User struct {
 	Type         string   `json:"type"` // admin or guest
 	Name         string   `json:"name"`
@@ -10,10 +12,25 @@ type User struct {
 	Instances    []string `json:"instances"`
 	Session      string   `json:"session,omitempty"`
 
-	// Token/Scopes are transient authentication details of a Bearer token
-	// request. They never come from or go to disk.
-	Token  string   `json:"-"`
-	Scopes []string `json:"-"`
+	// Token/TokenId are transient authentication details of a request
+	// authenticated by an API token. Scopes/Groups are exposed read-only to the
+	// authenticated caller so the Dashboard can gate its UI; neither comes from
+	// or goes to auth.json.
+	Token   string   `json:"-"`
+	TokenId string   `json:"-"`
+	Scopes  []string `json:"scopes,omitempty"`
+	Groups  []string `json:"groups,omitempty"`
+}
+
+// ScopeAttr renders the granted scopes for the server-side <hyper> element so
+// the first Dashboard render already knows a token session's permissions.
+func (u User) ScopeAttr() string {
+	return strings.Join(u.Scopes, " ")
+}
+
+// GroupAttr renders the derived permission groups for the <hyper> element.
+func (u User) GroupAttr() string {
+	return strings.Join(u.Groups, " ")
 }
 
 type ListUser struct {

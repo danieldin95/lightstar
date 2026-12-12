@@ -39,6 +39,7 @@ func (EnvV1) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/secret/{name}/public-key", EnvV1{}.SecretPublicKey).Methods("GET")
 	router.HandleFunc("/api/v1/environment", EnvV1{}.Environments).Methods("GET")
 	router.HandleFunc("/api/v1/environment", EnvV1{}.EnvironmentCreate).Methods("POST")
+	router.HandleFunc("/api/v1/environment/{name}/clone", EnvV1{}.EnvironmentClone).Methods("POST")
 	router.HandleFunc("/api/v1/environment/preflight", EnvV1{}.EnvironmentPreflight).Methods("POST")
 	router.HandleFunc("/api/v1/environment/{name}", EnvV1{}.EnvironmentGet).Methods("GET")
 	router.HandleFunc("/api/v1/environment/{name}", EnvV1{}.EnvironmentDelete).Methods("DELETE")
@@ -201,6 +202,53 @@ func (EnvV1) EnvironmentCreate(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
 		return
 	}
+	createEnvironment(w, r, user, req)
+}
+
+// EnvironmentClone creates a copy of an existing environment: the project,
+// template, clone mode, deploy key and SSH keys are carried over, while the new
+// environment gets its own name, guest and bootstrap run.
+func (EnvV1) EnvironmentClone(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if !HasScope(user, service.ScopeInstanceRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+		return
+	}
+	source, _, ok := v1Environment(w, r)
+	if !ok {
+		return
+	}
+	body := struct {
+		Name string `json:"name"`
+	}{}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	next := schema.Environment{
+		Name:      strings.TrimSpace(body.Name),
+		Template:  source.Template,
+		Image:     source.Image,
+		Clone:     source.Clone,
+		Resources: source.Resources,
+		Project:   source.Project,
+		SSHKeys:   append([]string(nil), source.SSHKeys...),
+	}
+	if next.Template != "" {
+		// The source records the image resolved from its template; the create
+		// path rejects template+image, so carry only the template.
+		next.Image = ""
+	}
+	createEnvironment(w, r, user, next)
+}
+
+// createEnvironment validates a create request and starts the sync or async
+// creation. Both POST /api/v1/environment and the clone endpoint share it.
+func createEnvironment(w http.ResponseWriter, r *http.Request, user schema.User, req schema.Environment) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.Image = strings.TrimSpace(req.Image)
 	req.Project.Url = strings.TrimSpace(req.Project.Url)
@@ -263,6 +311,15 @@ func (EnvV1) EnvironmentCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	clone := strings.TrimSpace(req.Clone)
+	if clone == "" {
+		clone = "linked"
+	}
+	if clone != "linked" && clone != "full" {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_clone", "clone must be linked or full")
+		return
+	}
+	req.Clone = clone
 	privateKey := ""
 	authType := strings.TrimSpace(req.Project.Auth.Type)
 	if authType != "" && authType != "ssh_deploy_key" {
@@ -417,6 +474,10 @@ func runEnvironmentCreation(id, owner, auditUser string, plan environmentPlan) {
 
 func createProjectEnvironment(owner string, plan environmentPlan, progress func(string, int)) (environmentCreationResult, int, string, error) {
 	req, template, image, privateKey := plan.Request, plan.Template, plan.Image, plan.PrivateKey
+	clone := strings.TrimSpace(req.Clone)
+	if clone == "" {
+		clone = "linked"
+	}
 	useTemplate := req.Template != ""
 	progress("preflight", 10)
 	knownHosts, err := preflightProject(req.Project.Url, req.Project.Ref, privateKey)
@@ -428,6 +489,7 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 	conf := &schema.Instance{
 		Name:  req.Name,
 		Start: "true",
+		Clone: clone,
 		CloudInit: &schema.CloudInit{
 			Hostname: req.Name,
 			SSHKeys:  req.SSHKeys,
@@ -459,7 +521,7 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 			Source: imageSource(image),
 			Format: image.Format,
 			Bus:    "virtio",
-			Clone:  "linked",
+			Clone:  clone,
 		}}
 	}
 	if loginUser == "" {
@@ -509,6 +571,7 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 		})
 	}
 	req.Owner = owner
+	req.LoginUser = loginUser
 	req.Instance = inst.UUID
 	req.InstanceName = inst.Name
 	req.CreatedAt = time.Now().Format(time.RFC3339)

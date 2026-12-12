@@ -109,6 +109,8 @@ func (c *commands) environment(args []string) int {
 	switch args[0] {
 	case "create":
 		return c.environmentCreate(args[1:])
+	case "clone":
+		return c.environmentClone(args[1:])
 	case "list":
 		raw, err := c.client.Get("/api/v1/environment")
 		if err != nil {
@@ -278,6 +280,7 @@ func (c *commands) environmentCreate(args []string) int {
 	postCreate := fs.String("post-create", "", "")
 	cpu := fs.Uint("cpu", 2, "")
 	mem := fs.Uint("mem", 2048, "")
+	clone := fs.String("clone", "", "")
 	wait := fs.Bool("wait", false, "")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return 2
@@ -305,6 +308,9 @@ func (c *commands) environmentCreate(args []string) int {
 		body["project"].(map[string]interface{})["auth"] = map[string]string{
 			"type": "ssh_deploy_key", "secretRef": *secretRef,
 		}
+	}
+	if *clone != "" {
+		body["clone"] = *clone
 	}
 	keys := make([]string, 0, 2)
 	if *sshKey != "" {
@@ -344,6 +350,45 @@ func (c *commands) environmentCreate(args []string) int {
 		return c.environmentWait([]string{resp.Environment.Name, "--timeout", "300"})
 	}
 	fmt.Println("next         startctl environment ssh " + resp.Environment.Name)
+	return 0
+}
+
+// environmentClone duplicates an existing project environment under a new name.
+func (c *commands) environmentClone(args []string) int {
+	if len(args) < 2 {
+		return c.missing("environment clone <source> <new-name> [--wait]")
+	}
+	source, name := args[0], args[1]
+	fs := flag.NewFlagSet("environment clone", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	wait := fs.Bool("wait", false, "")
+	if err := fs.Parse(args[2:]); err != nil || fs.NArg() != 0 {
+		return 2
+	}
+	raw, err := c.client.Post("/api/v1/environment/"+url.PathEscape(source)+"/clone",
+		map[string]string{"name": name})
+	if err != nil {
+		return c.fail(err)
+	}
+	if c.json {
+		fmt.Println(string(raw))
+	} else {
+		var resp struct {
+			Environment struct {
+				Name         string `json:"name"`
+				Instance     string `json:"instance"`
+				InstanceName string `json:"instanceName"`
+			} `json:"environment"`
+		}
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			return c.fail(err)
+		}
+		fmt.Printf("environment  %s\n", resp.Environment.Name)
+		fmt.Printf("guest        %s (%s)\n", resp.Environment.InstanceName, resp.Environment.Instance)
+	}
+	if *wait {
+		return c.environmentWait([]string{name, "--timeout", "300"})
+	}
 	return 0
 }
 

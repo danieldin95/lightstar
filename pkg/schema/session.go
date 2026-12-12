@@ -8,6 +8,13 @@ type Session struct {
 	Client      string `json:"client"`
 	Expires     string `json:"expires"`
 	Uuid        string `json:"uuid"`
+
+	// Token/TokenId/Scopes record that the session was opened with an API
+	// token instead of a password. TokenId is revalidated on every request so
+	// revoking or expiring the token also ends the session.
+	Token   string   `json:"token,omitempty"`
+	TokenId string   `json:"tokenId,omitempty"`
+	Scopes  []string `json:"scopes,omitempty"`
 }
 
 type ListSession struct {

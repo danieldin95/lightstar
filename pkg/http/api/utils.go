@@ -160,22 +160,48 @@ func IsAdmin(user schema.User) bool {
 	return user.Type == "admin"
 }
 
-// AuthenticateToken resolves a Bearer token to its owner user.
-func AuthenticateToken(plain string) (schema.User, bool) {
+// AuthenticateTokenValue resolves a plaintext API token to its owner user and
+// returns the matching token metadata. The returned user carries the transient
+// Token/TokenId/Scopes identity used by scope checks and audit logging.
+func AuthenticateTokenValue(plain string) (schema.User, schema.Token, bool) {
 	if service.SERVICE.Tokens == nil {
-		return schema.User{}, false
+		return schema.User{}, schema.Token{}, false
 	}
 	token, ok := service.SERVICE.Tokens.Get(plain)
 	if !ok {
-		return schema.User{}, false
+		return schema.User{}, schema.Token{}, false
 	}
 	user, ok := service.SERVICE.Users.Get(token.User)
 	if !ok {
-		return schema.User{}, false
+		return schema.User{}, schema.Token{}, false
 	}
 	user.Password, user.PasswordHash = "", ""
-	user.Token, user.Scopes = token.Name, append([]string{}, token.Scopes...)
-	return user, true
+	user.Token, user.TokenId = token.Name, token.Id
+	user.Scopes = append([]string{}, token.Scopes...)
+	user.Groups = service.GroupsForScopes(user.Scopes)
+	return user, token, true
+}
+
+// AuthenticateToken resolves a Bearer token to its owner user.
+func AuthenticateToken(plain string) (schema.User, bool) {
+	user, _, ok := AuthenticateTokenValue(plain)
+	return user, ok
+}
+
+// applySessionToken revalidates the API token a session was created from. A
+// revoked or expired token must invalidate every session derived from it.
+func applySessionToken(user *schema.User, sess *schema.Session) bool {
+	if service.SERVICE.Tokens == nil {
+		return false
+	}
+	token, ok := service.SERVICE.Tokens.GetByID(sess.TokenId)
+	if !ok || token.User != user.Name {
+		return false
+	}
+	user.Token, user.TokenId = token.Name, token.Id
+	user.Scopes = append([]string{}, token.Scopes...)
+	user.Groups = service.GroupsForScopes(user.Scopes)
+	return true
 }
 
 // GetUser authenticates a Bearer token, an opaque session or HTTP Basic.
@@ -198,6 +224,11 @@ func GetUser(req *http.Request) (schema.User, bool) {
 		if !ok || user.AuthVersion != sess.AuthVersion {
 			return schema.User{}, false
 		}
+		// Sessions created by a token login are only valid while that token
+		// still exists; a revoked or expired token drops the session.
+		if sess.TokenId != "" && !applySessionToken(&user, sess) {
+			return schema.User{}, false
+		}
 		user.Password, user.PasswordHash = "", ""
 		user.Session = token.Value
 		return user, true
@@ -207,8 +238,21 @@ func GetUser(req *http.Request) (schema.User, bool) {
 		return schema.User{}, false
 	}
 	user, ok := service.SERVICE.Users.Authenticate(name, pass)
-	user.Password, user.PasswordHash = "", ""
-	return user, ok
+	if ok {
+		user.Password, user.PasswordHash = "", ""
+		return user, true
+	}
+	// A password that looks like an API token may also be used as the second
+	// half of HTTP Basic credentials; the username is optional but must match
+	// the token owner when given.
+	if !strings.HasPrefix(pass, service.TokenPlainPrefix) {
+		return schema.User{}, false
+	}
+	tokenUser, _, tok := AuthenticateTokenValue(pass)
+	if !tok || (name != "" && name != tokenUser.Name) {
+		return schema.User{}, false
+	}
+	return tokenUser, true
 }
 
 func Base64Decode(value string) ([]byte, error) {
@@ -243,6 +287,11 @@ func UpdateCookie(w http.ResponseWriter, req *http.Request, user schema.User) {
 		User:        user.Name,
 		AuthVersion: user.AuthVersion,
 		Expires:     expired.Format(time.RFC3339),
+		Token:       user.Token,
+		TokenId:     user.TokenId,
+	}
+	if len(user.Scopes) > 0 {
+		sess.Scopes = append([]string{}, user.Scopes...)
 	}
 	service.SERVICE.Session.Mod(sess)
 	http.SetCookie(w, &http.Cookie{

@@ -106,8 +106,10 @@ in the container image. See the [startctl CLI guide (中文)](docs/cli.md) for
 authentication, commands, scripting, and troubleshooting.
 
 The Dashboard also has an **Automation Center** with **Guest Templates**, an
-**Image Library**, **Access Tokens**, **Project Environments**, **Deploy Keys**
-and a **Task Center**, plus an SSH panel on every guest.
+**Image Library**, **Project Environments**, **Deploy Keys** and a **Task
+Center**, plus an SSH panel on every guest. API access tokens are part of user
+management: the **Users** page has an **Access Tokens** tab for issuing,
+filtering and revoking scoped tokens for any account.
 
 ## Automation and project environments
 
@@ -123,7 +125,7 @@ forward a port, and delete everything again without touching the Dashboard.
 | --- | --- | --- |
 | Image library | Register an existing qcow2/raw datastore file, detect its format and record its sha256 | `startctl image ...`, `/api/v1/image` |
 | Guest templates | Image, CPU/memory, NIC and initial-user defaults; protected while guests or environments reference it | `startctl template ...`, `/api/v1/template` |
-| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation | `startctl token ...`, `/api/v1/token` |
+| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from four permission-group presets (`ci-read`, `ci-write`, `admin-read`, `admin-write`); also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `startctl token ...`, `/api/v1/token` |
 | Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries, wait for SSH | `startctl guest ...`, `/api/v1/instance` |
 | SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding, WebSSH | `startctl guest ssh` / `startctl guest portmap`, `/api/v1/instance/{id}/ssh` |
 | Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `startctl environment ...`, `/api/v1/environment` |
@@ -153,9 +155,40 @@ delivery system built on these facts is in
 
 ### Token scopes
 
-Tokens are created by an administrator and the plaintext value is returned only
-once. `--expires` accepts a Go duration (`24h`) or an RFC3339 timestamp, and a
-token without a scope defaults to `instance:rw`.
+Tokens are created by an administrator, from the **Users → Access Tokens** tab
+for any account or with `startctl token ...`, and the plaintext value is
+returned only once. `--expires` accepts a Go duration (`24h`) or an RFC3339
+timestamp, and a token without a scope defaults to `instance:rw`. The token owner
+can also sign in to the Dashboard with it: use the login page's **access token**
+mode, paste the token into the password box, or pass HTTP Basic
+`username:token`. Such a session carries the token's scopes and is invalidated
+as soon as the token is revoked or expires.
+
+Tokens are usually issued from four permission-group presets. A group is
+expanded to the fine scopes below when the token is created, the stored token
+keeps the expanded list, and API responses also report the matching `groups`:
+
+| Group | Expands to |
+| --- | --- |
+| `ci-read` | `instance:r` |
+| `ci-write` | `instance:rw` |
+| `admin-read` | `template:r`, `image:r`, `secret:r` |
+| `admin-write` | `template:rw`, `image:rw`, `secret:rw` |
+
+Group names are accepted wherever a scope is: `startctl token create ci
+--scope ci-write --scope admin-read ...` or the four checkboxes in the Dashboard
+create dialog. Fine scopes can still be mixed in, and a token created with only
+fine scopes reports every group whose complete scope set it holds.
+
+A guest signed in with a token gets a permission-gated **Automation Center**:
+the rail entry appears as soon as the token carries any scope, the Deploy Keys
+tab needs `secret:r` or `secret:rw`, and create/write actions appear only for
+the matching scope (for example `ci-write` can create guests and environments
+but cannot register images or deploy keys). Token identities on the catalog and
+secret endpoints are authorized by their scopes even when the token is owned by
+a guest account; non-token password sessions still require the administrator
+role. Password guest sessions keep the previous behaviour and do not see the
+Automation Center.
 
 | Scope | Grants |
 | --- | --- |
@@ -166,11 +199,11 @@ token without a scope defaults to `instance:rw`.
 | `image:r`, `template:r` | Read images and templates |
 | `secret:r`, `secret:rw` | List deploy keys and download public keys / create and delete them |
 
-Scopes compose, so a CI token usually asks for several with repeated flags:
+Scopes compose, so a CI token can combine presets with repeated flags:
 
 ```bash
-startctl token create ci --scope instance:rw --scope image:rw \
-  --scope template:rw --scope secret:rw --expires 720h
+startctl token create ci --scope ci-write --scope admin-read --expires 720h
+# expands to: instance:rw template:r image:r secret:r
 ```
 
 `startctl token whoami` (or `GET /api/v1/token/self`) reports the name, owner,
@@ -183,8 +216,7 @@ scopes and expiry of the current token and is the quickest way to diagnose a
 
 ```bash
 # once per host: sign the CI token as an administrator
-startctl token create ci --scope instance:rw --scope image:rw \
-  --scope template:rw --scope secret:rw --expires 720h
+startctl token create ci --scope ci-write --scope admin-write --expires 720h
 export LIGHTSTAR_TOKEN=...        # or pass --token on every call
 
 # once per image: register the file and build a template

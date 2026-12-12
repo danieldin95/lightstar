@@ -47,6 +47,74 @@ var tokenScopes = map[string]struct{}{
 	ScopeSecretRW:   {},
 }
 
+// Token permission groups are coarse presets. A token always stores the
+// expanded fine-grained scopes, so authorization keeps using HasScope; the
+// groups are only a creation/display convenience and are derived from scopes.
+const (
+	GroupCIRead     = "ci-read"
+	GroupCIWrite    = "ci-write"
+	GroupAdminRead  = "admin-read"
+	GroupAdminWrite = "admin-write"
+)
+
+// scopeGroupOrder is the canonical ordering used for expansion and for the
+// groups reported by the API.
+var scopeGroupOrder = []string{GroupCIRead, GroupCIWrite, GroupAdminRead, GroupAdminWrite}
+
+var scopeGroups = map[string][]string{
+	GroupCIRead:     {ScopeInstanceR},
+	GroupCIWrite:    {ScopeInstanceRW},
+	GroupAdminRead:  {ScopeTemplateR, ScopeImageR, ScopeSecretR},
+	GroupAdminWrite: {ScopeTemplateRW, ScopeImageRW, ScopeSecretRW},
+}
+
+// IsScopeGroup reports whether name is a token permission group.
+func IsScopeGroup(name string) bool {
+	_, ok := scopeGroups[name]
+	return ok
+}
+
+// ScopeGroupScopes returns the fine-grained scopes a permission group grants.
+func ScopeGroupScopes(name string) []string {
+	scopes, ok := scopeGroups[name]
+	if !ok {
+		return nil
+	}
+	return append([]string{}, scopes...)
+}
+
+// ScopeGroupNames returns every permission group in canonical order.
+func ScopeGroupNames() []string {
+	return append([]string{}, scopeGroupOrder...)
+}
+
+// GroupsForScopes derives the permission groups whose complete scope set is
+// present in scopes. Tokens created with fine-grained scopes therefore still
+// report the matching coarse presets.
+func GroupsForScopes(scopes []string) []string {
+	if len(scopes) == 0 {
+		return nil
+	}
+	have := make(map[string]struct{}, len(scopes))
+	for _, scope := range scopes {
+		have[scope] = struct{}{}
+	}
+	groups := make([]string, 0, len(scopeGroupOrder))
+	for _, name := range scopeGroupOrder {
+		complete := true
+		for _, scope := range scopeGroups[name] {
+			if _, ok := have[scope]; !ok {
+				complete = false
+				break
+			}
+		}
+		if complete {
+			groups = append(groups, name)
+		}
+	}
+	return groups
+}
+
 // Tokens persists API tokens by the sha256 of the plaintext value. The
 // plaintext is only ever returned by Create.
 type Tokens struct {
@@ -120,25 +188,34 @@ func (t *Tokens) Save() error {
 }
 
 // NormalizeScopes validates the requested scopes and applies the default.
+// Permission groups (ci-read, ci-write, admin-read, admin-write) expand to
+// their fine-grained scopes; groups and scopes may be mixed and duplicates are
+// dropped in input order.
 func NormalizeScopes(scopes []string) ([]string, error) {
-	if len(scopes) == 0 {
-		return []string{ScopeInstanceRW}, nil
-	}
 	out := make([]string, 0, len(scopes))
 	seen := make(map[string]struct{}, len(scopes))
-	for _, scope := range scopes {
-		scope = strings.TrimSpace(scope)
-		if scope == "" {
-			continue
-		}
-		if _, ok := tokenScopes[scope]; !ok {
-			return nil, fmt.Errorf("unknown scope %q", scope)
-		}
+	appendScope := func(scope string) {
 		if _, dup := seen[scope]; dup {
-			continue
+			return
 		}
 		seen[scope] = struct{}{}
 		out = append(out, scope)
+	}
+	for _, raw := range scopes {
+		value := strings.TrimSpace(raw)
+		if value == "" {
+			continue
+		}
+		if group, ok := scopeGroups[value]; ok {
+			for _, scope := range group {
+				appendScope(scope)
+			}
+			continue
+		}
+		if _, ok := tokenScopes[value]; !ok {
+			return nil, fmt.Errorf("unknown scope %q", value)
+		}
+		appendScope(value)
 	}
 	if len(out) == 0 {
 		return []string{ScopeInstanceRW}, nil
@@ -210,6 +287,45 @@ func (t *Tokens) Create(name, user string, scopes []string, expires time.Time) (
 	return copy, plain, nil
 }
 
+// copyLocked returns a deep copy of a stored token. The caller must hold the
+// lock.
+func copyLocked(token *schema.Token) schema.Token {
+	copy := *token
+	copy.Scopes = append([]string{}, token.Scopes...)
+	return copy
+}
+
+// liveLocked reports whether a stored token may still be used, pruning it when
+// it expired. The caller must hold the write lock.
+func (t *Tokens) liveLocked(hash string, token *schema.Token) bool {
+	if token == nil || token.User == "" || token.Name == "" {
+		delete(t.Tokens, hash)
+		t.dirty = true
+		return false
+	}
+	if token.Expires == "" {
+		return true
+	}
+	expires, err := time.Parse(time.RFC3339, token.Expires)
+	if err != nil || !time.Now().Before(expires) {
+		delete(t.Tokens, hash)
+		t.dirty = true
+		return false
+	}
+	return true
+}
+
+// touchLocked records when a token was used. Updates are throttled so a busy
+// token does not rewrite tokens.json on every request. The caller must hold the
+// write lock.
+func (t *Tokens) touchLocked(token *schema.Token) {
+	if last, err := time.Parse(time.RFC3339, token.LastUsed); err == nil && time.Since(last) <= time.Minute {
+		return
+	}
+	token.LastUsed = time.Now().Format(time.RFC3339)
+	t.dirty = true
+}
+
 // Get resolves a plaintext token. Expired tokens are rejected and pruned.
 func (t *Tokens) Get(plain string) (schema.Token, bool) {
 	if !strings.HasPrefix(plain, TokenPlainPrefix) {
@@ -219,25 +335,34 @@ func (t *Tokens) Get(plain string) (schema.Token, bool) {
 	t.Lock.Lock()
 	defer t.Lock.Unlock()
 	token := t.Tokens[hash]
-	if token == nil {
+	if !t.liveLocked(hash, token) {
 		return schema.Token{}, false
 	}
-	if token.Expires != "" {
-		expires, err := time.Parse(time.RFC3339, token.Expires)
-		if err != nil || !time.Now().Before(expires) {
-			delete(t.Tokens, hash)
-			t.dirty = true
+	t.touchLocked(token)
+	return copyLocked(token), true
+}
+
+// GetByID resolves a live token by its metadata id. It is used to revalidate
+// token-backed sessions on every request: a revoked or expired token makes the
+// session unusable immediately.
+func (t *Tokens) GetByID(id string) (schema.Token, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return schema.Token{}, false
+	}
+	t.Lock.Lock()
+	defer t.Lock.Unlock()
+	for hash, token := range t.Tokens {
+		if token == nil || token.Id != id {
+			continue
+		}
+		if !t.liveLocked(hash, token) {
 			return schema.Token{}, false
 		}
+		t.touchLocked(token)
+		return copyLocked(token), true
 	}
-	// Avoid rewriting tokens.json for every request.
-	if last, err := time.Parse(time.RFC3339, token.LastUsed); err != nil || time.Since(last) > time.Minute {
-		token.LastUsed = time.Now().Format(time.RFC3339)
-		t.dirty = true
-	}
-	copy := *token
-	copy.Scopes = append([]string{}, token.Scopes...)
-	return copy, true
+	return schema.Token{}, false
 }
 
 // Del revokes a token by id and reports whether it existed.
@@ -257,6 +382,37 @@ func (t *Tokens) Del(id string) (bool, error) {
 	return false, nil
 }
 
+// DelByUser revokes every token owned by user, for example when the account is
+// deleted. The whole set is persisted in one write and restored on failure.
+func (t *Tokens) DelByUser(user string) (int, error) {
+	user = strings.TrimSpace(user)
+	if user == "" {
+		return 0, nil
+	}
+	t.Lock.Lock()
+	defer t.Lock.Unlock()
+	removed := make(map[string]*schema.Token)
+	for hash, token := range t.Tokens {
+		if token != nil && token.User == user {
+			removed[hash] = token
+		}
+	}
+	if len(removed) == 0 {
+		return 0, nil
+	}
+	for hash := range removed {
+		delete(t.Tokens, hash)
+	}
+	if err := savePrivateJSON(t.File, t.Tokens); err != nil {
+		for hash, token := range removed {
+			t.Tokens[hash] = token
+		}
+		return 0, err
+	}
+	t.dirty = false
+	return len(removed), nil
+}
+
 // List returns public token metadata, optionally filtered by owner.
 func (t *Tokens) List(user string) []schema.ListToken {
 	t.Lock.RLock()
@@ -266,7 +422,9 @@ func (t *Tokens) List(user string) []schema.ListToken {
 		if token == nil || (user != "" && token.User != user) {
 			continue
 		}
-		out = append(out, token.Public())
+		public := token.Public()
+		public.Groups = GroupsForScopes(token.Scopes)
+		out = append(out, public)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].CreatedAt < out[j].CreatedAt

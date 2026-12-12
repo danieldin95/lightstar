@@ -14,11 +14,13 @@ type Token struct {
 }
 
 // ListToken is the API representation of a token: it never carries the hash.
+// Groups are the coarse permission presets derived from the stored scopes.
 type ListToken struct {
 	Id        string   `json:"id"`
 	Name      string   `json:"name"`
 	User      string   `json:"user"`
 	Scopes    []string `json:"scopes"`
+	Groups    []string `json:"groups,omitempty"`
 	CreatedAt string   `json:"createdAt"`
 	Expires   string   `json:"expires,omitempty"`
 	LastUsed  string   `json:"lastUsed,omitempty"`

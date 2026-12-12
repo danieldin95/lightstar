@@ -382,6 +382,28 @@ func TestGuestSamplerHistoryRetention(t *testing.T) {
 	}
 }
 
+// The dashboard ownership check accepts UUID grants, so the sampler must carry
+// the domain UUID with the name-only domstats reading.
+func TestGuestSamplerKeepsDomainUUID(t *testing.T) {
+	old := guestReadStats
+	t.Cleanup(func() { guestReadStats = old })
+	guestReadStats = func() ([]guestSnapshot, error) {
+		return []guestSnapshot{{name: "vm-a", uuid: "uuid-a", state: "running", vcpu: 1, memTotal: 1024}}, nil
+	}
+	s := &GuestSampler{usage: map[string]GuestUsage{}, last: map[string]guestSnapshot{}}
+	now := time.Unix(1_700_000_000, 0)
+	s.sample(now)
+	s.sample(now.Add(30 * time.Second))
+	_, items := s.Snapshot()
+	if len(items) != 1 || items[0].UUID != "uuid-a" {
+		t.Fatalf("usage uuid = %+v", items)
+	}
+	series := s.Series(now.Unix(), nil)
+	if len(series) != 1 || series[0].UUID != "uuid-a" {
+		t.Fatalf("series uuid = %+v", series)
+	}
+}
+
 func mustSnapshot(t *testing.T, s *GuestSampler) []GuestUsage {
 	t.Helper()
 	_, items := s.Snapshot()

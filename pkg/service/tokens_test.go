@@ -104,6 +104,105 @@ func TestTokenExpiryAndReload(t *testing.T) {
 	}
 }
 
+// A token-backed session revalidates its token by id on every request, so
+// GetByID must behave exactly like Get for live, unknown, revoked and expired
+// tokens.
+func TestTokenGetByID(t *testing.T) {
+	tokens := tokenFixture(t)
+	token, _, err := tokens.Create("session", "admin", []string{ScopeInstanceR}, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := tokens.GetByID(token.Id)
+	if !ok {
+		t.Fatal("live token not found by id")
+	}
+	if got.Id != token.Id || got.Name != "session" || got.User != "admin" {
+		t.Fatalf("GetByID = %+v", got)
+	}
+	if len(got.Scopes) != 1 || got.Scopes[0] != ScopeInstanceR {
+		t.Fatalf("GetByID scopes = %v", got.Scopes)
+	}
+	// The copy must not alias the stored token's scope slice.
+	got.Scopes[0] = "mutated"
+	if again, _ := tokens.GetByID(token.Id); again.Scopes[0] != ScopeInstanceR {
+		t.Fatal("GetByID returned an aliased scope slice")
+	}
+	if _, ok := tokens.GetByID(""); ok {
+		t.Fatal("empty id accepted")
+	}
+	if _, ok := tokens.GetByID("not-a-token-id"); ok {
+		t.Fatal("unknown id accepted")
+	}
+
+	expired, _, err := tokens.Create("expired", "admin", nil, time.Now().Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tokens.GetByID(expired.Id); ok {
+		t.Fatal("expired token accepted by id")
+	}
+
+	if deleted, err := tokens.Del(token.Id); err != nil || !deleted {
+		t.Fatalf("Del = %v, %v", deleted, err)
+	}
+	if _, ok := tokens.GetByID(token.Id); ok {
+		t.Fatal("revoked token accepted by id")
+	}
+}
+
+// Deleting an account revokes its tokens; other owners must keep theirs.
+func TestTokenDelByUser(t *testing.T) {
+	tokens := tokenFixture(t)
+	admin, _, err := tokens.Create("ci-admin", "admin", nil, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, _, err := tokens.Create("bob-ci", "bob", nil, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := tokens.Create("bob-readonly", "bob", []string{ScopeInstanceR}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if removed, err := tokens.DelByUser("alice"); err != nil || removed != 0 {
+		t.Fatalf("DelByUser(unknown) = %d, %v", removed, err)
+	}
+	if removed, err := tokens.DelByUser("  "); err != nil || removed != 0 {
+		t.Fatalf("DelByUser(empty) = %d, %v", removed, err)
+	}
+	removed, err := tokens.DelByUser("bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 2 {
+		t.Fatalf("DelByUser(bob) = %d, want 2", removed)
+	}
+	if _, ok := tokens.GetByID(bob.Id); ok {
+		t.Fatal("revoked bob token still accepted")
+	}
+	if _, ok := tokens.GetByID(other.Id); ok {
+		t.Fatal("revoked bob token still accepted")
+	}
+	if _, ok := tokens.GetByID(admin.Id); !ok {
+		t.Fatal("admin token removed by another owner's cleanup")
+	}
+
+	// The revocation has to be persisted, not only applied in memory.
+	reloaded := &Tokens{}
+	if err := reloaded.Load(tokens.File); err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.List("bob"); len(got) != 0 {
+		t.Fatalf("bob tokens survived reload: %+v", got)
+	}
+	if got := reloaded.List("admin"); len(got) != 1 || got[0].Id != admin.Id {
+		t.Fatalf("admin tokens after reload = %+v", got)
+	}
+}
+
 func TestNormalizeScopes(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -115,6 +214,17 @@ func TestNormalizeScopes(t *testing.T) {
 		{"dedupe", []string{ScopeInstanceRW, ScopeInstanceRW}, []string{ScopeInstanceRW}, false},
 		{"unknown", []string{"instance:write-everything"}, nil, true},
 		{"admin", []string{ScopeAdmin}, []string{ScopeAdmin}, false},
+		{"group ci-read", []string{GroupCIRead}, []string{ScopeInstanceR}, false},
+		{"group ci-write", []string{GroupCIWrite}, []string{ScopeInstanceRW}, false},
+		{"group admin-read", []string{GroupAdminRead}, []string{ScopeTemplateR, ScopeImageR, ScopeSecretR}, false},
+		{"group admin-write", []string{GroupAdminWrite}, []string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, false},
+		{"mixed groups and fine scopes", []string{GroupCIRead, ScopeInstanceR, GroupAdminRead},
+			[]string{ScopeInstanceR, ScopeTemplateR, ScopeImageR, ScopeSecretR}, false},
+		{"mixed expansion order", []string{GroupAdminWrite, GroupCIWrite},
+			[]string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW, ScopeInstanceRW}, false},
+		{"group repeated", []string{GroupCIRead, GroupCIRead},
+			[]string{ScopeInstanceR}, false},
+		{"unknown group", []string{"ci-everything"}, nil, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -137,5 +247,130 @@ func TestNormalizeScopes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func assertStrings(t *testing.T, label string, got, want []string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s = %v, want %v", label, got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("%s = %v, want %v", label, got, want)
+		}
+	}
+}
+
+// The four permission groups are fixed presets over the existing fine scopes;
+// the helpers describe them in canonical order and return copies.
+func TestScopeGroupDefinitions(t *testing.T) {
+	want := []string{GroupCIRead, GroupCIWrite, GroupAdminRead, GroupAdminWrite}
+	names := ScopeGroupNames()
+	assertStrings(t, "ScopeGroupNames", names, want)
+	// The caller must not be able to mutate the canonical order.
+	names[0] = "mutated"
+	assertStrings(t, "ScopeGroupNames after mutation", ScopeGroupNames(), want)
+
+	wants := map[string][]string{
+		GroupCIRead:     {ScopeInstanceR},
+		GroupCIWrite:    {ScopeInstanceRW},
+		GroupAdminRead:  {ScopeTemplateR, ScopeImageR, ScopeSecretR},
+		GroupAdminWrite: {ScopeTemplateRW, ScopeImageRW, ScopeSecretRW},
+	}
+	for _, group := range want {
+		if !IsScopeGroup(group) {
+			t.Fatalf("IsScopeGroup(%q) = false", group)
+		}
+		scopes := ScopeGroupScopes(group)
+		assertStrings(t, "ScopeGroupScopes("+group+")", scopes, wants[group])
+		if len(scopes) > 0 {
+			scopes[0] = "mutated"
+			assertStrings(t, "ScopeGroupScopes("+group+") after mutation", ScopeGroupScopes(group), wants[group])
+		}
+	}
+	for _, value := range []string{"", ScopeAdmin, ScopeInstanceR, "ci-everything"} {
+		if IsScopeGroup(value) {
+			t.Fatalf("IsScopeGroup(%q) = true", value)
+		}
+		if scopes := ScopeGroupScopes(value); scopes != nil {
+			t.Fatalf("ScopeGroupScopes(%q) = %v, want nil", value, scopes)
+		}
+	}
+
+	// GroupsForScopes reports a group only when its whole scope set is present.
+	cases := []struct {
+		name   string
+		scopes []string
+		want   []string
+	}{
+		{"empty", nil, nil},
+		{"ci-read", []string{ScopeInstanceR}, []string{GroupCIRead}},
+		{"ci-write", []string{ScopeInstanceRW}, []string{GroupCIWrite}},
+		{"admin-read", []string{ScopeTemplateR, ScopeImageR, ScopeSecretR}, []string{GroupAdminRead}},
+		{"admin-write", []string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, []string{GroupAdminWrite}},
+		{"canonical order", []string{ScopeInstanceRW, ScopeInstanceR}, []string{GroupCIRead, GroupCIWrite}},
+		{"incomplete admin-read", []string{ScopeTemplateR, ScopeImageR}, nil},
+		{"no match", []string{ScopeImageR}, nil},
+		{"admin scope alone", []string{ScopeAdmin}, nil},
+		{"all scopes", []string{
+			ScopeInstanceR, ScopeInstanceRW, ScopeTemplateR, ScopeImageR, ScopeSecretR,
+			ScopeTemplateRW, ScopeImageRW, ScopeSecretRW,
+		}, []string{GroupCIRead, GroupCIWrite, GroupAdminRead, GroupAdminWrite}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assertStrings(t, "GroupsForScopes", GroupsForScopes(c.scopes), c.want)
+		})
+	}
+}
+
+// Tokens store the expanded fine scopes, never the group names, and the list
+// response re-derives the groups.
+func TestTokenCreateWithPermissionGroups(t *testing.T) {
+	tokens := tokenFixture(t)
+	token, plain, err := tokens.Create("ci-groups", "admin", []string{GroupCIRead, GroupAdminRead}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantScopes := []string{ScopeInstanceR, ScopeTemplateR, ScopeImageR, ScopeSecretR}
+	assertStrings(t, "stored scopes", token.Scopes, wantScopes)
+	got, ok := tokens.Get(plain)
+	if !ok {
+		t.Fatal("group-created token does not resolve")
+	}
+	assertStrings(t, "Get scopes", got.Scopes, wantScopes)
+
+	items := tokens.List("admin")
+	if len(items) != 1 {
+		t.Fatalf("List = %+v", items)
+	}
+	assertStrings(t, "List scopes", items[0].Scopes, wantScopes)
+	assertStrings(t, "List groups", items[0].Groups, []string{GroupCIRead, GroupAdminRead})
+
+	// Group names are a creation-time convenience only.
+	data, err := os.ReadFile(tokens.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range []string{GroupCIRead, GroupAdminRead} {
+		if strings.Contains(string(data), group) {
+			t.Fatalf("group name %q persisted to tokens.json", group)
+		}
+	}
+
+	// Fine-scope input still reports the matching derived preset.
+	fine, _, err := tokens.Create("ci-fine", "admin", []string{ScopeInstanceRW}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded := &Tokens{}
+	if err := reloaded.Load(tokens.File); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range reloaded.List("admin") {
+		if item.Id == fine.Id {
+			assertStrings(t, "fine token groups", item.Groups, []string{GroupCIWrite})
+		}
 	}
 }

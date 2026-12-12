@@ -42,18 +42,23 @@ type EnvironmentResources struct {
 
 // Environment is a guest created from a guest template plus a git project,
 // with the user's SSH keys injected for remote access. Template is the single
-// source of the image, CPU, memory, clone mode and initial user.
+// source of the image, CPU, memory and initial user; the clone mode is chosen
+// per environment (linked unless the request asks for full).
 type Environment struct {
-	Name         string               `json:"name"`
-	Template     string               `json:"template,omitempty"`
-	Image        string               `json:"image,omitempty"`
-	Resources    EnvironmentResources `json:"resources,omitempty"`
-	Project      EnvironmentProject   `json:"project"`
-	SSHKeys      []string             `json:"sshKeys,omitempty"`
-	Owner        string               `json:"owner,omitempty"`
-	Instance     string               `json:"instance,omitempty"`     // guest UUID
-	InstanceName string               `json:"instanceName,omitempty"` // guest name
-	CreatedAt    string               `json:"createdAt,omitempty"`
+	Name      string               `json:"name"`
+	Template  string               `json:"template,omitempty"`
+	Image     string               `json:"image,omitempty"`
+	Clone     string               `json:"clone,omitempty"` // linked (default) or full
+	Resources EnvironmentResources `json:"resources,omitempty"`
+	Project   EnvironmentProject   `json:"project"`
+	SSHKeys   []string             `json:"sshKeys,omitempty"`
+	// LoginUser is the guest user the bootstrap and postCreate run as. A rerun
+	// uses it instead of re-deriving it from a template that may have changed.
+	LoginUser    string `json:"loginUser,omitempty"`
+	Owner        string `json:"owner,omitempty"`
+	Instance     string `json:"instance,omitempty"`     // guest UUID
+	InstanceName string `json:"instanceName,omitempty"` // guest name
+	CreatedAt    string `json:"createdAt,omitempty"`
 }
 
 // ListEnvironment is the API list envelope for environments.

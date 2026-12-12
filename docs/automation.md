@@ -28,6 +28,14 @@ startctl --url "$LS" --token "$TOKEN" token whoami
 `token whoami` 读取当前 Token 的名称、owner、scope、过期时间（`GET /api/v1/token/self`），
 非管理员 Token 也能用，用来确认“为什么我被 403”。
 
+Token 的签发与吊销也可以在 Dashboard 的 **用户 → 访问令牌** 标签页
+（`#/users?tab=tokens`）完成：管理员可以为任意账号（包括运行 CI 的客户机角色）
+创建带 scope 的 Token，创建后可随时吊销，明文只在创建时显示一次。账号本人还能在
+登录页切换到“访问令牌”模式，用 Token 登录 Dashboard；命令行上 HTTP Basic 接受
+`用户名:Token`（用户名可省略，给出时必须与 Token 所有者一致）。
+`Authorization: Bearer <Token>` 与 CI 用法完全不变；Token 被吊销或过期后，Bearer
+请求和由它建立的浏览器会话都会立即失效。
+
 ### 1.2 注册镜像
 
 镜像必须是数据存储里已经存在的 qcow2/raw 文件，注册时校验格式与 sha256：
@@ -95,13 +103,19 @@ startctl --url "$LS" --token "$TOKEN" secret create app-deploy
 
 ```bash
 startctl --url "$LS" --token "$TOKEN" environment create app-env \
-  --template ubuntu \
+  --template ubuntu --clone full \
   --project-url git@github.com:acme/app.git \
   --secret app-deploy \
   --ssh-key ~/.ssh/id_ed25519.pub \
   --path /home/ubuntu/app \
   --post-create 'make setup' \
   --wait
+```
+
+需要复制一个已配置好的环境时：
+
+```bash
+startctl --url "$LS" --token "$TOKEN" environment clone app-env app-env-copy --wait
 ```
 
 创建前的 preflight 会在服务端用同一把 key 执行 `git ls-remote`：不可达或权限不足
@@ -281,9 +295,44 @@ cloud-init user-data 与 deploy key 不会进入证据包。
 | 读取镜像/模板/诊断/日志/漂移/证据包 | 已认证身份即可（读取仍受客户机 owner 限制） |
 
 `admin` scope 覆盖全部资源。Token 管理本身仍然只对管理员开放，其余能力都可以用
-最小 scope 组合出来，例如 CI Token 用
-`--scope instance:rw --scope image:rw --scope template:rw --scope secret:rw`
-签出。
+最小 scope 组合出来。
+
+### 4.1 权限组（ci-read / ci-write / admin-read / admin-write）
+
+日常签发 Token 不需要记细粒度 scope，可以直接用四个权限组；服务端在创建时把它们
+展开为已有的 scope，令牌保存展开后的列表，API 响应同时返回 `groups`：
+
+| 权限组 | 展开为 |
+| --- | --- |
+| `ci-read` | `instance:r` |
+| `ci-write` | `instance:rw` |
+| `admin-read` | `template:r`、`image:r`、`secret:r` |
+| `admin-write` | `template:rw`、`image:rw`、`secret:rw` |
+
+权限组可以和细粒度 scope 混用、会自动去重，顺序按组的定义展开；未知名称仍然报错。
+例如 CI 需要读写客户机并读取镜像/模板/部署密钥时：
+
+```bash
+startctl --url "$LS" --password "$LIGHTSTAR_PASSWORD" \
+  token create ci --scope ci-write --scope admin-read --expires 720h
+# 等价于 instance:rw template:r image:r secret:r
+```
+
+`POST /api/v1/token`、`GET /api/v1/token`、`/api/v1/token/self` 与 Dashboard 的
+访问令牌列表都会返回/显示 `groups`（由持有 scope 反推，细粒度 scope 创建的 Token
+同样有组）；`startctl token create/list` 目前打印展开后的细粒度 scope。
+
+### 4.2 客户机角色的 Token 与自动化中心
+
+Token 身份在 `/api/v1` 上按 scope 授权：guest 账号名下的 `admin-read` /
+`admin-write` Token 可以读取或管理模板、镜像与部署密钥，不需要把账号提升为管理员；
+`ci-*` Token 仍然被这些接口以 403 拒绝。非 Token 的密码会话保持旧规则（需要
+管理员角色）。
+
+以 Token 登录 Dashboard 的客户机角色会看到 **自动化中心**：导航入口在 Token 带任意
+scope 时出现；**部署密钥** 标签页需要 `secret:r` 或 `secret:rw`；创建/写入按钮按
+scope 显示（`template:rw`、`image:rw`、`secret:rw`、`instance:rw`）。只读 scope 只
+保留列表、详情、日志与诊断。密码登录的客户机角色行为不变，仍然看不到自动化中心。
 
 ## 5. 错误与排查
 

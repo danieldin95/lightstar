@@ -229,7 +229,7 @@ export class TemplatesPage extends AutomationPage {
             icon: "bi-file-earmark-code",
             title: I18N.i("guest templates"),
             description: I18N.i("template description"),
-            createLabel: I18N.i("new guest template"),
+            createLabel: this.can("template:rw") ? I18N.i("new guest template") : "",
             head: `
                 <th>${I18N.i("name")}</th>
                 <th>${I18N.i("version")}</th>
@@ -245,15 +245,19 @@ export class TemplatesPage extends AutomationPage {
     }
 
     tableActions() {
-        return [
-            {
+        const actions = [];
+        if (this.can("instance:rw")) {
+            actions.push({
                 label: "instantiate template",
                 icon: "bi-plus-lg",
                 enabled: (items) => items.length === 1,
                 run: ([item]) => this.instantiate(item.name),
-            },
-            this.removalAction({success: "template deleted", canForce: true, divider: true}),
-        ];
+            });
+        }
+        if (this.can("template:rw")) {
+            actions.push(this.removalAction({success: "template deleted", canForce: true, divider: true}));
+        }
+        return actions;
     }
 
     loading() {
@@ -310,7 +314,11 @@ export class TemplatesPage extends AutomationPage {
 
     // Offer the same flow as Actions → Instantiate Template directly from the
     // detail dialog, so a template can be instantiated without closing it first.
+    // Read-only automation identities still get the plain detail dialog.
     detailActions(item) {
+        if (!this.can("instance:rw")) {
+            return [];
+        }
         return [
             {
                 label: "create a instance",

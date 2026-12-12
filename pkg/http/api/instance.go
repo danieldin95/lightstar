@@ -465,7 +465,7 @@ func AccessInstance(w http.ResponseWriter, r *http.Request, id string) *compute.
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return nil
 	}
-	if !service.CanAccessInstance(user, "", dom.UUID, dom.Name) {
+	if !CanAccessInstance(&user, "", dom.UUID, dom.Name) {
 		_ = dom.Free()
 		http.Error(w, "access to instance denied", http.StatusForbidden)
 		return nil
@@ -474,12 +474,30 @@ func AccessInstance(w http.ResponseWriter, r *http.Request, id string) *compute.
 }
 
 // CanAccessInstance is the ownership predicate shared by list filters; host is
-// the zone name for a remote node and empty for the local hypervisor.
+// the zone name for a remote node and empty for the local hypervisor. Besides
+// the explicit user assignment list and the legacy name prefix, a guest owns the
+// instances whose automation metadata records them as the owner: creating a
+// guest with a guest token must make it reachable immediately, without an
+// administrator editing the account first.
 func CanAccessInstance(user *schema.User, host, uuid, name string) bool {
 	if user == nil {
 		return false
 	}
-	return service.CanAccessInstance(*user, host, uuid, name)
+	if service.CanAccessInstance(*user, host, uuid, name) {
+		return true
+	}
+	if user.Type != "guest" || user.Name == "" || name == "" {
+		return false
+	}
+	// Remote-zone guests are not described by the local instance metadata store.
+	if host != "" && host != "localhost" {
+		return false
+	}
+	if service.SERVICE.Meta == nil {
+		return false
+	}
+	meta, ok := service.SERVICE.Meta.Get(name)
+	return ok && meta.Owner == user.Name
 }
 
 func (ins Instance) GetByUser(user *schema.User, host string, list *schema.ListInstance) {

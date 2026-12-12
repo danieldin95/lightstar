@@ -148,6 +148,7 @@ func TestEnvironmentValidation(t *testing.T) {
 		{"missing project", `{"name":"env1","image":"ubuntu-24.04"}`, http.StatusUnprocessableEntity},
 		{"bad auth type", `{"name":"env1","image":"ubuntu-24.04","project":{"url":"https://x/y.git","auth":{"type":"token"}}}`, http.StatusUnprocessableEntity},
 		{"missing secret", `{"name":"env1","image":"ubuntu-24.04","project":{"url":"git@x:y.git","auth":{"type":"ssh_deploy_key","secretRef":"nope"}}}`, http.StatusUnprocessableEntity},
+		{"bad clone", `{"name":"env1","image":"ubuntu-24.04","clone":"copy","project":{"url":"https://x/y.git"}}`, http.StatusUnprocessableEntity},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -157,6 +158,46 @@ func TestEnvironmentValidation(t *testing.T) {
 				t.Fatalf("status = %d, want %d: %s", w.Code, c.status, w.Body.String())
 			}
 		})
+	}
+}
+
+// TestEnvironmentCloneMode checks the clone mode requested for an environment
+// reaches the guest disk for both the template and the legacy image path, and
+// that the environment record keeps it for later views.
+func TestEnvironmentCloneMode(t *testing.T) {
+	password := automationFixture(t)
+	seedImage(t, "ubuntu-24.04")
+	seedTemplate(t, "ubuntu", "ubuntu-24.04", false)
+	withPreflight(t, func(string, string, string) (string, error) { return "", nil })
+	withGuestAddress(t, func(*compute.Domain) (string, bool, error) { return "", false, fmt.Errorf("not ready") })
+	oldCreate := createEnvironmentGuest
+	t.Cleanup(func() { createEnvironmentGuest = oldCreate })
+	disks := make([]string, 0, 3)
+	createEnvironmentGuest = func(conf *schema.Instance) (*compute.Domain, compute.DomainXML, int, error) {
+		if len(conf.Disks) != 1 {
+			return nil, compute.DomainXML{}, http.StatusInternalServerError, fmt.Errorf("template was not applied")
+		}
+		disks = append(disks, conf.Disks[0].Clone)
+		return &compute.Domain{Name: conf.Name, UUID: "uuid-" + conf.Name}, compute.DomainXML{}, 0, nil
+	}
+	router := v1Router()
+	for _, test := range []struct{ name, body, want string }{
+		{"template full", `{"name":"env-full","template":"ubuntu","clone":"full","project":{"url":"https://github.com/acme/app.git"}}`, "full"},
+		{"image full", `{"name":"env-image","image":"ubuntu-24.04","clone":"full","project":{"url":"https://github.com/acme/app.git"}}`, "full"},
+		{"default linked", `{"name":"env-linked","template":"ubuntu","project":{"url":"https://github.com/acme/app.git"}}`, "linked"},
+	} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/environment", "admin", password, test.body))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("%s create = %d: %s", test.name, w.Code, w.Body.String())
+		}
+	}
+	if len(disks) != 3 || disks[0] != "full" || disks[1] != "full" || disks[2] != "linked" {
+		t.Fatalf("guest disk clones = %v", disks)
+	}
+	environment, ok := service.SERVICE.Environments.Get("env-full")
+	if !ok || environment.Clone != "full" {
+		t.Fatalf("environment record = %+v", environment)
 	}
 }
 
@@ -213,6 +254,85 @@ func TestEnvironmentPreflightFailure(t *testing.T) {
 		`{"name":"env1","image":"ubuntu-24.04","project":{"url":"https://github.com/acme/app.git"}}`))
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "project_unreachable") {
 		t.Fatalf("preflight failure = %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestEnvironmentClone checks that duplicating an environment carries over its
+// project, template, clone mode, deploy key and SSH keys while creating a fresh
+// guest, and that ownership and name collisions are enforced.
+func TestEnvironmentClone(t *testing.T) {
+	password := automationFixture(t)
+	seedImage(t, "ubuntu-24.04")
+	seedTemplate(t, "ubuntu", "ubuntu-24.04", false)
+	if _, err := service.SERVICE.Secrets.CreateDeployKey("deploy"); err != nil {
+		t.Fatal(err)
+	}
+	withPreflight(t, func(string, string, string) (string, error) { return "", nil })
+	withGuestAddress(t, func(*compute.Domain) (string, bool, error) { return "", false, fmt.Errorf("not ready") })
+	oldCreate := createEnvironmentGuest
+	t.Cleanup(func() { createEnvironmentGuest = oldCreate })
+	var created []*schema.Instance
+	createEnvironmentGuest = func(conf *schema.Instance) (*compute.Domain, compute.DomainXML, int, error) {
+		created = append(created, conf)
+		return &compute.Domain{Name: conf.Name, UUID: "uuid-" + conf.Name}, compute.DomainXML{}, 0, nil
+	}
+	seedEnvironment(t, schema.Environment{
+		Name: "app", Template: "ubuntu", Image: "ubuntu-24.04", Clone: "full", Owner: "admin",
+		Project: schema.EnvironmentProject{
+			Url: "git@github.com:acme/app.git", Ref: "main", Path: "/home/ubuntu/app",
+			PostCreate: "make setup", Auth: schema.EnvironmentAuth{Type: "ssh_deploy_key", SecretRef: "deploy"},
+		},
+		SSHKeys: []string{"ssh-ed25519 AAAA app@test"},
+	})
+	router := v1Router()
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/environment/app/clone", "admin", password,
+		`{"name":"app-copy"}`))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("clone = %d: %s", w.Code, w.Body.String())
+	}
+	copied, ok := service.SERVICE.Environments.Get("app-copy")
+	if !ok {
+		t.Fatal("cloned environment was not recorded")
+	}
+	if copied.Template != "ubuntu" || copied.Image != "ubuntu-24.04" || copied.Clone != "full" ||
+		copied.Project.Url != "git@github.com:acme/app.git" || copied.Project.Ref != "main" ||
+		copied.Project.Path != "/home/ubuntu/app" || copied.Project.PostCreate != "make setup" ||
+		copied.Project.Auth.SecretRef != "deploy" || len(copied.SSHKeys) != 1 || copied.Owner != "admin" {
+		t.Fatalf("cloned environment = %+v", copied)
+	}
+	if len(created) != 1 || created[0].Name != "app-copy" || created[0].Template != "ubuntu" ||
+		created[0].Clone != "full" || len(created[0].Disks) != 1 || created[0].Disks[0].Clone != "full" ||
+		!strings.Contains(created[0].CloudInit.UserData, "git@github.com:acme/app.git") {
+		t.Fatalf("cloned guest = %+v", created)
+	}
+	// A legacy image environment carries its image and resources, defaulting
+	// the clone mode when the source record predates it.
+	seedEnvironment(t, schema.Environment{
+		Name: "legacy", Image: "ubuntu-24.04", Owner: "admin",
+		Project: schema.EnvironmentProject{Url: "https://github.com/acme/legacy.git"},
+	})
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/environment/legacy/clone", "admin", password,
+		`{"name":"legacy-copy"}`))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("legacy clone = %d: %s", w.Code, w.Body.String())
+	}
+	if len(created) != 2 || created[1].Disks[0].Clone != "linked" {
+		t.Fatalf("legacy clone disk = %+v", created)
+	}
+	// Name collisions are rejected and other owners cannot clone the record.
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/environment/app/clone", "admin", password,
+		`{"name":"app-copy"}`))
+	if w.Code != http.StatusConflict {
+		t.Fatalf("duplicate clone = %d: %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/environment/app/clone", "bob", "bob-secret",
+		`{"name":"bob-copy"}`))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("foreign clone = %d: %s", w.Code, w.Body.String())
 	}
 }
 

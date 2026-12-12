@@ -54,7 +54,9 @@ func (ins Instance) Usage(w http.ResponseWriter, r *http.Request) {
 	at, all := guestUsageSnapshot()
 	items := make([]metrics.GuestUsage, 0, len(all))
 	for _, item := range all {
-		if CanAccessInstance(&user, "", "", item.Name) {
+		// The instance list grants access by UUID or by name; pass both so a
+		// UUID assignment shows up in the monitoring cards too.
+		if CanAccessInstance(&user, "", item.UUID, item.Name) {
 			items = append(items, item)
 		}
 	}
@@ -84,8 +86,18 @@ func (ins Instance) UsageHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	end := time.Now().Unix()
 	start := end - int64(metrics.GuestHistoryWindow.Seconds())
+	// The sampler keeps the UUID with each series but its keep callback is
+	// name-based; build the name -> UUID map from the newest samples so
+	// UUID assignments are honoured for the history chart as well.
+	_, samples := guestUsageSnapshot()
+	uuids := make(map[string]string, len(samples))
+	for _, sample := range samples {
+		if sample.UUID != "" {
+			uuids[sample.Name] = sample.UUID
+		}
+	}
 	series := guestUsageHistoryQuery(start, func(name string) bool {
-		return CanAccessInstance(&user, "", "", name)
+		return CanAccessInstance(&user, "", uuids[name], name)
 	})
 	if series == nil {
 		series = []metrics.GuestSeries{}

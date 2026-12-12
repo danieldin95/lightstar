@@ -1,0 +1,177 @@
+import {I18N} from "./i18n.js";
+
+// Token permission groups are coarse presets. The server stores the expanded
+// fine-grained scopes and the API reports both scopes and the derived groups.
+// The mapping below must stay in sync with pkg/service/tokens.go.
+const GROUP_ORDER = ["ci-read", "ci-write", "admin-read", "admin-write"];
+
+const GROUP_SCOPE_MAP = {
+    "ci-read": ["instance:r"],
+    "ci-write": ["instance:rw"],
+    "admin-read": ["template:r", "image:r", "secret:r"],
+    "admin-write": ["template:rw", "image:rw", "secret:rw"],
+};
+
+export const GROUPS = GROUP_ORDER;
+
+export const GROUP_SCOPES = GROUP_SCOPE_MAP;
+
+function split(value) {
+    return String(value == null ? "" : value).split(/\s+/).filter(Boolean);
+}
+
+function uniq(values) {
+    const out = [];
+    for (const value of values) {
+        if (value && out.indexOf(value) < 0) {
+            out.push(value);
+        }
+    }
+    return out;
+}
+
+// Cached snapshot of the identity. It is filled from the server-rendered
+// <hyper scopes groups> attributes and refreshed from GET /api/hyper through
+// Permission.set().
+const state = {
+    loaded: false,
+    scopes: [],
+    groups: [],
+    token: false,
+};
+
+// Permission answers "what may the signed-in identity do?" for the Dashboard.
+//
+// A token-authenticated identity is authorized by its scopes: an admin-owned
+// token without a write scope cannot write either, matching the v1 API. The
+// legacy standalone pages (browser tests, widgets rendered without the server
+// shell) have no <hyper> element and keep the old admin behaviour so every
+// action stays available.
+export class Permission {
+    // Canonical group list, in the order the server uses.
+    static get GROUPS() {
+        return GROUP_ORDER.slice();
+    }
+
+    // Re-read the server-rendered attributes; used after a login or in tests.
+    static reset() {
+        state.loaded = false;
+        state.scopes = [];
+        state.groups = [];
+        state.token = false;
+    }
+
+    // API refresh: GET /api/hyper reports the authenticated caller's scopes and
+    // groups. Password sessions send neither, which clears the token state.
+    static set(scopes, groups) {
+        const list = Array.isArray(scopes) ? scopes.map(String) : split(scopes);
+        const derived = Array.isArray(groups) ? groups.map(String) : split(groups);
+        state.scopes = uniq(list);
+        state.groups = uniq(derived);
+        if (!state.groups.length) {
+            state.groups = this.deriveGroups(state.scopes);
+        }
+        state.token = state.scopes.length > 0;
+        state.loaded = true;
+        const hyper = $("hyper");
+        if (hyper.length) {
+            hyper.attr("scopes", state.scopes.join(" "));
+            hyper.attr("groups", state.groups.join(" "));
+        }
+    }
+
+    static read() {
+        if (state.loaded) {
+            return;
+        }
+        const hyper = $("hyper");
+        state.scopes = [];
+        state.groups = [];
+        state.token = false;
+        if (hyper.length) {
+            state.scopes = uniq(split(hyper.attr("scopes")));
+            state.groups = uniq(split(hyper.attr("groups")));
+            if (!state.groups.length) {
+                state.groups = this.deriveGroups(state.scopes);
+            }
+            state.token = state.scopes.length > 0;
+        }
+        state.loaded = true;
+    }
+
+    static scopes() {
+        this.read();
+        return state.scopes.slice();
+    }
+
+    static groups() {
+        this.read();
+        return state.groups.slice();
+    }
+
+    // A token identity always carries at least one scope; password sessions and
+    // the legacy shell-less pages carry none.
+    static isToken() {
+        this.read();
+        return state.token;
+    }
+
+    // Administrator role, or the legacy shell-less page which historically
+    // behaved as an administrator.
+    static isAdmin() {
+        const hyper = $("hyper");
+        if (hyper.length === 0) {
+            return true;
+        }
+        return (hyper.attr("role") || "").trim().toLowerCase() === "admin";
+    }
+
+    // Guest token logins may open the Automation Center as soon as they carry
+    // any scope; password guests still have no access.
+    static canAutomation() {
+        return this.isAdmin() || this.isToken();
+    }
+
+    // Scope check. Non-token identities fall back to the administrator role;
+    // token identities are authorized by their scopes (admin covers every
+    // scope, exactly like the API's HasScope).
+    static has(scope) {
+        if (!this.isToken()) {
+            return this.isAdmin();
+        }
+        const scopes = this.scopes();
+        return scopes.indexOf("admin") >= 0 || scopes.indexOf(String(scope)) >= 0;
+    }
+
+    static hasAny(...scopes) {
+        if (scopes.length === 1 && Array.isArray(scopes[0])) {
+            scopes = scopes[0];
+        }
+        if (!this.isToken()) {
+            return this.isAdmin();
+        }
+        return scopes.some((scope) => this.has(scope));
+    }
+
+    static groupScopes(name) {
+        return (GROUP_SCOPE_MAP[name] || []).slice();
+    }
+
+    // Derive the groups whose complete scope set is present. Used for API
+    // responses created before `groups` existed and for defensive display.
+    static deriveGroups(scopes) {
+        const have = new Set(Array.isArray(scopes) ? scopes : []);
+        return GROUP_ORDER.filter((name) =>
+            GROUP_SCOPE_MAP[name].every((scope) => have.has(scope)));
+    }
+
+    static groupLabel(name) {
+        const key = "permission group " + name;
+        return I18N.i(key) || name;
+    }
+
+    static groupDescription(name) {
+        const key = "permission group " + name + " description";
+        return I18N.i(key) || "";
+    }
+}

@@ -247,16 +247,24 @@ Linked clone 依赖源镜像作为 backing file，迁移时必须保留依赖链
 4. 复用实例创建逻辑，将用户公钥、项目引导数据和必要的 deploy key 写入 seed ISO，
    定义并启动客户机。
 5. 保存环境与实例关联并返回初始接入信息；环境记录保存失败时尝试清理已创建的客户机。
+   `POST /api/v1/environment/{name}/clone` 按已有环境记录重放同一套创建参数（模板/镜像、
+   clone 方式、项目与凭据、SSH 公钥），只替换名字并使用新的客户机与引导运行。
 6. 客户机首次启动执行 cloud-init，克隆项目并运行初始化命令，成功执行到清理步骤后
    删除客户机中的临时 deploy key 文件。
 7. 实例 XML 为每个客户机声明 `<serial type='pty'><log file='...'/></serial>`，
    串口输出落盘到数据存储目录下的 `<guest>/console.log`；引导脚本把克隆与
-   `postCreate` 的输出和阶段标记（`== lightstar-bootstrap stage=... state=... rc=...`）
-   写到串口，同时在客户机内保留 `/var/log/lightstar-bootstrap.log` 供 SSH 查看。
+   `postCreate` 的输出和阶段标记（`== star-bootstrap stage=... state=... rc=...`）
+   写到串口，同时在客户机内保留 `/var/log/star-bootstrap.log` 供 SSH 查看。
    `GET /api/v1/environment/{name}/log` 读取宿主侧 console.log 并解析出阶段与
    日志尾段，`startctl environment log` 和 Dashboard 的「引导日志」复用同一接口。
    这些命令在环境任务结束之后才执行，因此任务状态读不到它们的结果；读取过程不依赖
    客户机内的 agent 或 SSH。
+   引导脚本会把 `post-create.sh` 和 `BOOT_USER/BOOT_REPO/BOOT_LOG` 保存在客户机
+   `/var/lib/lightstar-bootstrap`；诊断面板的「重新引导」（`POST .../bootstrap/rerun`）
+   由服务端按环境记录重建同一份引导脚本，连同 deploy key/known_hosts 暂存内容通过
+   qemu-guest-agent 在客户机内重跑：已有完整工作区直接复用，缺失时才重新 clone，
+   并沿用同样的 start/stage/end 标记发布 transcript，因此引导日志与 verdict 会随
+   重新引导更新。
 
 部署私钥在服务端加密保存，但会进入 seed ISO 和客户机初始化数据；它并非从不离开
 服务端。删除客户机内的临时文件也不等于抹除 ISO 或 cloud-init 缓存中的副本，需按

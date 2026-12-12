@@ -138,15 +138,84 @@ su() { case "$4" in *"git clone"*) return 0;; *) bash -c "$4";; esac; }
 			if cut || status.State != "done" || status.Stage != test.wantStage || !strings.Contains(transcript, test.wantOutput) {
 				t.Fatalf("status = %+v transcript = %q", status, transcript)
 			}
+			if strings.Contains(transcript, "failed rc=0") {
+				t.Fatalf("a passing stage was reported as failed: %q", transcript)
+			}
 			stageText, err := os.ReadFile(stageLog)
 			if test.hooks && test.commands == "" {
 				if err != nil || !strings.Contains(string(stageText), "case-ran") {
 					t.Fatalf("case log = %q, %v", stageText, err)
 				}
+				if !strings.Contains(transcript, "auto case failed rc=7: 30-case.sh") {
+					t.Fatalf("case failure does not name the script: %q", transcript)
+				}
 			} else if !os.IsNotExist(err) {
 				t.Fatalf("unexpected automation log = %q, %v", stageText, err)
 			}
 		})
+	}
+}
+
+// TestUserDataFailingStageNamesTheScript checks a failing prepare/build hook
+// fails the environment with that script's exit code and names the script. The
+// console tee can time out or fail; that must not be reported as a stage
+// failure (the old "auto build failed rc=0" line) or let the next stage run.
+func TestUserDataFailingStageNamesTheScript(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	auto := filepath.Join(repo, ".star", "auto")
+	bin := filepath.Join(dir, "bin")
+	for _, path := range []string{auto, bin} {
+		if err := os.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range map[string]string{
+		"10-build.sh": "echo first-build-ran\n",
+		"20-build.sh": "echo second-build-ran\nexit 5\n",
+		"30-case.sh":  "echo case-ran\n",
+	} {
+		if err := os.WriteFile(filepath.Join(auto, name), []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bin, "timeout"), []byte("#!/bin/sh\nshift\nexec \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AUTO", "")
+	t.Setenv("LIGHTSTAR_JOB", "test-auto")
+	t.Setenv("LIGHTSTAR_LOG", filepath.Join(dir, "star-auto.log"))
+	logPath := filepath.Join(dir, "bootstrap.log")
+	data, err := UserData(Config{User: "ubuntu", RepoURL: "https://example.com/repo.git", RepoPath: repo, LogPath: logPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runScriptError(t, data, dir, `install() { return 0; }
+su() { case "$4" in *"git clone"*) return 0;; *) bash -c "$4";; esac; }
+`)
+	text, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, transcript, cut := ParseConsole(string(text))
+	if cut || status.State != "failed" || status.Stage != "post-create" || status.ExitCode != 5 {
+		t.Fatalf("status = %+v truncated=%v transcript = %q", status, cut, transcript)
+	}
+	for _, want := range []string{
+		"auto build: 10-build.sh",
+		"auto build: 20-build.sh",
+		"auto build failed rc=5: 20-build.sh",
+	} {
+		if !strings.Contains(transcript, want) {
+			t.Fatalf("transcript missing %q: %q", want, transcript)
+		}
+	}
+	if strings.Contains(transcript, "step 3/3: case") || strings.Contains(transcript, "case-ran") {
+		t.Fatalf("a failed build stage must stop before case: %q", transcript)
+	}
+	if strings.Contains(transcript, "failed rc=0") {
+		t.Fatalf("a passing stage was reported as failed: %q", transcript)
 	}
 }
 
@@ -269,8 +338,19 @@ su() { case "$4" in *"git clone"*) return 0;; *) /bin/sh -c "$4";; esac; }
 }
 
 // runScript executes the generated runcmd entry with the given shell shim
-// prepended and returns the combined output.
+// prepended and fails the test when the bootstrap exits non-zero.
 func runScript(t *testing.T, userData, dir, shim string) string {
+	t.Helper()
+	out, err := runScriptError(t, userData, dir, shim)
+	if err != nil {
+		t.Fatalf("bootstrap script: %v\n%s", err, out)
+	}
+	return out
+}
+
+// runScriptError executes the generated runcmd entry and returns its exit
+// status, for tests that expect the bootstrap to fail.
+func runScriptError(t *testing.T, userData, dir, shim string) (string, error) {
 	t.Helper()
 	var config struct {
 		Commands [][]string `yaml:"runcmd"`
@@ -285,10 +365,7 @@ func runScript(t *testing.T, userData, dir, shim string) string {
 	cmd := exec.Command(command[0], command[1], shim+command[2])
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("bootstrap script: %v\n%s", err, out)
-	}
-	return string(out)
+	return string(out), err
 }
 
 func TestParseConsole(t *testing.T) {
@@ -426,4 +503,120 @@ func TestPreflightRealGit(t *testing.T) {
 		t.Fatalf("preflight local repo: %v", err)
 	}
 	_ = known
+}
+
+// TestRerunCommandStagesCredentialsAndRunsScript checks the guest side of a
+// bootstrap rerun: cloud-init is not there to stage the deploy key, so the
+// command restores it and runs the same setup script as the first boot.
+func TestRerunCommandStagesCredentialsAndRunsScript(t *testing.T) {
+	command, err := RerunCommand(Config{
+		User: "ubuntu", RepoURL: "https://example.com/repo.git", RepoPath: "/home/ubuntu/repo",
+		PostCreate: "make setup", DeployKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n-----END OPENSSH PRIVATE KEY-----",
+		KnownHosts: "github.com ssh-ed25519 AAAA",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"cat > '/var/lib/lightstar-bootstrap/deploy_key' <<'LIGHTSTAR_DEPLOY_KEY'",
+		"secret\n-----END OPENSSH PRIVATE KEY-----",
+		"cat > '/var/lib/lightstar-bootstrap/known_hosts' <<'LIGHTSTAR_KNOWN_HOSTS'",
+		"cat > '/var/lib/lightstar-bootstrap/bootstrap.sh' <<'LIGHTSTAR_BOOTSTRAP'",
+		"re-running the project setup",
+		"if [ -d '/home/ubuntu/repo/.git' ]; then",
+		"reusing the existing project checkout",
+		"rm -f '/var/lib/lightstar-bootstrap/retry.sh'",
+		ConsoleMarker + " start",
+		ConsoleMarker + " end",
+		"&& /bin/bash '/var/lib/lightstar-bootstrap/bootstrap.sh'",
+	} {
+		if !strings.Contains(command, want) {
+			t.Fatalf("rerun command missing %q:\n%s", want, command)
+		}
+	}
+	// The guest agent already proves qemu-guest-agent is installed, and the
+	// first-boot only package step must not slow every rerun down.
+	if strings.Contains(command, "apt-get update") {
+		t.Fatalf("rerun command repeats the first-boot package installation:\n%s", command)
+	}
+}
+
+// TestRerunScriptReusesCheckout runs the rerun script in a checkout that is
+// already complete: the post-create stage must run without cloning again, and
+// the transcript must still end in a parsed done state.
+func TestRerunScriptReusesCheckout(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo with space's")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, "bootstrap.log")
+	script, _, err := renderScript(Config{
+		User: "ubuntu", RepoURL: "https://example.com/repo.git", RepoPath: repo,
+		PostCreate: "echo custom-post-create-ran", LogPath: logPath, Rerun: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runBootstrapScript(t, script, dir)
+	text, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, transcript, cut := ParseConsole(string(text))
+	if cut || status.State != "done" || status.Stage != "post-create" {
+		t.Fatalf("status = %+v truncated=%v transcript = %q", status, cut, transcript)
+	}
+	for _, want := range []string{"reusing the existing project checkout", "custom-post-create-ran"} {
+		if !strings.Contains(transcript, want) {
+			t.Fatalf("transcript missing %q: %q", want, transcript)
+		}
+	}
+}
+
+// TestRerunScriptClonesMissingCheckout covers a rerun after a clone failure:
+// the checkout does not exist yet, so the clone stage runs before post-create.
+func TestRerunScriptClonesMissingCheckout(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	if err := os.Mkdir(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, "bootstrap.log")
+	script, _, err := renderScript(Config{
+		User: "ubuntu", RepoURL: "https://example.com/repo.git", RepoPath: repo,
+		PostCreate: "echo custom-post-create-ran", LogPath: logPath, Rerun: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runBootstrapScript(t, script, dir)
+	text, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, transcript, cut := ParseConsole(string(text))
+	if cut || status.State != "done" || status.Stage != "post-create" {
+		t.Fatalf("status = %+v truncated=%v transcript = %q", status, cut, transcript)
+	}
+	if !strings.Contains(transcript, "custom-post-create-ran") ||
+		!strings.Contains(transcript, ConsoleMarker+" stage=clone state=running") {
+		t.Fatalf("clone + post-create stages missing: %q", transcript)
+	}
+}
+
+// runBootstrapScript executes a rendered bootstrap script with the host setup
+// replaced by no-ops, so tests stay off /var/log, the network and root.
+func runBootstrapScript(t *testing.T, script, dir string) string {
+	t.Helper()
+	shim := `install() { return 0; }
+su() { case "$4" in *"git clone"*) return 0;; *) /bin/sh -c "$4";; esac; }
+`
+	cmd := exec.Command("bash", "-euc", shim+script)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bootstrap script: %v\n%s", err, out)
+	}
+	return string(out)
 }

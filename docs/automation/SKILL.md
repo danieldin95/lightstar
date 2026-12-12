@@ -67,6 +67,10 @@ curl -sk -H "Authorization: Bearer $TOKEN" "$LS/api/v1/task/<id>"
 
 排 `403` 先看 `token/self` 的 scopes：CI Token 通常要 `admin` 或同时具备 `instance:rw image:rw template:rw secret:rw`。
 
+Token 也可以由管理员在 Dashboard 的 **用户 → 访问令牌**（`#/users?tab=tokens`）
+为任意账号签发；账号本人可用 Token 在登录页登录，或用 HTTP Basic `用户名:Token`。
+Bearer 与 CI 用法不变，Token 吊销或过期后相关会话立即失效。
+
 ## 资源准备（一次性，项目间可复用）
 
 1. **镜像**：数据存储里已有 qcow2/raw 文件；
@@ -129,8 +133,9 @@ curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application
 ## bootstrap 契约
 
 - 服务端生成 cloud-init：写 deploy key/known_hosts → `git clone --depth 1` → `su - <user> -c 'set -e; cd <path>; <postCreate>'`。
-- `postCreate` 的 stdout 会同时写入 `/var/log/lightstar-bootstrap.log` 和串口控制台（`<guest dir>/console.log`）；**只把进度打一行，详细输出重定向到文件**，否则串口会被海量日志拖慢。
-- transcript 标记：`== lightstar-bootstrap start|stage=clone|stage=post-create|end`；`GET /environment/{name}/log` 返回 `bootstrap.stage/state/exitCode/at` + `log`。
+- `postCreate` 的 stdout 会同时写入 `/var/log/star-bootstrap.log` 和串口控制台（`<guest dir>/console.log`）；**只把进度打一行，详细输出重定向到文件**，否则串口会被海量日志拖慢。
+- transcript 标记：`== star-bootstrap start|stage=clone|stage=post-create|end`；`GET /environment/{name}/log` 返回 `bootstrap.stage/state/exitCode/at` + `log`。
+- 内置 runner 按 `*-<stage>.sh` 的**自身退出码**判定成败：失败日志是 `auto <stage> failed rc=<rc>: <脚本名>`（rc=124 表示超时），并停止后续 stage；串口/日志镜像失败不算 stage 失败。
 - 任何一行失败（`set -e`）→ `stage=post-create state=failed exitCode=N`；`postCreate` 最后 `exit 0` 表示环境“就绪”，业务失败请写进日志与摘要而不是让环境变 failed（除非你想让平台标红）。
 - **状态有两个来源**：控制台标记（主）与客户机 `/var/lib/lightstar-bootstrap/status.json`（兜底）。环境日志/diagnostics 合并两者，取 `at` 更新的那个；状态文件由 cloud-init 在每个 stage 写入，平台经 qemu-guest-agent 读取，不依赖串口。
 - **串口 tee 可能被阻塞**：postCreate 卡住不返回、或 failed 标记没写出来时，环境会一直显示 `running`，`environment log --follow`/仪表盘只能等到自己的 timeout。实测：标记一旦出现，API 在 1–2 秒内变成 `failed`。

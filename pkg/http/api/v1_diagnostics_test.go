@@ -4,13 +4,96 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/diagnostics"
 	"github.com/danieldin95/lightstar/pkg/event"
 	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
 )
+
+// TestEnvironmentBootstrapConfig checks that a rerun rebuilds the bootstrap the
+// environment was created with, including the deploy key from the secret store.
+func TestEnvironmentBootstrapConfig(t *testing.T) {
+	automationFixture(t)
+	if err := service.SERVICE.Templates.Add(schema.Template{
+		Name: "lab", Version: "v1", Image: "ubuntu-24.04", OsFamily: "ubuntu", DefaultUser: "dev",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SERVICE.Images.Add(schema.Image{
+		Name: "ubuntu-24.04", DefaultUser: "imguser",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SERVICE.Secrets.CreateDeployKey("deploy"); err != nil {
+		t.Fatal(err)
+	}
+	environment := schema.Environment{
+		Name: "app", Template: "lab", Image: "ubuntu-24.04", LoginUser: "dev",
+		Project: schema.EnvironmentProject{
+			Url: "git@github.com:acme/app.git", Ref: "main", PostCreate: "make setup",
+			Auth: schema.EnvironmentAuth{Type: "ssh_deploy_key", SecretRef: "deploy"},
+		},
+	}
+	cfg, err := environmentBootstrapConfig(environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Rerun || cfg.User != "dev" || cfg.RepoPath != "/home/dev/repo" ||
+		cfg.RepoURL != "git@github.com:acme/app.git" || cfg.Ref != "main" ||
+		cfg.PostCreate != "make setup" || cfg.DeployKey == "" {
+		t.Fatalf("config = %+v", cfg)
+	}
+	// An explicit project path wins over the default checkout location.
+	environment.Project.Path = "/srv/app"
+	if cfg, err = environmentBootstrapConfig(environment); err != nil || cfg.RepoPath != "/srv/app" {
+		t.Fatalf("config = %+v, err = %v", cfg, err)
+	}
+	// A recorded login user wins over a changed template default.
+	environment.LoginUser = "pinned"
+	if cfg, err = environmentBootstrapConfig(environment); err != nil || cfg.User != "pinned" {
+		t.Fatalf("config = %+v, err = %v", cfg, err)
+	}
+	// Environments created from a legacy image use that image's default user.
+	environment.LoginUser, environment.Template, environment.Project.Path = "", "", ""
+	if cfg, err = environmentBootstrapConfig(environment); err != nil || cfg.User != "imguser" ||
+		cfg.RepoPath != "/home/imguser/repo" {
+		t.Fatalf("config = %+v, err = %v", cfg, err)
+	}
+	environment.Project.Url = ""
+	if _, err = environmentBootstrapConfig(environment); err == nil {
+		t.Fatal("environment without a project url was accepted")
+	}
+}
+
+// TestV1RerunEndpoints checks that the rerun bootstrap endpoints are routed and
+// reject guests and environments they cannot rebuild the bootstrap for.
+func TestV1RerunEndpoints(t *testing.T) {
+	password := automationFixture(t)
+	router := v1Router()
+	fakeV1Lookup(t, map[string]*compute.Domain{
+		"uuid-1": {Name: "ci-1", UUID: "uuid-1"},
+	})
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/instance/uuid-1/bootstrap/rerun",
+		"admin", password, ""))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "no project environment") {
+		t.Fatalf("guest without environment = %d: %s", w.Code, w.Body.String())
+	}
+	seedEnvironment(t, schema.Environment{
+		Name: "app", Image: "ubuntu-24.04", Owner: "admin",
+		InstanceName: "gone", Project: schema.EnvironmentProject{Url: "https://example.com/app.git"},
+	})
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/environment/app/bootstrap/rerun",
+		"admin", password, ""))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("environment without guest = %d: %s", w.Code, w.Body.String())
+	}
+}
 
 func stubDiagnostics(t *testing.T, report diagnostics.Report) {
 	t.Helper()

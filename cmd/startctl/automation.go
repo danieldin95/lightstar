@@ -85,7 +85,7 @@ func (c *commands) tokenCreate(args []string) int {
 	scopes := make([]string, 0, 2)
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case "--scope":
+		case "--scope", "--group":
 			if i+1 >= len(args) {
 				return 2
 			}
@@ -106,7 +106,7 @@ func (c *commands) tokenCreate(args []string) int {
 		}
 	}
 	if name == "" {
-		fmt.Fprint(os.Stderr, "usage: startctl token create <name> [--scope <scope>] [--expires <duration>]\n")
+		fmt.Fprint(os.Stderr, "usage: startctl token create <name> [--scope <scope>|--group <group>] [--expires <duration>]\n")
 		return 2
 	}
 	raw, err := c.client.Post("/api/v1/token", map[string]interface{}{
@@ -127,6 +127,7 @@ func (c *commands) tokenCreate(args []string) int {
 		User    string   `json:"user"`
 		Token   string   `json:"token"`
 		Scopes  []string `json:"scopes"`
+		Groups  []string `json:"groups"`
 		Expires string   `json:"expires"`
 	}
 	if err := json.Unmarshal(raw, &created); err != nil {
@@ -135,6 +136,9 @@ func (c *commands) tokenCreate(args []string) int {
 	fmt.Printf("id       %s\n", created.Id)
 	fmt.Printf("name     %s\n", created.Name)
 	fmt.Printf("user     %s\n", created.User)
+	if len(created.Groups) > 0 {
+		fmt.Printf("groups   %s\n", strings.Join(created.Groups, ","))
+	}
 	fmt.Printf("scopes   %s\n", strings.Join(created.Scopes, ","))
 	if created.Expires != "" {
 		fmt.Printf("expires  %s\n", created.Expires)
@@ -159,6 +163,7 @@ func (c *commands) tokenList() int {
 			Name      string   `json:"name"`
 			User      string   `json:"user"`
 			Scopes    []string `json:"scopes"`
+			Groups    []string `json:"groups"`
 			CreatedAt string   `json:"createdAt"`
 			Expires   string   `json:"expires"`
 		} `json:"items"`
@@ -167,13 +172,14 @@ func (c *commands) tokenList() int {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tUSER\tSCOPES\tEXPIRES")
+	fmt.Fprintln(w, "ID\tNAME\tUSER\tGROUPS\tSCOPES\tEXPIRES")
 	for _, item := range resp.Items {
 		expires := item.Expires
 		if expires == "" {
 			expires = "-"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", item.Id, item.Name, item.User, strings.Join(item.Scopes, ","), expires)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", item.Id, item.Name, item.User,
+			strings.Join(item.Groups, ","), strings.Join(item.Scopes, ","), expires)
 	}
 	_ = w.Flush()
 	return 0
@@ -194,6 +200,7 @@ func (c *commands) tokenWhoami() int {
 		Name      string   `json:"name"`
 		User      string   `json:"user"`
 		Scopes    []string `json:"scopes"`
+		Groups    []string `json:"groups"`
 		CreatedAt string   `json:"createdAt"`
 		Expires   string   `json:"expires"`
 	}
@@ -206,6 +213,9 @@ func (c *commands) tokenWhoami() int {
 	}
 	fmt.Printf("name     %s\n", info.Name)
 	fmt.Printf("user     %s\n", info.User)
+	if len(info.Groups) > 0 {
+		fmt.Printf("groups   %s\n", strings.Join(info.Groups, ","))
+	}
 	fmt.Printf("scopes   %s\n", strings.Join(info.Scopes, ","))
 	fmt.Printf("expires  %s\n", expires)
 	return 0

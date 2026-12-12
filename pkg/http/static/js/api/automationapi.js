@@ -81,10 +81,36 @@ export class TemplateCatalogApi extends V1Api {
     }
 }
 
-// API tokens for CI and other automation clients.
+// API tokens for CI and other automation clients. Host-aware by default (the
+// Automation Center v1 API); the user manager passes local: true so token
+// administration always targets the local node.
 export class TokenApi extends V1Api {
-    list(done, fail) {
-        this.getJSON("/token", done, fail);
+    constructor(props) {
+        super(props);
+        this.local = !!(props && props.local);
+    }
+
+    url(suffix) {
+        suffix = suffix || "";
+        if (this.local) {
+            return `/api/v1${suffix}`;
+        }
+        return super.url(suffix);
+    }
+
+    // list(done, fail) keeps the original signature; list(user, done, fail)
+    // narrows the result to one owner.
+    list(user, done, fail) {
+        if (typeof user === "function") {
+            fail = done;
+            done = user;
+            user = "";
+        }
+        let suffix = "/token";
+        if (user) {
+            suffix += "?user=" + encodeURIComponent(user);
+        }
+        this.getJSON(suffix, done, fail);
     }
 
     create(data, done, fail) {
@@ -233,8 +259,8 @@ export class GuestFactsApi extends V1Api {
         this.getJSON("/instance/" + encodeURIComponent(uuid) + "/diagnostics", done, fail);
     }
 
-    retryBootstrap(uuid, done, fail) {
-        this.request("POST", "/instance/" + encodeURIComponent(uuid) + "/bootstrap/retry", {}, done, fail);
+    rerunBootstrap(uuid, done, fail) {
+        this.request("POST", "/instance/" + encodeURIComponent(uuid) + "/bootstrap/rerun", {}, done, fail);
     }
 
     logs(uuid, done, fail) {
@@ -289,8 +315,8 @@ export class EnvironmentFactsApi extends V1Api {
         this.getJSON("/environment/" + encodeURIComponent(name) + "/diagnostics", done, fail);
     }
 
-    retryBootstrap(name, done, fail) {
-        this.request("POST", "/environment/" + encodeURIComponent(name) + "/bootstrap/retry", {}, done, fail);
+    rerunBootstrap(name, done, fail) {
+        this.request("POST", "/environment/" + encodeURIComponent(name) + "/bootstrap/rerun", {}, done, fail);
     }
 
     diff(name, done, fail) {

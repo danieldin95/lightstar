@@ -51,6 +51,10 @@ func (u *Users) Load(file string) error {
 			user.Type = "guest"
 		}
 		user.Session = ""
+		// Scopes/Groups are transient token-derived response fields; never
+		// trust or persist them from disk.
+		user.Scopes, user.Groups = nil, nil
+		user.Token, user.TokenId = "", ""
 		if user.PasswordHash == "" {
 			if user.Password == "" {
 				return fmt.Errorf("user %q: password is required", name)
@@ -104,6 +108,8 @@ func (u *Users) Add(v *schema.User) error {
 		return err
 	}
 	user.Password, user.PasswordHash, user.AuthVersion, user.Session = "", string(hash), version, ""
+	// Token-derived fields are response-only; never persist them.
+	user.Token, user.TokenId, user.Scopes, user.Groups = "", "", nil, nil
 	u.Lock.Lock()
 	defer u.Lock.Unlock()
 	if u.Users == nil {
@@ -185,6 +191,7 @@ func (u *Users) SetPass(name, old, password string) error {
 	}
 	updated := *current
 	updated.Password, updated.PasswordHash, updated.AuthVersion = "", string(hash), version
+	updated.Token, updated.TokenId, updated.Scopes, updated.Groups = "", "", nil, nil
 	u.Users[name] = &updated
 	if err := savePrivateJSON(u.File, u.Users); err != nil {
 		u.Users[name] = current
@@ -193,9 +200,12 @@ func (u *Users) SetPass(name, old, password string) error {
 	return nil
 }
 
-// PublicUser removes credentials before logging or serializing a user.
+// PublicUser removes credentials before logging or serializing a user. The
+// transient Scopes/Groups are kept: they are a read-only description of the
+// caller's own token permissions, used by the Dashboard to gate its UI.
 func PublicUser(user schema.User) schema.User {
 	user.Password, user.PasswordHash, user.AuthVersion, user.Session = "", "", "", ""
+	user.Token, user.TokenId = "", ""
 	return user
 }
 
@@ -294,6 +304,7 @@ func (u *Users) Update(name, role string, instances []string, password string) e
 	}
 	updated := *old
 	updated.Type, updated.AuthVersion = role, version
+	updated.Token, updated.TokenId, updated.Scopes, updated.Groups = "", "", nil, nil
 	if instances != nil {
 		updated.Instances = append([]string{}, instances...)
 	}

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"sort"
 
+	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/gorilla/mux"
@@ -24,12 +25,30 @@ func (u User) Router(router *mux.Router) {
 	router.HandleFunc("/api/user/{name}", u.Edit).Methods("PUT")
 	router.HandleFunc("/api/user/{name}/password", u.Put).Methods("PUT")
 	router.HandleFunc("/api/user/{name}", u.Delete).Methods("DELETE")
+	router.HandleFunc("/api/user/{name}/token", u.TokenList).Methods("GET")
+	router.HandleFunc("/api/user/{name}/token", u.TokenPost).Methods("POST")
+	router.HandleFunc("/api/user/{name}/token/{id}", u.TokenDelete).Methods("DELETE")
 }
 
 func userAdmin(w http.ResponseWriter, r *http.Request) bool {
 	user, ok := GetUser(r)
 	if !ok || user.Type != "admin" {
 		http.Error(w, "administrator access required", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+// userTokenAdmin authorizes the per-user token endpoints, which are new API
+// surface and therefore use the v1 error envelope.
+func userTokenAdmin(w http.ResponseWriter, r *http.Request) bool {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return false
+	}
+	if user.Type != "admin" {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator access required")
 		return false
 	}
 	return true
@@ -150,5 +169,84 @@ func (u User) Delete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// Remove every credential a deleted account may still hold; the user is
+	// already gone, so a token store failure must not undo the deletion.
+	if tokens := service.SERVICE.Tokens; tokens != nil {
+		if count, err := tokens.DelByUser(name); err != nil {
+			libstar.Warn("User.Delete tokens for %s: %s", name, err)
+		} else if count > 0 {
+			libstar.Info("User.Delete %s: revoked %d tokens", name, count)
+		}
+	}
 	ResponseMsg(w, 0, "success")
+}
+
+// TokenList returns the tokens owned by one user. It is administrator only.
+func (u User) TokenList(w http.ResponseWriter, r *http.Request) {
+	if !userTokenAdmin(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	if _, ok := service.SERVICE.Users.Get(name); !ok {
+		ErrorJson(w, http.StatusNotFound, "not_found", "user not found")
+		return
+	}
+	if !tokenStoreReady(w) {
+		return
+	}
+	writeTokenList(w, service.SERVICE.Tokens.List(name))
+}
+
+// TokenPost creates a token for one user. The plaintext value is returned once.
+func (u User) TokenPost(w http.ResponseWriter, r *http.Request) {
+	if !userTokenAdmin(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	if _, ok := service.SERVICE.Users.Get(name); !ok {
+		ErrorJson(w, http.StatusNotFound, "not_found", "user not found")
+		return
+	}
+	body, expires, ok := decodeTokenRequest(w, r)
+	if !ok {
+		return
+	}
+	_ = createAPIToken(w, body, name, expires)
+}
+
+// TokenDelete revokes one token owned by the named user.
+func (u User) TokenDelete(w http.ResponseWriter, r *http.Request) {
+	if !userTokenAdmin(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	id, ok := GetArg(r, "id")
+	if !ok || id == "" {
+		ErrorJson(w, http.StatusBadRequest, "invalid_id", "token id is required")
+		return
+	}
+	if !tokenStoreReady(w) {
+		return
+	}
+	owned := false
+	for _, item := range service.SERVICE.Tokens.List(name) {
+		if item.Id == id {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		ErrorJson(w, http.StatusNotFound, "not_found", "token not found")
+		return
+	}
+	deleted, err := service.SERVICE.Tokens.Del(id)
+	if err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "token_store", err.Error())
+		return
+	}
+	if !deleted {
+		ErrorJson(w, http.StatusNotFound, "not_found", "token not found")
+		return
+	}
+	ResponseJson(w, map[string]string{"message": "revoked"})
 }

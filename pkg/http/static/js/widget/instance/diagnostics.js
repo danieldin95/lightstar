@@ -7,6 +7,10 @@ import {formatTime} from "../../lib/time.js";
 
 const LOG_DOWNLOAD_BYTES = 4 * 1024 * 1024;
 
+// Bootstrap failure classes that the "Rerun bootstrap" action can fix.
+const bootstrapFailures = ["bootstrap_post_create_failed", "bootstrap_clone_failed",
+    "bootstrap_timeout"];
+
 function prettyBytes(bytes) {
     let value = Number(bytes);
     if (!Number.isFinite(value) || value < 0) {
@@ -47,7 +51,9 @@ export class DiagnosticsWid extends Widget {
         this.selectedLog = "";
         this.bundleDetail = null;
         this.deleteTimer = 0;
-        this.retrying = false;
+        this.rerunning = false;
+        this.rerunSeen = false;
+        this.logScrollPending = false;
         this.render();
         this.bind();
     }
@@ -135,7 +141,7 @@ export class DiagnosticsWid extends Widget {
             .on("click.diagview", "[data-bundle-open]", (e) => this.openBundle($(e.currentTarget).attr("data-bundle-open")))
             .on("click.diagview", "[data-bundle-capture]", () => this.capture())
             .on("click.diagview", "[data-bundle-delete]", (e) => this.armDelete($(e.currentTarget)))
-            .on("click.diagview", "[data-bootstrap-retry]", (e) => this.retryBootstrap($(e.currentTarget)));
+            .on("click.diagview", "[data-bootstrap-rerun]", (e) => this.rerunBootstrap($(e.currentTarget)));
         modal.off(".diagnostics")
             .on("show.bs.modal.diagnostics", () => this.open())
             .on("hidden.bs.modal.diagnostics", () => this.close());
@@ -143,7 +149,8 @@ export class DiagnosticsWid extends Widget {
 
     open() {
         this.active = true;
-        this.retrying = false;
+        this.rerunning = false;
+        this.rerunSeen = false;
         this.view.find("[data-diag-title]").text(`${I18N.i("diagnostics")} · ${this.name}`);
         this.reset();
         this.loadAll();
@@ -159,6 +166,8 @@ export class DiagnosticsWid extends Widget {
         this.bundles = [];
         this.selectedLog = "";
         this.bundleDetail = null;
+        this.rerunSeen = false;
+        this.logScrollPending = false;
         this.stopDeleteTimer();
         this.view.find("[data-diag-title]").text(`${I18N.i("diagnostics")} · ${this.name}`);
         this.pane("verdict").html(`<div class="diag-loading">${I18N.i("loading")}…</div>`);
@@ -179,6 +188,9 @@ export class DiagnosticsWid extends Widget {
             .filter(`[data-diag-tab="${this.tab}"]`).addClass("active");
         this.view.find("[data-pane]").addClass("d-none")
             .filter(`[data-pane="${this.tab}"]`).removeClass("d-none");
+        if (this.tab === "logs" && this.logScrollPending) {
+            this.scrollLog();
+        }
     }
 
     status(text) {
@@ -239,10 +251,24 @@ export class DiagnosticsWid extends Widget {
         return report.envSide ? I18N.i("environment side") : I18N.i("guest side");
     }
 
+    // canRerun reports whether the project bootstrap can be run again. A failed
+    // bootstrap is always rerunnable; a healthy project environment offers the
+    // same action so its setup can be re-run on demand.
+    canRerun(report) {
+        if (this.rerunning) {
+            return true;
+        }
+        if (bootstrapFailures.includes(report.errorClass)) {
+            return true;
+        }
+        const healthy = !report.errorClass || report.errorClass === "none";
+        return healthy && !!(this.environment || report.environment);
+    }
+
     renderVerdict(report) {
         const tone = this.verdictTone(report);
-        const retryable = ["bootstrap_post_create_failed", "bootstrap_clone_failed",
-            "bootstrap_timeout"].includes(report.errorClass);
+        const failed = bootstrapFailures.includes(report.errorClass);
+        const rerunnable = this.canRerun(report);
         const refs = Array.isArray(report.evidenceRefs) ? report.evidenceRefs : [];
         const rows = [];
         if (report.stage) {
@@ -268,7 +294,7 @@ export class DiagnosticsWid extends Widget {
                 <span class="badge badge-${report.envSide ? "danger" : "secondary"}">${this.esc(this.verdictLabel(report))}</span>
                 ${report.pending ? `<span class="badge badge-warning">${I18N.i("pending")}</span>` : ""}
                 <span class="small text-muted">${this.esc(report.classifier || "")}</span>
-                ${retryable ? `<button type="button" class="btn btn-outline-warning btn-sm ml-auto" data-bootstrap-retry ${this.retrying ? "disabled" : ""}>${this.retrying ? I18N.i("retrying") : I18N.i("retry setup")}</button>` : ""}
+                ${rerunnable ? `<button type="button" class="btn ${failed ? "btn-outline-warning" : "btn-outline-info"} btn-sm ml-auto" data-bootstrap-rerun ${this.rerunning ? "disabled" : ""}>${this.rerunning ? I18N.i("rerunning") : I18N.i("rerun bootstrap")}</button>` : ""}
             </div>
             <dl class="row detail-fields diag-fields mb-0">
                 ${rows.map(([label, value]) => `
@@ -278,57 +304,67 @@ export class DiagnosticsWid extends Widget {
         </div>`;
     }
 
-    // retryBootstrap re-runs the saved project setup through the guest agent
-    // and keeps the verdict live until the bootstrap reports a new state.
-    retryBootstrap(btn) {
-        if (this.retrying) {
+    // rerunBootstrap re-runs the project bootstrap through the guest agent and
+    // keeps the verdict live until the bootstrap reports a new state.
+    rerunBootstrap(btn) {
+        if (this.rerunning) {
             return;
         }
         const api = this.facts();
         const done = () => {
-            this.retrying = true;
-            this.pollRetry(0);
+            this.rerunning = true;
+            this.rerunSeen = false;
+            this.pollRerun(0);
         };
         const fail = (e, reason) => {
-            this.retrying = false;
+            this.rerunning = false;
             this.fail(e, reason);
         };
         btn.prop("disabled", true);
         if (this.environment) {
-            api.retryBootstrap(this.environment, done, fail);
+            api.rerunBootstrap(this.environment, done, fail);
         } else {
-            api.retryBootstrap(this.uuid, done, fail);
+            api.rerunBootstrap(this.uuid, done, fail);
         }
     }
 
-    pollRetry(attempt) {
+    pollRerun(attempt) {
         if (!this.active) {
-            this.retrying = false;
+            this.rerunning = false;
             return;
         }
-        const failures = ["bootstrap_post_create_failed", "bootstrap_clone_failed", "bootstrap_timeout"];
         const done = (resp) => {
             if (!this.active) {
-                this.retrying = false;
+                this.rerunning = false;
                 return;
             }
             const report = resp || {};
             if (this.tab === "verdict") {
                 this.pane("verdict").html(this.renderVerdict(report));
             }
-            if (failures.includes(report.errorClass) && attempt < 60) {
-                window.setTimeout(() => this.pollRetry(attempt + 1), 3000);
+            const failed = bootstrapFailures.includes(report.errorClass);
+            const running = report.errorClass === "bootstrap_in_progress";
+            if (failed || running) {
+                this.rerunSeen = true;
+            }
+            // A rerun started from a healthy verdict begins in the same "none"
+            // class as the finished state: give the fresh bootstrap markers a
+            // moment to show up before treating the verdict as final.
+            const waiting = (!report.errorClass || report.errorClass === "none") && !this.rerunSeen && attempt < 5;
+            if ((failed || running || waiting) && attempt < 60) {
+                window.setTimeout(() => this.pollRerun(attempt + 1), 3000);
                 return;
             }
-            this.retrying = false;
+            this.rerunning = false;
+            this.rerunSeen = false;
             this.loadAll();
         };
         const fail = () => {
             if (attempt < 60) {
-                window.setTimeout(() => this.pollRetry(attempt + 1), 3000);
+                window.setTimeout(() => this.pollRerun(attempt + 1), 3000);
                 return;
             }
-            this.retrying = false;
+            this.rerunning = false;
         };
         const api = this.facts();
         if (this.environment) {
@@ -339,6 +375,19 @@ export class DiagnosticsWid extends Widget {
     }
 
     // ---------------------------------------------------------------- logs ---
+
+    // The transcript holds the newest window of the file, so its end is what
+    // explains the failure. Scroll there by default; while the logs tab is
+    // hidden scrollHeight is zero, so defer until that tab is shown.
+    scrollLog() {
+        const out = this.view.find("[data-diag-log]")[0];
+        if (!out || this.pane("logs").hasClass("d-none")) {
+            this.logScrollPending = true;
+            return;
+        }
+        out.scrollTop = out.scrollHeight;
+        this.logScrollPending = false;
+    }
 
     loadLogs() {
         if (!this.uuid) {
@@ -415,6 +464,7 @@ export class DiagnosticsWid extends Widget {
                 return;
             }
             out.text(text || I18N.i("log empty"));
+            this.scrollLog();
         }, (e, reason) => {
             if (!this.active || this.selectedLog !== name) {
                 return;

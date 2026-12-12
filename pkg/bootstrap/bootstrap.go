@@ -1,5 +1,6 @@
 // Package bootstrap preflights a git project on the server and renders the
-// cloud-init fragment that clones it inside a guest.
+// guest-side script that clones it on first boot and when the bootstrap is
+// rerun from the diagnostics dialog.
 package bootstrap
 
 import (
@@ -11,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	guestscript "github.com/danieldin95/lightstar/dist/script"
 	"gopkg.in/yaml.v2"
 )
 
@@ -24,6 +24,9 @@ type Config struct {
 	PostCreate string
 	DeployKey  string // PEM private key; empty for public repositories
 	KnownHosts string // captured by Preflight; empty means accept-new
+	// Rerun marks a bootstrap that runs again inside an existing guest: the
+	// one-time guest setup is skipped and an existing checkout is reused.
+	Rerun bool
 	// LogPath overrides the guest-side copy of the transcript; the zero value
 	// keeps the default below. Tests use this to stay off /var/log.
 	LogPath string
@@ -94,11 +97,69 @@ func Preflight(repoURL, ref, privateKeyPEM string) (string, error) {
 }
 
 // UserData renders the cloud-config fragment (write_files + runcmd) that
-// clones the project as the login user and optionally runs postCreate.
+// bootstraps the project on first boot: the staged credentials are installed,
+// the repository is cloned as the login user and postCreate is optional.
 func UserData(cfg Config) (string, error) {
+	script, writeFiles, err := renderScript(cfg)
+	if err != nil {
+		return "", err
+	}
+	userData := map[interface{}]interface{}{
+		"packages": []interface{}{"git"},
+		"runcmd": []interface{}{
+			[]interface{}{"bash", "-euc", script},
+		},
+	}
+	if len(writeFiles) > 0 {
+		userData["write_files"] = writeFiles
+	}
+	out, err := yaml.Marshal(userData)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+// RerunCommand renders the guest-agent command that bootstraps an existing
+// guest again. cloud-init is not there to stage the credentials, so the command
+// writes them under StagingDir itself; the setup script is the same one that
+// runs on first boot, so a rerun republishes the console markers and the
+// transcript that the diagnostics verdict and the bootstrap log parse. The
+// deploy key travels over the guest-agent channel, the same credential
+// cloud-init delivered on first boot, and the script deletes it on exit.
+func RerunCommand(cfg Config) (string, error) {
+	cfg.Rerun = true
+	script, _, err := renderScript(cfg)
+	if err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	out.WriteString("install -d " + shellQuote(StagingDir) + " 2>/dev/null; ")
+	if cfg.DeployKey != "" {
+		out.WriteString(stageFile(path.Join(StagingDir, "deploy_key"), "LIGHTSTAR_DEPLOY_KEY", cfg.DeployKey))
+	}
+	if cfg.KnownHosts != "" {
+		out.WriteString(stageFile(path.Join(StagingDir, "known_hosts"), "LIGHTSTAR_KNOWN_HOSTS", cfg.KnownHosts))
+	}
+	scriptPath := path.Join(StagingDir, "bootstrap.sh")
+	out.WriteString(stageFile(scriptPath, "LIGHTSTAR_BOOTSTRAP", script))
+	out.WriteString("chmod 0755 " + shellQuote(scriptPath) + " && /bin/bash " + shellQuote(scriptPath))
+	return out.String(), nil
+}
+
+// stageFile renders a heredoc write that argument quoting cannot break: the
+// delimiter is quoted so the content is copied verbatim.
+func stageFile(target, delimiter, content string) string {
+	return "{ cat > " + shellQuote(target) + " <<'" + delimiter + "'\n" +
+		strings.TrimRight(content, "\n") + "\n" + delimiter + "\n} && chmod 0600 " + shellQuote(target) + "; "
+}
+
+// renderScript renders the shell script one bootstrap runs and the cloud-init
+// write_files that stage its credentials before the first run.
+func renderScript(cfg Config) (string, []interface{}, error) {
 	repoURL := strings.TrimSpace(cfg.RepoURL)
 	if repoURL == "" {
-		return "", fmt.Errorf("project url is required")
+		return "", nil, fmt.Errorf("project url is required")
 	}
 	user := strings.TrimSpace(cfg.User)
 	if user == "" {
@@ -112,7 +173,7 @@ func UserData(cfg Config) (string, error) {
 	}
 	for _, value := range []string{sshDir, repoPath} {
 		if !strings.HasPrefix(value, "/") {
-			return "", fmt.Errorf("bootstrap paths must be absolute")
+			return "", nil, fmt.Errorf("bootstrap paths must be absolute")
 		}
 	}
 	keyPath := path.Join(sshDir, "lightstar_deploy_key")
@@ -127,7 +188,7 @@ func UserData(cfg Config) (string, error) {
 	}
 	for _, value := range []string{sshDir, repoPath, logPath} {
 		if !strings.HasPrefix(value, "/") {
-			return "", fmt.Errorf("bootstrap paths must be absolute")
+			return "", nil, fmt.Errorf("bootstrap paths must be absolute")
 		}
 	}
 	script := []string{
@@ -145,11 +206,19 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		`echo "` + ConsoleMarker + ` start $(date -u +%Y-%m-%dT%H:%M:%SZ)"`,
 		`mark() { echo "` + ConsoleMarker + ` stage=$1 state=$2 rc=${3:-0} at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; }`,
 		`mark_end() { echo "` + ConsoleMarker + ` end $(date -u +%Y-%m-%dT%H:%M:%SZ)"; }`,
+	}
+	if cfg.Rerun {
+		script = append(script, `echo "bootstrap: re-running the project setup"`)
+	}
+	script = append(script,
 		fmt.Sprintf("install -d -m 0700 -o %s -g %s %s", user, user, shellQuote(sshDir)),
 		fmt.Sprintf("install -d -o %s -g %s %s", user, user, shellQuote(path.Dir(repoPath))),
-		// The diagnostics Retry path talks to the guest through the qemu guest
-		// agent, so install and start it during the first bootstrap.
-		`if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y qemu-guest-agent && systemctl enable --now qemu-guest-agent; elif command -v dnf >/dev/null 2>&1; then dnf install -y qemu-guest-agent && systemctl enable --now qemu-guest-agent; fi || true`,
+	)
+	if !cfg.Rerun {
+		// A rerun talks to the guest through the qemu guest agent already, so
+		// installing it is a first-boot step only.
+		script = append(script,
+			`if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y qemu-guest-agent && systemctl enable --now qemu-guest-agent; elif command -v dnf >/dev/null 2>&1; then dnf install -y qemu-guest-agent && systemctl enable --now qemu-guest-agent; fi || true`)
 	}
 	// The exit trap closes the transcript even when a stage fails early, and
 	// removes the temporary deploy key and the staged credentials.
@@ -198,8 +267,18 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		clone = gitEnv + " " + clone
 	}
 	script = append(script, "mark clone running")
+	if cfg.Rerun {
+		// Reuse a checkout that is already complete: a failed post-create must
+		// not need the remote again, and re-cloning would discard local work.
+		script = append(script, "if [ -d "+shellQuote(path.Join(repoPath, ".git"))+" ]; then",
+			`echo "bootstrap: reusing the existing project checkout"`,
+			"mark clone done", "else")
+	}
 	script = append(script,
 		"su - "+user+" -c "+shellQuote(clone)+" || { rc=$?; mark clone failed $rc; exit $rc; }")
+	if cfg.Rerun {
+		script = append(script, "fi")
+	}
 	postCreate := strings.ReplaceAll(cfg.PostCreate, "\r\n", "\n")
 	postCreate = strings.TrimSpace(strings.ReplaceAll(postCreate, "\r", "\n"))
 	useProjectAutomation := postCreate == ""
@@ -208,16 +287,18 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		postCreate = DefaultPostCreate
 	}
 	commands := "set -e\ncd " + shellQuote(repoPath) + "\n" + postCreate
-	// Keep the setup script and a root wrapper in the guest so the
-	// diagnostics Retry button can re-run it through qemu-guest-agent.
+	// Keep the setup script and the environment it ran with in the guest so
+	// SSH users can inspect them.
 	script = append(script,
-		"install -d /var/lib/lightstar-bootstrap 2>/dev/null || true",
-		"{ cat > /var/lib/lightstar-bootstrap/post-create.sh 2>/dev/null <<'LIGHTSTAR_POST_CREATE'\n"+postCreate+"\nLIGHTSTAR_POST_CREATE\n} || true",
-		"{ cat > /var/lib/lightstar-bootstrap/retry.sh 2>/dev/null <<'LIGHTSTAR_RETRY'\n"+guestscript.Retry+"\nLIGHTSTAR_RETRY\n} || true",
-		"printf 'BOOT_USER=%s\\n' "+shellQuote(user)+" > /var/lib/lightstar-bootstrap/env 2>/dev/null || true",
-		"printf 'BOOT_REPO=%s\\n' "+shellQuote(repoPath)+" >> /var/lib/lightstar-bootstrap/env 2>/dev/null || true",
-		"chmod 0644 /var/lib/lightstar-bootstrap/post-create.sh 2>/dev/null || true",
-		"chmod 0755 /var/lib/lightstar-bootstrap/retry.sh 2>/dev/null || true")
+		"install -d "+shellQuote(StagingDir)+" 2>/dev/null || true",
+		// The post-create-only retry wrapper is obsolete now that a rerun runs
+		// the whole bootstrap; drop it from guests bootstrapped by older builds.
+		"rm -f "+shellQuote(path.Join(StagingDir, "retry.sh"))+" 2>/dev/null || true",
+		"{ cat > "+shellQuote(path.Join(StagingDir, "post-create.sh"))+" 2>/dev/null <<'LIGHTSTAR_POST_CREATE'\n"+postCreate+"\nLIGHTSTAR_POST_CREATE\n} || true",
+		"printf 'BOOT_USER=%s\\n' "+shellQuote(user)+" > "+shellQuote(path.Join(StagingDir, "env"))+" 2>/dev/null || true",
+		"printf 'BOOT_REPO=%s\\n' "+shellQuote(repoPath)+" >> "+shellQuote(path.Join(StagingDir, "env"))+" 2>/dev/null || true",
+		"printf 'BOOT_LOG=%s\\n' "+shellQuote(logPath)+" >> "+shellQuote(path.Join(StagingDir, "env"))+" 2>/dev/null || true",
+		"chmod 0644 "+shellQuote(path.Join(StagingDir, "post-create.sh"))+" 2>/dev/null || true")
 	script = append(script,
 		"mark post-create running",
 		"su - "+user+" -c "+shellQuote(commands)+" || { rc=$?; mark post-create failed $rc; exit $rc; }",
@@ -225,21 +306,7 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 	if useProjectAutomation {
 		script = append(script, "else", "mark clone done", "fi")
 	}
-
-	userData := map[interface{}]interface{}{
-		"packages": []interface{}{"git"},
-		"runcmd": []interface{}{
-			[]interface{}{"bash", "-euc", strings.Join(script, "\n")},
-		},
-	}
-	if len(writeFiles) > 0 {
-		userData["write_files"] = writeFiles
-	}
-	out, err := yaml.Marshal(userData)
-	if err != nil {
-		return "", err
-	}
-	return string(out), nil
+	return strings.Join(script, "\n"), writeFiles, nil
 }
 
 // Status is the last bootstrap stage seen in the console transcript. State is

@@ -38,17 +38,22 @@ func (Catalog) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/template/{name}", Catalog{}.TemplateDelete).Methods("DELETE")
 }
 
-// requireScope authorises access to a global automation resource. The identity
-// must be an administrator and, when it is an API token, carry one of scopes:
-// the admin scope covers every resource, otherwise the resource read or write
-// scope decides. Session and Basic identities keep their role-based access.
+// requireScope authorises access to a global automation resource. Anonymous
+// callers get 401. API tokens are authorised by their scopes, so an admin
+// issued token with an admin read/write scope may manage templates, images and
+// secrets even when its owner is a guest. Password, session and Basic
+// identities keep the existing administrator-role rule.
 func requireScope(w http.ResponseWriter, r *http.Request, scopes ...string) (schema.User, bool) {
 	user, ok := GetUser(r)
 	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return schema.User{}, false
 	}
-	if !IsAdmin(user) || !HasAnyScope(user, scopes...) {
+	allowed := HasAnyScope(user, scopes...)
+	if user.Token == "" {
+		allowed = allowed && IsAdmin(user)
+	}
+	if !allowed {
 		ErrorJson(w, http.StatusForbidden, "forbidden",
 			"administrator role and "+strings.Join(scopes, " or ")+" scope required")
 		return schema.User{}, false

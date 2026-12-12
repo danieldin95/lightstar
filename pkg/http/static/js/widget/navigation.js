@@ -14,6 +14,7 @@ import {PreferencesWid} from "./user/preferences.js";
 import {AuditRailWid} from "./index/auditrail.js";
 import {AuditFullWid} from "./index/auditfull.js";
 import {Role} from "../lib/role.js";
+import {Permission} from "../lib/permission.js";
 import {ImageCatalogApi, TemplateCatalogApi} from "../api/automationapi.js";
 
 
@@ -98,9 +99,15 @@ export class NavigationWid extends Widget {
             let role = (user.type === "admin" || user.type === "guest") ? user.type : Role.get();
             this.role = Role.set(role);
             this.isAdmin = this.role === "admin";
+            // Token sessions report their scopes/groups here; password sessions
+            // report neither. Permission is the single source for UI gating.
+            Permission.set(user.scopes, user.groups);
+            const tokenGroups = Permission.isToken() ? Permission.groups() : [];
             this.view = $(this.render(Object.assign({}, resp, {
                 isAdmin: this.isAdmin,
                 role: this.role,
+                showAutomation: Permission.canAutomation(),
+                tokenGroups: tokenGroups,
             })));
             forceActive(this.active);
             this.node();
@@ -148,6 +155,8 @@ export class NavigationWid extends Widget {
                 hyper: { host: 'default' },
                 isAdmin: this.isAdmin,
                 role: this.role,
+                showAutomation: Permission.canAutomation(),
+                tokenGroups: Permission.isToken() ? Permission.groups() : [],
             }));
             this.node();
             $(this.parent).html(this.view);
@@ -262,14 +271,17 @@ export class NavigationWid extends Widget {
         };
         new InstanceApi({silent: true}).list(this, ({resp}) => update("instances", total(resp)),
             () => update("instances", "—"));
-        if (!this.isAdmin) {
-            // Guests cannot read host-wide datastore/network data.
+        if (this.isAdmin) {
+            new DataStoreApi({silent: true}).list(this, ({resp}) => update("datastores", total(resp)),
+                () => update("datastores", "—"));
+            new NetworkApi({silent: true}).list(this, ({resp}) => update("networks", total(resp)),
+                () => update("networks", "—"));
+        }
+        // The Automation rail entry is shown to administrators and to guest
+        // token sessions; only those may read the image/template catalogue.
+        if (!Permission.canAutomation()) {
             return;
         }
-        new DataStoreApi({silent: true}).list(this, ({resp}) => update("datastores", total(resp)),
-            () => update("datastores", "—"));
-        new NetworkApi({silent: true}).list(this, ({resp}) => update("networks", total(resp)),
-            () => update("networks", "—"));
         let automation = {done: 0, count: 0};
         const bump = (value) => {
             automation.done++;
@@ -377,6 +389,22 @@ export class NavigationWid extends Widget {
     }
 
     render(v) {
+        v = v || {};
+        // Direct render() calls (browser tests, embedded widgets) may omit the
+        // permission fields; an administrator keeps the historical automation
+        // entry and no token badges.
+        if (v.showAutomation === undefined) {
+            v.showAutomation = v.isAdmin === true;
+        }
+        if (v.tokenGroups === undefined) {
+            v.tokenGroups = [];
+        }
+        if (v.tokenGroupBadges === undefined) {
+            v.tokenGroupBadges = v.tokenGroups.map((group) => ({
+                name: group,
+                label: Permission.groupLabel(group) || group,
+            }));
+        }
         return this.compile(`
         <nav id="navs" class="navbar navbar-expand-lg navbar-dark bg-dark sidebar-nav">
         <div class="nav-top d-flex align-items-center justify-content-between w-100">
@@ -447,6 +475,8 @@ export class NavigationWid extends Widget {
                         <span class="nav-count" data-nav-count="devices">2</span>
                     </a>
                 </li>
+                {{/if}}
+                {{if showAutomation}}
                 <li class="nav-item">
                     <a id="automation" class="nav-link" href="${this.url('#/automation')}" title="{{'automation center' | i}}">
                         <img class="nav-logo" src="/static/images/automation.svg" alt="">
@@ -490,6 +520,17 @@ export class NavigationWid extends Widget {
                             <span>{{'role' | i}}</span>
                             <span class="nav-role-badge{{if isAdmin}} is-admin{{else}} is-guest{{/if}}">{{if isAdmin}}{{'administrator' | i}}{{else}}{{'guest role' | i}}{{/if}}</span>
                         </div>
+                        {{if tokenGroupBadges.length}}
+                        <div class="dropdown-header nav-user-head nav-user-permissions" data-token-groups>
+                            <span>{{'permissions' | i}}</span>
+                            <span class="nav-token-groups">
+                                {{each tokenGroupBadges badge}}
+                                <span class="badge badge-info nav-group-badge" data-token-group="{{badge.name}}"
+                                      title="{{badge.label}}">{{badge.name}}</span>
+                                {{/each}}
+                            </span>
+                        </div>
+                        {{/if}}
                         <div class="dropdown-divider"></div>
                         <a id="fullscreen" class="dropdown-item"><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>{{'full screen' | i}}</a>
                         {{if isAdmin}}

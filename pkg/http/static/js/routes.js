@@ -104,7 +104,6 @@ export class Routes {
             },
             {
                 prefix: "/automation",
-                admin: true,
                 function: () => {
                     new Automation({parent: props.container});
                 },

@@ -52,6 +52,48 @@ const baseTokens = [
         createdAt: "2026-12-03T10:00:00Z"},
 ];
 let tokens = structuredClone(baseTokens);
+// Token permission groups are presets the server expands into fine scopes;
+// mirror that contract in the mock so the UI is tested against real payloads.
+const TOKEN_GROUP_SCOPES = {
+    "ci-read": ["instance:r"],
+    "ci-write": ["instance:rw"],
+    "admin-read": ["template:r", "image:r", "secret:r"],
+    "admin-write": ["template:rw", "image:rw", "secret:rw"],
+};
+const TOKEN_GROUP_ORDER = ["ci-read", "ci-write", "admin-read", "admin-write"];
+
+function expandTokenScopes(values) {
+    const out = [];
+    for (const value of values || []) {
+        for (const scope of TOKEN_GROUP_SCOPES[value] || [value]) {
+            if (!out.includes(scope)) {
+                out.push(scope);
+            }
+        }
+    }
+    return out.length ? out : ["instance:rw"];
+}
+
+function tokenGroupsFor(scopes) {
+    return TOKEN_GROUP_ORDER.filter((group) =>
+        TOKEN_GROUP_SCOPES[group].every((scope) => (scopes || []).includes(scope)));
+}
+
+function tokenListPayload(items) {
+    return items.map((item) => ({
+        ...item,
+        groups: Array.isArray(item.groups) && item.groups.length
+            ? item.groups.slice() : tokenGroupsFor(item.scopes),
+    }));
+}
+// The user manager always manages tokens on the local node and creates them
+// for a named owner, so the merged page needs its own request log.
+const localTokenRequests = [];
+const localTokenDeletes = [];
+const usersFixture = [
+    {name: "admin", type: "admin", instances: []},
+    {name: "bob", type: "guest", instances: []},
+];
 const baseEnvironments = [{
     name: "app-dev", template: "ubuntu", image: "ubuntu-24.04", resources: {cpu: 2, mem: 2048},
     project: {url: "git@github.com:acme/app.git", ref: "main", path: "/home/ubuntu/repo",
@@ -63,6 +105,7 @@ const baseEnvironments = [{
 let environments = structuredClone(baseEnvironments);
 let bundles = [];
 const bundleRequests = [];
+const bootstrapRerunRequests = [];
 const bundleDeletes = [];
 const calls = [];
 const publicBlob = Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from('ssh-ed25519'), Buffer.from([0, 0, 0, 32]), Buffer.alloc(32, 7)]).toString('base64');
@@ -110,6 +153,9 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
         import {TemplatesPage} from '/static/js/widget/automation/templatespage.js';
         import {ImagesPage} from '/static/js/widget/automation/imagespage.js';
         import {TokensPage} from '/static/js/widget/automation/tokenspage.js';
+        import {Users} from '/static/js/container/users.js';
+        import {Automation} from '/static/js/container/automation.js';
+        import {Permission} from '/static/js/lib/permission.js';
         import {Guest} from '/static/js/container/guest.js';
         import {Networks} from '/static/js/container/networks.js';
         import {Network} from '/static/js/container/network.js';
@@ -145,6 +191,19 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
             window.detailPage = new ImagesPage({parent: '#tasks'});
         } else if (params.get('page') === 'tokens') {
             window.detailPage = new TokensPage({parent: '#tasks'});
+        } else if (params.get('page') === 'users') {
+            // The admin Users page owns the Access Tokens tab; hyper supplies
+            // the signed-in identity the page reads for the token owner.
+            document.body.insertAdjacentHTML('afterbegin', '<hyper role="admin" user="admin"></hyper>');
+            window.usersPage = new Users({parent: '#tasks'});
+        } else if (params.get('page') === 'automation-token') {
+            // A guest who signed in with an API token: the server-rendered
+            // scopes/groups drive which Automation tabs and actions appear.
+            const scopes = params.get('scopes') || '';
+            const groups = params.get('groups') || '';
+            document.body.insertAdjacentHTML('afterbegin',
+                '<hyper role="guest" user="bob" scopes="' + scopes + '" groups="' + groups + '"></hyper>');
+            window.automationPage = new Automation({parent: '#tasks'});
         } else if (params.get('page') === 'environments') {
             window.detailPage = new EnvironmentsPage({parent: '#tasks'});
         } else if (params.has('guest')) {
@@ -163,14 +222,36 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
         } else if (params.has('navigation')) {
             document.querySelector('#tasks').remove();
             document.body.insertAdjacentHTML('afterbegin', '<div id="navigation"></div>');
-            window.navigationWidget = Object.assign(Object.create(NavigationWid.prototype), {user: 'admin', home: '/'});
-            $('#navigation').html(navigationWidget.render({isAdmin: true, hyper: {host: 'localhost'}}));
+            const navToken = params.get('nav-token') === '1';
+            const navGuest = params.get('nav-guest') === '1';
+            if (navToken || navGuest) {
+                const scopes = navToken ? 'instance:rw' : '';
+                const groups = navToken ? 'ci-write' : '';
+                document.body.insertAdjacentHTML('beforeend',
+                    '<hyper role="guest" user="bob" scopes="' + scopes + '" groups="' + groups + '"></hyper>');
+            }
+            window.navigationWidget = Object.assign(Object.create(NavigationWid.prototype), {
+                user: navToken || navGuest ? 'bob' : 'admin', home: '/',
+            });
+            $('#navigation').html(navigationWidget.render({
+                isAdmin: !(navToken || navGuest),
+                showAutomation: Permission.canAutomation(),
+                tokenGroups: Permission.isToken() ? Permission.groups() : [],
+                hyper: {host: 'localhost'},
+            }));
             navigationWidget.view = $('#navigation');
             $('#navbarMore').addClass('show');
         } else {
             window.taskPage = new TasksPage({parent: '#tasks'});
         }
     </script></body></html>`;
+// A boot transcript is much longer than the log pane, so the diagnostics
+// dialog has to open it at the newest output instead of the first line.
+const guestConsoleLog = [
+    'Linux version 5.15.0 (buildd@lcy02-amd64) (gcc 11.4.0) #1 SMP',
+    ...Array.from({length: 80}, (_, index) => `[    0.${String(index).padStart(6, '0')}] cloud-init: stage ${index}`),
+    'login: <img src=x onerror="window.injected=true">',
+].join('\n') + '\n';
 const server = createServer(async (req, res) => {
     const pathname = new URL(req.url, "http://localhost").pathname;
     if (pathname === '/host/edge/api/v1/environment/preflight' && req.method === 'POST') {
@@ -248,7 +329,51 @@ const server = createServer(async (req, res) => {
         return;
     }
     if (pathname === "/host/edge/api/v1/token" && req.method === "GET") {
-        res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify({items: tokens}));
+        res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify({items: tokenListPayload(tokens)}));
+        return;
+    }
+    // Local token API used by the Users page Access Tokens tab (no /host
+    // prefix): the list honours ?user=, the create body carries the owner.
+    if (pathname === "/api/user" && req.method === "GET") {
+        res.writeHead(200, {"Content-Type": "application/json"})
+            .end(JSON.stringify({items: usersFixture, metadata: {size: usersFixture.length, total: usersFixture.length}}));
+        return;
+    }
+    if (pathname === "/api/v1/token" && req.method === "GET") {
+        const owner = new URL(req.url, "http://localhost").searchParams.get("user") || "";
+        const items = tokenListPayload(owner ? tokens.filter((item) => item.user === owner) : tokens);
+        res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify({items, total: items.length}));
+        return;
+    }
+    if (pathname === "/api/v1/token" && req.method === "POST") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        const request = JSON.parse(body);
+        localTokenRequests.push(request);
+        const serial = tokens.length + 1;
+        // The UI posts group names; the server stores expanded scopes and
+        // reports both the scopes and the derived groups.
+        const scopes = expandTokenScopes(request.scopes);
+        const groups = tokenGroupsFor(scopes);
+        const created = {
+            id: "tok-local-" + serial,
+            name: request.name,
+            user: request.user || "admin",
+            scopes: scopes,
+            groups: groups,
+            createdAt: "2026-12-11T10:00:00Z",
+            token: "lst_local_token_" + serial,
+        };
+        tokens.push({id: created.id, name: created.name, user: created.user,
+            scopes: created.scopes, groups: created.groups, createdAt: created.createdAt});
+        res.writeHead(201, {"Content-Type": "application/json"}).end(JSON.stringify(created));
+        return;
+    }
+    if (pathname.startsWith("/api/v1/token/") && req.method === "DELETE") {
+        const id = decodeURIComponent(pathname.split("/").pop());
+        localTokenDeletes.push(id);
+        tokens = tokens.filter((item) => item.id !== id);
+        res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify({message: "revoked"}));
         return;
     }
     if (pathname === "/host/edge/api/bridge" && req.method === "GET") {
@@ -344,6 +469,11 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
+    if (pathname === '/host/edge/api/v1/environment/app-dev/bootstrap/rerun' && req.method === 'POST') {
+        bootstrapRerunRequests.push(pathname);
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({status: 'rerunning'}));
+        return;
+    }
     if (pathname === '/host/edge/api/v1/environment/app-dev/diagnostics') {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             classifier: 'lightstar/env/1', instanceUuid: 'uuid-1', instanceName: 'app-dev-1',
@@ -370,8 +500,7 @@ const server = createServer(async (req, res) => {
     }
     if (pathname === '/host/edge/api/v1/instance/uuid-1/logs/console' ||
         pathname === '/host/edge/api/v1/instance/uuid-1/logs/bootstrap') {
-        res.writeHead(200, {'Content-Type': 'text/plain; charset=utf-8'}).end(
-            'Linux version 5.15.0\ncloud-init: finished\nlogin: <img src=x onerror="window.injected=true">\n');
+        res.writeHead(200, {'Content-Type': 'text/plain; charset=utf-8'}).end(guestConsoleLog);
         return;
     }
     if (pathname === '/host/edge/api/v1/instance/uuid-1/diff' ||
@@ -652,6 +781,14 @@ try {
             $('[data-task-detail] a').attr('href') === '#/guest/batch-1?tab=tasks&node=edge'`);
         await check("detail timestamps carry the time zone offset",
             `/[+-]\\d\\d:\\d\\d/.test($('[data-task-detail]').text())`);
+        await check("task detail dialog keeps a fixed content-sized frame", `
+            (() => {
+                const dialog = document.querySelector('#taskDetailModal .modal-dialog').getBoundingClientRect();
+                const body = document.querySelector('#taskDetailModal .modal-body');
+                window.__taskDetailSize = {width: Math.round(dialog.width), height: Math.round(dialog.height)};
+                return window.__taskDetailSize.width === 800 && window.__taskDetailSize.height === 640 &&
+                    body.scrollHeight <= body.clientHeight;
+            })()`);
         items[0].state = "done";
         items[0].progress = 100;
         items[0].items.push("batch-2");
@@ -673,6 +810,12 @@ try {
         await waitFor("!taskPage.detailPending && $('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning");
         await check("Actions → View details opens the selected task", `
             taskPage.detailId === 't-done' && $('[data-table-actions] .dropdown-item').first().text().includes('查看详情')`);
+        await check("task detail dialog keeps its pinned frame for another task", `
+            (() => {
+                const dialog = document.querySelector('#taskDetailModal .modal-dialog').getBoundingClientRect();
+                return Math.round(dialog.width) === window.__taskDetailSize.width &&
+                    Math.round(dialog.height) === window.__taskDetailSize.height;
+            })()`);
         await click("[data-task-close]");
         await waitFor("!$('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
         await filter("");
@@ -795,7 +938,11 @@ try {
         await check("filters fit a narrow viewport", `document.querySelector('[data-task-state]').getBoundingClientRect().right <= innerWidth`);
         await click('[data-task-id="t-failed"]');
         await waitFor("!taskPage.detailPending && $('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning");
-        await check("detail dialog fits a narrow viewport", `document.querySelector('#taskDetailModal .modal-dialog').getBoundingClientRect().width <= innerWidth`);
+        await check("detail dialog fits a narrow viewport", `
+            (() => {
+                const rect = document.querySelector('#taskDetailModal .modal-dialog').getBoundingClientRect();
+                return rect.width <= innerWidth && rect.bottom <= innerHeight;
+            })()`);
         await click("[data-task-close]");
         await waitFor("!$('#taskDetailModal').hasClass('show') && !$('#taskDetailModal').data('bs.modal')._isTransitioning");
     }
@@ -829,6 +976,67 @@ try {
         await evaluate("navigationWidget.setCount('automation', '—')");
         await check(`navigation ${locale} unavailable count clears tooltip`, `
             $('[data-nav-count=automation]').text() === '—' && !$('[data-nav-count=automation]').attr('title')`);
+    }
+    // A guest who signed in with an API token sees the Automation rail entry
+    // and its permission groups; a password guest keeps the old navigation.
+    if (!process.env.LIGHTSTAR_TEST_KEYS_ONLY && !process.env.LIGHTSTAR_TEST_TASKS_ONLY) {
+        await send('Page.navigate', {url: url.replace('/?lang=', '/?navigation=1&nav-token=1&lang=')}, sessionId);
+        await waitFor("window.navigationWidget && $('#navigation #automation').length === 1");
+        await check('guest token navigation exposes the Automation Center and its group', `
+            $('#navigation #automation').length === 1 &&
+            $('#navigation [data-token-groups]').length === 1 &&
+            $('#navigation [data-token-group="ci-write"]').length === 1 &&
+            $('#navigation [data-token-group="ci-read"]').length === 0`);
+        await send('Page.navigate', {url: url.replace('/?lang=', '/?navigation=1&nav-guest=1&lang=')}, sessionId);
+        await waitFor("window.navigationWidget && $('#navigation #instances').length === 1");
+        await check('password guest navigation keeps the Automation Center hidden', `
+            $('#navigation #automation').length === 0 &&
+            $('#navigation [data-token-groups]').length === 0 &&
+            $('#navigation [data-token-group="ci-write"]').length === 0`);
+    }
+    if (!process.env.LIGHTSTAR_TEST_NAV_ONLY && !process.env.LIGHTSTAR_TEST_KEYS_ONLY && !process.env.LIGHTSTAR_TEST_TASKS_ONLY) {
+        // Guest token Automation Center: tabs and actions follow the scopes the
+        // server rendered into <hyper>.
+        // A distinct query string forces a full reload when only the hash
+        // (active tab) changes; a hash-only navigation would not re-run the
+        // fixture module.
+        const automationTokenURL = (scopes, groups, tab, extra = '') => url
+            .replace('/?lang=', `/?page=automation-token&scopes=${encodeURIComponent(scopes)}&groups=${encodeURIComponent(groups)}${extra}&lang=`)
+            .replace('#/automation?tab=tasks&node=edge', '#/automation?tab=' + tab);
+        await send("Emulation.setDeviceMetricsOverride", {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false}, sessionId);
+        await send('Page.navigate', {url: automationTokenURL('instance:rw', 'ci-write', 'environments')}, sessionId);
+        await waitFor("window.automationPage && $('#automation-content [data-table] tr[data-detail]').length === 1");
+        await check('ci-write token opens Automation with scope-gated tabs', `
+            $('.devices-tab').length === 4 &&
+            $('.devices-tab[href*="tab=secrets"]').length === 0 &&
+            $('.devices-tab[href*="tab=environments"]').hasClass('is-active') &&
+            $('#automation-content #create').length === 1`);
+        await evaluate("$('#automation-content [data-select-row]').first().click()");
+        await check('ci-write token gets the environment write actions', `
+            $('[data-table-actions] .dropdown-item').length === 5 &&
+            $('[data-table-actions]').text().includes('复制环境')`);
+        await send('Page.navigate', {url: automationTokenURL('instance:r', 'ci-read', 'environments')}, sessionId);
+        await waitFor("window.automationPage && $('#automation-content [data-table] tr[data-detail]').length === 1");
+        await check('ci-read token sees the Automation Center read-only', `
+            $('.devices-tab').length === 4 &&
+            $('#automation-content #create').length === 0 &&
+            $('#automation-content [data-table]').text().includes('app-dev')`);
+        await evaluate("$('#automation-content [data-select-row]').first().click()");
+        await check('ci-read token gets no catalog or guest write actions', `
+            $('[data-table-actions] .dropdown-item').length === 3 &&
+            !$('[data-table-actions]').text().includes('复制环境') &&
+            !$('[data-table-actions]').text().includes('删除')`);
+        await send('Page.navigate', {url: automationTokenURL('template:rw image:rw secret:rw', 'admin-write', 'templates', '&view=templates')}, sessionId);
+        await waitFor("window.automationPage && $('#automation-content [data-table] tr[data-detail]').length > 0");
+        await check('admin-write token manages the catalog and sees deploy keys', `
+            $('.devices-tab').length === 5 &&
+            $('.devices-tab[href*="tab=secrets"]').length === 1 &&
+            $('#automation-content #create').length === 1`);
+        await send('Page.navigate', {url: automationTokenURL('template:rw image:rw secret:rw', 'admin-write', 'images', '&view=images')}, sessionId);
+        await waitFor("window.automationPage && $('#automation-content #uploadImage').length === 1");
+        await check('admin-write token may register images', `
+            $('#automation-content #uploadImage').length === 1 &&
+            $('.devices-tab[href*="tab=secrets"]').length === 1`);
     }
     if (!process.env.LIGHTSTAR_TEST_NAV_ONLY && !process.env.LIGHTSTAR_TEST_TASKS_ONLY) {
         await send('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false}, sessionId);
@@ -915,6 +1123,9 @@ try {
             environmentPage.createWid.data().sshKeys.length === 2 && environmentPage.createWid.data().sshKeys[1] === ${JSON.stringify(loginPublicKey)}`);
         await click('#create');
         await waitFor("$('#createDialogModal').hasClass('show') && !$('#createDialogModal').data('bs.modal')._isTransitioning");
+        await check('New Environment offers the guest clone mode', `
+            $('#envClone').val() === 'linked' && $('#envClone option').length === 2 &&
+            $('#envClone option[value=full]').length === 1`);
         await click('#createDialogModal [name=finish-btn]');
         await check('invalid New Environment input keeps the form open and creates no task', `
             $('#createDialogModal').hasClass('show') && !$('[data-environment-error]').hasClass('d-none')`);
@@ -944,7 +1155,7 @@ try {
             $('[data-preflight-result]').text().includes('<test>') && $('[data-preflight-result] test').length === 0`);
         preflightFailure = false;
         const postCommands = 'sudo apt install -y make\nmake test';
-        await evaluate(`$('#envName').val('app-env'); $('#envProject').val('git@github.com:acme/app.git').trigger('input'); $('#envSshKeys').val(${JSON.stringify(loginPublicKey)}); $('#envPost').val(${JSON.stringify(postCommands)})`);
+        await evaluate(`$('#envName').val('app-env'); $('#envProject').val('git@github.com:acme/app.git').trigger('input'); $('#envClone').val('full'); $('#envSshKeys').val(${JSON.stringify(loginPublicKey)}); $('#envPost').val(${JSON.stringify(postCommands)})`);
         await check('New Environment preserves multiline post commands', `
             document.querySelector('#envPost').tagName === 'TEXTAREA' && environmentPage.createWid.data().project.postCreate === ${JSON.stringify(postCommands)}`);
         environmentSubmissionError = true;
@@ -960,6 +1171,7 @@ try {
         assert.equal(environmentRequests.length, 2, 'New Environment must not double-submit');
         assert.equal(environmentRequests[1].async, 'true');
         assert.equal(environmentRequests[1].body.project.postCreate, postCommands, 'post-command line breaks must survive JSON submission');
+        assert.equal(environmentRequests[1].body.clone, 'full', 'clone mode must be submitted');
         await check('New Environment opens its task on the selected node', `
             location.hash.includes('tab=tasks') && location.hash.includes('node=edge') && location.hash.includes('task=t-environment-2') &&
             $('[data-task-detail]').text().includes('app-env') && $('[data-task-detail]').text().includes('检查仓库访问')`);
@@ -1091,12 +1303,86 @@ try {
         await click('#uploadImageModal [name=cancel-btn]');
         await waitFor("!$('#uploadImageModal').hasClass('show')");
         await openRowStep('tokens', 2);
-        await check('token row click shows scopes, expiry and usage', `
+        await check('token row click shows groups, scopes, expiry and usage', `
             $('[data-detail-title]').text() === '访问令牌详情' &&
             $('[data-detail-content]').text().includes('instance:rw') && $('[data-detail-content]').text().includes('最近使用') &&
-            $('[data-detail-content]').text().includes('<b>instance:r</b>') && $('[data-detail-content] b').length === 0`);
+            $('[data-detail-content]').text().includes('<b>instance:r</b>') && $('[data-detail-content] b').length === 0 &&
+            $('[data-detail-content] [data-token-group="ci-write"]').length === 1`);
         await click('[data-detail-close]');
         await waitFor("!$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning");
+
+        // Token administration now lives in the admin Users page. The Access
+        // Tokens tab embeds the same widget, always targets the local node and
+        // creates tokens for the selected owner.
+        tokens = structuredClone(baseTokens);
+        // A distinct query string forces a full reload when only the hash
+        // filter changes; an in-page hash edit would not re-run the fixture.
+        const usersURL = (hash, extra = '') => url.replace('/?lang=', `/?page=users${extra}&lang=`)
+            .replace('#/automation?tab=tasks&node=edge', hash);
+        await send('Page.navigate', {url: usersURL('#/users?tab=tokens')}, sessionId);
+        await waitFor("window.usersPage && window.usersPage.tokenPage?.users.length === 2 && $('#users-content [data-table] tr[data-detail]').length === 2");
+        await check('Users page embeds the Access Tokens tab without its own card header', `
+            $('[data-user-tab="users"]').length === 1 && $('[data-user-tab="tokens"]').hasClass('is-active') &&
+            $('#users-content .automation-page').length === 1 &&
+            $('#users-content .automation-page.card').length === 0 &&
+            $('#users-content [data-table]').text().includes('ci-runner') &&
+            $('#users-content [data-table]').text().includes('readonly') &&
+            $('#users-content [data-token-group="ci-write"]').length === 1 &&
+            $('#users-content [data-token-group="ci-read"]').length === 1 &&
+            $('[data-token-user-filter]').length === 0`);
+        await click('#users-content #create');
+        await waitFor("$('#users-content #createDialogModal').hasClass('show') && !$('#users-content #createDialogModal').data('bs.modal')._isTransitioning");
+        await check('token create dialog offers an owner select for every user', `
+            $('#tokenOwner').length === 1 && $('#tokenOwner option').length === 2 &&
+            $('#tokenOwner').val() === 'admin' && $('#tokenOwner').prop('disabled') === false`);
+        await check('token create dialog uses the four permission groups', `
+            $('#users-content #createDialogModal input[name="scopes"]').length === 4 &&
+            $('#users-content #createDialogModal input[name="scopes"]:checked').length === 1 &&
+            $('#users-content #createDialogModal input[value="ci-write"]').prop('checked') === true &&
+            $('#users-content #createDialogModal input[value="admin-read"]').prop('checked') === false`);
+        await click('#users-content #createDialogModal [name=cancel-btn]');
+        await waitFor("!$('#users-content #createDialogModal').hasClass('show') && !$('#users-content #createDialogModal').data('bs.modal')._isTransitioning");
+
+        // Deep link with a user filter: only that owner's tokens, and the
+        // create dialog is locked to the filtered account.
+        await send('Page.navigate', {url: usersURL('#/users?tab=tokens&user=bob', '&filtered=1')}, sessionId);
+        await waitFor("window.usersPage && $('#users-content [data-table] tr[data-detail]').length === 1");
+        await check('filtered Access Tokens tab shows one owner and a clearable badge', `
+            $('#users-content [data-table]').text().includes('readonly') &&
+            !$('#users-content [data-table]').text().includes('ci-runner') &&
+            $('[data-token-user-filter]').text().includes('bob') && $('#showAllTokens').length === 1`);
+        await click('#users-content #create');
+        await waitFor("$('#users-content #createDialogModal').hasClass('show') && !$('#users-content #createDialogModal').data('bs.modal')._isTransitioning");
+        await check('token create dialog locks the filtered owner', `
+            $('#tokenOwner').val() === 'bob' && $('#tokenOwner').prop('disabled') === true &&
+            $('#users-content #createDialogModal input[name="scopes"]').length === 4`);
+        await evaluate("$('#tokenName').val('bob-ui'); $('#users-content #createDialogModal [name=finish-btn]').click()");
+        await waitFor("window.usersPage.tokenPage.items.some(item => item.name === 'bob-ui') && $('#tokenRevealModal').hasClass('show')");
+        assert.equal(localTokenRequests.length, 1, 'one local token create request');
+        assert.equal(localTokenRequests[0].name, 'bob-ui');
+        assert.equal(localTokenRequests[0].user, 'bob', 'the locked owner must travel in the create body');
+        assert.deepEqual(localTokenRequests[0].scopes, ['ci-write'], 'the dialog posts group names, not fine scopes');
+        await check('new token is revealed once with its group and added to the owner filter', `
+            $('#tokenPlain').val().startsWith('lst_') &&
+            $('#tokenReveal').text().includes('ci-write') && $('#tokenReveal').text().includes('instance:rw') &&
+            $('#users-content [data-table]').text().includes('bob-ui') &&
+            $('#users-content [data-table]').text().includes('readonly') &&
+            $('#users-content [data-token-group="ci-write"]').length === 1`);
+        // Reload the filtered page: modal transitions can overlap after the
+        // create dialog closes, and a reload leaves a clean list to revoke from.
+        await send('Page.navigate', {url: usersURL('#/users?tab=tokens&user=bob', '&after=1')}, sessionId);
+        await waitFor("window.usersPage && $('#users-content [data-table] tr[data-detail]').length === 2");
+        // Revoking from the merged page uses the local token API.
+        await evaluate("$('[data-select-row]').last().click()");
+        await click('[data-table-action="1"]');
+        await waitFor("$('#confirmActionModal').hasClass('show') && !$('#confirmActionModal').data('bs.modal')._isTransitioning");
+        await click('#confirmActionModal [name="finish-btn"]');
+        await waitFor("!$('#confirmActionModal').hasClass('show') && !$('#confirmActionModal').data('bs.modal')._isTransitioning && $('#users-content [data-table] tr[data-detail]').length === 1");
+        assert.deepEqual(localTokenDeletes, ['tok-local-3'], 'revoking must delete the created local token');
+        await check('revoking a token refreshes the merged list', `
+            !$('#users-content [data-table]').text().includes('bob-ui') &&
+            $('#users-content [data-table]').text().includes('readonly')`);
+
         await openRowStep('environments', 2);
         await check('environment row click shows project, credentials, commands and guest link', `
             $('[data-detail-title]').text() === '项目环境详情' &&
@@ -1136,10 +1422,39 @@ try {
             $('#envDiagnosticsModal [data-diag-title]').text().includes('app-dev') &&
             $('#envDiagnosticsModal [data-pane=verdict]').text().includes('未发现环境故障') &&
             $('#envDiagnosticsModal [data-pane=verdict]').text().includes('lightstar/env/1')`);
+        await check('healthy environment diagnostics offers rerun bootstrap', `
+            $('#envDiagnosticsModal [data-pane=verdict] [data-bootstrap-rerun]').length === 1 &&
+            $('#envDiagnosticsModal [data-pane=verdict] [data-bootstrap-rerun]').text().includes('重新引导')`);
+        await click('#envDiagnosticsModal [data-pane=verdict] [data-bootstrap-rerun]');
+        await evaluate("new Promise(resolve => setTimeout(resolve, 150))");
+        assert.equal(bootstrapRerunRequests.length, 1, 'rerun bootstrap must submit once');
         await click('#envDiagnosticsModal [data-diag-close]');
         await waitFor("!$('#envDiagnosticsModal').hasClass('show') && !$('#envDiagnosticsModal').data('bs.modal')._isTransitioning");
         await click('[data-detail-close]');
         await waitFor("!$('#detailModal').hasClass('show') && !$('#detailModal').data('bs.modal')._isTransitioning");
+
+        // Duplicating an existing environment reuses its whole spec in the New
+        // Environment dialog so only the new name has to be typed.
+        await openRowStep('environments', 2);
+        await click('[data-detail-actions] [data-detail-action="2"]');
+        await waitFor("$('#createDialogModal').hasClass('show') && !$('#createDialogModal').data('bs.modal')._isTransitioning");
+        await check('environment clone prefills the New Environment form', `
+            $('#envName').val() === '' && $('#envTemplate').val() === 'ubuntu' &&
+            $('#envProject').val() === 'git@github.com:acme/app.git' && $('#envRef').val() === 'main' &&
+            $('#envPath').val() === '/home/ubuntu/repo' && $('#envSecret').val() === 'gh-deploy' &&
+            $('#envPost').val().includes('make test') &&
+            $('#envSshKeys').val().includes('ssh-ed25519 AAAA app@test')`);
+        await check('environment clone keeps the project spec, clone mode and keys', `
+            (() => {
+                const data = window.detailPage.createWid.data();
+                return data.template === 'ubuntu' && data.clone === 'linked' &&
+                    data.project.url === 'git@github.com:acme/app.git' && data.project.ref === 'main' &&
+                    data.project.path === '/home/ubuntu/repo' &&
+                    data.project.postCreate.includes('make test') &&
+                    data.project.auth.secretRef === 'gh-deploy' && data.sshKeys.length === 1;
+            })()`);
+        await click('#createDialogModal [name=cancel-btn]');
+        await waitFor("!$('#createDialogModal').hasClass('show') && !$('#createDialogModal').data('bs.modal')._isTransitioning && $('.modal-backdrop').length === 0");
 
         // Template instantiation submits one async instance task and follows it
         // in the Task Center instead of blocking the Templates tab.
@@ -1207,7 +1522,8 @@ try {
             $('#diagnosticsModal [data-pane=verdict]').text().includes('retry') &&
             $('#diagnosticsModal [data-pane=verdict]').text().includes('log:console.log') &&
             $('#diagnosticsModal [data-pane=verdict]').text().includes('<img') &&
-            $('#diagnosticsModal [data-pane=verdict] img').length === 0 && !window.injected`);
+            $('#diagnosticsModal [data-pane=verdict] img').length === 0 && !window.injected &&
+            $('#diagnosticsModal [data-pane=verdict] [data-bootstrap-rerun]').length === 0`);
 
         await click('#diagnosticsModal [data-diag-tab="logs"]');
         await waitFor("$('#diagnosticsModal [data-pane=logs] [data-diag-log]').text().includes('Linux version')");
@@ -1219,6 +1535,13 @@ try {
             $('#diagnosticsModal [data-pane=logs] a[download]').attr('href').includes('/logs/console') &&
             $('#diagnosticsModal [data-pane=logs] [data-diag-log]').text().includes('<img') &&
             $('#diagnosticsModal [data-pane=logs] [data-diag-log] img').length === 0 && !window.injected`);
+
+        await check('guest diagnostics log opens scrolled to its newest lines', `
+            (() => {
+                const node = $('#diagnosticsModal [data-pane=logs] [data-diag-log]')[0];
+                return node.scrollHeight > node.clientHeight &&
+                    node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+            })()`);
 
         await click('#diagnosticsModal [data-diag-tab="drift"]');
         await waitFor("$('#diagnosticsModal [data-pane=drift]').text().includes('memory')");

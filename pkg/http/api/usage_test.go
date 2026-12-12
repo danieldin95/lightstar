@@ -110,7 +110,48 @@ func TestInstanceUsageRequiresAuthentication(t *testing.T) {
 	}
 }
 
-// usageHistoryFixture installs fixed per-guest series and returns the call count.
+// A guest assigned instances by UUID must see them in the monitoring cards: the
+// instance list already matches by UUID, so the usage endpoints must too.
+func TestInstanceUsageMatchesUUIDAssignments(t *testing.T) {
+	v1Fixture(t)
+	oldSnapshot := guestUsageSnapshot
+	t.Cleanup(func() { guestUsageSnapshot = oldSnapshot })
+	guestUsageSnapshot = func() (int64, []metrics.GuestUsage) {
+		return 1700000000, []metrics.GuestUsage{
+			{Name: "vm-uuid", UUID: "uuid-a", State: "running", VCPU: 2, At: 1700000000},
+			{Name: "vm-other", UUID: "uuid-b", State: "running", VCPU: 1, At: 1700000000},
+		}
+	}
+	if err := service.SERVICE.Users.Add(&schema.User{
+		Name: "dave", Type: "guest", Password: "dave-secret",
+		Instances: []string{"uuid-a"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list := decodeUsage(t, getUsage(t, usageRouter(), "dave", "dave-secret"))
+	if len(list.Items) != 1 || list.Items[0].Name != "vm-uuid" || list.Items[0].UUID != "uuid-a" {
+		t.Fatalf("uuid-assigned usage = %+v", list.Items)
+	}
+
+	oldQuery := guestUsageHistoryQuery
+	t.Cleanup(func() { guestUsageHistoryQuery = oldQuery })
+	guestUsageHistoryQuery = func(since int64, keep func(string) bool) []metrics.GuestSeries {
+		if !keep("vm-uuid") {
+			t.Error("uuid-assigned guest must stay visible in history")
+		}
+		if keep("vm-other") {
+			t.Error("foreign guest must be filtered out of history")
+		}
+		return []metrics.GuestSeries{{
+			Name: "vm-uuid", UUID: "uuid-a", VCPU: 2, At: 1700000000,
+			Points: []metrics.GuestPoint{},
+		}}
+	}
+	history := decodeUsageHistory(t, getUsageHistory(t, usageRouter(), "dave", "dave-secret", ""))
+	if history.Guests != 1 || len(history.Series) != 1 || history.Series[0].UUID != "uuid-a" {
+		t.Fatalf("uuid-assigned history = %+v", history)
+	}
+}
 func usageHistoryFixture(t *testing.T, series []metrics.GuestSeries) *int {
 	t.Helper()
 	old := guestUsageHistoryQuery

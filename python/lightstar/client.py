@@ -342,6 +342,8 @@ class LightStar:
         derived from ``ssh_keys``/``user``/``hostname``.
         """
         body = {"name": name}
+        if clone:
+            body["clone"] = clone
         if template:
             body["template"] = template
         if image:
@@ -540,8 +542,8 @@ class LightStar:
 
     def environment_create(self, name, project_url, template=None, image=None,
                            ref=None, secret=None, ssh_keys=None, path=None,
-                           post_create=None, cpu=None, mem=None, wait=False,
-                           timeout=300, async_=False):
+                           post_create=None, cpu=None, mem=None, clone=None,
+                           wait=False, timeout=300, async_=False):
         """Create a project environment (guest + clone + optional postCreate).
 
         With ``wait=True`` the call blocks until the environment guest is
@@ -558,6 +560,8 @@ class LightStar:
             project["postCreate"] = post_create
         if secret:
             project["auth"] = {"type": "ssh_deploy_key", "secretRef": secret}
+        if clone:
+            body["clone"] = clone
         if template:
             body["template"] = template
         if image:
@@ -573,6 +577,21 @@ class LightStar:
             body["sshKeys"] = list(ssh_keys)
         path_query = "?async=true" if async_ else ""
         created = self.request("POST", "/api/v1/environment" + path_query, body)
+        if wait and not async_:
+            self.environment_wait(name, timeout=timeout)
+            return self.environment_ssh(name)
+        return created
+
+    def environment_clone(self, source, name, wait=False, timeout=300, async_=False):
+        """Copy an existing environment's spec into a new environment.
+
+        The project, template, deploy key, SSH keys and clone mode are carried
+        over; the new environment gets its own guest and bootstrap run.
+        """
+        path = "/api/v1/environment/%s/clone" % _quote(source)
+        if async_:
+            path += "?async=true"
+        created = self.request("POST", path, {"name": name})
         if wait and not async_:
             self.environment_wait(name, timeout=timeout)
             return self.environment_ssh(name)
@@ -644,6 +663,8 @@ class LightStar:
                      start=None, labels=None, cloud_init=None):
         """Start a batch create task; returns ``{"taskId", ...}``."""
         body = {"namePrefix": name_prefix, "count": int(count)}
+        if clone:
+            body["clone"] = clone
         if template:
             body["template"] = template
         if image:

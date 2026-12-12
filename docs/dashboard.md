@@ -101,7 +101,10 @@ process RSS; when none is available the panel shows `--`. The sampler keeps one
 hour of history per guest in memory, so the trends fill as the window slides.
 Stopped guests stop adding points and leave the list, and guests only see the
 instances assigned to them (their rows are built from those guests alone). The
-same sampled data is available from `startctl guest usage`.
+sampler resolves every domain's UUID as well, so an assignment stored by UUID
+shows up in the monitoring cards exactly like a name-based assignment (the
+instance list already honours both). The same sampled data is available from
+`startctl guest usage`.
 
 ## Zones and remote nodes
 
@@ -149,9 +152,61 @@ ownership with an explicit list.
 
 Instance ownership is enforced for every direct guest read and action, for the
 remote host proxy, and for the console WebSocket, so a guest cannot reach an
-unassigned instance by guessing its UUID or opening a console URL. Changing a
-user's role, assignments, or password revokes that user's existing sessions
-immediately.
+unassigned instance by guessing its UUID or opening a console URL. A guest also
+owns the instances it creates itself (guest create, template instantiation or a
+project environment): the creator is recorded in the instance automation
+metadata, and that ownership grants the same access as an explicit assignment
+without an administrator editing the account first. Changing a user's role,
+assignments, or password revokes that user's existing sessions immediately.
+
+The Users page also owns **API access tokens**. Its **Access Tokens** tab
+(`#/users?tab=tokens`) lists the tokens of every account, or of one owner when
+opened with `&user=<name>`. Tokens are always administered on the local node.
+The create dialog offers an owner select for any existing account (administrator
+tokens can be issued for themselves or for a guest that runs CI), and a token's
+permission groups, expanded scopes, creation, expiry and last use are shown in
+the row and its detail dialog. The secret is displayed exactly once, with a copy
+button; the list stays usable, and revocation takes effect immediately. Selecting one user in the
+**Users** tab and choosing **Access tokens** opens the same tab filtered to that
+owner, and a badge on the tab clears the filter.
+
+API tokens authenticate automation clients and can also open a browser session:
+the login page offers a **password / access token** switch and the token can be
+pasted into either the `token` field or the password box. On the command line,
+HTTP Basic accepts `username:token` (the username is optional but must match the
+token owner), and `Authorization: Bearer <token>` keeps working unchanged for
+`/api/v1`. A token session carries the token's scopes, so v1 endpoints enforce
+exactly the same scope checks as a Bearer request, and it is invalidated as soon
+as the token is revoked or expires. Deleting an account revokes all of its
+tokens.
+
+Tokens are normally issued from four permission groups, which the server
+expands to the fine scopes at creation time (the token stores the expanded
+list) and reports back as `groups`:
+
+| Group | Expands to |
+| --- | --- |
+| `ci-read` | `instance:r` |
+| `ci-write` | `instance:rw` |
+| `admin-read` | `template:r`, `image:r`, `secret:r` |
+| `admin-write` | `template:rw`, `image:rw`, `secret:rw` |
+
+The create dialog offers one checkbox per group, defaults to `ci-write`, and
+shows the fine scopes each preset grants; the token list and detail dialog show
+the groups as badges plus the expanded scopes. Fine scopes can still be passed
+to the API directly, and a token created that way reports every group whose
+complete scope set it holds.
+
+A guest who signs in with an API token sees the **Automation Center** with the
+tabs and write actions its scopes allow: the rail entry appears as soon as the
+token carries any scope, **Deploy Keys** additionally needs `secret:r` or
+`secret:rw`, and create/delete actions are shown only for the matching scope
+(`template:rw` for templates, `image:rw` for images, `instance:rw` for
+environments, tasks and template instantiation). On the API side a guest-owned
+token with `admin-read`/`admin-write` can read or manage templates, images and
+deploy keys without the account being an administrator, while `ci-*` tokens are
+rejected there. Password guest sessions keep the previous behaviour: no
+Automation Center and the normal administrator-role rules.
 
 ## Audit log
 
@@ -238,26 +293,31 @@ externally managed bridges remain under the host network manager.
 
 ## Automation Center
 
-Administrators get one **Automation Center** entry in the navigation rail,
-marked with the LightStar automation logo. Like **Device Settings**, it is a
-single entry whose page carries a sub-navigation bar with six modules, so the
-CI-facing features live in one place instead of being scattered across the
-Dashboard:
+Administrators, and guests signed in with an API token, get one **Automation
+Center** entry in the navigation rail, marked with the LightStar automation
+logo. Like **Device Settings**, it is a single entry whose page carries a
+sub-navigation bar with five modules, so the CI-facing features live in one
+place instead of being scattered across the Dashboard:
 
 | Module | What it does |
 | --- | --- |
 | **Guest Templates** | List guest templates, create one from a registered image (name, version, default CPU, memory in GB, minimum disk in GB, initial user, network interfaces, protected flag), instantiate a selected template as a background task, and delete unused templates. The template's minimum disk grows the cloned guest disk; an image that is already larger keeps its own size. Templates referenced by guests or environments automatically show Protected and reject ordinary deletion. Automatic protection clears when all references are removed; manual protection remains. Explicit administrator force deletion is still available. |
 | **Image Library** | Register a qcow2/raw file that already lives in a datastore, or use **Upload Image** to stream a local file into the datastore or download a remote image from a URL. The API detects the format, records the size and SHA-256, and refuses to remove an image that a template still uses. |
-| **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory, clone mode and initial user, so those fields are not duplicated; the dialog only asks for the project, deploy key and the user's SSH keys. GitHub, Gerrit and other Git URLs are detected automatically: the guest path is derived from the repository name and initial user, an existing deploy key is selected for SSH URLs, and provider-specific guidance is shown. **Test access** runs the same repository preflight with the selected key before creation and reports reachability inline. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. |
+| **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory and initial user, so those fields are not duplicated; the dialog asks for the project, deploy key, the user's SSH keys and the clone mode (linked by default, full for a guest that does not depend on the template image). GitHub, Gerrit and other Git URLs are detected automatically: the guest path is derived from the repository name and initial user, an existing deploy key is selected for SSH URLs, and provider-specific guidance is shown. **Test access** runs the same repository preflight with the selected key before creation and reports reachability inline. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. **Actions → Clone environment** (also available in the detail dialog) opens the same dialog pre-filled from the selected environment, so a duplicate only needs a new name; the server copies the project, template, clone mode, deploy key and SSH keys, then clones the repository and bootstraps a fresh guest. |
 | **Deploy Keys** | Generate repository deploy keys or import SSH login public keys by pasting a key or choosing a `.pub` file. View, copy and download any public key later; see its type and fingerprint, and delete unused records. |
-| **Access Tokens** | Create scoped tokens for CI (`instance:rw`, `template:r`, `admin`, ...), see when each token expires, and revoke it immediately. The secret is shown only once, with a copy button. |
 | **Task Center** | Inspect background operations such as template instantiation and environment creation, including state, progress, failure reason and the created instances. |
 
 The submenu is deep-linkable: each tab has its own URL
 (`#/automation?tab=templates`, `?tab=images`, `?tab=environments`,
-`?tab=secrets`, `?tab=tokens`, `?tab=tasks`), the
+`?tab=secrets`, `?tab=tasks`), the
 zone selector is preserved across tabs, and the rail count shows the combined
-number of registered images and templates.
+number of registered images and templates. API tokens are managed from the
+**Users** page instead (see [Roles and user management](#roles-and-user-management)).
+A token session only sees the tabs its scopes allow: **Deploy Keys** requires
+`secret:r` or `secret:rw`, and the write actions in every tab follow the scope
+lists above. Read-only tokens keep the lists, row details, SSH/log/diagnostics
+actions and the Task Center. Password guest sessions still do not see the
+Automation Center.
 
 Use the checkboxes and the **Actions** menu to manage records. Delete and
 revoke actions accept multiple selections. Select one row to instantiate a
@@ -272,12 +332,13 @@ and choose **Actions → View details**. Templates show their image, sizing
 instance** as a shortcut into template instantiation; images
 show datastore, file, format, size and the full SHA-256; project environments
 show the git project, deploy key, SSH keys, post-create commands, resources,
-owner and a link to the guest, plus **View bootstrap log** for the clone and
+owner and a link to the guest, plus **View bootstrap log**, **Diagnostics** and
+**Clone environment** for the clone and
 post-create transcript captured inside the guest and **Diagnostics** for the
 environment verdict, logs, drift and evidence bundles; deploy keys show type,
 fingerprint and public
-key with copy/download; access tokens show scopes, creation, expiry and last
-use; tasks show progress, failure reason and created instances. Selecting a row
+key with copy/download; tasks show progress, failure reason and created
+instances. Selecting a row
 with its checkbox does not open the dialog, and the dialog closes with
 **Close** or Escape.
 
@@ -367,6 +428,12 @@ The **Diagnostics** action opens the environment-facts dialog with four tabs:
   and `suggestedAction`, plus evidence references and the capture time. A guest
   that is still inside its readiness window shows **Waiting for readiness**, and
   guest/project-side failures are labelled separately from environment faults.
+  Clone, post-create and bootstrap-timeout failures offer **Rerun bootstrap**,
+  and a healthy project environment offers the same action so its setup can be
+  re-run on demand: the server rebuilds the first-boot script from the
+  environment spec, stages the deploy key again and runs it through the guest
+  agent, reusing an existing checkout and publishing the same console markers
+  so the verdict and the bootstrap log follow the rerun.
 - **Logs**: the serial and bootstrap transcripts with size, SHA-256 and update
   time; view them inline or download them. Guest output is rendered as text.
 - **Drift**: the structured difference between the persistent and live domain,

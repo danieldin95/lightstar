@@ -264,7 +264,13 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 		if h.IsAuth(w, r) {
 			user, _ := api.GetUser(r)
 			public := h.Filter(r)
-			if user.Type == "admin" || public || service.SERVICE.Permission.Has(r) {
+			// Versioned API handlers enforce role and token scopes themselves,
+			// so token identities are authorised by scope there instead of the
+			// guest path policy. Remote host proxies (/host/{host}/...) are
+			// deliberately excluded: they carry the node's own credentials, so
+			// the guest policy must keep gating them.
+			tokenV1 := user.Token != "" && strings.HasPrefix(r.URL.Path, "/api/v1/")
+			if user.Type == "admin" || tokenV1 || public || service.SERVICE.Permission.Has(r) {
 				api.UpdateCookie(w, r, user)
 				if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
 					// A write can change what any cached GET should return.

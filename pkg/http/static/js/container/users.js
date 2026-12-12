@@ -8,7 +8,24 @@ import {UserEditWid} from "../widget/user/useredit.js";
 import {PasswordResetWid} from "../widget/user/passwordreset.js";
 import {ConfirmActionWid} from "../widget/common/confirmaction.js";
 import {RowSelectionWid} from "../widget/common/rowselection.js";
+import {TokensPage} from "../widget/user/tokenspage.js";
 
+const TABS = [
+    {id: "users", icon: "bi-people", label: "users"},
+    {id: "tokens", icon: "bi-key", label: "access tokens"},
+];
+
+function decode(value) {
+    try {
+        return decodeURIComponent(value || "");
+    } catch (e) {
+        return String(value || "");
+    }
+}
+
+// User management also owns API access tokens: the "access tokens" tab lists
+// tokens for every account (or one filtered owner) and the row action opens it
+// for the selected user. Tokens are always managed on the local node.
 export class Users extends Container {
     // {
     //    parent: "#container",
@@ -25,9 +42,35 @@ export class Users extends Container {
         this.api = new UsersApi();
         this.users = [];
         this.signedIn = $("hyper").attr('user') || '';
+        const query = (Location.query('tab') || '').trim();
+        this.tab = query === "tokens" ? "tokens" : "users";
+        this.userFilter = decode(Location.query('user')).trim();
 
         this.render();
         this.loading();
+    }
+
+    tabHref(id) {
+        let href = "#/users?tab=" + id;
+        const node = Location.query('node');
+        if (node) {
+            href += "&node=" + encodeURIComponent(node);
+        }
+        // Keep the owner filter while the tokens tab itself is active; other
+        // tab links start from the unfiltered page.
+        if (id === "tokens" && this.tab === "tokens" && this.userFilter) {
+            href += "&user=" + encodeURIComponent(this.userFilter);
+        }
+        return href;
+    }
+
+    tokensHref(name) {
+        let href = "#/users?tab=tokens&user=" + encodeURIComponent(name);
+        const node = Location.query('node');
+        if (node) {
+            href += "&node=" + encodeURIComponent(node);
+        }
+        return href;
     }
 
     find(name) {
@@ -35,7 +78,39 @@ export class Users extends Container {
     }
 
     loading() {
+        if (this.tab === "tokens") {
+            this.loadTokens();
+        } else {
+            this.loadUsers();
+        }
+    }
+
+    // Tokens tab: the page itself fetches the token list; the account list is
+    // only needed for the create dialog's owner select and may fail silently.
+    loadTokens() {
+        this.title(I18N.i('access tokens'));
+        this.tokenPage = new TokensPage({
+            parent: this.id('#users-content'),
+            embedded: true,
+            local: true,
+            users: [],
+            user: this.userFilter,
+        });
+        new UsersApi({silent: true}).list((e) => {
+            this.tokenPage.setUsers(this.userOptions(e && e.resp));
+        }, () => {
+            // The owner select stays hidden; tokens can still be listed and
+            // revoked, and a new token falls back to the signed-in caller.
+        });
+    }
+
+    userOptions(resp) {
+        return this.normalize(resp).map((user) => ({name: user.name, type: user.type}));
+    }
+
+    loadUsers() {
         this.title(I18N.i('users'));
+        $(this.id('#users-content')).html(this.usersTemplate());
 
         let createWid = new UserCreateWid({id: this.id('#createUserModal')});
         createWid.onsubmit(() => {
@@ -94,6 +169,14 @@ export class Users extends Container {
             resetWid.setUser(user);
             $(this.id('#resetPasswordModal')).modal('show');
         });
+        $(this.id('#tokens')).off('click').on('click', () => {
+            let store = this.selection.store;
+            if (store.length !== 1) {
+                return;
+            }
+            this.selection.clear();
+            window.location.hash = this.tokensHref(store[0]);
+        });
         $(this.id('#delete')).off('click').on('click', () => {
             let names = this.selection.store.slice();
             if (names.length === 0) {
@@ -118,12 +201,13 @@ export class Users extends Container {
         this.refresh();
     }
 
-    // Toolbar buttons are driven by the current selection: edit/reset need
-    // exactly one row, the Actions menu needs at least one.
+    // Toolbar buttons are driven by the current selection: edit/reset/tokens
+    // need exactly one row, the Actions menu needs at least one.
     updateSelection(store) {
         let count = Array.isArray(store) ? store.length : 0;
         let edit = $(this.id('#edit'));
         let reset = $(this.id('#reset'));
+        let tokens = $(this.id('#tokens'));
         let more = $(this.id('#more'));
         edit.prop('disabled', count !== 1)
             .attr('aria-disabled', count !== 1)
@@ -131,6 +215,9 @@ export class Users extends Container {
         reset.prop('disabled', count !== 1)
             .attr('aria-disabled', count !== 1)
             .attr('title', count === 1 ? I18N.i('reset password') : I18N.i('select one to reset'));
+        tokens.prop('disabled', count !== 1)
+            .attr('aria-disabled', count !== 1)
+            .attr('title', count === 1 ? I18N.i('access tokens') : I18N.i('select one for tokens'));
         let enough = count >= 1;
         more.prop('disabled', !enough)
             .attr('aria-disabled', !enough)
@@ -278,75 +365,105 @@ export class Users extends Container {
             </td></tr>`));
     }
 
-    template(v) {
+    // Tab shell: one card with the page head, the users/access-tokens subnav and
+    // the #users-content mount point. Tab links keep node= in the hash.
+    template() {
+        let tabs = "";
+        for (const tab of TABS) {
+            const active = tab.id === this.tab;
+            tabs += `
+            <a class="devices-tab${active ? " is-active" : ""}" data-user-tab="${tab.id}"
+               href="${this.tabHref(tab.id)}" role="tab" aria-selected="${active ? "true" : "false"}">
+                <i class="bi ${tab.icon}" aria-hidden="true"></i>
+                <span>${I18N.i(tab.label)}</span>
+            </a>`;
+        }
+        const tokens = this.tab === "tokens";
+        const title = tokens ? I18N.i("access tokens") : I18N.i("users");
+        const description = tokens ? I18N.i("token description") : I18N.i("manage users and instance access");
+        const icon = tokens ? "bi-key" : "bi-people";
+        const tone = tokens ? "tone-sky" : "tone-brand";
         return this.compile(`
         <div id="index">
         <div id="users" class="card shadow users-page">
             <div class="card-header">
-                <button class="btn btn-link btn-block btn-sm page-head" type="button">
-                    <span class="page-mark tone-brand"><i class="bi bi-people" aria-hidden="true"></i></span>
+                <div class="page-head">
+                    <span class="page-mark ${tone}"><i class="bi ${icon}" aria-hidden="true"></i></span>
                     <span class="page-head-text">
-                        <span class="page-head-title">{{'users' | i}}</span>
-                        <span class="page-head-desc">{{'manage users and instance access' | i}}</span>
+                        <span class="page-head-title">${title}</span>
+                        <span class="page-head-desc">${description}</span>
                     </span>
-                </button>
+                </div>
             </div>
-            <div class="card-body">
-                <div class="row card-body-hdl">
-                    <div class="col-auto mr-auto">
-                        <button id="create" type="button" class="btn btn-outline-info btn-sm"
-                                data-toggle="modal" data-target="#createUserModal">
-                            <i class="bi bi-person-plus" aria-hidden="true"></i>{{'create user' | i}}
-                        </button>
-                        <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
-                                title="{{'select one to edit' | i}}">
-                            <i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}
-                        </button>
-                        <button id="reset" type="button" class="btn btn-outline-dark btn-sm" disabled
-                                title="{{'select one to reset' | i}}">
-                            <i class="bi bi-key" aria-hidden="true"></i>{{'reset password' | i}}
-                        </button>
-                        <button id="more" type="button" class="btn btn-outline-dark btn-sm dropdown-toggle"
-                                data-toggle="dropdown" aria-haspopup="true" aria-expanded="false" disabled
-                                title="{{'select at least one' | i}}">
-                            <i class="bi bi-three-dots" aria-hidden="true"></i>{{'actions' | i}}
-                        </button>
-                        <div name="btn-more" class="dropdown-menu">
-                            <a id="delete" class="dropdown-item" href="javascript:void(0)"
-                               title="{{'delete user' | i}}">
-                                <i class="bi bi-trash" aria-hidden="true"></i>{{'delete user' | i}}
-                            </a>
-                        </div>
-                    </div>
-                    <div class="col-auto list-toolbar-right">
-                        <div class="list-filter">
-                            <i class="bi bi-search" aria-hidden="true"></i>
-                            <input id="filter" type="search" class="form-control form-control-sm"
-                                   autocomplete="off" placeholder="{{'filter users' | i}}"
-                                   aria-label="{{'filter users' | i}}">
-                        </div>
-                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
-                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
-                        </button>
+            <div class="devices-subnav" role="tablist">${tabs}</div>
+            <div class="devices-content" id="users-content"></div>
+        </div>
+        </div>`);
+    }
+
+    // Users tab body: the original user list, toolbar and dialogs now live
+    // inside #users-content so the subnav can switch to the tokens tab.
+    usersTemplate() {
+        return this.compile(`
+        <div class="card-body">
+            <div class="row card-body-hdl">
+                <div class="col-auto mr-auto">
+                    <button id="create" type="button" class="btn btn-outline-info btn-sm"
+                            data-toggle="modal" data-target="#createUserModal">
+                        <i class="bi bi-person-plus" aria-hidden="true"></i>{{'create user' | i}}
+                    </button>
+                    <button id="edit" type="button" class="btn btn-outline-dark btn-sm" disabled
+                            title="{{'select one to edit' | i}}">
+                        <i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}
+                    </button>
+                    <button id="reset" type="button" class="btn btn-outline-dark btn-sm" disabled
+                            title="{{'select one to reset' | i}}">
+                        <i class="bi bi-key" aria-hidden="true"></i>{{'reset password' | i}}
+                    </button>
+                    <button id="tokens" type="button" class="btn btn-outline-dark btn-sm" disabled
+                            title="{{'select one for tokens' | i}}">
+                        <i class="bi bi-key-fill" aria-hidden="true"></i>{{'access tokens' | i}}
+                    </button>
+                    <button id="more" type="button" class="btn btn-outline-dark btn-sm dropdown-toggle"
+                            data-toggle="dropdown" aria-haspopup="true" aria-expanded="false" disabled
+                            title="{{'select at least one' | i}}">
+                        <i class="bi bi-three-dots" aria-hidden="true"></i>{{'actions' | i}}
+                    </button>
+                    <div name="btn-more" class="dropdown-menu">
+                        <a id="delete" class="dropdown-item" href="javascript:void(0)"
+                           title="{{'delete user' | i}}">
+                            <i class="bi bi-trash" aria-hidden="true"></i>{{'delete user' | i}}
+                        </a>
                     </div>
                 </div>
-                <div class="card-body-tbl">
-                    <table class="table table-striped">
-                        <thead>
-                        <tr>
-                            <th>
-                                <input id="on-all" type="checkbox" aria-label="{{'select all users' | i}}">
-                            </th>
-                            <th>{{'name' | i}}</th>
-                            <th>{{'role' | i}}</th>
-                            <th>{{'assigned instances' | i}}</th>
-                        </tr>
-                        </thead>
-                        <tbody id="display-table">
-                        <tr><td colspan="4" class="text-center text-muted">Loading...</td></tr>
-                        </tbody>
-                    </table>
+                <div class="col-auto list-toolbar-right">
+                    <div class="list-filter">
+                        <i class="bi bi-search" aria-hidden="true"></i>
+                        <input id="filter" type="search" class="form-control form-control-sm"
+                               autocomplete="off" placeholder="{{'filter users' | i}}"
+                               aria-label="{{'filter users' | i}}">
+                    </div>
+                    <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
+                    </button>
                 </div>
+            </div>
+            <div class="card-body-tbl">
+                <table class="table table-striped">
+                    <thead>
+                    <tr>
+                        <th>
+                            <input id="on-all" type="checkbox" aria-label="{{'select all users' | i}}">
+                        </th>
+                        <th>{{'name' | i}}</th>
+                        <th>{{'role' | i}}</th>
+                        <th>{{'assigned instances' | i}}</th>
+                    </tr>
+                    </thead>
+                    <tbody id="display-table">
+                    <tr><td colspan="4" class="text-center text-muted">Loading...</td></tr>
+                    </tbody>
+                </table>
             </div>
         </div>
         <div id="modals">
@@ -354,7 +471,6 @@ export class Users extends Container {
             <div id="editUserModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="resetPasswordModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <div id="confirmActionModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
-        </div>
         </div>`);
     }
 }

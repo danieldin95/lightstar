@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/mux"
 	"io/ioutil"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -102,7 +103,23 @@ func (l Login) Login(w http.ResponseWriter, r *http.Request) {
 		name := r.FormValue("name")
 		pass := r.FormValue("password")
 		next := r.FormValue("next")
-		user, ok := service.SERVICE.Users.Authenticate(name, pass)
+		// An API token may be posted in the dedicated field used by the token
+		// login mode, or as a password that carries the token prefix.
+		value := strings.TrimSpace(r.FormValue("token"))
+		tokenLogin := value != "" || strings.HasPrefix(pass, service.TokenPlainPrefix)
+		if tokenLogin && value == "" {
+			value = pass
+		}
+		var (
+			user  schema.User
+			ident schema.Token
+			ok    bool
+		)
+		if tokenLogin {
+			user, ident, ok = api.AuthenticateTokenValue(value)
+		} else {
+			user, ok = service.SERVICE.Users.Authenticate(name, pass)
+		}
 		if ok {
 			token, err := service.NewToken()
 			if err != nil {
@@ -113,8 +130,13 @@ func (l Login) Login(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "cannot revoke session", http.StatusInternalServerError)
 				return
 			}
+			auditUser := user.Name
+			if ident.Name != "" {
+				// Never put the plaintext token in the audit trail.
+				auditUser = "token:" + ident.Name
+			}
 			his := &schema.History{
-				User:   user.Name,
+				User:   auditUser,
 				Date:   time.Now().Format(time.RFC3339),
 				Method: r.Method,
 				Url:    r.URL.Path,
@@ -130,6 +152,11 @@ func (l Login) Login(w http.ResponseWriter, r *http.Request) {
 				User:        user.Name,
 				AuthVersion: user.AuthVersion,
 				Expires:     time.Now().Add(8 * time.Hour).Format(time.RFC3339),
+				Token:       ident.Name,
+			}
+			if ident.Name != "" {
+				sess.TokenId = ident.Id
+				sess.Scopes = append([]string{}, ident.Scopes...)
 			}
 			user.Session = sess.Uuid // using newer session
 			service.SERVICE.Session.Add(sess)
@@ -141,20 +168,23 @@ func (l Login) Login(w http.ResponseWriter, r *http.Request) {
 			api.UpdateCookie(w, r, user)
 			http.Redirect(w, r, "/ui#"+next, http.StatusMovedPermanently)
 			return
+		}
+		if tokenLogin {
+			data.Error = "Invalid access token."
 		} else {
 			data.Error = "Invalid username or password."
-			service.SERVICE.History.Add(&schema.History{
-				User:   name,
-				Date:   time.Now().Format(time.RFC3339),
-				Method: r.Method,
-				Url:    r.URL.Path,
-				Client: r.RemoteAddr,
-				Result: "invalid credentials",
-				Status: http.StatusUnauthorized,
-				Action: "auth.login",
-				Target: name,
-			})
 		}
+		service.SERVICE.History.Add(&schema.History{
+			User:   name,
+			Date:   time.Now().Format(time.RFC3339),
+			Method: r.Method,
+			Url:    r.URL.Path,
+			Client: r.RemoteAddr,
+			Result: "invalid credentials",
+			Status: http.StatusUnauthorized,
+			Action: "auth.login",
+			Target: name,
+		})
 	}
 	if r.Method == http.MethodGet {
 		if user, ok := api.GetUser(r); ok {

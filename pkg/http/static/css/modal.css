@@ -90,6 +90,37 @@
     padding: 1rem 2rem;
 }
 
+/* Task details shows the same field list for every task, but the failure text
+   and the result list length vary, so a content-sized dialog changed height on
+   every row and jumped between the loading, result and error states. Pin both
+   dimensions from the measured content instead:
+   - 800px is the widest the field rows, progress bar and result list need, and
+     it keeps the established modal-lg width;
+   - 640px fits the tallest normal detail (nine fields, with target/stage and a
+     failure alert), while a long error or result list scrolls inside the body
+     and keeps the header and footer in place. */
+.tasks-page #taskDetailModal .modal-dialog {
+    width: min(800px, 94vw);
+    max-width: min(800px, 94vw);
+}
+
+.tasks-page #taskDetailModal .modal-content {
+    height: min(80vh, 640px);
+}
+
+.tasks-page #taskDetailModal .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+/* The body scrolls as one area; let the result list grow inside it instead of
+   adding a nested scrollbar. */
+.tasks-page #taskDetailModal .task-results {
+    max-height: none;
+    overflow: visible;
+}
+
 .modal-header h7 {
     font-weight: normal;
 }

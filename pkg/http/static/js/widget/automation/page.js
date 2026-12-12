@@ -3,6 +3,7 @@ import {CheckboxWid} from "../../lib/checkbox.js";
 import {I18N} from "../../lib/i18n.js";
 import {hideModal} from "../../lib/modal.js";
 import {Toast} from "../../lib/toast.js";
+import {Permission} from "../../lib/permission.js";
 import {ConfirmActionWid} from "../common/confirmaction.js";
 import {renderTableActions} from "../common/tableactions.js";
 import {V1Api} from "../../api/v1api.js";
@@ -16,6 +17,9 @@ export class AutomationPage extends Widget {
         this.confirmModal = this.parent + " #confirmActionModal";
         this.selectedItems = [];
         this.removing = false;
+        // Embedded pages supply their own card/header (for example the user
+        // manager tabs) and only render the body and its dialogs.
+        this.embedded = props.embedded === true;
     }
 
     q(selector) {
@@ -60,6 +64,16 @@ export class AutomationPage extends Widget {
 
     tableActions() {
         return [];
+    }
+
+    // Permission helpers for the subclasses: token identities are checked by
+    // scope, password guests by the administrator role.
+    can(scope) {
+        return Permission.has(scope);
+    }
+
+    canAny(...scopes) {
+        return Permission.hasAny(...scopes);
     }
 
     // Escape untrusted API data before it becomes part of an HTML template.
@@ -199,17 +213,7 @@ export class AutomationPage extends Widget {
     }
 
     layout({icon, title, description, createLabel, extraButtons, head, table, modals, toolbarRefresh = true}) {
-        return `
-        <div class="card shadow automation-page">
-            <div class="card-header">
-                <div class="page-head">
-                    <span class="page-mark tone-sky"><i class="bi ${icon}" aria-hidden="true"></i></span>
-                    <span class="page-head-text">
-                        <span class="page-head-title">${title}</span>
-                        <span class="page-head-desc">${description}</span>
-                    </span>
-                </div>
-            </div>
+        const body = `
             <div class="card-body">
                 <div class="row card-body-hdl">
                     <div class="col-auto mr-auto">
@@ -234,7 +238,8 @@ export class AutomationPage extends Widget {
                         <tbody data-table>${this.loadingRow(table.columns)}</tbody>
                     </table>
                 </div>
-            </div>
+            </div>`;
+        const dialogs = `
             <div id="modals">
                 <div id="createDialogModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
                 <div id="confirmActionModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
@@ -258,7 +263,23 @@ export class AutomationPage extends Widget {
                     </div>
                 </div>
                 ${modals || ""}
+            </div>`;
+        if (this.embedded) {
+            return `<div class="automation-page">${body}${dialogs}</div>`;
+        }
+        return `
+        <div class="card shadow automation-page">
+            <div class="card-header">
+                <div class="page-head">
+                    <span class="page-mark tone-sky"><i class="bi ${icon}" aria-hidden="true"></i></span>
+                    <span class="page-head-text">
+                        <span class="page-head-title">${title}</span>
+                        <span class="page-head-desc">${description}</span>
+                    </span>
+                </div>
             </div>
+            ${body}
+            ${dialogs}
         </div>`;
     }
 

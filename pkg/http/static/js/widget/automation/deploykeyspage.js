@@ -18,12 +18,13 @@ export class DeployKeysPage extends AutomationPage {
     }
 
     template() {
+        const canWrite = this.can("secret:rw");
         return this.layout({
             icon: "bi-key-fill", title: I18N.i("deploy keys"),
             description: I18N.i("deploy key description"),
-            createLabel: I18N.i("create deploy key"),
-            extraButtons: `<button type="button" class="btn btn-outline-info btn-sm" data-import-public-key
-                data-toggle="modal" data-target="#importSSHKeyModal"><i class="bi bi-upload" aria-hidden="true"></i>${I18N.i("import ssh public key")}</button>`,
+            createLabel: canWrite ? I18N.i("create deploy key") : "",
+            extraButtons: canWrite ? `<button type="button" class="btn btn-outline-info btn-sm" data-import-public-key
+                data-toggle="modal" data-target="#importSSHKeyModal"><i class="bi bi-upload" aria-hidden="true"></i>${I18N.i("import ssh public key")}</button>` : "",
             head: `<th>${I18N.i("name")}</th><th>${I18N.i("type")}</th><th>${I18N.i("fingerprint")}</th><th>${I18N.i("created")}</th>`,
             table: {columns: this.columns},
             modals: `
@@ -58,10 +59,13 @@ export class DeployKeysPage extends AutomationPage {
     }
 
     tableActions() {
-        return [
+        const actions = [
             {label: "download public key", icon: "bi-download", enabled: (items) => items.length === 1, run: ([item]) => this.download(item)},
-            this.removalAction({success: "deploy key deleted", canForce: true, divider: true}),
         ];
+        if (this.can("secret:rw")) {
+            actions.push(this.removalAction({success: "deploy key deleted", canForce: true, divider: true}));
+        }
+        return actions;
     }
 
     creationTemplate(importing) {

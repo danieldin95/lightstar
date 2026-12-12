@@ -89,6 +89,32 @@ class EnvironmentCreateWid extends FormModalWid {
         });
     }
 
+    // fill prepares the dialog to copy an existing environment: same template,
+    // project, clone mode, deploy key, post-create commands and SSH keys, with
+    // a new name left for the user to choose.
+    fill(environment) {
+        const source = environment || {};
+        const project = source.project || {};
+        const view = this.view;
+        view.find("select[name='template']").val(source.template || "").trigger("change");
+        view.find("select[name='clone']").val(source.clone || "linked");
+        view.find("input[name='name']").val("").attr("placeholder", `${source.name || "environment"}-copy`);
+        view.find("input[name='projectUrl']").val(project.url || "").trigger("input");
+        view.find("input[name='ref']").val(project.ref || "");
+        view.find("input[name='path']").val(project.path || "");
+        view.find("select[name='secretRef']").val(project.auth && project.auth.secretRef || "");
+        view.find("textarea[name='postCreate']").val(project.postCreate || "");
+        const keys = Array.isArray(source.sshKeys) ? source.sshKeys : [];
+        view.find("textarea[name='sshKeys']").val(keys.join("\n"));
+        // Keep the recorded values instead of letting the URL hint overwrite
+        // them; the user can still edit each field afterwards.
+        this.pathTouched = Boolean(project.path);
+        this.authTouched = Boolean(project.auth && project.auth.secretRef);
+        this.providerTouched = false;
+        this.updateRepositoryHints();
+        this.renderSummary();
+    }
+
     setBusy(busy) {
         this.pending = busy;
         this.view.find(":input").prop("disabled", busy);
@@ -297,6 +323,7 @@ class EnvironmentCreateWid extends FormModalWid {
         return {
             name: (values.name || "").trim(),
             template: values.template || "",
+            clone: values.clone || "linked",
             project: project,
             sshKeys: keys,
         };
@@ -330,6 +357,13 @@ class EnvironmentCreateWid extends FormModalWid {
                                     <label for="envTemplate" class="col-form-label-sm">{{'template' | i}}</label>
                                     <select class="select-lg" id="envTemplate" name="template"
                                             aria-describedby="envTemplateSummary"></select>
+                                </div>
+                                <div class="form-group col-12 col-md-6 mb-2">
+                                    <label for="envClone" class="col-form-label-sm">{{'clone mode' | i}}</label>
+                                    <select class="select-lg" id="envClone" name="clone">
+                                        <option value="linked" selected>{{'linked clone' | i}}</option>
+                                        <option value="full">{{'full clone' | i}}</option>
+                                    </select>
                                 </div>
                                 <div id="envTemplateSummary" class="col-12 form-text text-muted mt-0 mb-0"></div>
                             </div>
@@ -431,7 +465,7 @@ export class EnvironmentsPage extends AutomationPage {
             icon: "bi-box-seam",
             title: I18N.i("project environments"),
             description: I18N.i("environment description"),
-            createLabel: I18N.i("new environment"),
+            createLabel: this.can("instance:rw") ? I18N.i("new environment") : "",
             head: `
                 <th>${I18N.i("name")}</th>
                 <th>${I18N.i("template")}</th>
@@ -477,7 +511,7 @@ export class EnvironmentsPage extends AutomationPage {
     // The bootstrap transcript is a per-row follow-up action in the detail
     // dialog: clone and post-create output lives inside the guest.
     detailActions() {
-        return [{
+        const actions = [{
             label: "view bootstrap log",
             icon: "bi-terminal",
             run: (item) => this.openLog(item),
@@ -486,6 +520,25 @@ export class EnvironmentsPage extends AutomationPage {
             icon: "bi-shield-check",
             run: (item) => this.openDiagnostics(item),
         }];
+        if (this.can("instance:rw")) {
+            actions.push({
+                label: "clone environment",
+                icon: "bi-files",
+                run: (item) => this.cloneEnvironment(item),
+            });
+        }
+        return actions;
+    }
+
+    // cloneEnvironment copies the selected environment into the New
+    // Environment dialog so it can be duplicated with a new name.
+    cloneEnvironment(item) {
+        if (!item) {
+            return;
+        }
+        this.createWid.reset(this.createWid.templates, this.createWid.keys);
+        this.createWid.fill(item);
+        this.q("#createDialogModal").modal("show");
     }
 
     openDiagnostics(item) {
@@ -577,7 +630,7 @@ export class EnvironmentsPage extends AutomationPage {
     }
 
     tableActions() {
-        return [
+        const actions = [
             {
                 label: "ssh access",
                 icon: "bi-terminal",
@@ -590,8 +643,16 @@ export class EnvironmentsPage extends AutomationPage {
                 enabled: (items) => items.length === 1,
                 run: ([item]) => this.openDiagnostics(item),
             },
-            this.removalAction({success: "environment deleted", divider: true}),
         ];
+        if (this.can("instance:rw")) {
+            actions.push({
+                label: "clone environment",
+                icon: "bi-files",
+                enabled: (items) => items.length === 1,
+                run: ([item]) => this.cloneEnvironment(item),
+            }, this.removalAction({success: "environment deleted", divider: true}));
+        }
+        return actions;
     }
 
     loading() {
@@ -684,6 +745,7 @@ export class EnvironmentsPage extends AutomationPage {
             ["name", this.esc(item.name)],
             ["template", this.esc(item.template || "-")],
             ["image", this.esc(item.image || "-")],
+            ["clone mode", this.esc(item.clone || "linked")],
             ["project", project.url ? `<code class="text-break">${this.esc(project.url)}</code>` : "-"],
             ["git ref", this.esc(project.ref || "-")],
             ["guest path", this.esc(project.path || "-")],

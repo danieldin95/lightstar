@@ -16,6 +16,7 @@ import (
 // GuestUsage is the sampled CPU, memory and disk usage of one guest.
 type GuestUsage struct {
 	Name      string  `json:"name"`
+	UUID      string  `json:"uuid,omitempty"` // domain UUID, for UUID-based ownership grants
 	State     string  `json:"state"`
 	VCPU      uint    `json:"vcpu"`
 	CPU       float64 `json:"cpu"`       // percent of the guest's allocated vCPUs
@@ -31,6 +32,7 @@ type GuestUsage struct {
 // bytes.
 type guestSnapshot struct {
 	name      string
+	uuid      string // resolved separately: domstats does not print the UUID
 	state     string
 	vcpu      uint
 	cpuTime   uint64
@@ -89,7 +91,33 @@ var guestReadStats = func() ([]guestSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseDomStats(out), nil
+	snapshots := parseDomStats(out)
+	// domstats identifies a domain by name only, while ownership grants may be
+	// stored by UUID. Enrich the samples so the usage endpoints can apply the
+	// same UUID/name ownership predicate as the instance list.
+	if uuids, err := readDomainUUIDs(); err == nil {
+		for i := range snapshots {
+			snapshots[i].uuid = uuids[snapshots[i].name]
+		}
+	}
+	return snapshots, nil
+}
+
+// readDomainUUIDs resolves every domain name to its UUID. It runs at the
+// sampler cadence (not per dashboard request) so the usage handlers stay
+// in-memory. A failure leaves the UUIDs empty and name-based grants still work.
+func readDomainUUIDs() (map[string]string, error) {
+	domains, err := compute.ListDomains()
+	if err != nil {
+		return nil, err
+	}
+	uuids := make(map[string]string, len(domains))
+	for _, dom := range domains {
+		if dom.Name != "" && dom.UUID != "" {
+			uuids[dom.Name] = dom.UUID
+		}
+	}
+	return uuids, nil
 }
 
 // GuestSampler keeps the newest usage of every active guest. libvirt reports
@@ -148,6 +176,7 @@ func (s *GuestSampler) sample(now time.Time) {
 	for _, cur := range snapshots {
 		item := GuestUsage{
 			Name:     cur.name,
+			UUID:     cur.uuid,
 			State:    cur.state,
 			VCPU:     cur.vcpu,
 			MemUsed:  guestMemoryUsed(cur),
@@ -252,6 +281,7 @@ func (s *GuestSampler) DiskRate() (float64, float64) {
 // retained history of that guest, so the UI can draw a line per guest.
 type GuestSeries struct {
 	Name   string       `json:"name"`
+	UUID   string       `json:"uuid,omitempty"` // domain UUID, when the sampler resolved it
 	State  string       `json:"state"`
 	VCPU   uint         `json:"vcpu"`
 	CPU    float64      `json:"cpu"`   // newest sample, percent of the guest's vCPUs
@@ -276,6 +306,7 @@ func (s *GuestSampler) Series(since int64, keep func(name string) bool) []GuestS
 		}
 		series := GuestSeries{
 			Name:   name,
+			UUID:   item.UUID,
 			State:  item.State,
 			VCPU:   item.VCPU,
 			CPU:    item.CPU,

@@ -8,8 +8,3 @@ import _ "embed"
 //
 //go:embed post-create.sh
 var PostCreate string
-
-// Retry re-runs the saved project setup through the guest agent.
-//
-//go:embed retry.sh
-var Retry string

@@ -6,14 +6,18 @@ AUTO=${AUTO:-$PWD/.star/auto}
 
 : >"$LOG" 2>/dev/null || LOG="$PWD/star-auto.log"
 
+# The bootstrap wrapper mirrors this script's stdout to the serial console and
+# the platform transcript, so printing is enough: writing the device here as
+# well duplicated every line in the console log.
 say() {
   printf '%s\n' "$*"
   printf '%s\n' "$*" >>"$LOG"
-  printf '%s\n' "$*" | timeout 5 sudo tee -a /dev/ttyS0 >/dev/null 2>&1
 }
 die() {
   rc=${2:-1}
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  # The wrapper's stdout tee can block behind a wedged serial console, so the
+  # failed marker is also written to the device directly.
   printf '== star-bootstrap stage=post-create state=failed rc=%s at=%s\n' \
     "$rc" "$at" | timeout 5 sudo tee /dev/ttyS0 >/dev/null 2>&1 || true
   printf '{"stage":"post-create","state":"failed","exitCode":%s,"at":"%s"}\n' \
@@ -34,7 +38,6 @@ say "host=$(hostname) distro=${ID:-?}/${VERSION_ID:-?} auto=$AUTO scripts=$(ls -
 run_auto() {
   _stage=$1
   _budget=$2
-  _rc=0
   _found=0
   for _f in "$AUTO"/*-"$_stage".sh; do
     [ -f "$_f" ] || continue
@@ -42,13 +45,21 @@ run_auto() {
     say "auto $_stage: ${_f##*/}"
     # The stage scripts are plain project scripts: no platform variables or
     # files. The runner only sets the working directory, bounds the runtime and
-    # streams their output to the console and the platform log, so a timeout
-    # still shows how far the stage got.
-    timeout "$_budget" bash "$_f" 2>&1 | tee -a "$LOG" | timeout 5 sudo tee -a /dev/ttyS0 >/dev/null || {
-        _rc=${PIPESTATUS[0]}
-        say "auto $_stage failed rc=$_rc"
-        return "$_rc"
-    }
+    # streams their output to the platform log, so a timeout still shows how far
+    # the stage got.
+    timeout "$_budget" bash "$_f" 2>&1 | tee -a "$LOG"
+    # Only the stage script itself decides the result. Checking the whole
+    # pipeline also failed when the console tee timed out, which turned a
+    # passing stage into "auto <stage> failed rc=0" and ran the next stage.
+    _rc=${PIPESTATUS[0]}
+    if [ "$_rc" -ne 0 ]; then
+      if [ "$_rc" -eq 124 ]; then
+        say "auto $_stage failed rc=$_rc (timed out after ${_budget}s): ${_f##*/}"
+      else
+        say "auto $_stage failed rc=$_rc: ${_f##*/}"
+      fi
+      return "$_rc"
+    fi
   done
   [ "$_found" = 1 ] && return 0 || return 198
 }

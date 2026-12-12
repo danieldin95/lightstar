@@ -55,6 +55,11 @@ export class TasksPage extends AutomationPage {
     }
 
     tableActions() {
+        // Deleting a task may also destroy the guests it created and retrying
+        // mutates them, so it needs the same instance write scope as creating.
+        if (!this.can("instance:rw")) {
+            return [];
+        }
         return [{
             ...this.removalAction({success: "task deleted", key: "id"}),
             enabled: (items) => items.every((item) => ["done", "failed"].includes(item.state)),
