@@ -348,6 +348,8 @@
   "pci": "PCI",
   "guest": "Guest",
   "guest details": "Guest details",
+  "page": "Page",
+  "rows per page": "Rows per page",
   "nodes": "Nodes",
   "ready": "ready",
   "networks": "Networks",

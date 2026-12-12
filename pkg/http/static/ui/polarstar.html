@@ -313,6 +313,41 @@
                 font-size: 14px;
             }
         }
+        /* List pages paginate their tables; let the card grow instead of
+           nesting another scrollbar around a short page. */
+        .polarstar-page .card-body {
+            max-height: none;
+            overflow: visible;
+        }
+        .polarstar-pager {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: .5rem .75rem;
+            padding: .6rem .15rem 0;
+        }
+        .polarstar-page-size {
+            width: auto;
+            min-width: 4.2rem;
+        }
+        .polarstar-pager .pagination .page-link {
+            padding: .15rem .5rem;
+            border-color: #2d2d2d;
+            background: #151515;
+            color: #bdbdbd;
+        }
+        .polarstar-pager .pagination .page-link:hover,
+        .polarstar-pager .pagination .page-link:focus {
+            border-color: #3b3b3b;
+            background: #1d1d1d;
+            color: #eaf6ff;
+        }
+        .polarstar-pager .pagination .page-item.disabled .page-link {
+            opacity: .35;
+            pointer-events: none;
+        }
+
         /* Row action menus are positioned with fixed coordinates and are
            therefore not clipped by the table's horizontal scroller. */
         .table-row-actions {

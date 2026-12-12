@@ -62,6 +62,9 @@ export class PolarStarPage extends Container {
         this.current = "#index";
         this.api = new ClusterApi({silent: true});
         this.items = [];
+        this.page = 1;
+        this.pageSize = 10;
+        this.needle = "";
         this.meta = {};
         this.errors = [];
         this.updatedAt = "";
@@ -85,6 +88,14 @@ export class PolarStarPage extends Container {
         $(this.id("#filter")).off("input").on("input", (e) => {
             this.filter($(e.currentTarget).val() || "");
         });
+        $(this.id("#page-prev")).off("click").on("click", () => this.gotoPage(this.page - 1));
+        $(this.id("#page-next")).off("click").on("click", () => this.gotoPage(this.page + 1));
+        $(this.id("#page-size")).off("change").on("change", (e) => {
+            const size = parseInt($(e.currentTarget).val(), 10);
+            this.pageSize = Number.isFinite(size) && size > 0 ? size : 10;
+            this.page = 1;
+            this.renderPage();
+        });
         // Row buttons are delegated: refresh only replaces tbody content.
         $(this.id("#table-body"))
             .off("click.polarstar", "[data-action]")
@@ -105,6 +116,7 @@ export class PolarStarPage extends Container {
         const seq = ++this.seq;
         this.loaded = false;
         this.items = [];
+        this.hidePager();
         this.meta = {};
         this.errors = [];
         this.updatedAt = "";
@@ -126,18 +138,18 @@ export class PolarStarPage extends Container {
             this.updatedAt = this.meta.generatedAt ? String(this.meta.generatedAt) : "";
             this.items = this.normalize(resp);
             this.loaded = true;
-            this.renderRows(this.items);
+            this.needle = String($(this.id("#filter")).val() || "").trim().toLowerCase();
+            this.renderPage();
             this.renderBanner();
             this.renderUpdated();
             this.renderSummary(this.items);
-            // Keep the active name/node filter applied across refreshes.
-            this.filter($(this.id("#filter")).val() || "");
         }, (err) => {
             if (!this.alive || seq !== this.seq) {
                 return;
             }
             this.items = [];
             this.loaded = false;
+            this.hidePager();
             this.renderReadError(err);
             this.renderSummary(this.items);
         });
@@ -404,19 +416,75 @@ export class PolarStarPage extends Container {
         $(this.id("#table-body")).empty().append($("<tr>").append(cell));
     }
 
+    // filter resets to the first page and repaints the visible page slice.
     filter(value) {
-        const needle = String(value || "").trim().toLowerCase();
-        let visible = 0;
-        $(this.id("#table-body")).find("tr.js-row").each((i, el) => {
-            const hay = String($(el).attr("data-search") || "").toLowerCase();
-            const show = !needle || hay.indexOf(needle) >= 0;
-            $(el).toggleClass("d-none", !show);
-            if (show) {
-                visible++;
-            }
+        this.needle = String(value || "").trim().toLowerCase();
+        this.page = 1;
+        this.renderPage();
+    }
+
+    gotoPage(page) {
+        const pages = this.pageCount();
+        const target = Math.max(1, Math.min(pages, Number(page) || 1));
+        if (target === this.page) {
+            return;
+        }
+        this.page = target;
+        this.renderPage();
+    }
+
+    pageCount() {
+        return Math.max(1, Math.ceil(this.filteredItems().length / this.pageSize));
+    }
+
+    filteredItems() {
+        if (!this.needle) {
+            return this.items;
+        }
+        return this.items.filter((item) => {
+            return String((item && item.search) || "").toLowerCase().indexOf(this.needle) >= 0;
         });
-        $(this.id("#empty-row")).toggleClass("d-none", !!needle);
-        $(this.id("#filter-empty")).toggleClass("d-none", !(needle && visible === 0));
+    }
+
+    // renderPage paints only the current page, then updates the pager. The
+    // pages keep their own row markup; this base owns filtering and slicing.
+    renderPage() {
+        if (!this.loaded) {
+            return;
+        }
+        const filtered = this.filteredItems();
+        const total = filtered.length;
+        const pages = Math.max(1, Math.ceil(total / this.pageSize));
+        this.page = Math.max(1, Math.min(pages, this.page));
+        const start = (this.page - 1) * this.pageSize;
+        const end = Math.min(start + this.pageSize, total);
+        const pageItems = filtered.slice(start, end);
+        if (total === 0) {
+            $(this.id("#table-body")).html(
+                `<tr><td colspan="${this.columnCount()}" class="text-center text-muted">` +
+                `${I18N.i(this.needle ? "no matching entries" : this.props.empty)}</td></tr>`);
+        } else {
+            this.renderRows(pageItems);
+        }
+        this.renderPager(total, start, end, pages);
+    }
+
+    renderPager(total, start, end, pages) {
+        const pager = $(this.id("#pager"));
+        if (total === 0) {
+            pager.addClass("d-none");
+            return;
+        }
+        pager.removeClass("d-none");
+        $(this.id("#pager-info")).text(`${start + 1}–${end} / ${total}`);
+        $(this.id("#page-current")).text(`${I18N.i("page")} ${this.page} / ${pages}`);
+        $(this.id("#page-prev")).toggleClass("disabled", this.page <= 1);
+        $(this.id("#page-next")).toggleClass("disabled", this.page >= pages);
+        $(this.id("#page-size")).val(String(this.pageSize));
+    }
+
+    hidePager() {
+        $(this.id("#pager")).addClass("d-none");
     }
 
     template() {
@@ -461,6 +529,34 @@ export class PolarStarPage extends Container {
                         <tr><td colspan="${this.columnCount()}" class="text-center text-muted">{{loading | i}}</td></tr>
                         </tbody>
                     </table>
+                </div>
+                <div id="pager" class="polarstar-pager d-none">
+                    <span id="pager-info" class="text-muted small"></span>
+                    <div class="d-flex align-items-center">
+                        <label class="text-muted small mb-0 mr-1" for="page-size">{{'rows per page' | i}}</label>
+                        <select id="page-size" class="form-control form-control-sm polarstar-page-size mr-3"
+                                aria-label="{{'rows per page' | i}}">
+                            <option value="5">5</option>
+                            <option value="10">10</option>
+                            <option value="20">20</option>
+                            <option value="50">50</option>
+                        </select>
+                        <nav aria-label="{{'page' | i}}">
+                            <ul class="pagination pagination-sm mb-0">
+                                <li id="page-prev" class="page-item">
+                                    <a class="page-link" href="javascript:void(0)"
+                                       title="{{'previous' | i}}">&lsaquo;</a>
+                                </li>
+                                <li class="page-item disabled">
+                                    <span id="page-current" class="page-link">—</span>
+                                </li>
+                                <li id="page-next" class="page-item">
+                                    <a class="page-link" href="javascript:void(0)"
+                                       title="{{'next' | i}}">&rsaquo;</a>
+                                </li>
+                            </ul>
+                        </nav>
+                    </div>
                 </div>
             </div>
         </div>

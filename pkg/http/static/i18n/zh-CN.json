@@ -348,6 +348,8 @@
   "pci": "PCI",
   "guest": "虚拟机",
   "guest details": "虚拟机详情",
+  "page": "页",
+  "rows per page": "每页行数",
   "nodes": "节点",
   "ready": "就绪",
   "networks": "网络",
