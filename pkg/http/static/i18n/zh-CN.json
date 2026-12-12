@@ -456,6 +456,7 @@
   "connection ok": "连接成功",
   "connection failed": "连接失败",
   "node name": "节点名称",
+  "node id": "节点 ID",
   "node address": "地址",
   "node created": "节点已添加。",
   "node updated": "节点已更新。",

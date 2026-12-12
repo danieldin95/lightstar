@@ -111,7 +111,7 @@ export class Cluster extends Container {
         this.updatedAt = "";
         $(this.id("#cluster-updated")).text("").removeAttr("title");
         $(this.id("#node-body")).html(
-            `<tr><td colspan="6" class="text-center text-muted">${I18N.i("loading nodes")}</td></tr>`);
+            `<tr><td colspan="7" class="text-center text-muted">${I18N.i("loading nodes")}</td></tr>`);
 
         this.api.nodes((resp) => {
             if (seq !== this.seq) {
@@ -128,7 +128,7 @@ export class Cluster extends Container {
             this.nodes = [];
             this.nodesLoaded = false;
             this.updateSummary();
-            this.renderTableError("#node-body", 6, I18N.i("failed to load cluster nodes"), err);
+            this.renderTableError("#node-body", 7, I18N.i("failed to load cluster nodes"), err);
         });
 
         // Health only supplies the freshness timestamp; per-node state is
@@ -167,6 +167,7 @@ export class Cluster extends Container {
                 // Keep unknown future states readable instead of showing the key.
                 stateLabel: label === key ? state : label,
                 stateMessage: status.message ? String(status.message) : "",
+                nodeId: node.nodeId ? String(node.nodeId) : "",
                 disabled: node.disabled === true,
                 labels: node.labels || {},
                 labelsText: Object.entries(node.labels || {}).sort().map(([k, v]) => `${k}=${v}`).join("\n"),
@@ -183,7 +184,7 @@ export class Cluster extends Container {
     renderNodes() {
         if (this.nodes.length === 0) {
             $(this.id("#node-body")).html(this.compile(`
-                <tr><td colspan="6" class="text-center text-muted">
+                <tr><td colspan="7" class="text-center text-muted">
                     <i class="bi bi-hdd-rack" aria-hidden="true"></i>
                     {{'no cluster nodes' | i}}
                 </td></tr>`));
@@ -197,6 +198,7 @@ export class Cluster extends Container {
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                     {{if v.url}}<span class="node-url" title="{{v.url}}">{{v.url}}</span>{{/if}}
                 </td>
+                <td class="res-code" title="{{v.nodeId}}">{{v.nodeId || '—'}}</td>
                 <td>
                     <span class="{{v.stateClass}}" data-state="{{v.state}}" title="{{v.stateMessage}}">{{v.stateLabel}}</span>
                 </td>
@@ -447,6 +449,7 @@ export class Cluster extends Container {
                         <thead>
                         <tr>
                             <th>{{'node name' | i}}</th>
+                            <th>{{'node id' | i}}</th>
                             <th>{{'status' | i}}</th>
                             <th>{{'version' | i}}</th>
                             <th>{{'instances' | i}}</th>
@@ -455,7 +458,7 @@ export class Cluster extends Container {
                         </tr>
                         </thead>
                         <tbody id="node-body">
-                        <tr><td colspan="6" class="text-center text-muted">{{'loading nodes' | i}}</td></tr>
+                        <tr><td colspan="7" class="text-center text-muted">{{'loading nodes' | i}}</td></tr>
                         </tbody>
                     </table>
                 </div>

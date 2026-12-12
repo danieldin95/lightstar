@@ -456,6 +456,7 @@
   "connection ok": "Connection successful",
   "connection failed": "Connection failed",
   "node name": "Node name",
+  "node id": "Node ID",
   "node address": "Address",
   "node created": "Node added.",
   "node updated": "Node updated.",
