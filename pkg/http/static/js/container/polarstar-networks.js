@@ -321,12 +321,27 @@ export class Networks extends PolarStarPage {
                 <td>{{v.bridge}}</td>
                 <td title="{{v.addressTitle}}">{{v.address}}</td>
                 <td class="text-nowrap">
-                    <button type="button" class="btn btn-outline-dark btn-sm" data-action="start"
-                            {{if !v.canStart}}disabled{{/if}}>{{'start' | i}}</button>
-                    <button type="button" class="btn btn-outline-dark btn-sm" data-action="stop"
-                            {{if !v.canStop}}disabled{{/if}}>{{'stop' | i}}</button>
-                    <button type="button" class="btn btn-outline-danger btn-sm"
-                            data-action="delete">{{'delete' | i}}</button>
+                    <div class="table-row-actions">
+                        <button type="button" class="btn btn-outline-dark btn-sm table-row-more"
+                                aria-haspopup="true" aria-expanded="false"
+                                title="{{'actions' | i}}" aria-label="{{'actions' | i}}">
+                            <i class="bi bi-three-dots" aria-hidden="true"></i>
+                        </button>
+                        <div class="table-row-menu" hidden>
+                            <button type="button" class="dropdown-item" data-action="start"
+                                    {{if !v.canStart}}disabled{{/if}}>
+                                <i class="bi bi-play-fill" aria-hidden="true"></i>{{'start' | i}}
+                            </button>
+                            <button type="button" class="dropdown-item" data-action="stop"
+                                    {{if !v.canStop}}disabled{{/if}}>
+                                <i class="bi bi-stop-fill" aria-hidden="true"></i>{{'stop' | i}}
+                            </button>
+                            <div class="dropdown-divider"></div>
+                            <button type="button" class="dropdown-item text-danger" data-action="delete">
+                                <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
+                            </button>
+                        </div>
+                    </div>
                 </td>
             </tr>
             {{/each}}
@@ -342,6 +357,9 @@ export class Networks extends PolarStarPage {
             name: String(row.attr("data-name") || ""),
         };
         const action = String(button.attr("data-action") || "");
+        if (button.prop("disabled") || button.hasClass("disabled")) {
+            return;
+        }
         switch (action) {
         case "start":
         case "stop":

@@ -313,6 +313,66 @@
                 font-size: 14px;
             }
         }
+        /* Row action menus are positioned with fixed coordinates and are
+           therefore not clipped by the table's horizontal scroller. */
+        .table-row-actions {
+            position: relative;
+            display: inline-block;
+        }
+        .table-row-more {
+            padding: .12rem .4rem;
+            line-height: 1.4;
+        }
+        .table-row-menu {
+            position: fixed !important;
+            z-index: 1100;
+            display: none;
+            min-width: 178px;
+            padding: .3rem 0;
+            border: 1px solid #2d2d2d;
+            border-radius: 8px;
+            background: #171717;
+            box-shadow: 0 10px 26px rgba(0, 0, 0, .55);
+        }
+        .table-row-menu.show {
+            display: block;
+        }
+        .table-row-menu .dropdown-item {
+            display: flex;
+            align-items: center;
+            gap: .5rem;
+            width: 100%;
+            padding: .38rem .7rem;
+            border: 0;
+            background: transparent;
+            color: #c9c9c9;
+            font-size: .76rem;
+            text-align: left;
+            white-space: nowrap;
+        }
+        .table-row-menu .dropdown-item:hover,
+        .table-row-menu .dropdown-item:focus {
+            background: rgba(56, 189, 248, .12);
+            color: #eaf6ff;
+            outline: none;
+        }
+        .table-row-menu .dropdown-item .bi {
+            width: 15px;
+            text-align: center;
+            font-size: 13px;
+        }
+        .table-row-menu .dropdown-item.text-danger {
+            color: #f87171;
+        }
+        .table-row-menu .dropdown-item[disabled] {
+            opacity: .38;
+            pointer-events: none;
+        }
+        .table-row-menu .dropdown-divider {
+            margin: .3rem 0;
+            border-top: 1px solid #2a2a2a;
+        }
+
         @media (max-width: 767.98px) {
             .polarstar-collapse {
                 display: none;

@@ -788,16 +788,36 @@ export class Guests extends PolarStarPage {
                 <td class="text-nowrap">{{if v.memory}}{{v.memory | prettyKiB}}{{else}}—{{/if}}</td>
                 <td>{{v.owner}}</td>
                 <td class="text-nowrap">
-                    <button type="button" class="btn btn-outline-dark btn-sm" data-action="start"
-                            {{if !v.canStart}}disabled{{/if}}>{{'start' | i}}</button>
-                    <button type="button" class="btn btn-outline-dark btn-sm" data-action="shutdown"
-                            {{if !v.canShutdown}}disabled{{/if}}>{{'shutdown guest' | i}}</button>
-                    <button type="button" class="btn btn-outline-dark btn-sm" data-action="reset"
-                            {{if !v.canReset}}disabled{{/if}}>{{'reset' | i}}</button>
-                    <button type="button" class="btn btn-outline-danger btn-sm" data-action="destroy"
-                            {{if !v.canDestroy}}disabled{{/if}}>{{'force off' | i}}</button>
-                    <button type="button" class="btn btn-outline-danger btn-sm" data-action="delete"
-                            {{if !v.canDelete}}disabled{{/if}}>{{'delete' | i}}</button>
+                    <div class="table-row-actions">
+                        <button type="button" class="btn btn-outline-dark btn-sm table-row-more"
+                                aria-haspopup="true" aria-expanded="false"
+                                title="{{'actions' | i}}" aria-label="{{'actions' | i}}">
+                            <i class="bi bi-three-dots" aria-hidden="true"></i>
+                        </button>
+                        <div class="table-row-menu" hidden>
+                            <button type="button" class="dropdown-item" data-action="start"
+                                    {{if !v.canStart}}disabled{{/if}}>
+                                <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
+                            </button>
+                            <button type="button" class="dropdown-item" data-action="shutdown"
+                                    {{if !v.canShutdown}}disabled{{/if}}>
+                                <i class="bi bi-stop-fill" aria-hidden="true"></i>{{'shutdown guest' | i}}
+                            </button>
+                            <button type="button" class="dropdown-item" data-action="reset"
+                                    {{if !v.canReset}}disabled{{/if}}>
+                                <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'reset' | i}}
+                            </button>
+                            <div class="dropdown-divider"></div>
+                            <button type="button" class="dropdown-item text-danger" data-action="destroy"
+                                    {{if !v.canDestroy}}disabled{{/if}}>
+                                <i class="bi bi-x-octagon" aria-hidden="true"></i>{{'force off' | i}}
+                            </button>
+                            <button type="button" class="dropdown-item text-danger" data-action="delete"
+                                    {{if !v.canDelete}}disabled{{/if}}>
+                                <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
+                            </button>
+                        </div>
+                    </div>
                 </td>
             </tr>
             {{/each}}
@@ -814,6 +834,9 @@ export class Guests extends PolarStarPage {
             name: String(row.attr("data-name") || ""),
         };
         const action = String(button.attr("data-action") || "");
+        if (button.prop("disabled") || button.hasClass("disabled")) {
+            return;
+        }
         switch (action) {
         case "start":
         case "shutdown":

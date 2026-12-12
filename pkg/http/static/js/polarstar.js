@@ -17,6 +17,7 @@ import {DataStoreDetail} from "./container/polarstar-datastore-detail.js";
 import {Networks} from "./container/polarstar-networks.js";
 import {DataStores} from "./container/polarstar-datastores.js";
 import {initPolarStarMenu, restorePolarStarMenu} from "./widget/polarstar-menu.js";
+import {bindRowActionMenus} from "./widget/common/rowactions.js";
 
 const PAGES = {
     cluster: Cluster,
@@ -161,6 +162,7 @@ $(function () {
 
         restorePolarStarMenu();
         initPolarStarMenu();
+        bindRowActionMenus();
         new PolarStarRouter({parent: "#container"}).start();
     });
 });
