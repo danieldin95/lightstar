@@ -1,7 +1,7 @@
 # LightStar 多节点管理 MVP（最小可用版本）
 
 > 语言：本文档仅有简体中文版本。
-> 状态：**MVP 设计稿，尚未实现**。本文把[多节点统一管理设计](multi-node-management.md)收敛为第一个可交付切片；实现以本文范围为准，超出部分回到设计稿。
+> 状态：**MVP 已实现，并已部署到 100.100.5.254（2026-12-12）**。§0–§10 是最初的范围设计；实际落地范围、与设计的差异、部署与回滚见 [§11 实现与部署状态](#11-实现与部署状态2026-12-12)，超出部分回到[多节点统一管理设计](multi-node-management.md)。
 > 基线：LightStar 2.0.1（`VERSION`），2026-12-12。
 > 定位：用最小的节点侧改动 + 一个轻量 CentStar，验证「统一视图」与「节点自治」能在不引入分布式系统的前提下成立。
 
@@ -19,6 +19,7 @@
 - [8. 风险与前置](#8-风险与前置)
 - [9. 演示脚本（Demo Day）](#9-演示脚本demo-day)
 - [10. 与 P1/P2/P3 的关系](#10-与-p1p2p3-的关系)
+- [11. 实现与部署状态（2026-12-12）](#11-实现与部署状态2026-12-12)
 <!-- /TOC -->
 
 ## 0. 一句话与验证假设
@@ -232,3 +233,86 @@ Dashboard / startctl / curl
 - **P3**：CentStar 只读副本 + 外部租约单写、`managerEpoch` fencing、mTLS/密钥轮换、滚动升级。
 
 回滚：删除 CentStar、保留 `nodes.json` 备份、节点侧撤销 service token，即可回到单节点独立运行；节点本地数据与 API 语义不受影响。
+
+## 11. 实现与部署状态（2026-12-12）
+
+> 本节记录实际落地；§0–§10 保留最初的范围设计，与实现的差异在 §11.2 说明。
+
+### 11.1 已实现
+
+| 层 | 实现 | 位置 |
+| --- | --- | --- |
+| 节点侧 | `GET /api/v1/node/identity`、`/facts`、`/instances`；scope `node:identity:r`、`node:facts:r`、`node:instances:r`；facts 3s、实例 2s 进程内缓存 | `pkg/http/api/node.go` |
+| 管理面 | `GET/POST /api/v1/nodes`、`GET/PATCH/DELETE /api/v1/nodes/{node}`、`POST /nodes/{node}/probe`、`GET /nodes/{node}/facts`、`GET /api/v1/cluster/instances`、`GET /api/v1/cluster/health` | `pkg/http/api/cluster.go` |
+| 注册表 | `nodes.json`（service token 用 AES-GCM 加密，密钥 `cluster.key` 0600）；`node-id` 稳定标识；探测态只存内存 | `pkg/service/cluster.go` |
+| 探测与聚合 | 30s 探测、单节点 2s 超时、连续 3 次失败→`unreachable`、恢复→`ready`；本地节点 `localhost` 进程内聚合；`partial`/`stale`/`errors[]` 契约 | `pkg/http/api/cluster.go` |
+| 入口 | Dashboard `#/cluster`（admin）；`startctl cluster …` 子命令；curl | `pkg/http/static/js/container/cluster.js`、`cmd/startctl/cluster.go` |
+| 容器 | entrypoint 支持 `LIGHTSTAR_CLUSTER_CA`、`LIGHTSTAR_CLUSTER_INSECURE`、`LIGHTSTAR_CLUSTER_PROBE` | `docker/entrypoint.sh` |
+| 测试 | `pkg/service`、`pkg/http/api`、`cmd/startctl` 新增单元/集成测试；受影响包全部通过 | 各 `*_test.go` |
+
+### 11.2 与设计的差异（有意为之）
+
+- **管理面形态为 co-located**：MVP 由同一个 LightStar 进程兼任管理面，本地节点以 `localhost` 进程内聚合。设计中的独立 CentStar 进程与 `-role` 门禁留到 P1 后续实现；API 契约与状态格式保持一致。
+- **集群面仅管理员可用**：guest 维持节点本地/`/host` 现有语义，因此未引入身份断言与授权快照（P2）。
+- **未实现**：统一创建与放置、集群任务/事件合并、drain/维护/隔离、HA、多租户、缓存 TTL 配置。
+
+### 11.3 254 部署记录
+
+- 主机：`100.100.5.254`（CentOS 7，LightStar 容器，host 网络）。
+- 镜像：`lightstar:2.1.0-mvp-20261212-101539`（commit `44129c0b3c7e-mvp`；`VERSION` 仍为 2.0.1）。
+- compose：`/opt/lightstar/docker-compose.yml`，已增加 `LIGHTSTAR_CLUSTER_INSECURE: "1"`。**仅实验环境**：该机证书已于 2024-09 过期，生产接入真实节点前应换证书并用 CA。
+- 管理面状态：`/opt/lightstar/conf/cluster/{cluster.key,node-id,nodes.json}`（目录 0700，文件 0600；`nodes.json` 在首次注册节点时生成）。
+- 构建暂存与回滚备份：`/root/lightstar-mvp/<timestamp>/`、`/opt/lightstar/docker-compose.yml.bak-<timestamp>`、`/opt/lightstar/container-before-upgrade-<timestamp>.json`。
+- 容器进程参数：`-cluster:probe 30s -cluster:insecure`。
+
+**验收对照 §6**：
+
+| 项 | 结果 |
+| --- | --- |
+| A 基本聚合 | ✅ `localhost` 10 实例（5 running），`cluster/instances` 每项带 `node` |
+| B 节点故障 | ✅ 临时 `node-b` 停止后 `partial:true` + `node_unavailable`；恢复后 probe 回 `ready`；连续 3 次失败→`unreachable` |
+| C 节点自治 | ✅ 升级未影响节点本地 API/VM/自动化能力 |
+| D 凭据隔离 | ✅ 仅 node scope 的 token 访问 `/api/v1/nodes`、`/cluster/*` 返回 403；admin token 200 |
+| E 无明文密码 | ✅ `nodes.json` 无明文 token；`cluster.key`/`node-id` 0600 |
+| F 兼容 | ✅ `/host`、`/api/zone`、节点本地 `/api/v1/*` 行为不变；受影响包测试通过 |
+| G 性能 | ⏳ 未做 8×50 压测；单节点并发页面请求已由 3s/2s 缓存收敛 |
+| H 长稳 | ⏳ 未做 24h 观察 |
+
+UI 验证：headless Chrome 以管理员会话访问 `/ui/index#/cluster`，节点表（1 节点、`5/10` running、版本 `2.1.0-mvp`）、实例表（10 条）、导航入口均正常渲染。
+
+验证用的临时 `node-b` 容器、`legacy-250` 注册、测试 token 均已删除；当前注册表只有本机 `localhost`。
+
+### 11.4 接入真实节点
+
+1. 节点升级到同一版本（节点侧只需新增的三个只读端点）。
+2. 在节点上创建 service token：
+
+   ```bash
+   curl -sk -X POST https://<node>:10010/api/v1/token      -H "Authorization: Bearer <admin token>" -H "Content-Type: application/json"      -d '{"name":"cluster-svc","scopes":["node:identity:r","node:facts:r","node:instances:r"],"expires":"720h"}'
+   ```
+
+3. 在管理面登记（`localhost` 自动包含，不要手工注册）：
+
+   ```bash
+   startctl --url https://100.100.5.254:10010 --user admin --password '<password>'      cluster node add --name node-a --url https://10.0.0.11:10010 --token lst_xxx --label zone=sh-a
+   ```
+
+4. 证书可信时用 `-cluster:ca <ca.pem>`；`-cluster:insecure` 只用于实验环境。
+5. `startctl cluster node list` 显示 `ready` 即接入成功。
+
+### 11.5 回滚
+
+```bash
+# 恢复上一份 compose（镜像 tag 指回旧版本），再重建容器
+cp /opt/lightstar/docker-compose.yml.bak-<timestamp> /opt/lightstar/docker-compose.yml
+docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar
+```
+
+旧版本不识别 `cluster/*`，节点本地功能不受影响；删除 `/opt/lightstar/conf/cluster` 不会丢失任何 VM/网络/存储数据。回滚后如需再次启用，重复 §11.3 的升级步骤即可。
+
+### 11.6 已知限制
+
+- 证书过期导致必须 `-cluster:insecure`（仅实验环境）；生产需更新证书或提供 CA。
+- 集群面仅管理员可见；guest 无统一视图。
+- 无放置/创建/事件合并/HA；探测态只在内存，管理面重启后需一次探测恢复。
+- 无 24h 长稳与 8 节点压测数据。
