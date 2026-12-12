@@ -19,12 +19,15 @@ All project documentation and their Chinese versions are listed in the
 For module responsibilities, request flows, persistence, and deployment topology,
 see the [architecture guide (中文)](docs/architecture.md).
 
-Version **2.0.1** adds the environment-fact layer that AI control loops consume:
-diagnostics with a stable `errorClass`/`suggestedAction` vocabulary, a log index
-with SHA-256, persistent/live drift, verifiable evidence bundles, and a resumable
-event stream. The Dashboard, `startctl`, and the Python SDK expose the same
-facts. It also upgrades the build to Go 1.26 and current security releases of its
-Go dependencies.
+Version **2.0.2** replaces the legacy multi-host zone feature with **PolarStar**,
+the standalone cluster manager (`polarstar` binary/container, port 10011, its own
+Dashboard and login, `/api/v1/nodes` and `/api/v1/cluster`). PolarStar registers
+LightStar nodes, shows and manages their guests, networks and datastores, and
+keeps every node fully usable while it is down. This is a **breaking change** for
+zone users: `/api/zone`, the `/host/{name}` proxy, the Dashboard zone selector,
+`startctl --host` and `zone.json` are removed, so delete `zone.json` after
+upgrading. Node-local `/api`, `/api/v1`, the Dashboard and the Python SDK keep
+their existing contracts.
 
 The release continues to manage local datastores and guest images as files and
 directories. Libvirt continues to manage virtual machines, snapshots, and
@@ -92,8 +95,8 @@ On a host with libvirt and Docker Compose, build and run the LightStar client:
 ```bash
 git clone https://github.com/danieldin95/lightstar.git
 cd lightstar
-git checkout v2.0.1
-docker build -f docker/Dockerfile -t lightstar:2.0.1 .
+git checkout v2.0.2
+docker build -f docker/Dockerfile -t lightstar:2.0.2 .
 LIGHTSTAR_SOCKET=/var/run/libvirt \
   docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
@@ -118,7 +121,7 @@ Rebuild or pull the client image, then recreate only the client container; the
 configuration, certificate, and datastore volumes are reused:
 
 ```bash
-docker build -f docker/Dockerfile -t lightstar:2.0.1 .
+docker build -f docker/Dockerfile -t lightstar:2.0.2 .
 docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
 

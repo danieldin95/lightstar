@@ -15,10 +15,14 @@ Agent 与 CI/CD 控制循环提供可随时创建/销毁的虚拟环境，以及
 所有项目文档及其英文版本见[文档索引](docs/README.md)。
 模块职责、请求链路、持久化与部署拓扑见[架构说明](docs/architecture.md)。
 
-版本 **2.0.1** 补齐了供 AI 控制循环消费的环境事实层：带稳定
-`errorClass`/`suggestedAction` 词表的诊断、带 SHA-256 的日志索引、持久化/运行态
-漂移、可校验的证据包，以及可续传的事件流。Dashboard、`startctl` 与 Python SDK
-暴露同一组事实。构建工具链升级到 Go 1.26，并同步升级存在安全公告的 Go 依赖。
+版本 **2.0.2** 用独立的集群管理面 **PolarStar** 取代旧的 zone 多主机功能
+（独立 `polarstar` 二进制/容器，监听 10011，拥有独立 Dashboard 与登录页，
+提供 `/api/v1/nodes` 与 `/api/v1/cluster`）。PolarStar 可注册 LightStar 节点，
+统一查看并管理各节点的客户机、网络和数据存储；管理面不可用时节点仍能独立
+运行。对 zone 用户这是**破坏性变更**：`/api/zone`、`/host/{name}` 代理、
+Dashboard 的节点选择器、`startctl --host` 与 `zone.json` 均已移除，升级后
+可删除 `zone.json`。节点本地 `/api`、`/api/v1`、Dashboard 与 Python SDK
+保持原有契约。
 
 该版本仍以文件和目录的形式管理本地数据存储与客户机镜像。虚拟机、快照和虚拟
 网络仍由 libvirt 管理。已有的编号目录存储池会被就地导入，并保留其 UUID 和磁盘
@@ -78,8 +82,8 @@ sidecar、护栏网关、证据与交付门禁）见
 ```bash
 git clone https://github.com/danieldin95/lightstar.git
 cd lightstar
-git checkout v2.0.1
-docker build -f docker/Dockerfile -t lightstar:2.0.1 .
+git checkout v2.0.2
+docker build -f docker/Dockerfile -t lightstar:2.0.2 .
 LIGHTSTAR_SOCKET=/var/run/libvirt \
   docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
@@ -102,7 +106,7 @@ LIGHTSTAR_SOCKET=/var/run/libvirt \
 复用：
 
 ```bash
-docker build -f docker/Dockerfile -t lightstar:2.0.1 .
+docker build -f docker/Dockerfile -t lightstar:2.0.2 .
 docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
 

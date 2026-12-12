@@ -52,7 +52,7 @@ LightStar 是一个单一的静态 Go 二进制文件，负责渲染 SPA、暴�
 ### 构建
 
 ```bash
-docker build -f docker/Dockerfile -t lightstar:2.0.1 .
+docker build -f docker/Dockerfile -t lightstar:2.0.2 .
 ```
 
 构建阶段使用 vendor 中的依赖（`-mod=vendor`），并设置 `CGO_ENABLED=0`。
@@ -84,7 +84,7 @@ docker run -d --name lightstar \
   -v /opt/lightstar/data:/lightstar \
   -v /var/lib/libvirt/images:/var/lib/libvirt/images \
   -v /sys/devices:/sys/devices:rw \
-  lightstar:2.0.1
+  lightstar:2.0.2
 ```
 
 也可以使用 compose 文件：它从 `LIGHTSTAR_ROOT`（默认为 `/opt/lightstar`）
@@ -122,7 +122,7 @@ docker run -d --name lightstar --restart unless-stopped \
   -v /opt/lightstar/cert:/var/lightstar/cert \
   -v /lightstar:/lightstar \
   -v /sys/devices:/sys/devices:rw \
-  ghcr.io/danieldin95/lightstar:2.0.1
+  ghcr.io/danieldin95/lightstar:2.0.2
 
 # 3. 从 systemd 单元接管 :10010。
 systemctl stop lightstar && systemctl disable lightstar

@@ -53,7 +53,7 @@ configuration for settings that must survive a reboot.
 ### Build
 
 ```bash
-docker build -f docker/Dockerfile -t lightstar:2.0.1 .
+docker build -f docker/Dockerfile -t lightstar:2.0.2 .
 ```
 
 The build stage uses the vendored dependencies (`-mod=vendor`) with
@@ -89,7 +89,7 @@ docker run -d --name lightstar \
   -v /opt/lightstar/data:/lightstar \
   -v /var/lib/libvirt/images:/var/lib/libvirt/images \
   -v /sys/devices:/sys/devices:rw \
-  lightstar:2.0.1
+  lightstar:2.0.2
 ```
 
 or the compose file, which reads the same layout from `LIGHTSTAR_ROOT`
@@ -129,7 +129,7 @@ docker run -d --name lightstar --restart unless-stopped \
   -v /opt/lightstar/cert:/var/lightstar/cert \
   -v /lightstar:/lightstar \
   -v /sys/devices:/sys/devices:rw \
-  ghcr.io/danieldin95/lightstar:2.0.1
+  ghcr.io/danieldin95/lightstar:2.0.2
 
 # 3. Take over :10010 from the systemd unit.
 systemctl stop lightstar && systemctl disable lightstar

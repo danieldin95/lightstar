@@ -31,7 +31,12 @@ RUN set -eu; \
             -X github.com/danieldin95/lightstar/pkg/libstar.Date=${date} \
             -X github.com/danieldin95/lightstar/pkg/libstar.Commit=${commit}" \
         -o /out/lightstar ./cmd/lightstar; \
-    go build -trimpath -ldflags "-s -w" -o /out/polarstar ./cmd/polarstar; \
+    go build -trimpath \
+        -ldflags "-s -w \
+            -X github.com/danieldin95/lightstar/pkg/libstar.Version=${version} \
+            -X github.com/danieldin95/lightstar/pkg/libstar.Date=${date} \
+            -X github.com/danieldin95/lightstar/pkg/libstar.Commit=${commit}" \
+        -o /out/polarstar ./cmd/polarstar; \
     go build -trimpath -ldflags "-s -w" -o /out/startctl ./cmd/startctl
 
 FROM debian:bookworm-slim

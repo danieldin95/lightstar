@@ -2,7 +2,7 @@
 
 > 语言：本文档仅有简体中文版本。
 > 状态：**设计稿，尚未实现**。本文描述目标架构、接口契约与实施阶段，不代表当前版本已交付；现状以[架构说明](architecture.md)、[产品路线图](product-roadmap.md)和代码为准。
-> 基线：LightStar 2.0.1（`VERSION`），2026-12-12。
+> 基线：LightStar 2.0.2（`VERSION`），2026-12-12。
 > 范围：在**单个节点保持完整自治**的前提下，设计多个 LightStar 节点的统一注册、统一视图、统一入口、统一创建与放置、跨节点任务与事件；管理面由**中心化组件 PolarStar** 承担（默认独立部署；小规模/单机验证可用 `-role=both` 同进程形态）。
 > 关联：[架构说明](architecture.md) §1/§6/§8、[AI 原生测试与交付架构](ai-native-test-delivery.md)、[产品路线图](product-roadmap.md)、[容器与迁移指南](../docker/README.zh-CN.md)。
 
