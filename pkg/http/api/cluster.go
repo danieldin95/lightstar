@@ -1,0 +1,613 @@
+package api
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
+	"github.com/gorilla/mux"
+)
+
+// Cluster is the manager-side API: node registry, probe status, aggregated
+// reads and cluster health. Nodes remain the source of truth; this layer only
+// fans out reads and never mutates node resources.
+type Cluster struct{}
+
+var clusterTLS struct {
+	sync.RWMutex
+	caFile   string
+	insecure bool
+}
+
+var clusterProbeInterval = 30 * time.Second
+
+var errClusterNodeNotFound = errors.New("node not found")
+
+// SetClusterTLS configures how the manager verifies node certificates. The CA
+// file is optional; the system roots are used when it is empty.
+func SetClusterTLS(caFile string, insecure bool) {
+	clusterTLS.Lock()
+	defer clusterTLS.Unlock()
+	clusterTLS.caFile = strings.TrimSpace(caFile)
+	clusterTLS.insecure = insecure
+}
+
+// SetClusterProbeInterval changes the background probe cadence.
+func SetClusterProbeInterval(value time.Duration) {
+	if value <= 0 {
+		return
+	}
+	clusterProbeInterval = value
+}
+
+// StartClusterProbe refreshes every registered node in the background. It is
+// best effort: a failed probe only degrades the node status.
+func StartClusterProbe() {
+	go func() {
+		timer := time.NewTimer(5 * time.Second)
+		for range timer.C {
+			probeAll()
+			timer.Reset(clusterProbeInterval)
+		}
+	}()
+}
+
+func probeAll() {
+	nodes := service.SERVICE.Cluster.List()
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for _, node := range nodes {
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			_, _ = refreshNode(name)
+		}(node.Name)
+	}
+	wg.Wait()
+}
+
+func (Cluster) Router(router *mux.Router) {
+	router.HandleFunc("/api/v1/nodes", Cluster{}.ListNodes).Methods("GET")
+	router.HandleFunc("/api/v1/nodes", Cluster{}.AddNode).Methods("POST")
+	router.HandleFunc("/api/v1/nodes/{node}", Cluster{}.GetNode).Methods("GET")
+	router.HandleFunc("/api/v1/nodes/{node}", Cluster{}.PatchNode).Methods("PATCH")
+	router.HandleFunc("/api/v1/nodes/{node}", Cluster{}.DeleteNode).Methods("DELETE")
+	router.HandleFunc("/api/v1/nodes/{node}/probe", Cluster{}.ProbeNode).Methods("POST")
+	router.HandleFunc("/api/v1/nodes/{node}/facts", Cluster{}.NodeFacts).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/instances", Cluster{}.Instances).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/health", Cluster{}.Health).Methods("GET")
+}
+
+// clusterAdminAllowed accepts an administrator session or an admin token.
+func clusterAdminAllowed(w http.ResponseWriter, r *http.Request) bool {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return false
+	}
+	if user.Token != "" {
+		if HasScope(user, service.ScopeAdmin) {
+			return true
+		}
+		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator scope required")
+		return false
+	}
+	if IsAdmin(user) {
+		return true
+	}
+	ErrorJson(w, http.StatusForbidden, "forbidden", "administrator access required")
+	return false
+}
+
+func sanitizeNode(node schema.ClusterNode) schema.ClusterNode {
+	node.Token = ""
+	return node
+}
+
+func (Cluster) ListNodes(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	items := []schema.ClusterNode{localNodeView()}
+	for _, node := range service.SERVICE.Cluster.List() {
+		items = append(items, sanitizeNode(node))
+	}
+	list := schema.ListNode{Items: items}
+	list.Metadata.Size = len(items)
+	list.Metadata.Total = len(items)
+	ResponseJson(w, list)
+}
+
+func (Cluster) AddNode(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	data := schema.ClusterNode{}
+	if err := GetData(r, &data); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	if err := service.SERVICE.Cluster.Add(data); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_node", err.Error())
+		return
+	}
+	node, err := refreshNode(data.Name)
+	if err != nil {
+		node, _ = service.SERVICE.Cluster.Get(data.Name)
+	}
+	w.WriteHeader(http.StatusCreated)
+	ResponseJson(w, sanitizeNode(node))
+}
+
+func (Cluster) GetNode(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "node")
+	if name == schema.LocalNodeName {
+		ResponseJson(w, localNodeView())
+		return
+	}
+	node, ok := service.SERVICE.Cluster.Get(name)
+	if !ok {
+		ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+		return
+	}
+	ResponseJson(w, sanitizeNode(node))
+}
+
+func (Cluster) PatchNode(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "node")
+	patch := schema.ClusterNode{}
+	if err := GetData(r, &patch); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	if err := service.SERVICE.Cluster.Update(name, patch); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_node", err.Error())
+		return
+	}
+	node, err := refreshNode(name)
+	if err != nil {
+		node, _ = service.SERVICE.Cluster.Get(name)
+	}
+	ResponseJson(w, sanitizeNode(node))
+}
+
+func (Cluster) DeleteNode(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "node")
+	if err := service.SERVICE.Cluster.Del(name); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_node", err.Error())
+		return
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+func (Cluster) ProbeNode(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "node")
+	if name == schema.LocalNodeName {
+		ResponseJson(w, localNodeView())
+		return
+	}
+	node, err := refreshNode(name)
+	if err != nil {
+		if errors.Is(err, errClusterNodeNotFound) {
+			ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+			return
+		}
+		ErrorJson(w, http.StatusBadGateway, "node_error", err.Error())
+		return
+	}
+	ResponseJson(w, sanitizeNode(node))
+}
+
+func (Cluster) NodeFacts(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "node")
+	if name == schema.LocalNodeName {
+		ResponseJson(w, collectLocalFacts())
+		return
+	}
+	node, ok := service.SERVICE.Cluster.Get(name)
+	if !ok {
+		ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+		return
+	}
+	facts, err := fetchNodeFacts(node)
+	if err != nil {
+		code, message, retryable := probeFailure(err)
+		_ = retryable
+		ErrorJson(w, http.StatusBadGateway, code, message)
+		return
+	}
+	facts.Node = name
+	ResponseJson(w, facts)
+}
+
+func (Cluster) Instances(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	limit, offset := pagination(r)
+	filter := nodeFilter(r)
+	items := make([]schema.ClusterInstance, 0, 64)
+	results := make([]schema.ClusterNodeResult, 0, 8)
+	errs := make([]schema.ClusterError, 0, 4)
+
+	if selected(filter, schema.LocalNodeName) {
+		start := time.Now()
+		local := collectLocalInstances()
+		for _, item := range local.Items {
+			items = append(items, schema.ClusterInstance{Node: schema.LocalNodeName, Instance: item})
+		}
+		results = append(results, clusterResult(schema.LocalNodeName, "ok", len(local.Items), start, ""))
+	}
+
+	nodes := service.SERVICE.Cluster.List()
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	var lock sync.Mutex
+	for _, node := range nodes {
+		if !selected(filter, node.Name) {
+			continue
+		}
+		wg.Add(1)
+		go func(node schema.ClusterNode) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			start := time.Now()
+			if node.Status.State == schema.NodeStateUnreachable {
+				lock.Lock()
+				results = append(results, clusterResult(node.Name, "unreachable", 0, start, "node_unavailable"))
+				errs = append(errs, clusterError(node.Name, "node_unavailable", "node is unreachable", true))
+				lock.Unlock()
+				return
+			}
+			if node.Status.State == schema.NodeStateLegacy {
+				lock.Lock()
+				results = append(results, clusterResult(node.Name, "legacy", 0, start, "capability_missing"))
+				errs = append(errs, clusterError(node.Name, "capability_missing", "node does not support facts; upgrade it", false))
+				lock.Unlock()
+				return
+			}
+			list, err := fetchNodeInstances(node)
+			if err != nil {
+				code, message, retryable := probeFailure(err)
+				lock.Lock()
+				results = append(results, clusterResult(node.Name, code, 0, start, message))
+				errs = append(errs, clusterError(node.Name, code, message, retryable))
+				lock.Unlock()
+				return
+			}
+			lock.Lock()
+			for _, item := range list.Items {
+				items = append(items, schema.ClusterInstance{Node: node.Name, Instance: item})
+			}
+			results = append(results, clusterResult(node.Name, "ok", len(list.Items), start, ""))
+			lock.Unlock()
+		}(node)
+	}
+	wg.Wait()
+
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Node != items[j].Node {
+			return items[i].Node < items[j].Node
+		}
+		return items[i].Name < items[j].Name
+	})
+	total := len(items)
+	items = pageItems(items, offset, limit)
+	meta := schema.ClusterMeta{
+		MetaData:    schema.MetaData{Total: total, Size: len(items), Offset: offset},
+		Partial:     len(errs) > 0,
+		Stale:       false,
+		GeneratedAt: time.Now().Format(time.RFC3339),
+		Nodes:       results,
+	}
+	sort.SliceStable(meta.Nodes, func(i, j int) bool { return meta.Nodes[i].Node < meta.Nodes[j].Node })
+	ResponseJson(w, schema.ListClusterInstance{Items: items, Metadata: meta, Errors: errs})
+}
+
+func (Cluster) Health(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	items := []schema.ClusterNode{localNodeView()}
+	for _, node := range service.SERVICE.Cluster.List() {
+		items = append(items, sanitizeNode(node))
+	}
+	ResponseJson(w, schema.ClusterHealth{
+		Nodes:       items,
+		GeneratedAt: time.Now().Format(time.RFC3339),
+	})
+}
+
+// localNodeView describes the manager's own node. It is always ready because
+// the process answering the request is, by definition, alive.
+func localNodeView() schema.ClusterNode {
+	facts := collectLocalFacts()
+	now := time.Now().Format(time.RFC3339)
+	return schema.ClusterNode{
+		Name:         schema.LocalNodeName,
+		Status:       schema.NodeStatus{State: schema.NodeStateReady, LastSeenAt: now},
+		Version:      facts.Version,
+		Capabilities: facts.Capabilities,
+		Instances:    &facts.Instances,
+	}
+}
+
+// ---- probe helpers -------------------------------------------------------
+
+type probeError struct {
+	status  int
+	code    string
+	message string
+	legacy  bool
+}
+
+func (e *probeError) Error() string { return e.message }
+
+func refreshNode(name string) (schema.ClusterNode, error) {
+	node, ok := service.SERVICE.Cluster.Get(name)
+	if !ok {
+		return schema.ClusterNode{}, errClusterNodeNotFound
+	}
+	identity := schema.NodeIdentity{}
+	if err := nodeGetJSON(node, "/api/v1/node/identity", &identity); err != nil {
+		probe := asProbeError(err)
+		if probe.legacy {
+			now := time.Now().Format(time.RFC3339)
+			service.SERVICE.Cluster.SetStatus(name, schema.NodeStatus{
+				State:      schema.NodeStateLegacy,
+				LastSeenAt: now,
+				Message:    probe.message,
+			})
+			updated, _ := service.SERVICE.Cluster.Get(name)
+			return updated, nil
+		}
+		service.SERVICE.Cluster.ObserveFailure(name, probe.message)
+		updated, _ := service.SERVICE.Cluster.Get(name)
+		return updated, nil
+	}
+	facts := schema.NodeFacts{}
+	if err := nodeGetJSON(node, "/api/v1/node/facts", &facts); err != nil {
+		probe := asProbeError(err)
+		service.SERVICE.Cluster.ObserveFailure(name, "facts: "+probe.message)
+		updated, _ := service.SERVICE.Cluster.Get(name)
+		return updated, nil
+	}
+	facts.Node = name
+	facts.NodeID = identity.NodeID
+	now := time.Now().Format(time.RFC3339)
+	status := schema.NodeStatus{State: schema.NodeStateReady, LastSeenAt: now}
+	service.SERVICE.Cluster.Observe(name, status, identity.Version, identity.Capabilities, &facts)
+	updated, _ := service.SERVICE.Cluster.Get(name)
+	return updated, nil
+}
+
+func fetchNodeFacts(node schema.ClusterNode) (schema.NodeFacts, error) {
+	facts := schema.NodeFacts{}
+	if err := nodeGetJSON(node, "/api/v1/node/facts", &facts); err != nil {
+		return schema.NodeFacts{}, err
+	}
+	return facts, nil
+}
+
+func fetchNodeInstances(node schema.ClusterNode) (schema.ListInstance, error) {
+	list := schema.ListInstance{}
+	if err := nodeGetJSON(node, "/api/v1/node/instances", &list); err != nil {
+		return schema.ListInstance{}, err
+	}
+	return list, nil
+}
+
+func nodeGetJSON(node schema.ClusterNode, path string, out interface{}) error {
+	client, err := clusterHTTPClient()
+	if err != nil {
+		return &probeError{code: "node_unavailable", message: err.Error()}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	url := strings.TrimRight(node.URL, "/") + path
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return &probeError{code: "node_unavailable", message: err.Error()}
+	}
+	req.Header.Set("Authorization", "Bearer "+node.Token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return classifyNetError(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		message := strings.TrimSpace(string(body))
+		probe := &probeError{status: resp.StatusCode, message: message}
+		switch resp.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			probe.code = "node_auth"
+		case http.StatusNotFound:
+			probe.code = "capability_missing"
+			probe.legacy = true
+		case http.StatusServiceUnavailable:
+			probe.code = "capability_missing"
+		default:
+			probe.code = "node_error"
+		}
+		return probe
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return &probeError{code: "node_error", message: "invalid node response: " + err.Error()}
+	}
+	return nil
+}
+
+func clusterHTTPClient() (*http.Client, error) {
+	clusterTLS.RLock()
+	caFile := clusterTLS.caFile
+	insecure := clusterTLS.insecure
+	clusterTLS.RUnlock()
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if insecure {
+		cfg.InsecureSkipVerify = true
+	} else if caFile != "" {
+		data, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("read cluster CA: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(data) {
+			return nil, fmt.Errorf("cluster CA contains no certificates")
+		}
+		cfg.RootCAs = pool
+	}
+	return &http.Client{
+		Timeout: 3 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: cfg,
+		},
+	}, nil
+}
+
+func classifyNetError(err error) error {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return &probeError{code: "node_timeout", message: err.Error()}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &probeError{code: "node_timeout", message: err.Error()}
+	}
+	return &probeError{code: "node_unavailable", message: err.Error()}
+}
+
+func asProbeError(err error) *probeError {
+	var probe *probeError
+	if errors.As(err, &probe) {
+		return probe
+	}
+	return &probeError{code: "node_error", message: err.Error()}
+}
+
+// probeFailure maps a probe error to the aggregated-read error vocabulary.
+func probeFailure(err error) (code, message string, retryable bool) {
+	probe := asProbeError(err)
+	switch probe.code {
+	case "node_timeout":
+		return "node_timeout", probe.message, true
+	case "node_auth":
+		return "node_auth", probe.message, false
+	case "capability_missing":
+		return "capability_missing", probe.message, false
+	case "node_error":
+		return "node_error", probe.message, true
+	default:
+		return "node_unavailable", probe.message, true
+	}
+}
+
+func clusterResult(node, result string, items int, start time.Time, message string) schema.ClusterNodeResult {
+	value := schema.ClusterNodeResult{
+		Node:      node,
+		Result:    result,
+		LatencyMs: time.Since(start).Milliseconds(),
+		Items:     items,
+	}
+	if message != "" && result != "ok" {
+		value.Error = message
+	}
+	return value
+}
+
+func clusterError(node, code, message string, retryable bool) schema.ClusterError {
+	return schema.ClusterError{Node: node, Code: code, Message: message, Retryable: retryable}
+}
+
+// ---- query helpers -------------------------------------------------------
+
+func pagination(r *http.Request) (limit, offset int) {
+	limit = 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if value, err := strconv.Atoi(raw); err == nil && value > 0 {
+			limit = value
+			if limit > 1000 {
+				limit = 1000
+			}
+		}
+	}
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		if value, err := strconv.Atoi(raw); err == nil && value > 0 {
+			offset = value
+		}
+	}
+	return
+}
+
+func nodeFilter(r *http.Request) []string {
+	values := r.URL.Query()["nodes"]
+	if len(values) == 0 {
+		if single := r.URL.Query().Get("node"); single != "" {
+			values = []string{single}
+		}
+	}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		for _, name := range strings.Split(value, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+func selected(filter []string, name string) bool {
+	if len(filter) == 0 {
+		return true
+	}
+	for _, value := range filter {
+		if value == name {
+			return true
+		}
+	}
+	return false
+}
+
+func pageItems(items []schema.ClusterInstance, offset, limit int) []schema.ClusterInstance {
+	if offset >= len(items) {
+		return []schema.ClusterInstance{}
+	}
+	end := offset + limit
+	if end > len(items) {
+		end = len(items)
+	}
+	return items[offset:end]
+}

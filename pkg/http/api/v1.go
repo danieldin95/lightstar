@@ -21,4 +21,6 @@ func (V1) Router(router *mux.Router) {
 	BundleV1{}.Router(router)
 	DiffV1{}.Router(router)
 	Automation{}.Router(router)
+	Node{}.Router(router)
+	Cluster{}.Router(router)
 }

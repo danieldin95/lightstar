@@ -28,6 +28,12 @@ const (
 	ScopeImageRW    = "image:rw"
 	ScopeSecretR    = "secret:r"
 	ScopeSecretRW   = "secret:rw"
+
+	// Node scopes gate the node-side federation surface that a cluster manager
+	// calls. They are deliberately narrow: facts and instance reads only.
+	ScopeNodeIdentityR  = "node:identity:r"
+	ScopeNodeFactsR     = "node:facts:r"
+	ScopeNodeInstancesR = "node:instances:r"
 )
 
 // TokenPlainPrefix marks API tokens so a leaked value is easy to recognise.
@@ -36,15 +42,18 @@ const TokenPlainPrefix = "lst_"
 var tokenNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 var tokenScopes = map[string]struct{}{
-	ScopeAdmin:      {},
-	ScopeInstanceRW: {},
-	ScopeInstanceR:  {},
-	ScopeTemplateR:  {},
-	ScopeTemplateRW: {},
-	ScopeImageR:     {},
-	ScopeImageRW:    {},
-	ScopeSecretR:    {},
-	ScopeSecretRW:   {},
+	ScopeAdmin:          {},
+	ScopeInstanceRW:     {},
+	ScopeInstanceR:      {},
+	ScopeTemplateR:      {},
+	ScopeTemplateRW:     {},
+	ScopeImageR:         {},
+	ScopeImageRW:        {},
+	ScopeSecretR:        {},
+	ScopeSecretRW:       {},
+	ScopeNodeIdentityR:  {},
+	ScopeNodeFactsR:     {},
+	ScopeNodeInstancesR: {},
 }
 
 // Token permission groups are coarse presets. A token always stores the

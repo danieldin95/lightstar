@@ -12,6 +12,9 @@ cert="${LIGHTSTAR_CRT:-/var/lightstar/cert}"
 listen="${LIGHTSTAR_LISTEN:-0.0.0.0:10010}"
 hyper="${LIGHTSTAR_HYPER:-qemu:///system}"
 level="${LIGHTSTAR_LOG_LEVEL:-2}"
+cluster_ca="${LIGHTSTAR_CLUSTER_CA:-}"
+cluster_insecure="${LIGHTSTAR_CLUSTER_INSECURE:-0}"
+cluster_probe="${LIGHTSTAR_CLUSTER_PROBE:-30s}"
 
 log() {
     echo "star: $*" >&2
@@ -48,7 +51,17 @@ args=(
     -listen "$listen"
     -hyper "$hyper"
     -log:level "$level"
+    -cluster:probe "$cluster_probe"
 )
+
+# Cluster mode: the manager verifies node certificates with the system roots or
+# this CA. Skipping verification is a lab-only escape hatch.
+if [[ -n "$cluster_ca" ]]; then
+    args+=(-cluster:ca "$cluster_ca")
+fi
+if [[ "$cluster_insecure" == "1" || "$cluster_insecure" == "true" ]]; then
+    args+=(-cluster:insecure)
+fi
 
 # Only ask for TLS when a usable pair is actually mounted: the daemon enables
 # HTTPS as soon as the certificate directory exists.

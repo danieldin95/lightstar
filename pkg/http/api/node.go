@@ -1,0 +1,201 @@
+package api
+
+import (
+	"net/http"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
+	"github.com/danieldin95/lightstar/pkg/storage"
+	"github.com/gorilla/mux"
+)
+
+// Node exposes the read-only federation surface of a node. These endpoints are
+// what a cluster manager (CentStar) calls; they never mutate node state.
+type Node struct{}
+
+var nodeStartedAt = time.Now().Format(time.RFC3339)
+
+var nodeCapabilities = []string{"identity", "facts", "instances"}
+
+// SetNodeStartedAt lets the process record its real start time once at boot.
+func SetNodeStartedAt(value string) {
+	if value != "" {
+		nodeStartedAt = value
+	}
+}
+
+func (Node) Router(router *mux.Router) {
+	router.HandleFunc("/api/v1/node/identity", Node{}.Identity).Methods("GET")
+	router.HandleFunc("/api/v1/node/facts", Node{}.Facts).Methods("GET")
+	router.HandleFunc("/api/v1/node/instances", Node{}.Instances).Methods("GET")
+}
+
+// nodeScopeAllowed accepts an administrator session or a service token that
+// carries the requested node scope. Node endpoints are never reachable by a
+// guest session.
+func nodeScopeAllowed(w http.ResponseWriter, r *http.Request, scope string) bool {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return false
+	}
+	if user.Token != "" {
+		if !HasScope(user, scope) {
+			ErrorJson(w, http.StatusForbidden, "forbidden", "token scope "+scope+" required")
+			return false
+		}
+		return true
+	}
+	if !IsAdmin(user) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator access required")
+		return false
+	}
+	return true
+}
+
+func (Node) Identity(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeIdentityR) {
+		return
+	}
+	ResponseJson(w, localNodeIdentity())
+}
+
+func (Node) Facts(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeFactsR) {
+		return
+	}
+	ResponseJson(w, collectLocalFacts())
+}
+
+func (Node) Instances(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeInstancesR) {
+		return
+	}
+	ResponseJson(w, collectLocalInstances())
+}
+
+// localNodeIdentity describes the process that serves the request.
+func localNodeIdentity() schema.NodeIdentity {
+	id := schema.NodeIdentity{
+		Node:         schema.LocalNodeName,
+		NodeID:       service.SERVICE.Cluster.NodeID(),
+		Schema:       "lightstar.node-identity/1",
+		Version:      schema.NewVersion(),
+		Capabilities: nodeCapabilities,
+		BootID:       readBootID(),
+		StartedAt:    nodeStartedAt,
+	}
+	return id
+}
+
+// collectLocalInstances returns every guest with the node's administrator view.
+// The cluster manager is an administrator-only surface in the MVP, so ownership
+// filtering happens on the manager side (and not here).
+func collectLocalInstances() schema.ListInstance {
+	admin := schema.User{Type: "admin", Name: "cluster"}
+	list := schema.ListInstance{Items: make([]schema.Instance, 0, 32)}
+	Instance{}.GetByUser(&admin, "", &list)
+	sort.SliceStable(list.Items, func(i, j int) bool {
+		return list.Items[i].Name < list.Items[j].Name
+	})
+	list.Metadata.Size = len(list.Items)
+	list.Metadata.Total = len(list.Items)
+	return list
+}
+
+// collectLocalFacts gathers the node facts a manager needs for placement views.
+func collectLocalFacts() schema.NodeFacts {
+	hyper := compute.NewHyper()
+	instances := collectLocalInstances()
+	stats := instanceStats(instances.Items)
+	facts := schema.NodeFacts{
+		Node:         schema.LocalNodeName,
+		NodeID:       service.SERVICE.Cluster.NodeID(),
+		Schema:       "lightstar.node-facts/1",
+		CollectedAt:  time.Now().Format(time.RFC3339),
+		Version:      schema.NewVersion(),
+		Capabilities: nodeCapabilities,
+		CPU: schema.NodeCPU{
+			Sockets:     1,
+			Cores:       int(hyper.CpuNum),
+			Load1:       readLoad1(),
+			UtilPercent: 0,
+		},
+		Memory: schema.NodeMemory{
+			TotalMiB: hyper.MemTotal / (1024 * 1024),
+			FreeMiB:  hyper.MemFree / (1024 * 1024),
+		},
+		Storage:   localStorageFacts(),
+		Instances: stats,
+		Status:    schema.NodeStatus{State: schema.NodeStateReady},
+		Labels:    map[string]string{},
+	}
+	return facts
+}
+
+func instanceStats(items []schema.Instance) schema.NodeInstanceStats {
+	stats := schema.NodeInstanceStats{Total: len(items)}
+	for _, item := range items {
+		switch item.State {
+		case "running":
+			stats.Running++
+		case "shutoff":
+			stats.Shutoff++
+		default:
+			stats.Other++
+		}
+		stats.AllocCpu += int(item.MaxCpu)
+		stats.AllocMemMiB += item.MaxMem / 1024
+	}
+	return stats
+}
+
+// localStorageFacts summarises the datastores visible to this node.
+func localStorageFacts() []schema.NodeStorage {
+	pools, err := storage.ListPools()
+	if err != nil {
+		return nil
+	}
+	const gib = uint64(1024 * 1024 * 1024)
+	out := make([]schema.NodeStorage, 0, len(pools))
+	for _, pool := range pools {
+		store := storage.NewDataStore(pool)
+		out = append(out, schema.NodeStorage{
+			Name:     store.Name,
+			TotalGiB: store.Capacity / gib,
+			FreeGiB:  store.Available / gib,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func readLoad1() float64 {
+	data, err := os.ReadFile("/proc/loadavg")
+	if err != nil {
+		return 0
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) == 0 {
+		return 0
+	}
+	value, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
+func readBootID() string {
+	data, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}

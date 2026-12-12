@@ -4,11 +4,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/danieldin95/lightstar/pkg/autostart"
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/evidence"
 	"github.com/danieldin95/lightstar/pkg/http"
+	"github.com/danieldin95/lightstar/pkg/http/api"
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/metrics"
 	"github.com/danieldin95/lightstar/pkg/network"
@@ -19,26 +21,30 @@ import (
 )
 
 type StarConfig struct {
-	StaticDir  string `json:"dir.static"`
-	CrtDir     string `json:"dir.crt"`
-	ConfDir    string `json:"-"`
-	BundleDir  string `json:"bundle.dir"`
-	Hyper      string `json:"hyper"`
-	Verbose    int    `json:"log.level"`
-	LogFile    string `json:"log.file"`
-	Listen     string `json:"listen"`
-	Console    string `json:"console"`
-	PublicHost string `json:"publicHost"`
+	StaticDir       string        `json:"dir.static"`
+	CrtDir          string        `json:"dir.crt"`
+	ConfDir         string        `json:"-"`
+	BundleDir       string        `json:"bundle.dir"`
+	Hyper           string        `json:"hyper"`
+	Verbose         int           `json:"log.level"`
+	LogFile         string        `json:"log.file"`
+	Listen          string        `json:"listen"`
+	Console         string        `json:"console"`
+	PublicHost      string        `json:"publicHost"`
+	ClusterCA       string        `json:"cluster.ca"`
+	ClusterInsecure bool          `json:"cluster.insecure"`
+	ClusterProbe    time.Duration `json:"cluster.probe"`
 }
 
 var cfg = StarConfig{
-	StaticDir: "static",
-	CrtDir:    "cert",
-	ConfDir:   "/etc/lightstar",
-	Listen:    "0.0.0.0:10010",
-	Hyper:     "qemu:///system",
-	LogFile:   "-",
-	Verbose:   2,
+	StaticDir:    "static",
+	CrtDir:       "cert",
+	ConfDir:      "/etc/lightstar",
+	Listen:       "0.0.0.0:10010",
+	Hyper:        "qemu:///system",
+	LogFile:      "-",
+	Verbose:      2,
+	ClusterProbe: 30 * time.Second,
 }
 
 func pprof(file string) {
@@ -73,6 +79,9 @@ func main() {
 	flag.StringVar(&cfg.Console, "console:host", cfg.Console, "the address the console proxy dials, default to the hypervisor address.")
 	flag.StringVar(&cfg.PublicHost, "public:host", env("LIGHTSTAR_PUBLIC_HOST", ""), "external host name returned for SSH and port mappings.")
 	flag.StringVar(&cfg.BundleDir, "bundle:dir", env("LIGHTSTAR_BUNDLE_DIR", ""), "directory for diagnostic bundles, default to <conf>/bundles.")
+	flag.StringVar(&cfg.ClusterCA, "cluster:ca", env("LIGHTSTAR_CLUSTER_CA", ""), "CA file used to verify remote node certificates.")
+	flag.BoolVar(&cfg.ClusterInsecure, "cluster:insecure", false, "skip TLS verification for remote nodes (lab only).")
+	flag.DurationVar(&cfg.ClusterProbe, "cluster:probe", cfg.ClusterProbe, "interval between node probes.")
 	flag.Parse()
 
 	libstar.PreNotify()
@@ -112,6 +121,8 @@ func main() {
 		os.Exit(1)
 	}
 	_, _ = network.SetHyper(cfg.Hyper)
+	api.SetClusterTLS(cfg.ClusterCA, cfg.ClusterInsecure)
+	api.SetClusterProbeInterval(cfg.ClusterProbe)
 	// Configure cert and auth.
 	if cfg.Console != "" {
 		http.SetConsoleHost(cfg.Console)
@@ -126,6 +137,7 @@ func main() {
 	}
 	// Start
 	go h.Start()
+	go api.StartClusterProbe()
 	go autostart.Run(cfg.ConfDir)
 	libstar.SdNotify()
 

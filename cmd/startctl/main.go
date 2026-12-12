@@ -178,6 +178,19 @@ Commands:
   task show <id>                 show one background task (API v1)
   task list                      list recent background tasks (API v1)
   task delete <id>               delete a completed or failed task record
+
+  cluster node list              list registered nodes and their probe state
+  cluster node show <name>       show one node (localhost is the local node)
+  cluster node add --name <n> --url <u> --token <t> [--label k=v]
+                                 register a node with its service token
+  cluster node update <name> [--url <u>] [--token <t>] [--label k=v]
+                                 change a node URL, token or labels
+  cluster node remove <name>     unregister a node (keeps the node's data)
+  cluster node probe <name>      probe a node now
+  cluster node facts <name>      show a node's capacity and health facts
+  cluster instances [--node <name>] [--limit N] [--offset N]
+                                 aggregated instance view across nodes
+  cluster health                 cluster-wide node health summary
 `
 
 type options struct {
@@ -279,6 +292,8 @@ func run(args []string) int {
 		return cmd.secret(rest[1:])
 	case "environment":
 		return cmd.environment(rest[1:])
+	case "cluster":
+		return cmd.cluster(rest[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "startctl: unknown command %q\n\n%s", rest[0], usage)
 		return 2
