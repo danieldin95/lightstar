@@ -1,0 +1,81 @@
+# PolarStar: the standalone cluster manager.
+#
+# Same image as the node, started in the manager role: the entrypoint execs
+# `polarstar` instead of `lightstar`, so the container never touches libvirt,
+# storage or the node data stores. It serves only the cluster dashboard, the
+# manager API on 10011 and the probe loop for the nodes in its registry.
+#
+# Everything lives under ${POLARSTAR_ROOT} (/opt/polarstar by default):
+#
+#   docker build -f docker/Dockerfile -t lightstar:2.0.2 .
+#   docker compose -f docker/docker-compose.polarstar.yml up -d
+#
+# The image can be built on the node host and copied over, the manager only
+# needs the image and this file.
+#
+# On a host that also runs a node, layer this file on the node stack so one
+# command brings up both (the service names stay distinct):
+#
+#   docker compose -f docker/docker-compose.yml \
+#                  -f docker/docker-compose.polarstar.yml up -d lightstar polarstar
+#
+# The config volume must be persistent: it holds the admin users, session.json,
+# secret.key and cluster/ (cluster.key and nodes.json with the encrypted
+# service tokens). Recreating the container without that volume keeps no
+# registry, so every node has to be registered again.
+services:
+  polarstar:
+    image: lightstar:2.0.2
+    # Build in place instead of copying the image from a node host; uncomment
+    # to have `docker compose up` build the tag above.
+    # build:
+    #   context: ..
+    #   dockerfile: docker/Dockerfile
+    container_name: polarstar
+    restart: unless-stopped
+
+    # The listener is on the host network namespace so the dashboard answers on
+    # 10011 next to a node's 10010, and node URLs resolve exactly like they do
+    # from the host. No libvirt socket, no NET_ADMIN, no privileges.
+    network_mode: host
+
+    volumes:
+      # Admin users, secret.key, session.json and cluster/ (cluster.key,
+      # nodes.json). nodes.json is the one file here that cannot be rebuilt;
+      # keep the host directory at 0700, it holds the registry key.
+      - ${POLARSTAR_ROOT:-/opt/polarstar}/conf:/etc/polarstar
+      # Optional TLS pair, normally the node's cert directory. Mount a
+      # directory that contains a crt and key pair and the listener switches to
+      # HTTPS; leave it empty for plain HTTP.
+      - ${LIGHTSTAR_ROOT:-/opt/lightstar}/cert:/var/lightstar/cert:ro
+
+    environment:
+      # Selects the manager binary in the entrypoint.
+      LIGHTSTAR_ROLE: polarstar
+      LIGHTSTAR_CONF: /etc/polarstar
+      LIGHTSTAR_LISTEN: ${POLARSTAR_LISTEN:-0.0.0.0:10011}
+      LIGHTSTAR_LOG_LEVEL: "2"
+      # Interval between probes of every registered node.
+      LIGHTSTAR_CLUSTER_PROBE: ${POLARSTAR_PROBE:-30s}
+      # CA used to verify node certificates; empty means the system roots.
+      LIGHTSTAR_CLUSTER_CA: ${POLARSTAR_CLUSTER_CA:-}
+      # Lab-only escape hatch: skip node certificate verification.
+      LIGHTSTAR_CLUSTER_INSECURE: ${POLARSTAR_INSECURE:-0}
+
+    # The image HEALTHCHECK already probes LIGHTSTAR_LISTEN (/dev/tcp), so it
+    # follows the port above without a curl dependency.
+#
+# First start:
+#   - the entrypoint seeds /etc/polarstar/auth.json from the packaged example,
+#     so the default admin exists; copy the node's auth.json into
+#     ${POLARSTAR_ROOT}/conf before the first start to keep one login, or set a
+#     real password afterwards.
+#   - register each node once, from the manager or over the API:
+#
+#       docker exec polarstar startctl \
+#         --url https://127.0.0.1:10011 --user admin --password <pw> \
+#         cluster node add --name node-a --url https://10.0.0.11:10010 \
+#         --token lst_...
+#
+#   - a node's service token is created on the node side; its scopes need at
+#     least node:identity:r and node:facts:r for the manager to probe it.
