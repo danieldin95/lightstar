@@ -31,7 +31,7 @@ func (httpErrorWriter) Write(p []byte) (int, error) {
 		(strings.HasSuffix(line, "EOF") || strings.HasSuffix(line, "connection reset by peer")) {
 		return len(p), nil
 	}
-	libstar.Warn("http: %s", line)
+	libstar.Warn("%s", line)
 	return len(p), nil
 }
 
