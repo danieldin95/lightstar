@@ -32,6 +32,7 @@ func (h *Server) LoadClusterRouter() {
 	Static{}.Router(router)
 	PolarStarLogin{}.Router(router)
 	ClusterUI{}.Router(router)
+	ClusterWS{}.Router(router)
 	api.Cluster{}.Router(router)
 	router.HandleFunc("/api/health", api.Health{}.Liveness).Methods("GET")
 }
@@ -50,6 +51,23 @@ func (ClusterUI) Router(router *mux.Router) {
 	router.HandleFunc("/", ClusterUI{}.Root)
 	router.HandleFunc("/ui", ClusterUI{}.Index)
 	router.HandleFunc("/ui/index", ClusterUI{}.Index)
+	router.HandleFunc("/ui/console", ClusterUI{}.Console)
+}
+
+// Console serves the shared noVNC page. The guest's VNC stream connects back
+// to /api/v1/nodes/<node>/proxy/ext/ws/graphics; the page's path query selects
+// that proxy so the browser never has to reach the node listener.
+func (ClusterUI) Console(w http.ResponseWriter, r *http.Request) {
+	user, ok := api.GetUser(r)
+	if !ok || user.Type != "admin" {
+		http.Redirect(w, r, "/ui/login", http.StatusFound)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	file := api.GetFile("ui/console.html")
+	if err := api.ParseFiles(w, file, nil); err != nil {
+		libstar.Error("ClusterUI.Console %s", err)
+	}
 }
 
 func (ClusterUI) Root(w http.ResponseWriter, r *http.Request) {

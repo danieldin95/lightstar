@@ -14,7 +14,13 @@
 		var port = window.location.port;
 		var proto = window.location.protocol === "https:" ? "wss" : "ws";
 		var target = readQueryVariable("target", "localhost:22");
-		var wsproxyURL = proto + "://" + host + ":" + port + "/ext/ws/proxy/" + target
+		// PolarStar opens this page from the manager and adds node=<name>; the
+		// WebSocket then goes through the manager's authenticated node proxy.
+		var node = readQueryVariable("node", "");
+		var proxyBase = node
+			? "/api/v1/nodes/" + encodeURIComponent(node) + "/proxy/ext/ws/proxy/"
+			: "/ext/ws/proxy/";
+		var wsproxyURL = proto + "://" + host + ":" + port + proxyBase + target
 		document.title = "SSHy - " + target
 	</script>
 	<link rel="stylesheet" href="/static/sshy/css/xterm.css"/>

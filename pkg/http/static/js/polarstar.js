@@ -12,6 +12,8 @@ import {Container} from "./container/container.js";
 import {Cluster} from "./container/cluster.js";
 import {Guests} from "./container/polarstar-guests.js";
 import {GuestDetail} from "./container/polarstar-guest-detail.js";
+import {NetworkDetail} from "./container/polarstar-network-detail.js";
+import {DataStoreDetail} from "./container/polarstar-datastore-detail.js";
 import {Networks} from "./container/polarstar-networks.js";
 import {DataStores} from "./container/polarstar-datastores.js";
 
@@ -44,8 +46,8 @@ function parseRoute() {
 }
 
 // resolveRoute maps a parsed hash to a page constructor key and its props.
-// Only the guest detail view exists today; networks and datastores stay on
-// their list pages until their detail endpoints land.
+// Each management list has one detail route: guests/<node>/<uuid>,
+// networks/<node>/<name> and datastores/<node>/<name>.
 function resolveRoute(route) {
     const page = route && PAGES[route.page] ? route.page : "";
     if (!page) {
@@ -55,8 +57,16 @@ function resolveRoute(route) {
     if (parts.length === 0) {
         return {page, view: "list", parts: []};
     }
-    if (page === "guests" && parts.length === 2 && parts[0] && parts[1]) {
-        return {page, view: "guest-detail", parts};
+    if (parts.length === 2 && parts[0] && parts[1]) {
+        if (page === "guests") {
+            return {page, view: "guest-detail", parts};
+        }
+        if (page === "networks") {
+            return {page, view: "network-detail", parts};
+        }
+        if (page === "datastores") {
+            return {page, view: "datastore-detail", parts};
+        }
     }
     return null;
 }
@@ -81,9 +91,9 @@ export class PolarStarRouter {
             window.history.replaceState(null, "", `#/${DEFAULT_PAGE}`);
             resolved = resolveRoute({page: DEFAULT_PAGE, parts: []});
         }
-        const key = resolved.view === "guest-detail"
-            ? `${resolved.page}/${resolved.parts[0]}/${resolved.parts[1]}`
-            : resolved.page;
+        const key = resolved.view === "list"
+            ? resolved.page
+            : `${resolved.page}/${resolved.parts[0]}/${resolved.parts[1]}`;
         if (key === this.shown) {
             return;
         }
@@ -99,6 +109,18 @@ export class PolarStarRouter {
                 parent: this.parent,
                 node: resolved.parts[0],
                 uuid: resolved.parts[1],
+            });
+        } else if (resolved.view === "network-detail") {
+            this.page = new NetworkDetail({
+                parent: this.parent,
+                node: resolved.parts[0],
+                name: resolved.parts[1],
+            });
+        } else if (resolved.view === "datastore-detail") {
+            this.page = new DataStoreDetail({
+                parent: this.parent,
+                node: resolved.parts[0],
+                name: resolved.parts[1],
             });
         } else {
             this.page = new PAGES[resolved.page]({parent: this.parent});

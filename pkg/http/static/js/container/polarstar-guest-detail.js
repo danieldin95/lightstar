@@ -91,6 +91,8 @@ export class GuestDetail extends PolarStarPage {
             }
             this.instance = resp || {};
             this.apply(this.instance);
+            this.loadUsage();
+            this.loadSnapshots();
         }, (err) => {
             if (!this.alive || seq !== this.seq) {
                 return;
@@ -140,6 +142,7 @@ export class GuestDetail extends PolarStarPage {
             canReset: state === "running",
             canDestroy: state === "running" || state === "paused",
             canDelete: state === "shutoff",
+            canConsole: state === "running" && Array.isArray(inst.graphics) && inst.graphics.length > 0,
         });
         this.title(name);
         $(this.id("#guest-title")).text(name);
@@ -148,6 +151,59 @@ export class GuestDetail extends PolarStarPage {
             .attr("data-state", state).text(view.stateLabel);
         $(this.id("#guest-body")).html(this.compile(this.detailTemplate, view));
         this.bindActions();
+    }
+
+    // loadUsage fills the overview CPU/memory meters from the newest sample of
+    // the node's guest sampler.
+    loadUsage() {
+        this.api.instanceUsage(this.uuid, this.node, (resp) => {
+            if (!this.alive) {
+                return;
+            }
+            const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+            const usage = items.length > 0 ? items[0] : null;
+            const cpuPct = usage ? Math.max(0, Math.min(100, Number(usage.cpu) || 0)) : 0;
+            let memPct = 0;
+            if (usage && Number(usage.memTotal) > 0) {
+                memPct = Math.max(0, Math.min(100, Number(usage.memUsed) / Number(usage.memTotal) * 100));
+            }
+            $(this.id("#guest-cpu-usage")).text(usage ? `${cpuPct.toFixed(1)}%` : "—");
+            $(this.id("#guest-mem-usage")).text(usage ? `${Number(usage.memUsed) ? (Number(usage.memUsed) / 1024).toFixed(2) : "0.00"} GiB / ${(Number(usage.memTotal) / 1024).toFixed(2)} GiB` : "—");
+            let cpuBar = $(this.id("#guest-cpu-meter"));
+            cpuBar.attr("class", `res-meter-fill ${cpuPct >= 85 ? "crit" : cpuPct >= 70 ? "warn" : "ok"}`)
+                .css("width", `${cpuPct}%`);
+            let memBar = $(this.id("#guest-mem-meter"));
+            memBar.attr("class", `res-meter-fill ${memPct >= 85 ? "crit" : memPct >= 70 ? "warn" : "ok"}`)
+                .css("width", `${memPct}%`);
+        }, () => {
+            // A failed poll keeps the placeholders.
+        });
+    }
+
+    // loadSnapshots renders the snapshots tab; the manager forwards this to the
+    // node's live libvirt snapshot list.
+    loadSnapshots() {
+        this.api.instanceSnapshots(this.uuid, this.node, (resp) => {
+            if (!this.alive) {
+                return;
+            }
+            const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+            $(this.id("#guest-snapshot-body")).html(this.compile(`
+                {{if (items.length === 0)}}
+                <tr><td colspan="4" class="text-center text-muted">{{'no snapshots' | i}}</td></tr>
+                {{/if}}
+                {{each items sn}}
+                <tr>
+                    <td>{{sn.name}}</td>
+                    <td>{{sn.state}}</td>
+                    <td>{{if sn.isCurrent}}{{'current' | i}}{{else}}—{{/if}}</td>
+                    <td>{{sn.uptime}}</td>
+                </tr>
+                {{/each}}`, {items: items}));
+        }, () => {
+            $(this.id("#guest-snapshot-body")).html(
+                `<tr><td colspan="4" class="text-center text-muted">${I18N.i("no snapshots")}</td></tr>`);
+        });
     }
 
     // diskRow formats the address the same way the node dashboard shows it:
@@ -209,6 +265,13 @@ export class GuestDetail extends PolarStarPage {
                         {{if !canDelete}}disabled{{/if}}>
                     <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
                 </button>
+                <button data-action="console" type="button" class="btn btn-outline-dark btn-sm"
+                        {{if !canConsole}}disabled{{/if}}>
+                    <i class="bi bi-terminal" aria-hidden="true"></i>{{'console' | i}}
+                </button>
+                <button data-action="ssh" type="button" class="btn btn-outline-dark btn-sm">
+                    <i class="bi bi-terminal" aria-hidden="true"></i>{{'ssh access' | i}}
+                </button>
             </div>
             <div class="col-auto text-muted">
                 <i class="bi bi-hdd-rack" aria-hidden="true"></i>
@@ -229,6 +292,10 @@ export class GuestDetail extends PolarStarPage {
                     <a class="nav-link" id="guest-interfaces-tab" data-toggle="pill" href="#guest-interfaces"
                        role="tab" aria-controls="guest-interfaces" aria-selected="false">{{'network interface' | i}}</a>
                 </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link" id="guest-snapshots-tab" data-toggle="pill" href="#guest-snapshots"
+                       role="tab" aria-controls="guest-snapshots" aria-selected="false">{{'snapshots' | i}}</a>
+                </li>
             </ul>
             <div class="tab-content" id="guest-detail-content">
                 <div class="tab-pane fade show active" id="guest-overview" role="tabpanel"
@@ -242,11 +309,14 @@ export class GuestDetail extends PolarStarPage {
                             <div class="res-metric">
                                 <span class="res-metric-label">{{'processor' | i}}</span>
                                 <span class="res-metric-value">{{maxCpu}} <small>{{'cores' | i}}</small></span>
-                                <span class="res-metric-sub">{{'cpu mode' | i}}: {{cpuModeText}}</span>
+                                <span class="res-metric-sub" id="guest-cpu-usage">{{'cpu usage' | i}}</span>
+                                <span class="res-meter"><span class="res-meter-fill ok" id="guest-cpu-meter" style="width:0"></span></span>
                             </div>
                             <div class="res-metric">
                                 <span class="res-metric-label">{{'memory' | i}}</span>
                                 <span class="res-metric-value">{{maxMem | prettyKiB}}</span>
+                                <span class="res-metric-sub" id="guest-mem-usage">{{'memory usage' | i}}</span>
+                                <span class="res-meter"><span class="res-meter-fill ok" id="guest-mem-meter" style="width:0"></span></span>
                             </div>
                             <div class="res-metric">
                                 <span class="res-metric-label">{{'virtual disk' | i}}</span>
@@ -352,6 +422,24 @@ export class GuestDetail extends PolarStarPage {
                         </table>
                     </div>
                 </div>
+                <div class="tab-pane fade" id="guest-snapshots" role="tabpanel"
+                     aria-labelledby="guest-snapshots-tab">
+                    <div class="card-body-tbl">
+                        <table class="table table-striped">
+                            <thead>
+                            <tr>
+                                <th>{{'name' | i}}</th>
+                                <th>{{'state' | i}}</th>
+                                <th>{{'current' | i}}</th>
+                                <th>{{'uptime' | i}}</th>
+                            </tr>
+                            </thead>
+                            <tbody id="guest-snapshot-body">
+                            <tr><td colspan="4" class="text-center text-muted">{{'loading' | i}}</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
         </div>`;
     }
@@ -365,12 +453,68 @@ export class GuestDetail extends PolarStarPage {
             });
     }
 
+    // openConsole opens the shared noVNC page on the manager and points its
+    // WebSocket path at the authenticating cluster proxy.
+    openConsole() {
+        const graphics = (this.instance && Array.isArray(this.instance.graphics)
+            && this.instance.graphics.length > 0) ? this.instance.graphics[0] : null;
+        if (!graphics) {
+            Alert.danger(this.api.tasks, I18N.i("ssh access unavailable"));
+            return;
+        }
+        const query = new URLSearchParams({
+            node: this.node,
+            id: this.uuid,
+            type: graphics.type || "vnc",
+            path: `api/v1/nodes/${encodeURIComponent(this.node)}/proxy/ext/ws/graphics`,
+            title: String(this.instance.name || this.uuid),
+        });
+        if (graphics.password) {
+            query.set("password", graphics.password);
+        }
+        window.open(`/ui/console?${query.toString()}`, "_blank", "noopener");
+    }
+
+    // openSSH resolves the node-computed SSH target, then opens the shared
+    // WebSSH page with node=<name> so its socket also goes through the proxy.
+    openSSH() {
+        this.api.instanceSSH(this.uuid, this.node, (info) => {
+            if (!this.alive) {
+                return;
+            }
+            const host = info && (info.host || info.ip);
+            if (!host) {
+                Alert.danger(this.api.tasks, I18N.i("ssh access unavailable"));
+                return;
+            }
+            const port = Number(info.port) > 0 ? Number(info.port) : 22;
+            const target = `${host}:${port}`;
+            const query = new URLSearchParams({target, node: this.node});
+            if (info.user) {
+                query.set("user", info.user);
+            }
+            window.open(`/static/sshy/index.html?${query.toString()}`, "_blank", "noopener");
+        }, (err) => {
+            if (this.alive) {
+                Alert.danger(this.api.tasks, this.reason(err));
+            }
+        });
+    }
+
     onAction(button) {
         const action = String(button.attr("data-action") || "");
         if (!action || button.prop("disabled")) {
             return;
         }
         const name = this.instance && this.instance.name ? String(this.instance.name) : this.uuid;
+        if (action === "console") {
+            this.openConsole();
+            return;
+        }
+        if (action === "ssh") {
+            this.openSSH();
+            return;
+        }
         if (action === "delete") {
             this.confirm({title: "remove", prompt: "remove guest", name}, () => {
                 this.api.deleteInstance(this.uuid, this.node, () => {

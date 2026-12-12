@@ -67,6 +67,7 @@ export class DataStores extends PolarStarPage {
                 local: node === "localhost",
                 uuid: item.uuid ? String(item.uuid) : "",
                 name,
+                detailHref: `#/datastores/${encodeURIComponent(node)}/${encodeURIComponent(name)}`,
                 type: type || "—",
                 state,
                 stateClass: stateClass(state),
@@ -96,7 +97,7 @@ export class DataStores extends PolarStarPage {
                     <span class="node-name">{{v.node}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                 </td>
-                <td>{{v.name}}</td>
+                <td>{{if v.detailHref}}<a href="{{v.detailHref}}">{{v.name}}</a>{{else}}{{v.name}}{{/if}}</td>
                 <td>{{v.type}}</td>
                 <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>
                 <td class="text-nowrap">{{if v.capacity}}{{v.capacity | prettyByte}}{{else}}—{{/if}}</td>

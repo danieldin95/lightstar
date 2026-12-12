@@ -44,6 +44,20 @@ export class ClusterApi extends V1Api {
         this.getJSON(`/cluster/instances/${segment(uuid)}?node=${segment(node)}`, done, fail);
     }
 
+    // Read-only guest detail tabs: snapshots, the newest usage sample and the
+    // SSH access bundle used by the cross-node console/SSH proxy.
+    instanceSnapshots(uuid, node, done, fail) {
+        this.getJSON(`/cluster/instances/${segment(uuid)}/snapshots?node=${segment(node)}`, done, fail);
+    }
+
+    instanceUsage(uuid, node, done, fail) {
+        this.getJSON(`/cluster/instances/${segment(uuid)}/usage?node=${segment(node)}`, done, fail);
+    }
+
+    instanceSSH(uuid, node, done, fail) {
+        this.getJSON(`/cluster/instances/${segment(uuid)}/ssh?node=${segment(node)}`, done, fail);
+    }
+
     // Power action on the node that owns the guest. The node is required
     // because names are node-scoped and the manager must not guess.
     instanceAction(uuid, node, action, done, fail) {
@@ -61,6 +75,23 @@ export class ClusterApi extends V1Api {
         this.getJSON("/cluster/networks", done, fail);
     }
 
+    // One network and its detail tabs (ports, DHCP leases, traffic stats).
+    network(node, name, done, fail) {
+        this.getJSON(`/cluster/networks/${segment(name)}?node=${segment(node)}`, done, fail);
+    }
+
+    networkPorts(node, name, done, fail) {
+        this.getJSON(`/cluster/networks/${segment(name)}/ports?node=${segment(node)}`, done, fail);
+    }
+
+    networkLeases(node, name, done, fail) {
+        this.getJSON(`/cluster/networks/${segment(name)}/leases?node=${segment(node)}`, done, fail);
+    }
+
+    networkStats(node, name, done, fail) {
+        this.getJSON(`/cluster/networks/${segment(name)}/stats?node=${segment(node)}`, done, fail);
+    }
+
     networkAction(name, node, action, done, fail) {
         this.postJSON(`/cluster/networks/${segment(name)}/action`,
             {node: node, action: action}, done, fail);
@@ -73,6 +104,19 @@ export class ClusterApi extends V1Api {
     // Storage pools across every reachable node.
     datastores(done, fail) {
         this.getJSON("/cluster/datastores", done, fail);
+    }
+
+    // One datastore and its detail tabs (volumes, usage stats).
+    datastore(node, name, done, fail) {
+        this.getJSON(`/cluster/datastores/${segment(name)}?node=${segment(node)}`, done, fail);
+    }
+
+    datastoreVolumes(node, name, done, fail) {
+        this.getJSON(`/cluster/datastores/${segment(name)}/volumes?node=${segment(node)}`, done, fail);
+    }
+
+    datastoreStats(node, name, done, fail) {
+        this.getJSON(`/cluster/datastores/${segment(name)}/stats?node=${segment(node)}`, done, fail);
     }
 
     // Template catalog aggregated across nodes; the create dialog filters the

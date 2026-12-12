@@ -1577,6 +1577,15 @@ select {
     max-height: none;
 }
 
+/* PolarStar detail pages stack overview panels and device tables in one card;
+   the global 340px card-body cap would clip them, so let these grow. */
+#guest-detail .card-body,
+#network-detail .card-body,
+#datastore-detail .card-body {
+    max-height: none;
+    overflow: visible;
+}
+
 /* List panels: taller, with the table area filling the remaining height.
    `.card` keeps the rule on list pages only, because the datastore detail
    page reuses id="datastores" on its root element. */

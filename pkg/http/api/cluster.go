@@ -59,6 +59,29 @@ func SetClusterTLS(caFile string, insecure bool) {
 	clusterTLS.insecure = insecure
 }
 
+// ClusterTLSConfig returns the TLS settings used for node federation calls.
+// The WebSocket proxy builds its own dialer, so it shares this configuration
+// instead of duplicating the CA/insecure flags.
+func ClusterTLSConfig() *tls.Config {
+	clusterTLS.RLock()
+	defer clusterTLS.RUnlock()
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if clusterTLS.insecure {
+		cfg.InsecureSkipVerify = true
+	} else if clusterTLS.caFile != "" {
+		data, err := os.ReadFile(clusterTLS.caFile)
+		if err != nil {
+			return cfg
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(data) {
+			return cfg
+		}
+		cfg.RootCAs = pool
+	}
+	return cfg
+}
+
 // SetClusterProbeInterval changes the background probe cadence.
 func SetClusterProbeInterval(value time.Duration) {
 	if value <= 0 {
@@ -108,9 +131,19 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/cluster/instances/{id}/action", Cluster{}.InstanceAction).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/instances/{id}", Cluster{}.DeleteInstance).Methods("DELETE")
 	router.HandleFunc("/api/v1/cluster/networks", Cluster{}.Networks).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/instances/{id}/snapshots", Cluster{}.InstanceSnapshots).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/instances/{id}/usage", Cluster{}.InstanceUsage).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/instances/{id}/ssh", Cluster{}.InstanceSSH).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/networks/{name}/action", Cluster{}.NetworkAction).Methods("POST")
+	router.HandleFunc("/api/v1/cluster/networks/{name}", Cluster{}.Network).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/networks/{name}/ports", Cluster{}.NetworkPorts).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/networks/{name}/leases", Cluster{}.NetworkLeases).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/networks/{name}/stats", Cluster{}.NetworkStats).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/networks/{name}", Cluster{}.DeleteNetwork).Methods("DELETE")
 	router.HandleFunc("/api/v1/cluster/datastores", Cluster{}.Datastores).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/datastores/{name}", Cluster{}.Datastore).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/datastores/{name}/volumes", Cluster{}.DatastoreVolumes).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/datastores/{name}/stats", Cluster{}.DatastoreStats).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/templates", Cluster{}.Templates).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/images", Cluster{}.Images).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/instances", Cluster{}.CreateInstance).Methods("POST")

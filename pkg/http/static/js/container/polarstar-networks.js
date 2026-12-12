@@ -282,6 +282,7 @@ export class Networks extends PolarStarPage {
                 local: node === "localhost",
                 uuid: item.uuid ? String(item.uuid) : "",
                 name,
+                detailHref: `#/networks/${encodeURIComponent(node)}/${encodeURIComponent(name)}`,
                 state,
                 stateClass: stateClass(state),
                 stateLabel: stateLabel(state),
@@ -313,7 +314,7 @@ export class Networks extends PolarStarPage {
                     <span class="node-name">{{v.node}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                 </td>
-                <td>{{v.name}}</td>
+                <td>{{if v.detailHref}}<a href="{{v.detailHref}}">{{v.name}}</a>{{else}}{{v.name}}{{/if}}</td>
                 <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>
                 <td title="{{v.modeTitle}}">{{v.mode}}</td>
                 <td>{{v.bridge}}</td>
