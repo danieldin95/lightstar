@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg">
+    <link rel="icon" type="image/svg+xml" href="/static/images/polarstar-favicon.svg">
     <title>PolarStar</title>
     <!-- Bootstrap CSS -->
     <link rel="stylesheet" href="/static/asset/bootstrap/4.0.0/css/bootstrap.css">
@@ -17,12 +17,25 @@
     <style>
         .polarstar-head {
             display: flex;
-            align-items: baseline;
+            align-items: center;
             gap: 10px;
             padding: 14px 22px;
             border-bottom: 1px solid rgba(127, 127, 127, .22);
         }
-        .polarstar-head .brand { font-size: 20px; font-weight: 700; letter-spacing: .4px; }
+        .polarstar-head .brand {
+            display: inline-flex;
+            align-items: center;
+            gap: 9px;
+            font-size: 20px;
+            font-weight: 700;
+            letter-spacing: .4px;
+        }
+        .polarstar-head .brand img {
+            width: 30px;
+            height: 30px;
+            border-radius: 9px;
+            flex: 0 0 auto;
+        }
         .polarstar-head .sub { font-size: 12px; opacity: .65; }
         .polarstar-head .meta { margin-left: auto; font-size: 12px; opacity: .65; }
         .polarstar-head .meta a { margin-left: 12px; }
@@ -69,7 +82,7 @@
     <!--Loading-->
 </hyper>
 <header class="polarstar-head">
-    <span class="brand"><i class="bi bi-hdd-rack" aria-hidden="true"></i> PolarStar</span>
+    <span class="brand"><img src="/static/images/polarstar.svg" alt="" width="30" height="30"> PolarStar</span>
     <span class="sub">LightStar cluster manager</span>
     <span class="meta">{{.Version.Version}} <a href="/ui/login">Log out</a></span>
 </header>
