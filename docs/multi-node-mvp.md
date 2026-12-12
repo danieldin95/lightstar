@@ -260,16 +260,17 @@ Dashboard / startctl / curl
 ### 11.3 254 部署记录
 
 - 主机：`100.100.5.254`（CentOS 7，LightStar 容器，host 网络）。
-- 镜像：`lightstar:2.2.0-polarstar-20261212-114049`（commit `2cdbe5c7072a`），同一镜像包含 `lightstar`、`polarstar`、`startctl` 三个二进制。
+- 镜像：`lightstar:2.0.2-polarstar-20261212-124343`（版本 `2.0.2`，commit `4cb6cda406b1`），同一镜像包含 `lightstar`、`polarstar`、`startctl` 三个二进制；上一镜像 `lightstar:2.2.0-polarstar-20261212-122939` 保留用于回滚。
 - 两个容器（host 网络）：
   - `lightstar`：节点，`LIGHTSTAR_CLUSTER_LISTEN=off`，只监听 10010；
   - `polarstar`：独立管理面，`LIGHTSTAR_ROLE=polarstar`，监听 10011；配置卷 `/opt/polarstar/conf`（0700），证书卷 `/opt/lightstar/cert` 只读。
 - 节点登记：`node-254` → `https://100.100.5.254:10010`，使用节点侧 service token `polarstar-node`（scope 含 `node:catalog:r`、`node:instances:rw`、`node:networks:rw`、`node:datastores:r` 等），登记后状态 `ready`。
 - 管理面状态：`/opt/polarstar/conf/{auth.json,secret.key,session.json,cluster/}`；`cluster/nodes.json` 保存加密后的节点 token。
-- 构建暂存与回滚备份：`/root/polarstar-deploy/<timestamp>/`、`/opt/lightstar/docker-compose.yml.bak-<timestamp>`、`/opt/lightstar/container-before-upgrade-<timestamp>.json`。
+- 版本与 zone：节点与 PolarStar 均报告 `2.0.2`；zone 支持已移除，遗留的 `/opt/lightstar/conf/zone.json` 等已移至 `/root/lightstar-obsolete-20261212-124343/`，服务不再读取。
+- 构建暂存与回滚备份：`/root/polarstar-deploy/20261212-124343/`（源码包、镜像 inspect 与 DEPLOY 记录）、`/opt/lightstar/docker-compose.yml.bak-20261212-124515`、`/opt/lightstar/container-before-upgrade-20261212-124515.json`。
 - PolarStar 进程参数：`-conf /etc/polarstar -listen 0.0.0.0:10011 -cluster:probe 30s -cluster:insecure`。
 - 品牌：10011 使用 PolarStar 标识（左侧导航、`polarstar.svg`、`polarstar-favicon.svg`）；节点 10010 保持 LightStar 标识。
-- 入口隔离验证：`10010/api/v1/nodes` 与 `10010/api/v1/cluster/*` 返回 404；`10011/api/v1/node/identity` 返回 404；`10010/api/v1/node/identity` 200；`10011/api/health` 200；10011 的 `/api/v1/nodes` 只包含 `node-254`，不含 `localhost`。
+- 入口隔离验证：`10010/api/v1/nodes` 与 `10010/api/v1/cluster/*` 返回 404；`10011/api/v1/node/identity` 返回 404；`10010/api/v1/node/identity` 200；`10011/api/health` 200；10011 的 `/api/v1/nodes` 只包含 `node-254`，不含 `localhost`；`/api/zone` 与 `/host/{node}/...` 在 10010/10011 均已返回 404。
 
 **验收对照 §6**：
 
