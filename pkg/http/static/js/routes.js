@@ -129,6 +129,20 @@ export class Routes {
                 },
             },
             {
+                // The cluster console moved to the standalone PolarStar
+                // listener. Keep old bookmarks working instead of landing on
+                // the node home page with no instance list.
+                prefix: "/cluster",
+                admin: true,
+                function: () => {
+                    if (!Role.isAdmin()) {
+                        Location.set("/");
+                        return;
+                    }
+                    window.location.href = `${window.location.protocol}//${window.location.hostname}:10011/ui#/cluster`;
+                },
+            },
+            {
                 prefix: "",
                 function: (p) => {
                     new Home({
