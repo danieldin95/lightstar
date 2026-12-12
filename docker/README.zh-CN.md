@@ -14,7 +14,12 @@ LightStar 是一个单一的静态 Go 二进制文件，负责渲染 SPA、暴�
 | **A. 客户端**（推荐） | lightstar + virsh | 生产环境，与已有的 libvirtd 并存 |
 | **B. 一体化（all-in-one）** | lightstar + libvirtd + qemu | 演示、CI、一次性宿主机 |
 
-本文件其余部分描述形态 A。形态 B 仅在末尾给出草图。
+镜像里还包含 `polarstar`，即多节点场景下的集群管理面。它不是第三种形态：
+同一个镜像以管理面角色启动（`LIGHTSTAR_ROLE=polarstar`），不依赖 libvirt，
+部署方式见下文《PolarStar：集群管理面容器》。
+
+本文件其余部分先描述形态 A，再说明 PolarStar 管理面；形态 B 仅在末尾给出
+草图。
 
 ## 形态 A：客户端容器
 
@@ -154,6 +159,11 @@ systemctl enable --now lightstar
 | `LIGHTSTAR_CRT` | `/var/lightstar/cert` | TLS 目录（`crt` + `key`） |
 | `LIGHTSTAR_BUNDLE_DIR` | `<conf>/bundles` | 诊断证据包目录（建议放在持久卷上） |
 | `LIGHTSTAR_LOG_LEVEL` | `2` | 日志详细程度 |
+| `LIGHTSTAR_ROLE` | `node` | `node` 或 `polarstar`，入口脚本据此选择二进制 |
+| `LIGHTSTAR_CLUSTER_LISTEN` | `0.0.0.0:10011` | 节点进程内嵌的管理面监听地址；空、`off`、`none` 关闭 |
+| `LIGHTSTAR_CLUSTER_PROBE` | `30s` | 管理面探测节点的间隔 |
+| `LIGHTSTAR_CLUSTER_CA` | 空 | 管理面校验节点证书用的 CA；为空用系统根证书 |
+| `LIGHTSTAR_CLUSTER_INSECURE` | `0` | `1` 跳过节点证书校验（仅实验室） |
 
 启动时，`auth.json` 中的明文 `password` 字段会被原子地替换为 bcrypt
 `passwordHash` 字段和凭据修订号。包含密码的现有会话会被移除；请使用原密码
@@ -180,10 +190,17 @@ docker restart lightstar
 
 ### 入口脚本在运行时做什么
 
-`docker/entrypoint.sh`（客户端）：
+`docker/entrypoint.sh`（同一镜像的两个角色）：
 
-- 当配置卷为空时，从打包示例生成 `auth.json` 和 `permission.json`，
-- 仅当 `<crt-dir>/crt` 和 `<crt-dir>/key` 同时存在时启用 TLS，
+- 校验 `LIGHTSTAR_ROLE`（`node` 或 `polarstar`，默认 `node`），非法值直接退出，
+- 配置卷为空时从打包示例生成 `auth.json` 和 `permission.json`（示例缺失只告警，
+  不中断启动），
+- 创建配置目录（新建时 `0700`）以及节点角色的证书目录，
+- 始终显式传 `-crt:dir`：仅当 `<crt-dir>/{crt,key}` 都在时启用 TLS，否则传
+  空值让监听器保持 HTTP —— 两个守护进程都是「目录存在即上 HTTPS」，空值才能
+  让管理面在没有证书时正常启动，
+- 把容器后附的参数（compose 的 `command:`、`docker run ... <args>`）追加到
+  守护进程命令行，
 - `exec` 守护进程，因此 `docker stop` 会送达 SIGTERM，并刷新会话/历史记录。
 
 `docker/libvirtd-entrypoint.sh`（宿主机）执行 systemd 原本会做的工作：
@@ -267,6 +284,87 @@ docker logs lightstar | tail
 - **遗留配置**：遗留的 `zone.json` 不再被 LightStar 读取，可以删除。
   多节点管理由独立的 PolarStar 集群管理器（端口 10011）提供，见
   [多节点管理](../docs/multi-node-management.md)。
+
+## PolarStar：集群管理面容器
+
+同一个镜像还包含 `polarstar`，即集群管理面，用 `LIGHTSTAR_ROLE=polarstar` 选择。
+它不碰 libvirt、存储和节点数据：只在独立端口提供集群 Dashboard、`/api/v1/nodes`
+与 `/api/v1/cluster`，并探测注册表里的 LightStar 节点。节点不需要管理面也能独立
+工作，管理面是额外组件。
+
+> 节点默认也会在 10011 上提供同一套管理接口（同进程形态）。部署独立 PolarStar
+> 时，应给每个节点设置 `LIGHTSTAR_CLUSTER_LISTEN=off`。
+
+`docker/docker-compose.polarstar.yml` 是现成的部署文件：
+
+```bash
+mkdir -p /opt/polarstar/conf          # 注册表和密钥，保持 0700
+docker compose -f docker/docker-compose.polarstar.yml up -d
+```
+
+与节点同机部署时，把该文件叠加到节点 compose 上，一条命令起两个容器
+（服务名不冲突）：
+
+```bash
+docker compose -f docker/docker-compose.yml \
+               -f docker/docker-compose.polarstar.yml up -d lightstar polarstar
+```
+
+目录布局与节点的 `/opt` 风格一致：
+
+| 路径 | 用途 |
+| --- | --- |
+| `${POLARSTAR_ROOT:-/opt/polarstar}/conf` → `/etc/polarstar` | 管理员、`secret.key`、`session.json`、`cluster/{cluster.key,nodes.json}` |
+| `${LIGHTSTAR_ROOT:-/opt/lightstar}/cert` → `/var/lightstar/cert`（只读） | 可选 TLS 证书对，通常与节点共用 |
+
+`cluster/nodes.json` 是唯一不可重建的文件：注册表和加密后的 service token 都在
+里面。请备份配置卷；重建容器时丢掉该卷等于所有节点都要重新登记。
+
+| 环境变量 | 默认值 | 含义 |
+| --- | --- | --- |
+| `POLARSTAR_ROOT` | `/opt/polarstar` | 配置卷的宿主机目录 |
+| `POLARSTAR_LISTEN` | `0.0.0.0:10011` | 管理面监听地址（`LIGHTSTAR_LISTEN`） |
+| `POLARSTAR_PROBE` | `30s` | 探测间隔 |
+| `POLARSTAR_CLUSTER_CA` | 空 | 校验节点证书的 CA；为空用系统根证书 |
+| `POLARSTAR_INSECURE` | `0` | `1` 跳过节点证书校验（仅实验室） |
+
+镜像 `HEALTHCHECK` 通过 bash `/dev/tcp` 探测 `LIGHTSTAR_LISTEN`，会自动跟随上面的
+端口，不需要镜像里有 curl。管理面不需要 `--cap-add`、特权或 libvirt 套接字。
+
+首次启动与节点登记：
+
+```bash
+# 首次启动时入口脚本会从打包示例生成 /etc/polarstar/auth.json，随附管理员密码
+# 可直接登录：请在首次登录后立即修改。想与节点共用登录，就在首次启动前把节点
+# 的 conf/auth.json 拷过来。
+
+# 1. 在节点上创建一个带联邦权限的 service token。
+docker exec lightstar startctl token create polarstar-node \
+  --scope node-service --expires 720h
+
+# 2. 在管理面上登记一次。token 用上一步的输出；nodeId 由首次成功探测回填。
+docker exec polarstar startctl --url https://127.0.0.1:10011 \
+  --user admin --password '<管理员密码>' \
+  cluster node add --name node-a --url https://10.0.0.11:10010 --token lst_...
+```
+
+节点的身份是它自己的 `nodeId`（首次启动时生成在 `<节点 conf>/cluster/node-id`），
+所以同一节点换 URL 再次登记会返回 `409 node_duplicate`。管理面的配置卷里也会出现
+一个 `cluster/node-id`，但管理面从不登记自己，该文件可以忽略。
+
+### 验证管理面
+
+```bash
+curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:10011/api/health   # 200
+curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:10011/ui/login     # 200
+docker logs polarstar | grep 'cluster probe'          # node-a ready/recovered
+docker exec polarstar startctl --url https://127.0.0.1:10011 \
+  --user admin --password '<管理员密码>' cluster node list
+```
+
+10011 不提供节点 API（`/api/v1/node/*`），10010 也不提供管理面 API，两个 Dashboard
+互相独立。管理面日志里的 `TLS handshake error` 通常是客户端拒绝了服务端证书：在
+证书卷放一张正式证书，上面的 CA/insecure 设置只用于节点联邦方向。
 
 ## 形态 B：把 libvirt 也放进容器
 

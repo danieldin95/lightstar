@@ -14,7 +14,14 @@ There are two shapes, and they are very different in cost:
 | **A. client** (recommended) | lightstar + virsh | production, next to an existing libvirtd |
 | **B. all-in-one** | lightstar + libvirtd + qemu | demos, CI, throwaway hosts |
 
-The rest of this file describes shape A. Shape B is only a sketch at the end.
+The image also contains `polarstar`, the cluster manager for several nodes. It is
+not a third shape: the same image starts in the manager role
+(`LIGHTSTAR_ROLE=polarstar`), has no libvirt dependency, and is described in
+[PolarStar: the cluster manager container](#polarstar-the-cluster-manager-container)
+below.
+
+The rest of this file describes shape A, then the PolarStar manager role;
+shape B is only a sketch at the end.
 
 ## Shape A: client container
 
@@ -163,6 +170,11 @@ more after the switch.
 | `LIGHTSTAR_CRT` | `/var/lightstar/cert` | TLS directory (`crt` + `key`) |
 | `LIGHTSTAR_BUNDLE_DIR` | `<conf>/bundles` | diagnostic evidence bundles (put it on a persistent volume) |
 | `LIGHTSTAR_LOG_LEVEL` | `2` | log verbosity |
+| `LIGHTSTAR_ROLE` | `node` | `node` or `polarstar`; the entrypoint starts that binary |
+| `LIGHTSTAR_CLUSTER_LISTEN` | `0.0.0.0:10011` | node's in-process manager listener; empty, `off` or `none` disables it |
+| `LIGHTSTAR_CLUSTER_PROBE` | `30s` | interval between manager probes |
+| `LIGHTSTAR_CLUSTER_CA` | empty | CA file the manager uses to verify node certificates; system roots when empty |
+| `LIGHTSTAR_CLUSTER_INSECURE` | `0` | `1` skips node certificate verification (lab only) |
 
 On startup, plaintext `password` fields in `auth.json` are replaced atomically
 with bcrypt `passwordHash` fields and a credential revision. Existing sessions
@@ -194,11 +206,21 @@ LightStar does not trust client-supplied forwarded headers to detect HTTPS.
 
 ### What the entrypoints do at runtime
 
-`docker/entrypoint.sh` (client):
+`docker/entrypoint.sh` (both roles of the same image):
 
+- validates `LIGHTSTAR_ROLE` (`node` or `polarstar`, default `node`) and
+  refuses anything else,
 - seeds `auth.json` and `permission.json` from the packaged examples when the
-  configuration volume is empty,
-- enables TLS only when both `<crt-dir>/crt` and `<crt-dir>/key` exist,
+  configuration volume is empty; a missing example is a warning, not a crash,
+- creates the configuration directory (mode `0700` when new) and, for the node
+  only, the certificate directory,
+- always passes `-crt:dir` explicitly: TLS is on only when
+  `<crt-dir>/{crt,key}` both exist, otherwise the empty value keeps the
+  listener on HTTP. Both daemons switch to HTTPS whenever the directory
+  exists, so the empty value is what lets the manager start without
+  certificates,
+- appends arguments given to the container (a compose `command:` or
+  `docker run ... <args>`) to the daemon command line,
 - `exec`s the daemon, so `docker stop` delivers SIGTERM and sessions/history
   are flushed.
 
@@ -291,6 +313,97 @@ mount or its permissions are wrong.
   can be deleted. Multi-node management is provided by the separate PolarStar
   cluster manager (port 10011); see
   [multi-node management](../docs/multi-node-management.md).
+
+## PolarStar: the cluster manager container
+
+The same image also contains `polarstar`, the cluster manager, selected with
+`LIGHTSTAR_ROLE=polarstar`. It never touches libvirt, storage or the node data
+stores: it serves the cluster dashboard, `/api/v1/nodes` and `/api/v1/cluster`
+on its own port and probes the LightStar nodes in its registry. Nodes work
+without a manager; the manager is an extra component.
+
+> A node also serves the same manager surface on 10011 by default (the
+> in-process form). With a dedicated manager, give every node
+> `LIGHTSTAR_CLUSTER_LISTEN=off`.
+
+`docker/docker-compose.polarstar.yml` is the ready-made deployment:
+
+```bash
+mkdir -p /opt/polarstar/conf          # registry and keys; keep it 0700
+docker compose -f docker/docker-compose.polarstar.yml up -d
+```
+
+On a host that also runs a node, layer that file over the node stack so one
+command brings up both (the service names stay distinct):
+
+```bash
+docker compose -f docker/docker-compose.yml \
+               -f docker/docker-compose.polarstar.yml up -d lightstar polarstar
+```
+
+The layout mirrors the node's `/opt` tree:
+
+| path | purpose |
+| --- | --- |
+| `${POLARSTAR_ROOT:-/opt/polarstar}/conf` → `/etc/polarstar` | admin users, `secret.key`, `session.json`, `cluster/{cluster.key,nodes.json}` |
+| `${LIGHTSTAR_ROOT:-/opt/lightstar}/cert` → `/var/lightstar/cert` (read-only) | optional TLS pair, normally the node's |
+
+`cluster/nodes.json` is the only file that cannot be rebuilt: it holds the
+registry and the encrypted service tokens. Back up the config volume; recreating
+the container without it means registering every node again.
+
+| env | default | meaning |
+| --- | --- | --- |
+| `POLARSTAR_ROOT` | `/opt/polarstar` | host directory of the config volume |
+| `POLARSTAR_LISTEN` | `0.0.0.0:10011` | manager listen address (`LIGHTSTAR_LISTEN`) |
+| `POLARSTAR_PROBE` | `30s` | interval between node probes |
+| `POLARSTAR_CLUSTER_CA` | empty | CA file for verifying node certificates; system roots when empty |
+| `POLARSTAR_INSECURE` | `0` | `1` skips node certificate verification (lab only) |
+
+The image `HEALTHCHECK` probes `LIGHTSTAR_LISTEN` through bash `/dev/tcp`, so it
+follows the port above without a curl dependency. The manager needs no
+`--cap-add`, no privileges and no libvirt socket.
+
+First start and registration:
+
+```bash
+# On the first start the entrypoint seeds /etc/polarstar/auth.json from the
+# packaged example, so the shipped admin password works: change it right after
+# the first login. To share the node's login, copy its conf/auth.json in before
+# the first start instead.
+
+# 1. On the node: one service token with the federation scopes.
+docker exec lightstar startctl token create polarstar-node \
+  --scope node-service --expires 720h
+
+# 2. On the manager: register the node once. The token is the one printed above;
+#    nodeId is filled in by the first successful probe.
+docker exec polarstar startctl --url https://127.0.0.1:10011 \
+  --user admin --password '<admin-password>' \
+  cluster node add --name node-a --url https://10.0.0.11:10010 --token lst_...
+```
+
+A node is identified by its own `nodeId` (generated once into
+`<node-conf>/cluster/node-id`), so registering the same node through another URL
+is rejected with `409 node_duplicate`. The manager's config volume also gets a
+`cluster/node-id`; the manager never registers itself, so that file can be
+ignored.
+
+### Verify the manager
+
+```bash
+curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:10011/api/health   # 200
+curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:10011/ui/login     # 200
+docker logs polarstar | grep 'cluster probe'          # node-a ready/recovered
+docker exec polarstar startctl --url https://127.0.0.1:10011 \
+  --user admin --password '<admin-password>' cluster node list
+```
+
+`10011` never serves the node API (`/api/v1/node/*`) and `10010` never serves the
+manager API, so the two dashboards stay independent. `TLS handshake error` in
+the manager log is normally a client rejecting the server certificate: mount a
+real pair in the cert volume, and keep the CA/insecure settings for the node
+federation direction only.
 
 ## Shape B: libvirt in a container as well
 

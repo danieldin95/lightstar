@@ -41,6 +41,7 @@ retaining their UUIDs and disk paths. See the
 - [Screenshots](#screenshots)
 - [AI-native test delivery](#ai-native-test-delivery)
 - [Run with Docker Compose](#run-with-docker-compose)
+  - [PolarStar cluster manager](#polarstar-cluster-manager)
   - [Upgrade](#upgrade)
 - [Dashboard and CLI](#dashboard-and-cli)
 - [Automation and project environments](#automation-and-project-environments)
@@ -115,6 +116,25 @@ For a native Linux installation, build the self-extracting package with
 `make bin` and follow the [binary installation guide](dist/README.md)
 ([中文](dist/README.zh-CN.md)).
 
+### PolarStar cluster manager
+
+The same image runs the cluster manager in its own container. It keeps its state
+under `/opt/polarstar/conf`, listens on 10011 and needs no libvirt access; the
+[container guide](docker/README.md#polarstar-the-cluster-manager-container) has
+the full reference.
+
+```bash
+mkdir -p /opt/polarstar/conf
+docker compose -f docker/docker-compose.polarstar.yml up -d
+
+# on a host that also runs a node: layer both files
+docker compose -f docker/docker-compose.yml \
+               -f docker/docker-compose.polarstar.yml up -d lightstar polarstar
+```
+
+Register each node once with `startctl cluster node add`, using a service token
+created with `--scope node-service`; a node works without a manager too.
+
 ### Upgrade
 
 Rebuild or pull the client image, then recreate only the client container; the
@@ -127,6 +147,9 @@ docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 
 When using the published image, run `docker compose pull lightstar` before the
 `up` command instead of building.
+The manager is upgraded the same way: recreate `polarstar` after
+pulling or building the image, and its config volume carries the node
+registry across the restart.
 
 ## Dashboard and CLI
 

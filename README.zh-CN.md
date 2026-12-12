@@ -34,6 +34,7 @@ Dashboard 的节点选择器、`startctl --host` 与 `zone.json` 均已移除，
 - [截图](#截图)
 - [面向 AI 的自动化测试](#面向-ai-的自动化测试)
 - [使用 Docker Compose 运行](#使用-docker-compose-运行)
+  - [PolarStar 集群管理面](#polarstar-集群管理面)
   - [升级](#升级)
 - [Dashboard 与 CLI](#dashboard-与-cli)
 - [自动化与项目环境](#自动化与项目环境)
@@ -100,6 +101,24 @@ LIGHTSTAR_SOCKET=/var/run/libvirt \
 若要在 Linux 上原生安装，请用 `make bin` 构建自解压安装包，并遵循
 [二进制安装指南](dist/README.zh-CN.md)。
 
+### PolarStar 集群管理面
+
+同一个镜像也能以独立容器运行集群管理面。它的状态放在 `/opt/polarstar/conf`，
+监听 10011，不需要 libvirt；完整说明见
+[容器指南](docker/README.zh-CN.md#polarstar集群管理面容器)。
+
+```bash
+mkdir -p /opt/polarstar/conf
+docker compose -f docker/docker-compose.polarstar.yml up -d
+
+# 与节点同机部署时叠加两个文件
+docker compose -f docker/docker-compose.yml \
+               -f docker/docker-compose.polarstar.yml up -d lightstar polarstar
+```
+
+节点用带 `node-service` scope 的 service token 登记一次即可
+（`startctl cluster node add`）；没有管理面时节点也能独立工作。
+
 ### 升级
 
 重新构建或拉取客户端镜像，然后仅重建客户端容器；配置、证书和数据存储卷会被
@@ -112,6 +131,7 @@ docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 
 使用已发布的镜像时，请在 `up` 命令之前执行 `docker compose pull lightstar`，
 而不是本地构建。
+管理面同理：拉取或构建镜像后重建 `polarstar`，节点注册表随配置卷保留。
 
 ## Dashboard 与 CLI
 
