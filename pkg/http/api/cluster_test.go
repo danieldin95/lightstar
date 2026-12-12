@@ -868,3 +868,50 @@ func TestClusterNodeLifecycleAPI(t *testing.T) {
 		t.Fatalf("delete added node = %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestClusterAddRejectsDuplicateNode(t *testing.T) {
+	oldEnabled := localNodeEnabled
+	SetLocalNodeEnabled(false)
+	t.Cleanup(func() { SetLocalNodeEnabled(oldEnabled) })
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	router := federationRouter()
+	identity := schema.NodeIdentity{NodeID: "nid-same", Version: schema.Version{Version: "2.0.2"}}
+	facts := schema.NodeFacts{Instances: schema.NodeInstanceStats{Total: 1}}
+	instances := schema.ListInstance{Items: []schema.Instance{{UUID: "uuid-1", Name: "web-1"}}}
+	first := fakeNodeServer(t, identity, facts, instances)
+	second := fakeNodeServer(t, identity, facts, instances)
+	// 127.1 and 127.0.0.01 are loopback aliases accepted by the URL guard,
+	// while both httptest servers listen on 127.0.0.1. This models the same
+	// node reached through two different addresses.
+	firstURL := strings.Replace(first.URL, "127.0.0.1", "127.1", 1)
+	secondURL := strings.Replace(second.URL, "127.0.0.1", "127.0.0.01", 1)
+	call := func(body string) *httptest.ResponseRecorder {
+		return serveAPI(router, basicRequest("POST", "http://lightstar/api/v1/nodes", "admin", password, body))
+	}
+
+	w := call(`{"name":"node-a","url":"` + firstURL + `","token":"lst_a"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("first add = %d %s", w.Code, w.Body.String())
+	}
+	// Same node identity behind a different address must be rejected and the
+	// temporary registration rolled back.
+	w = call(`{"name":"node-b","url":"` + secondURL + `","token":"lst_b"}`)
+	if w.Code != http.StatusConflict || decodeError(t, w.Body.String()).Error.Code != "node_duplicate" {
+		t.Fatalf("duplicate identity = %d %s", w.Code, w.Body.String())
+	}
+	if _, ok := cluster.Get("node-b"); ok {
+		t.Fatal("duplicate node registration was left behind")
+	}
+	if node, ok := cluster.Get("node-a"); !ok || node.NodeID != "nid-same" {
+		t.Fatalf("first node = %+v ok=%v", node, ok)
+	}
+	// The same listener under yet another name is also rejected by URL.
+	w = call(`{"name":"node-c","url":"` + firstURL + `","token":"lst_c"}`)
+	if w.Code != http.StatusBadRequest || decodeError(t, w.Body.String()).Error.Code != "invalid_node" {
+		t.Fatalf("duplicate url = %d %s", w.Code, w.Body.String())
+	}
+	if _, ok := cluster.Get("node-c"); ok {
+		t.Fatal("duplicate URL registration was left behind")
+	}
+}

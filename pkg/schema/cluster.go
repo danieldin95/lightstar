@@ -29,6 +29,7 @@ type NodeStatus struct {
 type ClusterNode struct {
 	Name         string             `json:"name"`
 	URL          string             `json:"url"`
+	NodeID       string             `json:"nodeId,omitempty"`
 	TokenID      string             `json:"tokenId,omitempty"`
 	Token        string             `json:"token,omitempty"`
 	Labels       map[string]string  `json:"labels,omitempty"`

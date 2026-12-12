@@ -214,6 +214,19 @@ func (Cluster) AddNode(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		node, _ = service.SERVICE.Cluster.Get(data.Name)
 	}
+	// The probe reveals the node's stable identity. If the same node was
+	// already registered under another name/address, undo this registration
+	// and report which entry owns it.
+	if node.NodeID != "" {
+		for _, other := range service.SERVICE.Cluster.List() {
+			if other.Name != node.Name && other.NodeID == node.NodeID {
+				_ = service.SERVICE.Cluster.Del(node.Name)
+				ErrorJson(w, http.StatusConflict, "node_duplicate",
+					fmt.Sprintf("node is already registered as %q", other.Name))
+				return
+			}
+		}
+	}
 	w.WriteHeader(http.StatusCreated)
 	ResponseJson(w, sanitizeNode(node))
 }
@@ -496,6 +509,7 @@ func refreshNode(name string) (schema.ClusterNode, error) {
 	}
 	facts.Node = name
 	facts.NodeID = identity.NodeID
+	service.SERVICE.Cluster.SetNodeID(name, identity.NodeID)
 	now := time.Now().Format(time.RFC3339)
 	status := schema.NodeStatus{State: schema.NodeStateReady, LastSeenAt: now}
 	service.SERVICE.Cluster.Observe(name, status, identity.Version, identity.Capabilities, &facts)

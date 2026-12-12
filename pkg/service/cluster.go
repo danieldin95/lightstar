@@ -31,6 +31,7 @@ var clusterNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 // deliberately not persisted.
 type clusterRecord struct {
 	URL       string            `json:"url"`
+	NodeID    string            `json:"nodeId,omitempty"`
 	TokenID   string            `json:"tokenId,omitempty"`
 	Token     string            `json:"token,omitempty"`
 	Labels    map[string]string `json:"labels,omitempty"`
@@ -99,6 +100,7 @@ func (c *Cluster) Load(dir string) error {
 		c.Nodes[name] = &schema.ClusterNode{
 			Name:      name,
 			URL:       strings.TrimRight(rec.URL, "/"),
+			NodeID:    rec.NodeID,
 			TokenID:   rec.TokenID,
 			Token:     string(token),
 			Labels:    rec.Labels,
@@ -189,6 +191,7 @@ func (c *Cluster) saveLocked() error {
 		}
 		records[name] = clusterRecord{
 			URL:       node.URL,
+			NodeID:    node.NodeID,
 			TokenID:   node.TokenID,
 			Token:     sealed,
 			Labels:    node.Labels,
@@ -225,6 +228,10 @@ func (c *Cluster) Add(node schema.ClusterNode) error {
 	if _, ok := c.Nodes[node.Name]; ok {
 		return fmt.Errorf("node %q already exists", node.Name)
 	}
+	if other := c.urlConflictLocked(node.URL, ""); other != "" {
+		return fmt.Errorf("node url is already registered as %q", other)
+	}
+	node.NodeID = ""
 	node.Status = schema.NodeStatus{State: schema.NodeStateUnknown}
 	now := time.Now().Format(time.RFC3339)
 	node.CreatedAt = now
@@ -252,6 +259,7 @@ func (c *Cluster) Update(name string, patch schema.ClusterNode) error {
 	candidate := *old
 	candidate.Labels = old.Labels
 	candidate.Disabled = old.Disabled
+	candidate.NodeID = old.NodeID
 	if strings.TrimSpace(patch.URL) != "" {
 		candidate.URL = strings.TrimRight(strings.TrimSpace(patch.URL), "/")
 	}
@@ -268,6 +276,9 @@ func (c *Cluster) Update(name string, patch schema.ClusterNode) error {
 	if err := validateClusterNode(&candidate, true); err != nil {
 		return err
 	}
+	if other := c.urlConflictLocked(candidate.URL, name); other != "" {
+		return fmt.Errorf("node url is already registered as %q", other)
+	}
 	candidate.UpdatedAt = time.Now().Format(time.RFC3339)
 	c.Nodes[name] = &candidate
 	if err := c.saveLocked(); err != nil {
@@ -275,6 +286,40 @@ func (c *Cluster) Update(name string, patch schema.ClusterNode) error {
 		return err
 	}
 	return nil
+}
+
+// urlConflictLocked returns another node that already uses rawURL. The check is
+// case-insensitive on the normalized URL so the same listener cannot be
+// registered twice under different names.
+func (c *Cluster) urlConflictLocked(rawURL, except string) string {
+	target := strings.TrimRight(strings.TrimSpace(rawURL), "/")
+	for name, node := range c.Nodes {
+		if name == except {
+			continue
+		}
+		if strings.EqualFold(strings.TrimRight(node.URL, "/"), target) {
+			return name
+		}
+	}
+	return ""
+}
+
+// SetNodeID records the stable identity reported by a successful probe. It
+// persists the id in nodes.json so duplicate detection survives a manager
+// restart; a write failure is logged but does not fail the probe.
+func (c *Cluster) SetNodeID(name, nodeID string) {
+	c.Lock.Lock()
+	defer c.Lock.Unlock()
+	node, ok := c.Nodes[name]
+	if !ok || node.NodeID == nodeID || nodeID == "" {
+		return
+	}
+	old := node.NodeID
+	node.NodeID = nodeID
+	if err := c.saveLocked(); err != nil {
+		node.NodeID = old
+		libstar.Warn("Cluster.SetNodeID %s: %v", name, err)
+	}
 }
 
 // SetDisabled parks or resumes a registered node. A disabled node stays in the

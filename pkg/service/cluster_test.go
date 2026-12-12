@@ -469,3 +469,39 @@ func TestClusterDisableEnable(t *testing.T) {
 		t.Fatal("missing node was disabled")
 	}
 }
+
+func TestClusterDuplicateURLAndNodeID(t *testing.T) {
+	c := clusterFixture(t)
+	addRemoteNode(t, c, "node-a", "https://10.0.0.5:10010", "lst_token_a")
+	if err := c.Add(schema.ClusterNode{Name: "node-b", URL: "https://10.0.0.5:10010/", Token: "lst_token_b"}); err == nil {
+		t.Fatal("same URL was registered twice")
+	}
+	if err := c.Update("node-a", schema.ClusterNode{URL: "https://10.0.0.5:10010"}); err != nil {
+		t.Fatalf("update same url: %v", err)
+	}
+
+	c.SetNodeID("node-a", "nid-same")
+	if after, _ := c.Get("node-a"); after.NodeID != "nid-same" {
+		t.Fatalf("node id = %q", after.NodeID)
+	}
+	// The id survives a reload and an unrelated update.
+	reloaded := &Cluster{}
+	if err := reloaded.Load(c.Dir); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if after, _ := reloaded.Get("node-a"); after.NodeID != "nid-same" {
+		t.Fatalf("reloaded node id = %q", after.NodeID)
+	}
+	if err := reloaded.Update("node-a", schema.ClusterNode{Labels: map[string]string{"env": "test"}}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if after, _ := reloaded.Get("node-a"); after.NodeID != "nid-same" {
+		t.Fatalf("update lost node id: %q", after.NodeID)
+	}
+	if err := reloaded.Add(schema.ClusterNode{Name: "node-c", URL: "https://10.0.0.6:10010", Token: "lst_token_c"}); err != nil {
+		t.Fatalf("add node-c: %v", err)
+	}
+	if err := reloaded.Update("node-c", schema.ClusterNode{URL: "https://10.0.0.5:10010"}); err == nil {
+		t.Fatal("update accepted an existing URL")
+	}
+}

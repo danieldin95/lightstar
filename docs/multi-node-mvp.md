@@ -109,7 +109,7 @@ Dashboard / startctl / curl
 | 方法 | 路径 | 语义 | 约束 |
 | --- | --- | --- | --- |
 | GET | `/api/v1/nodes` | 注册表 + 最近探测状态 | 不逐个实时探测 |
-| POST | `/api/v1/nodes` | 登记 `{name,url,token,labels}` | 同名幂等；token 只写不回显 |
+| POST | `/api/v1/nodes` | 登记 `{name,url,token,labels}` | 同名、同 URL 直接拒绝；探测后按节点 `nodeId` 拒绝同一节点换地址重复登记（409 `node_duplicate`）；token 只写不回显 |
 | GET | `/api/v1/nodes/{node}` | 节点详情（凭据脱敏） | — |
 | PATCH | `/api/v1/nodes/{node}` | labels / url / token 轮换 | 改 url 触发重探测 |
 | POST | `/api/v1/nodes/{node}/disable` | 停用节点：停止探测、聚合读跳过，保留注册与最后事实 | 幂等 |
@@ -357,7 +357,7 @@ UI 验证（当前 PolarStar 镜像）：headless Chrome 以管理员会话访�
    ```
 
 4. 证书可信时用 `-cluster:ca <ca.pem>`；`-cluster:insecure` 只用于实验环境。
-5. `startctl cluster node list` 显示 `ready` 即接入成功。
+5. `startctl cluster node list` 显示 `ready` 即接入成功。同一节点即使换用不同地址（IP/DNS/端口别名）再次登记，管理面会探测其 `nodeId` 并返回 409 `node_duplicate`，临时注册会自动回滚；重复 URL 在写入注册表前即被拒绝。
 6. 节点生命周期：
 
    ```bash
