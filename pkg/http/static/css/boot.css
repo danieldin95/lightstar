@@ -597,6 +597,10 @@ hr,
 input[type="checkbox"] {
     width: .9rem;
     height: .9rem;
+    /* Permission-group rows put the box in a flex label. Long scope lists
+       (the node-service preset wraps onto two lines) would otherwise shrink
+       the checkbox and round it into a different shape than the others. */
+    flex: 0 0 auto;
     margin: 0;
     vertical-align: middle;
     appearance: none;
