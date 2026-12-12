@@ -11,12 +11,29 @@ import (
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/storage"
 	"github.com/gorilla/mux"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 )
+
+// httpErrorWriter filters the net/http TLS-handshake noise produced by probes
+// that open a TCP connection and close it without a ClientHello (the Docker
+// healthcheck does exactly this every 30s). Every other server error is still
+// logged through libstar.
+type httpErrorWriter struct{}
+
+func (httpErrorWriter) Write(p []byte) (int, error) {
+	line := strings.TrimSpace(string(p))
+	if strings.Contains(line, "TLS handshake error") &&
+		(strings.HasSuffix(line, "EOF") || strings.HasSuffix(line, "connection reset by peer")) {
+		return len(p), nil
+	}
+	libstar.Warn("http: %s", line)
+	return len(p), nil
+}
 
 type historyResponseWriter struct {
 	http.ResponseWriter
@@ -149,8 +166,9 @@ func (h *Server) Initialize() {
 	r := h.Router()
 	if h.server == nil {
 		h.server = &http.Server{
-			Addr:    h.listen,
-			Handler: r,
+			Addr:     h.listen,
+			Handler:  r,
+			ErrorLog: log.New(httpErrorWriter{}, "", 0),
 		}
 	}
 	// The cluster listener (PolarStar) serves only the manager API and its own
