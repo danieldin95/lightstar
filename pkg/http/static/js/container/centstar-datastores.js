@@ -1,0 +1,118 @@
+import {CentStarPage, stateClass, stateLabel} from "./centstar-guests.js";
+
+// Storage pools aggregated across nodes. Read-only: the page only reports
+// capacity and allocation, no operation is routed from here.
+export class DataStores extends CentStarPage {
+    // {
+    //    parent: "#container",
+    // }
+    constructor(props) {
+        super(Object.assign({
+            parent: "#container",
+            title: "local datastores",
+            description: "cluster datastores description",
+            icon: "bi-hdd-stack",
+            tone: "tone-violet",
+            filter: "filter cluster datastores",
+            loading: "loading cluster datastores",
+            empty: "no cluster datastores",
+            failed: "failed to load cluster datastores",
+            count: "cluster datastores count",
+        }, props || {}));
+        this.render();
+        this.loading();
+    }
+
+    headers() {
+        return `
+                            <th>{{'node' | i}}</th>
+                            <th>{{'name' | i}}</th>
+                            <th>{{'type' | i}}</th>
+                            <th>{{'state' | i}}</th>
+                            <th>{{'capacity' | i}}</th>
+                            <th>{{'available' | i}}</th>
+                            <th>{{'used percent' | i}}</th>`;
+    }
+
+    columnCount() {
+        return 7;
+    }
+
+    fetch(done, fail) {
+        this.api.datastores(done, fail);
+    }
+
+    normalize(resp) {
+        const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+        return items.map((item) => {
+            item = item || {};
+            const node = item.node ? String(item.node) : "";
+            const name = item.name ? String(item.name) : "";
+            const type = item.type ? String(item.type) : "";
+            const state = item.state ? String(item.state).toLowerCase() : "unknown";
+            const capacity = Number(item.capacity) || 0;
+            const available = Number(item.available) || 0;
+            // Pools may report allocation as 0 while capacity-available is
+            // meaningful; the node dashboard uses the same fallback.
+            const used = Number(item.allocation) || Math.max(0, capacity - available);
+            const percent = capacity > 0 ? Math.min(100, Math.max(0, used / capacity * 100)) : 0;
+            let tone = "";
+            if (percent >= 90) {
+                tone = "is-danger";
+            } else if (percent >= 75) {
+                tone = "is-warn";
+            }
+            return {
+                node,
+                local: node === "localhost",
+                uuid: item.uuid ? String(item.uuid) : "",
+                name,
+                type: type || "—",
+                state,
+                stateClass: stateClass(state),
+                stateLabel: stateLabel(state),
+                capacity,
+                available,
+                usedPct: capacity > 0 ? `${percent.toFixed(1)}%` : "—",
+                usedWidth: percent.toFixed(1),
+                usedTone: tone,
+                usedTitle: `${percent.toFixed(1)}%`,
+                search: [node, name, type, state].join(" ").toLowerCase(),
+            };
+        });
+    }
+
+    renderRows(items) {
+        $(this.id("#table-body")).html(this.compile(`
+            {{if (items.length === 0)}}
+            <tr id="empty-row"><td colspan="7" class="text-center text-muted">
+                <i class="bi bi-hdd-stack" aria-hidden="true"></i>
+                {{'no cluster datastores' | i}}
+            </td></tr>
+            {{/if}}
+            {{each items v}}
+            <tr class="js-row" data-search="{{v.search}}" data-node="{{v.node}}" data-name="{{v.name}}">
+                <td class="cell-zone-name text-nowrap">
+                    <span class="zone-name">{{v.node}}</span>
+                    {{if v.local}}<span class="zone-role-badge is-local">{{'local' | i}}</span>{{/if}}
+                </td>
+                <td>{{v.name}}</td>
+                <td>{{v.type}}</td>
+                <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>
+                <td class="text-nowrap">{{if v.capacity}}{{v.capacity | prettyByte}}{{else}}—{{/if}}</td>
+                <td class="text-nowrap">{{if v.capacity}}{{v.available | prettyByte}}{{else}}—{{/if}}</td>
+                <td class="text-nowrap">
+                    <span>{{v.usedPct}}</span>
+                    {{if v.capacity}}
+                    <div class="ds-usage-bar d-inline-block align-middle ml-2" style="width:70px" title="{{v.usedTitle}}">
+                        <span class="{{v.usedTone}}" style="width:{{v.usedWidth}}%"></span>
+                    </div>
+                    {{/if}}
+                </td>
+            </tr>
+            {{/each}}
+            <tr id="filter-empty" class="d-none">
+                <td colspan="7" class="text-center text-muted">{{'no matching entries' | i}}</td>
+            </tr>`, {items: items}));
+    }
+}

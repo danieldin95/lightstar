@@ -150,3 +150,29 @@ type ClusterHealth struct {
 	Nodes       []ClusterNode `json:"nodes"`
 	GeneratedAt string        `json:"generatedAt"`
 }
+
+// ClusterNetwork is one network in the aggregated cluster view.
+type ClusterNetwork struct {
+	Node string `json:"node"`
+	Network
+}
+
+// ListClusterNetwork is the aggregated network list response.
+type ListClusterNetwork struct {
+	Items    []ClusterNetwork `json:"items"`
+	Metadata ClusterMeta      `json:"metadata"`
+	Errors   []ClusterError   `json:"errors,omitempty"`
+}
+
+// ClusterDataStore is one datastore in the aggregated cluster view.
+type ClusterDataStore struct {
+	Node string `json:"node"`
+	DataStore
+}
+
+// ListClusterDataStore is the aggregated datastore list response.
+type ListClusterDataStore struct {
+	Items    []ClusterDataStore `json:"items"`
+	Metadata ClusterMeta        `json:"metadata"`
+	Errors   []ClusterError     `json:"errors,omitempty"`
+}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/binary"
+	"errors"
 	"net"
 	"net/http"
 	"sort"
@@ -322,30 +323,12 @@ func (net Network) execute(w http.ResponseWriter, uuid, action string) {
 	}
 	defer netvir.Free()
 
-	switch action {
-	case "start":
-		if err := netvir.Create(); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+	if err := applyNetworkAction(netvir, action); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, errUnsupportedAction) {
+			status = http.StatusBadRequest
 		}
-	case "destroy":
-		if err := netvir.Destroy(); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	case "remove":
-		if err := netvir.Destroy(); err != nil {
-			libstar.Warn("Network.Remove destroy %s", err)
-		}
-		if err := netvir.Undefine(); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if err := schema.AUTOSTART.Remove(schema.AutostartNetwork, netvir.Name); err != nil {
-			libstar.Warn("Network.Remove autostart %s", err)
-		}
-	default:
-		http.Error(w, "unsupported action", http.StatusBadRequest)
+		http.Error(w, err.Error(), status)
 		return
 	}
 	ResponseMsg(w, 0, "success")

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/network"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/storage"
@@ -22,7 +24,7 @@ type Node struct{}
 
 var nodeStartedAt = time.Now().Format(time.RFC3339)
 
-var nodeCapabilities = []string{"identity", "facts", "instances"}
+var nodeCapabilities = []string{"identity", "facts", "instances", "networks", "datastores", "actions"}
 
 // SetNodeStartedAt lets the process record its real start time once at boot.
 func SetNodeStartedAt(value string) {
@@ -35,6 +37,13 @@ func (Node) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/node/identity", Node{}.Identity).Methods("GET")
 	router.HandleFunc("/api/v1/node/facts", Node{}.Facts).Methods("GET")
 	router.HandleFunc("/api/v1/node/instances", Node{}.Instances).Methods("GET")
+	router.HandleFunc("/api/v1/node/instances/{id}", Node{}.Instance).Methods("GET")
+	router.HandleFunc("/api/v1/node/instances/{id}/action", Node{}.InstanceAction).Methods("POST")
+	router.HandleFunc("/api/v1/node/instances/{id}", Node{}.InstanceDelete).Methods("DELETE")
+	router.HandleFunc("/api/v1/node/networks", Node{}.Networks).Methods("GET")
+	router.HandleFunc("/api/v1/node/networks/{name}/action", Node{}.NetworkAction).Methods("POST")
+	router.HandleFunc("/api/v1/node/networks/{name}", Node{}.NetworkDelete).Methods("DELETE")
+	router.HandleFunc("/api/v1/node/datastores", Node{}.Datastores).Methods("GET")
 }
 
 // nodeScopeAllowed accepts an administrator session or a service token that
@@ -243,4 +252,149 @@ func readBootID() string {
 		return ""
 	}
 	return strings.TrimSpace(string(data))
+}
+
+// Instance returns one guest to a cluster manager.
+func (Node) Instance(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeInstancesR) {
+		return
+	}
+	id, _ := GetArg(r, "id")
+	instance, err := localInstanceGet(id)
+	if err != nil {
+		ErrorJson(w, http.StatusNotFound, "instance_not_found", err.Error())
+		return
+	}
+	ResponseJson(w, instance)
+}
+
+// InstanceAction executes a guest power action for a cluster manager.
+func (Node) InstanceAction(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeInstancesRW) {
+		return
+	}
+	id, _ := GetArg(r, "id")
+	body := struct {
+		Action string `json:"action"`
+	}{}
+	if err := GetData(r, &body); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	dom, err := lookupGuest(id)
+	if err != nil {
+		ErrorJson(w, http.StatusNotFound, "instance_not_found", err.Error())
+		return
+	}
+	defer dom.Free()
+	if err := applyInstanceAction(dom, body.Action); err != nil {
+		status := http.StatusInternalServerError
+		code := "instance_action_failed"
+		if errors.Is(err, errUnsupportedAction) {
+			status = http.StatusBadRequest
+			code = "unsupported_action"
+		}
+		ErrorJson(w, status, code, err.Error())
+		return
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+// InstanceDelete removes an inactive guest and its owned disks.
+func (Node) InstanceDelete(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeInstancesRW) {
+		return
+	}
+	id, _ := GetArg(r, "id")
+	status, err := localInstanceDelete(id)
+	if err != nil {
+		code := "instance_delete_failed"
+		switch status {
+		case http.StatusNotFound:
+			code = "instance_not_found"
+		case http.StatusConflict:
+			code = "instance_active"
+		case 0:
+			status = http.StatusInternalServerError
+		}
+		ErrorJson(w, status, code, err.Error())
+		return
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+// Networks returns the node's virtual networks to a cluster manager.
+func (Node) Networks(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeNetworksR) {
+		return
+	}
+	list, err := localNetworkList()
+	if err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "network_list_failed", err.Error())
+		return
+	}
+	ResponseJson(w, list)
+}
+
+// NetworkAction starts, stops or removes one network.
+func (Node) NetworkAction(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeNetworksRW) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	body := struct {
+		Action string `json:"action"`
+	}{}
+	if err := GetData(r, &body); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	hyper, err := network.GetHyper()
+	if err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "network_action_failed", err.Error())
+		return
+	}
+	net, err := hyper.LookupNetwork(name)
+	if err != nil {
+		ErrorJson(w, http.StatusNotFound, "network_not_found", err.Error())
+		return
+	}
+	defer net.Free()
+	if err := applyNetworkAction(net, body.Action); err != nil {
+		status := http.StatusInternalServerError
+		code := "network_action_failed"
+		if errors.Is(err, errUnsupportedAction) {
+			status = http.StatusBadRequest
+			code = "unsupported_action"
+		}
+		ErrorJson(w, status, code, err.Error())
+		return
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+// NetworkDelete removes one virtual network from the node.
+func (Node) NetworkDelete(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeNetworksRW) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	if err := localNetworkDelete(name); err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "network_delete_failed", err.Error())
+		return
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+// Datastores returns the node's datastores to a cluster manager.
+func (Node) Datastores(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeDatastoresR) {
+		return
+	}
+	list, err := localDatastoreList()
+	if err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "datastore_list_failed", err.Error())
+		return
+	}
+	ResponseJson(w, list)
 }

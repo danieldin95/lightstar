@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/danieldin95/lightstar/pkg/network"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/gorilla/mux"
@@ -91,6 +94,13 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/nodes/{node}/probe", Cluster{}.ProbeNode).Methods("POST")
 	router.HandleFunc("/api/v1/nodes/{node}/facts", Cluster{}.NodeFacts).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/instances", Cluster{}.Instances).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/instances/{id}", Cluster{}.Instance).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/instances/{id}/action", Cluster{}.InstanceAction).Methods("POST")
+	router.HandleFunc("/api/v1/cluster/instances/{id}", Cluster{}.DeleteInstance).Methods("DELETE")
+	router.HandleFunc("/api/v1/cluster/networks", Cluster{}.Networks).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/networks/{name}/action", Cluster{}.NetworkAction).Methods("POST")
+	router.HandleFunc("/api/v1/cluster/networks/{name}", Cluster{}.DeleteNetwork).Methods("DELETE")
+	router.HandleFunc("/api/v1/cluster/datastores", Cluster{}.Datastores).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/health", Cluster{}.Health).Methods("GET")
 }
 
@@ -430,19 +440,41 @@ func fetchNodeInstances(node schema.ClusterNode) (schema.ListInstance, error) {
 }
 
 func nodeGetJSON(node schema.ClusterNode, path string, out interface{}) error {
+	return nodeRequestJSON(node, http.MethodGet, path, nil, out)
+}
+
+// nodeRequestJSON calls one federation endpoint on a node. Reads use a short
+// deadline; actions and deletes get a longer one because libvirt can take a few
+// seconds to shut a guest down.
+func nodeRequestJSON(node schema.ClusterNode, method, path string, body interface{}, out interface{}) error {
 	client, err := clusterHTTPClient()
 	if err != nil {
 		return &probeError{code: "node_unavailable", message: err.Error()}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	timeout := 2 * time.Second
+	if method != http.MethodGet {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return &probeError{code: "node_error", message: err.Error()}
+		}
+		reader = bytes.NewReader(data)
+	}
 	url := strings.TrimRight(node.URL, "/") + path
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, method, url, reader)
 	if err != nil {
 		return &probeError{code: "node_unavailable", message: err.Error()}
 	}
 	req.Header.Set("Authorization", "Bearer "+node.Token)
 	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return classifyNetError(err)
@@ -467,6 +499,10 @@ func nodeGetJSON(node schema.ClusterNode, path string, out interface{}) error {
 			probe.message = fmt.Sprintf("node returned HTTP %d: %.200s", resp.StatusCode, strings.TrimSpace(string(body)))
 		}
 		return probe
+	}
+	if out == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return &probeError{code: "node_error", message: "invalid node response: " + err.Error()}
@@ -613,4 +649,384 @@ func pageItems(items []schema.ClusterInstance, offset, limit int) []schema.Clust
 		end = len(items)
 	}
 	return items[offset:end]
+}
+
+// ---- guest / network / datastore management ------------------------------
+
+// clusterTargetNode resolves the node that owns an operation. Instance and
+// network actions always name a node; silently picking one would be ambiguous
+// because names are node-scoped.
+func clusterTargetNode(w http.ResponseWriter, r *http.Request, name string) (schema.ClusterNode, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = strings.TrimSpace(r.URL.Query().Get("node"))
+	}
+	if name == "" {
+		ErrorJson(w, http.StatusBadRequest, "ambiguous_node", "node is required for this operation")
+		return schema.ClusterNode{}, false
+	}
+	if name == schema.LocalNodeName {
+		return schema.ClusterNode{Name: schema.LocalNodeName}, true
+	}
+	node, ok := service.SERVICE.Cluster.Get(name)
+	if !ok {
+		ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+		return schema.ClusterNode{}, false
+	}
+	return node, true
+}
+
+func writeClusterOpError(w http.ResponseWriter, err error) {
+	probe := asProbeError(err)
+	status := http.StatusBadGateway
+	code := "node_error"
+	switch probe.code {
+	case "node_auth":
+		status, code = http.StatusBadGateway, "node_auth"
+	case "node_unavailable":
+		status, code = http.StatusServiceUnavailable, "node_unavailable"
+	case "node_timeout":
+		status, code = http.StatusGatewayTimeout, "node_timeout"
+	case "capability_missing":
+		status, code = http.StatusBadGateway, "capability_missing"
+	}
+	ErrorJson(w, status, code, probe.message)
+}
+
+// Instance returns one guest and the node that owns it.
+func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	id, _ := GetArg(r, "id")
+	node, ok := clusterTargetNode(w, r, "")
+	if !ok {
+		return
+	}
+	instance := schema.Instance{}
+	if node.Name == schema.LocalNodeName {
+		value, err := localInstanceGet(id)
+		if err != nil {
+			ErrorJson(w, http.StatusNotFound, "instance_not_found", err.Error())
+			return
+		}
+		instance = value
+	} else {
+		path := "/api/v1/node/instances/" + url.PathEscape(id)
+		if err := nodeGetJSON(node, path, &instance); err != nil {
+			writeClusterOpError(w, err)
+			return
+		}
+	}
+	ResponseJson(w, schema.ClusterInstance{Node: node.Name, Instance: instance})
+}
+
+// InstanceAction runs a power action on the guest's owning node.
+func (Cluster) InstanceAction(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	id, _ := GetArg(r, "id")
+	body := struct {
+		Node   string `json:"node"`
+		Action string `json:"action"`
+	}{}
+	if err := GetData(r, &body); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	node, ok := clusterTargetNode(w, r, body.Node)
+	if !ok {
+		return
+	}
+	if node.Name == schema.LocalNodeName {
+		dom, err := lookupGuest(id)
+		if err != nil {
+			ErrorJson(w, http.StatusNotFound, "instance_not_found", err.Error())
+			return
+		}
+		defer dom.Free()
+		if err := applyInstanceAction(dom, body.Action); err != nil {
+			status, code := http.StatusInternalServerError, "instance_action_failed"
+			if errors.Is(err, errUnsupportedAction) {
+				status, code = http.StatusBadRequest, "unsupported_action"
+			}
+			ErrorJson(w, status, code, err.Error())
+			return
+		}
+	} else {
+		path := "/api/v1/node/instances/" + url.PathEscape(id) + "/action"
+		if err := nodeRequestJSON(node, http.MethodPost, path,
+			map[string]string{"action": body.Action}, nil); err != nil {
+			writeClusterOpError(w, err)
+			return
+		}
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+// DeleteInstance removes an inactive guest from its owning node.
+func (Cluster) DeleteInstance(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	id, _ := GetArg(r, "id")
+	node, ok := clusterTargetNode(w, r, "")
+	if !ok {
+		return
+	}
+	if node.Name == schema.LocalNodeName {
+		status, err := localInstanceDelete(id)
+		if err != nil {
+			if status == 0 {
+				status = http.StatusInternalServerError
+			}
+			ErrorJson(w, status, "instance_delete_failed", err.Error())
+			return
+		}
+	} else {
+		path := "/api/v1/node/instances/" + url.PathEscape(id)
+		if err := nodeRequestJSON(node, http.MethodDelete, path, nil, nil); err != nil {
+			writeClusterOpError(w, err)
+			return
+		}
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+// Networks aggregates virtual networks across nodes.
+func (Cluster) Networks(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	items := make([]schema.ClusterNetwork, 0, 32)
+	var itemsLock sync.Mutex
+	results, errs := aggregateNodeRead(r,
+		func() (int, error) {
+			list, err := localNetworkList()
+			if err != nil {
+				return 0, err
+			}
+			itemsLock.Lock()
+			for _, item := range list.Items {
+				items = append(items, schema.ClusterNetwork{Node: schema.LocalNodeName, Network: item})
+			}
+			itemsLock.Unlock()
+			return len(list.Items), nil
+		},
+		func(node schema.ClusterNode) (int, error) {
+			list := schema.ListNetwork{}
+			if err := nodeGetJSON(node, "/api/v1/node/networks", &list); err != nil {
+				return 0, err
+			}
+			itemsLock.Lock()
+			for _, item := range list.Items {
+				items = append(items, schema.ClusterNetwork{Node: node.Name, Network: item})
+			}
+			itemsLock.Unlock()
+			return len(list.Items), nil
+		})
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Node != items[j].Node {
+			return items[i].Node < items[j].Node
+		}
+		return items[i].Name < items[j].Name
+	})
+	ResponseJson(w, schema.ListClusterNetwork{
+		Items:    items,
+		Metadata: newClusterMeta(len(items), results, errs),
+		Errors:   errs,
+	})
+}
+
+// NetworkAction starts, stops or removes one network on its owning node.
+func (Cluster) NetworkAction(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	body := struct {
+		Node   string `json:"node"`
+		Action string `json:"action"`
+	}{}
+	if err := GetData(r, &body); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	node, ok := clusterTargetNode(w, r, body.Node)
+	if !ok {
+		return
+	}
+	if node.Name == schema.LocalNodeName {
+		hyper, err := network.GetHyper()
+		if err != nil {
+			ErrorJson(w, http.StatusInternalServerError, "network_action_failed", err.Error())
+			return
+		}
+		net, err := hyper.LookupNetwork(name)
+		if err != nil {
+			ErrorJson(w, http.StatusNotFound, "network_not_found", err.Error())
+			return
+		}
+		defer net.Free()
+		if err := applyNetworkAction(net, body.Action); err != nil {
+			status, code := http.StatusInternalServerError, "network_action_failed"
+			if errors.Is(err, errUnsupportedAction) {
+				status, code = http.StatusBadRequest, "unsupported_action"
+			}
+			ErrorJson(w, status, code, err.Error())
+			return
+		}
+	} else {
+		path := "/api/v1/node/networks/" + url.PathEscape(name) + "/action"
+		if err := nodeRequestJSON(node, http.MethodPost, path,
+			map[string]string{"action": body.Action}, nil); err != nil {
+			writeClusterOpError(w, err)
+			return
+		}
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+// DeleteNetwork removes a virtual network from its owning node.
+func (Cluster) DeleteNetwork(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	node, ok := clusterTargetNode(w, r, "")
+	if !ok {
+		return
+	}
+	if node.Name == schema.LocalNodeName {
+		if err := localNetworkDelete(name); err != nil {
+			ErrorJson(w, http.StatusInternalServerError, "network_delete_failed", err.Error())
+			return
+		}
+	} else {
+		path := "/api/v1/node/networks/" + url.PathEscape(name)
+		if err := nodeRequestJSON(node, http.MethodDelete, path, nil, nil); err != nil {
+			writeClusterOpError(w, err)
+			return
+		}
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+// Datastores aggregates datastores across nodes.
+func (Cluster) Datastores(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	items := make([]schema.ClusterDataStore, 0, 32)
+	var itemsLock sync.Mutex
+	results, errs := aggregateNodeRead(r,
+		func() (int, error) {
+			list, err := localDatastoreList()
+			if err != nil {
+				return 0, err
+			}
+			itemsLock.Lock()
+			for _, item := range list.Items {
+				items = append(items, schema.ClusterDataStore{Node: schema.LocalNodeName, DataStore: item})
+			}
+			itemsLock.Unlock()
+			return len(list.Items), nil
+		},
+		func(node schema.ClusterNode) (int, error) {
+			list := schema.ListDataStore{}
+			if err := nodeGetJSON(node, "/api/v1/node/datastores", &list); err != nil {
+				return 0, err
+			}
+			itemsLock.Lock()
+			for _, item := range list.Items {
+				items = append(items, schema.ClusterDataStore{Node: node.Name, DataStore: item})
+			}
+			itemsLock.Unlock()
+			return len(list.Items), nil
+		})
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Node != items[j].Node {
+			return items[i].Node < items[j].Node
+		}
+		return items[i].Name < items[j].Name
+	})
+	ResponseJson(w, schema.ListClusterDataStore{
+		Items:    items,
+		Metadata: newClusterMeta(len(items), results, errs),
+		Errors:   errs,
+	})
+}
+
+// aggregateNodeRead runs one local and several remote reads and returns the
+// per-node outcomes plus errors. Callbacks append to their captured item slice.
+func aggregateNodeRead(r *http.Request, local func() (int, error), remote func(schema.ClusterNode) (int, error)) ([]schema.ClusterNodeResult, []schema.ClusterError) {
+	filter := nodeFilter(r)
+	results := make([]schema.ClusterNodeResult, 0, 8)
+	errs := make([]schema.ClusterError, 0, 4)
+	if selected(filter, schema.LocalNodeName) {
+		start := time.Now()
+		count, err := local()
+		if err != nil {
+			results = append(results, clusterResult(schema.LocalNodeName, "error", 0, start, err.Error()))
+			errs = append(errs, clusterError(schema.LocalNodeName, "node_error", err.Error(), true))
+		} else {
+			results = append(results, clusterResult(schema.LocalNodeName, "ok", count, start, ""))
+		}
+	}
+	nodes := service.SERVICE.Cluster.List()
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	var lock sync.Mutex
+	for _, node := range nodes {
+		if !selected(filter, node.Name) {
+			continue
+		}
+		wg.Add(1)
+		go func(node schema.ClusterNode) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			start := time.Now()
+			if node.Status.State == schema.NodeStateUnreachable {
+				lock.Lock()
+				results = append(results, clusterResult(node.Name, "unreachable", 0, start, "node_unavailable"))
+				errs = append(errs, clusterError(node.Name, "node_unavailable", "node is unreachable", true))
+				lock.Unlock()
+				return
+			}
+			if node.Status.State == schema.NodeStateLegacy {
+				lock.Lock()
+				results = append(results, clusterResult(node.Name, "legacy", 0, start, "capability_missing"))
+				errs = append(errs, clusterError(node.Name, "capability_missing", "node does not support this resource; upgrade it", false))
+				lock.Unlock()
+				return
+			}
+			count, err := remote(node)
+			if err != nil {
+				code, message, retryable := probeFailure(err)
+				lock.Lock()
+				results = append(results, clusterResult(node.Name, code, 0, start, message))
+				errs = append(errs, clusterError(node.Name, code, message, retryable))
+				lock.Unlock()
+				return
+			}
+			lock.Lock()
+			results = append(results, clusterResult(node.Name, "ok", count, start, ""))
+			lock.Unlock()
+		}(node)
+	}
+	wg.Wait()
+	sort.SliceStable(results, func(i, j int) bool { return results[i].Node < results[j].Node })
+	return results, errs
+}
+
+func newClusterMeta(total int, results []schema.ClusterNodeResult, errs []schema.ClusterError) schema.ClusterMeta {
+	return schema.ClusterMeta{
+		MetaData:    schema.MetaData{Total: total, Size: total},
+		Partial:     len(errs) > 0,
+		Stale:       false,
+		GeneratedAt: time.Now().Format(time.RFC3339),
+		Nodes:       results,
+	}
 }

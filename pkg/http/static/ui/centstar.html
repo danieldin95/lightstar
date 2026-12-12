@@ -26,9 +26,45 @@
         .centstar-head .sub { font-size: 12px; opacity: .65; }
         .centstar-head .meta { margin-left: auto; font-size: 12px; opacity: .65; }
         .centstar-head .meta a { margin-left: 12px; }
+
+        /* Section tabs sit directly under the brand row; the content keeps its
+           normal card gutter below them. */
+        .centstar-tabs {
+            display: flex;
+            gap: 2px;
+            padding: 0 22px;
+            border-bottom: 1px solid rgba(127, 127, 127, .22);
+        }
+        .centstar-tab {
+            padding: 7px 14px 6px;
+            color: inherit;
+            font-size: 13px;
+            text-decoration: none;
+            opacity: .62;
+            border-bottom: 2px solid transparent;
+            margin-bottom: -1px;
+        }
+        .centstar-tab:hover,
+        .centstar-tab:focus {
+            color: inherit;
+            text-decoration: none;
+            opacity: .92;
+        }
+        .centstar-tab.active {
+            opacity: 1;
+            font-weight: 600;
+            border-bottom-color: #38bdf8;
+        }
+
+        /* Standalone shell: the node dashboard's sidebar offset does not
+           apply, so the content starts at the header gutter. */
+        .centstar .context {
+            margin-left: 0;
+            padding-top: .75rem;
+        }
     </style>
 </head>
-<body>
+<body class="centstar">
 <hyper name="CentStar" default="" alias="CentStar" user="{{.User.Name}}" role="{{.User.Type}}" scopes="{{.User.ScopeAttr}}" groups="{{.User.GroupAttr}}">
     <!--Loading-->
 </hyper>
@@ -37,6 +73,12 @@
     <span class="sub">LightStar cluster manager</span>
     <span class="meta">{{.Version.Version}} <a href="/ui/login">Log out</a></span>
 </header>
+<nav id="centstar-tabs" class="centstar-tabs" aria-label="CentStar sections">
+    <a class="centstar-tab active" href="#/cluster" data-tab="cluster">Cluster</a>
+    <a class="centstar-tab" href="#/guests" data-tab="guests">Guests</a>
+    <a class="centstar-tab" href="#/networks" data-tab="networks">Networks</a>
+    <a class="centstar-tab" href="#/datastores" data-tab="datastores">Datastores</a>
+</nav>
 <div class="context">
     <div id="container" class="">
         <!-- Loading -->

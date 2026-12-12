@@ -622,57 +622,9 @@ func (ins Instance) Execute(w http.ResponseWriter, r *http.Request, uuid, action
 	}
 	defer dom.Free()
 
-	switch action {
-	case "start":
-		if err := dom.Create(); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if err := schema.AUTOSTART.Add(schema.AutostartGuest, dom.Name); err != nil {
-			libstar.Warn("Instance.Put: start autostart %s", err)
-		}
-		if err := dom.SetAutostart(false); err != nil {
-			libstar.Warn("Instance.Put: start %s", err)
-		}
-	case "shutdown":
-		if err := dom.ShutdownFlags(compute.DomainShutdownAcpi); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if err := schema.AUTOSTART.Remove(schema.AutostartGuest, dom.Name); err != nil {
-			libstar.Warn("Instance.Put: shutdown autostart %s", err)
-		}
-		if err := dom.SetAutostart(false); err != nil {
-			libstar.Warn("Instance.Put: shutdown %s", err)
-		}
-	case "suspend":
-		if err := dom.Suspend(); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	case "reset":
-		if err := dom.Reset(0); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	case "destroy":
-		if err := dom.DestroyFlags(compute.DomainDestroyGraceful); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	case "resume":
-		if err := dom.Resume(); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	case "undefine":
-		if err := dom.Undefine(); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if err := schema.AUTOSTART.Remove(schema.AutostartGuest, dom.Name); err != nil {
-			libstar.Warn("Instance.Put: undefine autostart %s", err)
-		}
+	if err := applyInstanceAction(dom, action); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	ResponseMsg(w, 0, "success")
 }
