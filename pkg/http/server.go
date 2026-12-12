@@ -258,6 +258,24 @@ func (h *Server) History(user schema.User, r *http.Request, status int, body str
 	}
 }
 
+// tokenMetadataRead lets a scoped token read the small local resource lists that
+// the Automation Center dialogs need to offer real choices: bridges for template
+// creation and datastores for image registration. It never opens the rest of the
+// legacy admin API, and remote /host/... proxies stay guest-gated.
+func tokenMetadataRead(user schema.User, r *http.Request) bool {
+	if user.Token == "" || r.Method != http.MethodGet {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/bridge":
+		return api.HasScope(user, service.ScopeTemplateRW)
+	case "/api/datastore":
+		return api.HasScope(user, service.ScopeImageRW)
+	default:
+		return false
+	}
+}
+
 func (h *Server) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.LogRequest(r)
@@ -270,7 +288,8 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 			// deliberately excluded: they carry the node's own credentials, so
 			// the guest policy must keep gating them.
 			tokenV1 := user.Token != "" && strings.HasPrefix(r.URL.Path, "/api/v1/")
-			if user.Type == "admin" || tokenV1 || public || service.SERVICE.Permission.Has(r) {
+			tokenMeta := tokenMetadataRead(user, r)
+			if user.Type == "admin" || tokenV1 || tokenMeta || public || service.SERVICE.Permission.Has(r) {
 				api.UpdateCookie(w, r, user)
 				if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
 					// A write can change what any cached GET should return.

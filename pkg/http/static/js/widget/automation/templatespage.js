@@ -286,10 +286,16 @@ export class TemplatesPage extends AutomationPage {
         this.renderRows(this.loadingRow(this.columns));
         new ImageCatalogApi().list((resp) => {
             this.images = (resp && resp.items) || [];
-            new BridgeApi().list((bridges) => {
-                this.bridges = (bridges && bridges.resp) || [];
-                this.createWid.reset(this.images, this.bridges);
-            }, () => this.createWid.reset(this.images, []));
+            // Only template writers need the bridge list for the create dialog;
+            // read-only automation identities must not probe the admin-only
+            // /api/bridge endpoint (the failed request would surface a toast).
+            this.createWid.reset(this.images, []);
+            if (this.can("template:rw")) {
+                new BridgeApi({silent: true}).list((bridges) => {
+                    this.bridges = (bridges && bridges.resp) || [];
+                    this.createWid.reset(this.images, this.bridges);
+                }, () => this.createWid.reset(this.images, []));
+            }
             this.api.list((list) => {
                 this.items = (list && list.items) || [];
                 this.renderTable();
