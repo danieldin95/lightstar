@@ -16,6 +16,13 @@ export class LoginWid extends Widget {
         this.props = props;
         this.parent = props.parent;
         this.mode = "password";
+        if (props.alias) {
+            this._alias = props.alias;
+        }
+        this.brand = props.brand || "LightStar";
+        this.brandLogo = props.brandLogo || "/static/images/lightstar.svg";
+        this.brandURL = props.brandURL || "https://github.com/danieldin95/lightstars";
+        this.brandDesc = props.brandDesc || I18N.i("a simple and small platform to manage your cloud");
         this.user = $.cookie('user');
         if (!this.user) {
             this.user = ""
@@ -111,6 +118,10 @@ export class LoginWid extends Widget {
     }
 
     render(v) {
+        const brand = this.brand;
+        const brandLogo = this.brandLogo;
+        const brandURL = this.brandURL;
+        const brandDesc = this.brandDesc;
         return this.compile(`
         <form action="" method="post">
         <input type="text" class="d-none" name="next" value="${this.next()}"/>
@@ -118,13 +129,13 @@ export class LoginWid extends Widget {
             <div class="card-header">
                 <div class="row">
                     <div class="col-12">
-                        <img src="/static/images/lightstar.svg" alt="LightStar">
+                        <img src="${brandLogo}" alt="${brand}">
                         <span style="color: #ffffff;">
-                            <strong><a href="https://github.com/danieldin95/lightstars">{{'lightstar' | i}}</a></strong>
+                            <strong><a href="${brandURL}">${brand}</a></strong>
                         </span>
                         <br/>
                         <span style="color: #ced4da">
-                            <small>{{'a simple and small platform to manage your cloud' | i}}</small>
+                            <small>${brandDesc}</small>
                         </span>
                     </div>
                 </div>

@@ -95,6 +95,16 @@ func (l Login) Router(router *mux.Router) {
 }
 
 func (l Login) Login(w http.ResponseWriter, r *http.Request) {
+	loginPage(w, r, "ui/login.html")
+}
+
+// PolarStarLogin is the cluster manager's login page: same session handling,
+// its own brand and shell.
+func (l PolarStarLogin) Login(w http.ResponseWriter, r *http.Request) {
+	loginPage(w, r, "ui/polarstar-login.html")
+}
+
+func loginPage(w http.ResponseWriter, r *http.Request, templateFile string) {
 	w.Header().Set("Cache-Control", "no-cache")
 	data := struct {
 		Error string
@@ -205,7 +215,7 @@ func (l Login) Login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	file := api.GetFile("ui/login.html")
+	file := api.GetFile(templateFile)
 	if err := api.ParseFiles(w, file, data); err != nil {
 		libstar.Error("Login.Instance %s", err)
 	}

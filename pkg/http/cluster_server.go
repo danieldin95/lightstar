@@ -30,10 +30,17 @@ func (h *Server) LoadClusterRouter() {
 	router.Use(h.Middleware)
 
 	Static{}.Router(router)
-	Login{}.Router(router)
+	PolarStarLogin{}.Router(router)
 	ClusterUI{}.Router(router)
 	api.Cluster{}.Router(router)
 	router.HandleFunc("/api/health", api.Health{}.Liveness).Methods("GET")
+}
+
+// PolarStarLogin serves the cluster manager's own login page.
+type PolarStarLogin struct{}
+
+func (PolarStarLogin) Router(router *mux.Router) {
+	router.HandleFunc("/ui/login", PolarStarLogin{}.Login)
 }
 
 // ClusterUI serves the standalone PolarStar dashboard shell.
