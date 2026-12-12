@@ -140,6 +140,15 @@ screenshots.
 in the container image. See the [startctl CLI guide (中文)](docs/cli.md) for
 authentication, commands, scripting, and troubleshooting.
 
+`auth.json` stores only bcrypt hashes, so a forgotten password cannot be
+recovered. Reset it offline instead: `startctl passwd-reset --conf
+/etc/lightstar --user admin --generate` writes a new hash and credential
+version and prints the generated password once; restart LightStar afterwards.
+In the container run `docker exec lightstar /usr/bin/startctl passwd-reset
+--conf /etc/lightstar --user admin --generate` and then `docker restart
+lightstar`. Add `--hash` to print the hash and version without touching
+`auth.json`.
+
 The Dashboard also has an **Automation Center** with **Guest Templates**, an
 **Image Library**, **Project Environments**, **Deploy Keys** and a **Task
 Center**, plus an SSH panel on every guest. API access tokens are part of user

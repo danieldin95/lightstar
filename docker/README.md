@@ -173,7 +173,20 @@ as CLI passwords: pass `LIGHTSTAR_PASSWORD` or `--password` explicitly. Password
 changes invalidate all previous sessions, and visiting the login page revokes
 the current session on the server. Keep the config volume private and change the
 shipped administrator password on first login. Older binaries cannot read the
-new password format; see the root README for resetting credentials offline.
+new password format.
+
+If the administrator password is lost, reset it offline without the old
+password; this writes a new bcrypt hash and credential version into the config
+volume and prints the generated password once:
+
+```bash
+docker exec lightstar /usr/bin/startctl passwd-reset \
+  --conf /etc/lightstar --user admin --generate
+docker restart lightstar
+```
+
+Add `--hash` to print the hash and credential version without writing the file
+(for example when maintaining `auth.json` by hand).
 
 The token cookie is HttpOnly and SameSite=Lax; direct HTTPS also sets Secure.
 When TLS terminates at a reverse proxy, configure it to enforce Secure cookies.

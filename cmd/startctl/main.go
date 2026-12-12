@@ -41,6 +41,8 @@ Commands:
   bridge add-vxlan <name> <vxlan|-> <vni> <remote> [local] [port]
   bridge stp <name> <on|off>     enable or disable spanning tree
   passwd                         change local account password using LIGHTSTAR_NEW_PASSWORD
+  passwd-reset [--conf <dir>|--auth-file <file>] [--user <name>] [--generate] [--hash]
+                                 reset a forgotten password offline; --generate prints a new one
 
   guest list                     list guests
   guest show <id|name>           show one guest
@@ -239,6 +241,12 @@ func run(args []string) int {
 	if *verify {
 		opts.insecure = false
 	}
+	rest := fs.Args()
+	// passwd-reset works on local files and must not require a reachable
+	// server or a usable login password.
+	if rest[0] == "passwd-reset" {
+		return (&commands{json: opts.json}).passwdReset(rest[1:])
+	}
 	if opts.token == "" && opts.password == "" {
 		password, err := filePassword(opts.url, opts.user, *authFile, os.Getenv("LIGHTSTAR_CONF"))
 		if err != nil {
@@ -251,7 +259,6 @@ func run(args []string) int {
 	c := NewClient(opts.url, opts.user, opts.password, opts.insecure, time.Duration(opts.timeout)*time.Second)
 	c.Token = opts.token
 	cmd := &commands{client: c, json: opts.json}
-	rest := fs.Args()
 	switch rest[0] {
 	case "version":
 		return cmd.version()

@@ -122,6 +122,13 @@ Web Dashboard 管理客户机生命周期与设备、快照、存储、虚拟网
 `startctl` 在 shell 中提供相同的管理功能，并且包含在容器镜像中。认证、命令、
 脚本和故障排查见 [startctl CLI 指南](docs/cli.md)。
 
+`auth.json` 只保存 bcrypt 哈希，忘记密码后无法从文件恢复。可离线重置：
+`startctl passwd-reset --conf /etc/lightstar --user admin --generate` 会写入新的
+哈希和凭据版本，并只打印一次生成的密码，之后重启 LightStar 生效。容器部署可执行
+`docker exec lightstar /usr/bin/startctl passwd-reset --conf /etc/lightstar
+--user admin --generate`，再 `docker restart lightstar`；加 `--hash` 只打印哈希
+和凭据版本，不修改 `auth.json`。
+
 Dashboard 还包含 **自动化中心**（实例模板、镜像库、项目环境、部署密钥、任务中心），
 每个客户机详情页也提供 SSH 接入面板。API 访问令牌归入用户管理：**用户** 页面的
 **访问令牌** 标签页可以为任意账号签发、筛选和吊销带 scope 的 Token。

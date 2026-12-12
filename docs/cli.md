@@ -11,6 +11,7 @@
 - [2. 参数位置与认证](#2-参数位置与认证)
   - [全局参数](#全局参数)
   - [修改密码](#修改密码)
+  - [忘记密码（离线重置）](#忘记密码离线重置)
   - [会话与凭据安全](#会话与凭据安全)
   - [角色与实例归属](#角色与实例归属)
 - [3. 查询资源](#3-查询资源)
@@ -134,13 +135,36 @@ unset LIGHTSTAR_NEW_PASSWORD
 
 密码最长 72 字节，修改成功后旧会话失效。`passwd` 修改 `--url` 指向的服务器上的当前账号；要修改另一台服务器的账号，应直接指定其 `--url`。非管理员账号还需服务器权限规则允许调用改密接口。
 
+### 忘记密码（离线重置）
+
+`auth.json` 只保存 bcrypt 哈希，不需要旧密码。忘记管理员密码时，可在服务端本机（或容器内）用 `passwd-reset` 离线重置：
+
+```bash
+# 生成随机密码并写入 auth.json；新密码只打印一次
+sudo startctl passwd-reset --conf /etc/lightstar --user admin --generate
+
+# 或使用指定密码；LIGHTSTAR_NEW_PASSWORD 不会被回显
+sudo LIGHTSTAR_NEW_PASSWORD='<新密码>' \
+  startctl passwd-reset --conf /etc/lightstar --user admin
+
+# 只生成密码/哈希/凭据版本，不写文件（手工粘贴到 auth.json）
+sudo startctl passwd-reset --hash --generate
+```
+
+命令会原子写入 `auth.json`（`0600`）：替换 `passwordHash`、轮换 `authVersion`，并删除遗留的明文 `password`/`session` 字段，因此该账号现有会话全部失效；重启 LightStar 后新密码生效。容器部署可在容器内执行：
+
+```bash
+docker exec lightstar /usr/bin/startctl passwd-reset --conf /etc/lightstar --user admin --generate
+docker restart lightstar
+```
+
+`--hash` 不读取也不写文件，适合手工维护 `auth.json`；记得同时替换 `passwordHash` 和 `authVersion`。手工方式仍然可用：停止服务，删除该用户的 `passwordHash` 和 `authVersion`，设置新的 `password` 后重启，由启动迁移重新生成哈希。哈希格式的配置文件不兼容旧版 LightStar 二进制。
+
 ### 会话与凭据安全
 
 服务器启动时会把旧 `auth.json` 中的明文密码原子迁移为 bcrypt 哈希，并把文件权限收紧为仅属主可读写；迁移或凭据文件错误会阻止启动，而不是以部分加载的凭据继续服务。旧会话随之失效，使用原密码重新登录即可。
 
 新会话只保存用户标识和凭据版本，不保存密码。修改密码、角色或实例分配会立即吊销该用户已有会话。会话 Cookie 为 HttpOnly、SameSite=Lax，并在服务器直接处理 HTTPS 时带 Secure 标记。由反向代理终止 TLS 时，代理也必须自行保证 Secure Cookie；LightStar 不会自动信任转发头。
-
-如果需要通过配置文件重置凭据：停止服务，删除该用户的 `passwordHash` 和 `authVersion`，设置新的 `password` 后重启，由启动迁移重新生成哈希。哈希格式的配置文件不兼容旧版 LightStar 二进制。
 
 ### 角色与实例归属
 

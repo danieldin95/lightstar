@@ -161,7 +161,18 @@ systemctl enable --now lightstar
 会阻止启动。经过哈希的服务端凭据不能用作 CLI 密码：请显式传入
 `LIGHTSTAR_PASSWORD` 或 `--password`。修改密码会使所有先前的会话失效，访问
 登录页面会吊销服务器上的当前会话。请保持配置卷私有，并在首次登录时修改随附
-的管理员密码。旧版二进制无法读取新的密码格式；离线重置凭据请参见根 README。
+的管理员密码。旧版二进制无法读取新的密码格式。
+
+如果忘记管理员密码，可离线重置（不需要旧密码）；命令会向配置卷写入新的
+bcrypt 哈希和凭据版本，并只打印一次生成的密码：
+
+```bash
+docker exec lightstar /usr/bin/startctl passwd-reset \
+  --conf /etc/lightstar --user admin --generate
+docker restart lightstar
+```
+
+加 `--hash` 则只打印哈希和凭据版本，不写文件（适合手工维护 `auth.json`）。
 
 令牌 Cookie 为 HttpOnly 和 SameSite=Lax；直接使用 HTTPS 时还会设置 Secure。
 当 TLS 在反向代理处终止时，请配置反向代理强制启用 Secure Cookie。LightStar
