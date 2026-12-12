@@ -6,7 +6,7 @@ import {formatClock} from "../lib/time.js";
 import {hideModal} from "../lib/modal.js";
 
 // Semantic colours reused from the node dashboard (.st-* in main.css). Cluster
-// states map onto the closest status class so every CentStar table scans the
+// states map onto the closest status class so every PolarStar table scans the
 // same way as the node lists.
 const STATE_CLASS = {
     running: "st-running",
@@ -40,11 +40,11 @@ export function stateLabel(state) {
     return label === value ? value : label;
 }
 
-// Shared skeleton of the three CentStar management pages: a dense card with a
+// Shared skeleton of the three PolarStar management pages: a dense card with a
 // filterable table, the partial-data banner, the read-error state and the
 // confirmation dialog for destructive operations. It lives with the guests
 // page because the standalone shell only loads these three page modules.
-export class CentStarPage extends Container {
+export class PolarStarPage extends Container {
     // {
     //    parent: "#container",
     //    title: "guests",
@@ -83,8 +83,8 @@ export class CentStarPage extends Container {
         });
         // Row buttons are delegated: refresh only replaces tbody content.
         $(this.id("#table-body"))
-            .off("click.centstar", "[data-action]")
-            .on("click.centstar", "[data-action]", (e) => {
+            .off("click.polarstar", "[data-action]")
+            .on("click.polarstar", "[data-action]", (e) => {
                 e.preventDefault();
                 this.onAction($(e.currentTarget));
             });
@@ -142,7 +142,7 @@ export class CentStarPage extends Container {
     // fetch(done, fail) is implemented by each page: instances, networks or
     // datastores, all aggregated across the registered nodes.
     fetch(done, fail) {
-        throw new Error("CentStarPage.fetch() is not implemented");
+        throw new Error("PolarStarPage.fetch() is not implemented");
     }
 
     headers() {
@@ -234,7 +234,7 @@ export class CentStarPage extends Container {
         const instance = modal.data("bs.modal");
         if (instance && instance._isTransitioning) {
             if (!instance._isShown) {
-                modal.one("hidden.bs.modal.centstar", () => modal.modal("show"));
+                modal.one("hidden.bs.modal.polarstar", () => modal.modal("show"));
             }
             return;
         }
@@ -328,7 +328,7 @@ export class CentStarPage extends Container {
 
     template() {
         return this.compile(`
-        <div id="index" class="centstar-page">
+        <div id="index" class="polarstar-page">
         <div id="page-card" class="card shadow">
             <div class="card-header">
                 <button class="btn btn-link btn-block btn-sm page-head" type="button">
@@ -382,7 +382,7 @@ export class CentStarPage extends Container {
     }
 }
 
-export class Guests extends CentStarPage {
+export class Guests extends PolarStarPage {
     // {
     //    parent: "#container",
     // }

@@ -84,7 +84,7 @@ func main() {
 	flag.StringVar(&cfg.ClusterCA, "cluster:ca", env("LIGHTSTAR_CLUSTER_CA", ""), "CA file used to verify remote node certificates.")
 	flag.BoolVar(&cfg.ClusterInsecure, "cluster:insecure", false, "skip TLS verification for remote nodes (lab only).")
 	flag.DurationVar(&cfg.ClusterProbe, "cluster:probe", cfg.ClusterProbe, "interval between node probes.")
-	flag.StringVar(&cfg.ClusterListen, "cluster:listen", env("LIGHTSTAR_CLUSTER_LISTEN", cfg.ClusterListen), "the address the CentStar cluster dashboard listens on, empty disables it.")
+	flag.StringVar(&cfg.ClusterListen, "cluster:listen", env("LIGHTSTAR_CLUSTER_LISTEN", cfg.ClusterListen), "the address the PolarStar dashboard listens on, empty disables it.")
 	flag.Parse()
 
 	libstar.PreNotify()

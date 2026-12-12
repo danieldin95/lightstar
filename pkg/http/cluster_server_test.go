@@ -28,7 +28,7 @@ func TestNodeRouterExcludesClusterManagerAPI(t *testing.T) {
 	}
 }
 
-// The CentStar listener serves the manager API and its own dashboard, and keeps
+// The PolarStar listener serves the manager API and its own dashboard, and keeps
 // the login/liveness surface needed to bootstrap it.
 func TestClusterServerRoutes(t *testing.T) {
 	old := api.GetStatic()

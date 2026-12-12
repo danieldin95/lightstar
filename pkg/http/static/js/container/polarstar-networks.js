@@ -1,9 +1,9 @@
-import {CentStarPage, stateClass, stateLabel} from "./centstar-guests.js";
+import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 
 // Virtual networks aggregated across nodes. Start/stop and remove are routed by
 // the manager to the owning node; a network is node-scoped, so the row carries
 // its node next to the name.
-export class Networks extends CentStarPage {
+export class Networks extends PolarStarPage {
     // {
     //    parent: "#container",
     // }

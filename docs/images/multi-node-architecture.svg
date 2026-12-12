@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1400" height="720" viewBox="0 0 1400 720" role="img" aria-labelledby="title description">
   <title id="title">LightStar 多节点统一管理架构</title>
-  <desc id="description">CentStar 中心化管理面提供节点注册表、聚合读、路由写与放置，N 个自治节点各自持有 LightStar、libvirt 与本地 JSON/存储，是唯一事实源；节点本地入口不经过 CentStar。</desc>
+  <desc id="description">PolarStar 中心化管理面提供节点注册表、聚合读、路由写与放置，N 个自治节点各自持有 LightStar、libvirt 与本地 JSON/存储，是唯一事实源；节点本地入口不经过 PolarStar。</desc>
   <defs>
     <marker id="aw" markerWidth="13" markerHeight="13" refX="11" refY="6.5" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M0 0 13 6.5 0 13Z" fill="#c05621"/>
@@ -58,7 +58,7 @@
   </defs>
 
   <text x="40" y="54" class="title">LightStar 多节点统一管理架构</text>
-  <text x="40" y="86" class="subtitle">CentStar 中心化管理面　·　N 个自治节点　·　节点是唯一事实源</text>
+  <text x="40" y="86" class="subtitle">PolarStar 中心化管理面　·　N 个自治节点　·　节点是唯一事实源</text>
 
   <line x1="1080" y1="48" x2="1122" y2="48" class="legend-write"/>
   <text x="1132" y="53" class="legend">路由写（单节点）</text>
@@ -79,9 +79,9 @@
   <text x="140" y="357" text-anchor="middle" class="name-sm">startctl / SDK</text>
   <text x="140" y="377" text-anchor="middle" class="tiny">cluster 子命令</text>
 
-  <!-- CentStar: the centralized control plane, deliberately the visual anchor. -->
+  <!-- PolarStar: the centralized control plane, deliberately the visual anchor. -->
   <rect x="300" y="150" width="600" height="380" rx="16" class="plane"/>
-  <text x="324" y="190" class="zone">CentStar 中心化管理面</text>
+  <text x="324" y="190" class="zone">PolarStar 中心化管理面</text>
   <rect x="740" y="166" width="112" height="28" rx="14" class="rw"/>
   <text x="796" y="185" text-anchor="middle" class="badge">中心化组件</text>
 
@@ -126,7 +126,7 @@
   <!-- Local entry bypasses the control plane: the autonomy guarantee. -->
   <rect x="1000" y="560" width="360" height="48" rx="10" class="local"/>
   <text x="1180" y="582" text-anchor="middle" class="name-sm">节点本地入口</text>
-  <text x="1180" y="600" text-anchor="middle" class="tiny">Dashboard / API / CLI 直连，不经过 CentStar</text>
+  <text x="1180" y="600" text-anchor="middle" class="tiny">Dashboard / API / CLI 直连，不经过 PolarStar</text>
 
   <!-- Clients -> control plane. -->
   <path d="M240 192 H298" class="link-ctl"/>
@@ -146,5 +146,5 @@
   <path d="M1180 534 V558" class="link-ctl"/>
 
   <text x="40" y="650" class="key-warn">节点 = 事实源：本地 libvirt · JSON · 任务 · 事件 · 证据</text>
-  <text x="40" y="682" class="key-read">CentStar = 控制面：注册 · 聚合 · 路由 · 放置；故障不影响节点本地使用</text>
+  <text x="40" y="682" class="key-read">PolarStar = 控制面：注册 · 聚合 · 路由 · 放置；故障不影响节点本地使用</text>
 </svg>

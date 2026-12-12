@@ -1,9 +1,9 @@
-# LightStar 多节点统一管理设计（CentStar 中心化管理面 + 单节点自治）
+# LightStar 多节点统一管理设计（PolarStar 中心化管理面 + 单节点自治）
 
 > 语言：本文档仅有简体中文版本。
 > 状态：**设计稿，尚未实现**。本文描述目标架构、接口契约与实施阶段，不代表当前版本已交付；现状以[架构说明](architecture.md)、[产品路线图](product-roadmap.md)和代码为准。
 > 基线：LightStar 2.0.1（`VERSION`），2026-12-12。
-> 范围：在**单个节点保持完整自治**的前提下，设计多个 LightStar 节点的统一注册、统一视图、统一入口、统一创建与放置、跨节点任务与事件；管理面由**中心化组件 CentStar** 承担（默认独立部署；小规模/单机验证可用 `-role=both` 同进程形态）。
+> 范围：在**单个节点保持完整自治**的前提下，设计多个 LightStar 节点的统一注册、统一视图、统一入口、统一创建与放置、跨节点任务与事件；管理面由**中心化组件 PolarStar** 承担（默认独立部署；小规模/单机验证可用 `-role=both` 同进程形态）。
 > 关联：[架构说明](architecture.md) §1/§6/§8、[AI 原生测试与交付架构](ai-native-test-delivery.md)、[产品路线图](product-roadmap.md)、[容器与迁移指南](../docker/README.zh-CN.md)。
 
 <!-- TOC -->
@@ -29,17 +29,17 @@
 
 ## 0. 结论摘要（一页纸）
 
-**一句话**：节点是完整的 LightStar；**管理面是一等公民的中心化组件 CentStar**（独立进程/容器，默认独立部署），只做「节点注册表 + 聚合读 + 路由写 + 放置决策」，不进入节点本地的数据路径。节点不依赖管理面就能完成全部本地工作，管理面故障只损失跨节点能力。
+**一句话**：节点是完整的 LightStar；**管理面是一等公民的中心化组件 PolarStar**（独立进程/容器，默认独立部署），只做「节点注册表 + 聚合读 + 路由写 + 放置决策」，不进入节点本地的数据路径。节点不依赖管理面就能完成全部本地工作，管理面故障只损失跨节点能力。
 
 **标识约定**：`P1–P3` 指**实施阶段**；`R1–R6` 指**设计原则**（见 §3）。
 
-**组件命名**：CentStar 是独立的中心化组件（独立二进制/镜像/发布节奏，也可独立仓库维护）；它只依赖节点公开 API，节点不感知 CentStar 的实现。LightStar 的 `-role=both` 是同一契约的轻量内置形态，用于单机验证与 ≤10 节点场景。
+**组件命名**：PolarStar（北极星）是独立的中心化组件（独立二进制/镜像/发布节奏，也可独立仓库维护）；命名取「节点以它为参照导航，但数据不经过它」之意——它是控制面的参照点，不是数据中枢。它只依赖节点公开 API，节点不感知 PolarStar 的实现。LightStar 的 `-role=both` 是同一契约的轻量内置形态，用于单机验证与 ≤10 节点场景。
 
 核心决策：
 
 | # | 决策 | 要点 |
 | --- | --- | --- |
-| D1 | 管理面 = 中心化组件 **CentStar**，节点保持不变 | CentStar 独立进程/容器（不需要 libvirt，默认生产形态；独立二进制/镜像/发布节奏）；LightStar 保留 `-role=both` 作为同契约的轻量内置形态，用于单机验证与 ≤10 节点。CentStar 使用自己的配置目录；`-role=both` 时管理面状态在 `<conf>/cluster/` |
+| D1 | 管理面 = 中心化组件 **PolarStar**，节点保持不变 | PolarStar 独立进程/容器（不需要 libvirt，默认生产形态；独立二进制/镜像/发布节奏）；LightStar 保留 `-role=both` 作为同契约的轻量内置形态，用于单机验证与 ≤10 节点。PolarStar 使用自己的配置目录；`-role=both` 时管理面状态在 `<conf>/cluster/` |
 | D2 | 节点是唯一事实源 | VM/磁盘/网络/镜像/模板/环境/任务/事件/证据/审计只由节点维护；manager 持有注册表、放置账本、任务索引与事件水位，这些是派生数据或集群元数据 |
 | D3 | 单写管理面 + 汇聚读，无共识、无共享库、无消息队列 | 跨节点一致性 = 短 TTL fan-out 读 + 显式 `partial`/`stale` + 幂等键 + 对账；不引入分布式事务与 Raft |
 | D4 | 写只落到恰好一个节点 | 默认经 `/api/v1/nodes/{node}/proxy/...` 原样透传；只有「统一创建」是集群语义写，其本质是「选节点 + 代理」 |
@@ -56,9 +56,9 @@
 
 | 阶段 | 主题 | 交付关键 | 回滚点 |
 | --- | --- | --- | --- |
-| **P1** | 统一只读 + 去密码 | CentStar 可独立运行；节点注册表、事实接口、聚合读（partial）、service token；TLS 校验为先行子项；集群健康页 | 保留 `zone.json` 密码直到 P1 退出：切回 `zone` 模式；删除 `nodes.json`；吊销 token |
+| **P1** | 统一只读 + 去密码 | PolarStar 可独立运行；节点注册表、事实接口、聚合读（partial）、service token；TLS 校验为先行子项；集群健康页 | 保留 `zone.json` 密码直到 P1 退出：切回 `zone` 模式；删除 `nodes.json`；吊销 token |
 | **P2** | 生命周期 + 身份委托 + 统一创建 | join/心跳/drain/维护、签名断言 off→warn→enforce、授权快照与本地终审、统一创建 + 放置、集群任务/事件 | 断言切回 `warn/off`；关闭注册；回退手工登记 |
-| **P3** | 韧性与规模化 | CentStar 只读副本 + 外部租约单写、`managerEpoch` fencing、备份恢复演练、滚动升级编排、mTLS/密钥轮换 | 关闭副本与租约，退回单 CentStar |
+| **P3** | 韧性与规模化 | PolarStar 只读副本 + 外部租约单写、`managerEpoch` fencing、备份恢复演练、滚动升级编排、mTLS/密钥轮换 | 关闭副本与租约，退回单 PolarStar |
 
 ## 1. 现状：Zone 做到了什么，卡在哪
 
@@ -136,14 +136,14 @@
 | 角色 | 职责 | 明确不负责 |
 | --- | --- | --- |
 | **node（节点）** | 本地 libvirt/存储/网络/镜像/模板/环境/任务/事件/证据/审计；本地用户与破窗管理；节点事实采集；本地授权终审 | 不感知其他节点；不依赖 manager 运行 |
-| **manager（管理面）** | 由中心化组件 **CentStar** 承担（默认独立部署）；LightStar 的 `-role=both` 是可选的轻量内置形态。职责：节点注册表与状态机；聚合读与缓存；路由写与身份断言；统一创建与放置；集群任务/事件索引；集群审计 | 不直接操作 libvirt；不读写节点数据文件；不缓存资源权威副本 |
+| **manager（管理面）** | 由中心化组件 **PolarStar** 承担（默认独立部署）；LightStar 的 `-role=both` 是可选的轻量内置形态。职责：节点注册表与状态机；聚合读与缓存；路由写与身份断言；统一创建与放置；集群任务/事件索引；集群审计 | 不直接操作 libvirt；不读写节点数据文件；不缓存资源权威副本 |
 | **client** | Dashboard、`startctl`、Python SDK、AI Agent/CI | — |
 
 ### 4.2 逻辑架构
 
 [![LightStar 多节点统一管理架构](images/multi-node-architecture.svg)](images/multi-node-architecture.svg)
 
-**图 1：多节点统一管理架构。** 调用方经 CentStar 访问集群，CentStar 只做注册、聚合、路由与放置；每个节点保留本地入口，是所有资源事实的来源。图中实线为路由写，虚线为聚合读与事件订阅，点线为控制面调用。
+**图 1：多节点统一管理架构。** 调用方经 PolarStar 访问集群，PolarStar 只做注册、聚合、路由与放置；每个节点保留本地入口，是所有资源事实的来源。图中实线为路由写，虚线为聚合读与事件订阅，点线为控制面调用。
 
 ### 4.3 三条数据路径
 
@@ -164,20 +164,20 @@
 | 形态 | 组成 | 适用 | 说明 |
 | --- | --- | --- | --- |
 | **A 同进程（co-located）** | 某节点以 `-role=both` 兼任管理面 | 仅单机开发/验证、≤10 节点 | 本地服务与管理面同进程；管理面故障会中断该节点自身服务，**不作为生产默认** |
-| **B CentStar 独立部署（默认）** | 独立进程/容器 **CentStar**，独立二进制/镜像、独立发布，不启用 libvirt、存储与网络子系统 | 生产默认 | 节点完全不受管理面存亡影响；CentStar 可快速重建/滚动升级/独立替换 |
-| **C CentStar 与专用管理主机合并** | CentStar 与一台仅管理、不承载客户的 LightStar 主机同机部署 | 预算有限、想复用现有安装 | 等价 B；仍单点，需注意资源隔离 |
+| **B PolarStar 独立部署（默认）** | 独立进程/容器 **PolarStar**，独立二进制/镜像、独立发布，不启用 libvirt、存储与网络子系统 | 生产默认 | 节点完全不受管理面存亡影响；PolarStar 可快速重建/滚动升级/独立替换 |
+| **C PolarStar 与专用管理主机合并** | PolarStar 与一台仅管理、不承载客户的 LightStar 主机同机部署 | 预算有限、想复用现有安装 | 等价 B；仍单点，需注意资源隔离 |
 
-`-role` 默认为 `node`，行为与 2.0.1 完全一致；生产由 CentStar 提供管理面，LightStar 内置的 `-role=manager|both` 仅保留为同契约的轻量形态。**配置目录规则**：CentStar 使用自己的 `-conf`（默认 `/etc/centstar`，注册表等在其 `cluster/` 子目录）；形态 A 同进程时管理面状态在 `<conf>/cluster/`，与节点文件（`auth.json`、`instances.json`）不重名。任何**多进程**部署都禁止共享同一 `<conf>` 并发写（延续 `docs/architecture.md:428-430` 的约束）。
+`-role` 默认为 `node`，行为与 2.0.1 完全一致；生产由 PolarStar 提供管理面，LightStar 内置的 `-role=manager|both` 仅保留为同契约的轻量形态。**配置目录规则**：PolarStar 使用自己的 `-conf`（默认 `/etc/polarstar`，注册表等在其 `cluster/` 子目录）；形态 A 同进程时管理面状态在 `<conf>/cluster/`，与节点文件（`auth.json`、`instances.json`）不重名。任何**多进程**部署都禁止共享同一 `<conf>` 并发写（延续 `docs/architecture.md:428-430` 的约束）。
 
 ### 4.5 为什么中心化组件不破坏节点自治
 
-CentStar 是中心化的，但它被刻意排除在数据面之外，所以节点自治不依赖它的可用性：
+PolarStar 是中心化的，但它被刻意排除在数据面之外，所以节点自治不依赖它的可用性：
 
-1. **事实不在 CentStar**：VM、磁盘、网络、任务、事件、证据仍由节点持有；CentStar 崩溃不改变任何节点资源状态。
-2. **本地入口不经过 CentStar**：节点的 Dashboard/API/CLI 直连本地进程，节点可以脱管独立运行（A1/A2）。
-3. **管理面访问可撤销**：节点给 CentStar 的是可吊销、最小 scope 的 service token，而不是管理员密码；断网或吊销 token 即切断管理面（A4）。
-4. **CentStar 可重建**：注册表、放置账本、事件水位都是可备份或可重建的集群元数据/派生数据；节点不因 CentStar 丢失而失联（A7）。
-5. **收敛的只是集群级写**：注册、授权、放置是低频、KB 级的单写操作，适合集中；节点本地的高频写仍在本地完成。这也是单 CentStar 在数十节点规模足够的原因（§12）。
+1. **事实不在 PolarStar**：VM、磁盘、网络、任务、事件、证据仍由节点持有；PolarStar 崩溃不改变任何节点资源状态。
+2. **本地入口不经过 PolarStar**：节点的 Dashboard/API/CLI 直连本地进程，节点可以脱管独立运行（A1/A2）。
+3. **管理面访问可撤销**：节点给 PolarStar 的是可吊销、最小 scope 的 service token，而不是管理员密码；断网或吊销 token 即切断管理面（A4）。
+4. **PolarStar 可重建**：注册表、放置账本、事件水位都是可备份或可重建的集群元数据/派生数据；节点不因 PolarStar 丢失而失联（A7）。
+5. **收敛的只是集群级写**：注册、授权、放置是低频、KB 级的单写操作，适合集中；节点本地的高频写仍在本地完成。这也是单 PolarStar 在数十节点规模足够的原因（§12）。
 
 结论：**集中管理面，分散数据面**——中心化组件与节点自治并不矛盾。
 
@@ -258,7 +258,7 @@ manager 每次探测读取节点 `GET /api/v1/node/identity` 的 `capabilities[]
 
 ### 5.4 持久化与迁移
 
-管理面（CentStar）状态目录：独立部署默认 `/etc/centstar/cluster/`，形态 A 为 `<conf>/cluster/`。
+管理面（PolarStar）状态目录：独立部署默认 `/etc/polarstar/cluster/`，形态 A 为 `<conf>/cluster/`。
 
 | 文件 | 内容 | 可重建 |
 | --- | --- | --- |
@@ -541,7 +541,7 @@ sequenceDiagram
 | # | 承诺 | 验收方式 |
 | --- | --- | --- |
 | A1 | manager 全挂时，节点本地 UI/API/CLI/VM 生命周期/任务/事件/portmap/证据全部正常 | 停 manager，跑节点本地 e2e 场景 |
-| A2 | 节点以默认 `-role=node` 启动，不配置任何管理面也能完整运行；CentStar/`-role=manager` 在无 libvirt 环境可启动并只做控制面 | 两种角色分别空配置启动；manager 角色验证不初始化 autostart/storage/network |
+| A2 | 节点以默认 `-role=node` 启动，不配置任何管理面也能完整运行；PolarStar/`-role=manager` 在无 libvirt 环境可启动并只做控制面 | 两种角色分别空配置启动；manager 角色验证不初始化 autostart/storage/network |
 | A3 | manager 重启不改变任何节点资源状态（manager 只经由节点公开 API 写） | 对比重启前后节点资源清单 |
 | A4 | 节点可随时吊销 manager 的访问（删除 service token 即断） | 吊销后 manager 全部调用 502 `node_auth` |
 | A5 | 网络分区时双方都只做本地写，不产生双主 | 注入分区，验证无第二个注册表写者、无重复放置 |
@@ -565,7 +565,7 @@ sequenceDiagram
 1. 节点不得反向依赖 manager：P1 只有 manager 拉取；P2 心跳是可选、尽力而为，manager 不可达时节点不得重试阻塞或改变本地行为。
 2. manager 不读写节点配置文件、不直连 libvirt、不共享节点存储；所有动作经节点 API。
 3. 节点对 manager 的每次调用照常审计（`token:<name>` + requestId），manager 身份不是豁免。
-4. 多进程部署（CentStar 与节点、或多个节点进程）必须使用不同配置目录与数据目录，禁止共享 `<conf>` 并发写（延续 `docs/architecture.md:428-430`）；仅形态 A 的单进程 `-role=both` 允许同一 `<conf>`，管理面状态放在其 `cluster/` 子目录。
+4. 多进程部署（PolarStar 与节点、或多个节点进程）必须使用不同配置目录与数据目录，禁止共享 `<conf>` 并发写（延续 `docs/architecture.md:428-430`）；仅形态 A 的单进程 `-role=both` 允许同一 `<conf>`，管理面状态放在其 `cluster/` 子目录。
 5. 节点提供本地破窗管理（本地 admin 登录 / `LIGHTSTAR_BREAK_GLASS`），manager 不可用时运维仍能接管。
 
 ## 9. 身份、权限与信任
@@ -756,7 +756,7 @@ data: {"id":"ce-1043","seq":1043,"type":"instance.ready","time":"...",
 
 ## 12. 部署形态与高可用
 
-- 部署形态见 §4.4。生产默认 **CentStar 独立部署**（形态 B/C），不承载客户机，节点与管理面解耦升级；CentStar 有独立发布节奏，节点只依赖其公开契约。
+- 部署形态见 §4.4。生产默认 **PolarStar 独立部署**（形态 B/C），不承载客户机，节点与管理面解耦升级；PolarStar 有独立发布节奏，节点只依赖其公开契约。
 - **单 manager 足够**（数十节点）：manager 不在数据路径，正常成本是聚合 fan-out 与低频写；节点本地可用性不受影响。可用性目标分层：节点 ≥99.9%，集群管理面 ≥99.5%（允许 partial），manager RTO ≤5min。
 - **P3 HA**：按投入排序——① 冷备（快照 + 备机，人工切换，RTO 5–15min）；② 主动/待机 + 外部租约（K8s Lease/etcd lease 选主，新 leader 递增 `managerEpoch`，节点 fencing，RTO <1min，推荐）；③ 多副本只读 + 单写（读扩展，写代理到 leader）。**不做自研共识/多主**。
 - manager 数据与备份：
@@ -776,13 +776,13 @@ data: {"id":"ce-1043","seq":1043,"type":"instance.ready","time":"...",
 
 ### 13.1 P1：统一只读 + 去密码（约 1–1.5 人月）
 
-> 第一刀是[多节点管理 MVP](multi-node-mvp.md)：只读集群视图 + CentStar 最小进程 + service token，约 23 人日；截至 2026-12-12 已实现并部署到 100.100.5.254——同一进程启动独立 CentStar 监听 `10011`（独立 API 命名空间与独立 Dashboard），节点监听 `10010` 不再暴露管理面；落地范围、验收与回滚见该文档 §11，本文 P1 的其余项在其后交付（完全独立的 CentStar 进程/容器为后续步骤）。
+> 第一刀是[多节点管理 MVP](multi-node-mvp.md)：只读集群视图 + PolarStar 最小进程 + service token，约 23 人日；截至 2026-12-12 已实现并部署到 100.100.5.254——同一进程启动独立 PolarStar 监听 `10011`（独立 API 命名空间与独立 Dashboard），节点监听 `10010` 不再暴露管理面；落地范围、验收与回滚见该文档 §11，本文 P1 的其余项在其后交付（完全独立的 PolarStar 进程/容器为后续步骤）。
 
-- 交付：CentStar 作为独立组件交付（独立二进制/镜像 `cmd/centstar`，含 **role 门禁**：跳过 autostart/storage/network/metrics/libvirt，保留 tasks/evidence/event/cluster；`-role=manager` 为同契约轻量形态）；`cluster/` 注册表与 `zone.json` 迁移（保留密码窗口）；节点 `identity/facts`、service token 与 scope；管理面聚合读（instances/networks/datastores/images/templates/environments/health）与 `partial` 契约；代理超时/并发上限/环检测；集群健康页；审计补 WS。
+- 交付：PolarStar 作为独立组件交付（独立二进制/镜像 `cmd/polarstar`，含 **role 门禁**：跳过 autostart/storage/network/metrics/libvirt，保留 tasks/evidence/event/cluster；`-role=manager` 为同契约轻量形态）；`cluster/` 注册表与 `zone.json` 迁移（保留密码窗口）；节点 `identity/facts`、service token 与 scope；管理面聚合读（instances/networks/datastores/images/templates/environments/health）与 `partial` 契约；代理超时/并发上限/环检测；集群健康页；审计补 WS。
 - 先行子项（独立 PR，不依赖多节点功能）：TLS 默认校验（D10）。
 - 关键取舍：先读后写；节点本地授权逻辑不动；`legacy_basic` 节点以 `legacy:true` 只读降级；P1 的 service token 在透传/legacy 路径上仍等价 admin（W5，残余风险 R13），`node:*` scope 只对新联邦面生效，P2 切断言后收回。
 - 回滚：`LIGHTSTAR_NODE_REGISTRY=zone`（`zone.json` 密码仍在）；删 `nodes.json`；吊销 service token。
-- 验收（设计级）：A1/A2/A4/A7 成立；CentStar 在无 libvirt 环境可启动并只做控制面；旧 `zone` 配置零改动可读写；聚合读对不可达节点返回 `partial` 不伪造；管理面任何文件无明文密码（自动检查）；token 吊销 ≤1 请求生效；`/api/zone` 数组形状不变且无凭据字段；2.0.1 节点不报错只降级。
+- 验收（设计级）：A1/A2/A4/A7 成立；PolarStar 在无 libvirt 环境可启动并只做控制面；旧 `zone` 配置零改动可读写；聚合读对不可达节点返回 `partial` 不伪造；管理面任何文件无明文密码（自动检查）；token 吊销 ≤1 请求生效；`/api/zone` 数组形状不变且无凭据字段；2.0.1 节点不报错只降级。
 
 ### 13.2 P2：生命周期 + 身份委托 + 统一创建（约 2–3 人月）
 
@@ -793,7 +793,7 @@ data: {"id":"ce-1043","seq":1043,"type":"instance.ready","time":"...",
 
 ### 13.3 P3：韧性与规模化（约 2–4 人月）
 
-- 交付：CentStar 只读副本 + 单写租约 + `managerEpoch` fencing；备份/恢复演练；滚动升级编排与 N-1 兼容窗口；mTLS/双 key 轮换；跨节点审计汇总与外部 sink；SLO 看板；可选节点侧 WebSSH/控制台中继；可选的镜像复制/预热（放置前确保镜像可用）。
+- 交付：PolarStar 只读副本 + 单写租约 + `managerEpoch` fencing；备份/恢复演练；滚动升级编排与 N-1 兼容窗口；mTLS/双 key 轮换；跨节点审计汇总与外部 sink；SLO 看板；可选节点侧 WebSSH/控制台中继；可选的镜像复制/预热（放置前确保镜像可用）。
 - 回滚：关闭副本/租约退回单 manager；单节点二进制回滚；密钥回退到旧 key 重叠期。
 - 验收（设计级）：主备切换 <1min 且无重复生命周期写；低 epoch 请求被节点拒绝；滚动升级期间版本偏移 ≤1 且无客户机中断；恢复演练满足 RTO/RPO；告警演练覆盖 breaker/心跳/证书/时钟。
 
@@ -890,7 +890,7 @@ data: {"id":"ce-1043","seq":1043,"type":"instance.ready","time":"...",
 | 术语 | 含义 |
 | --- | --- |
 | node / manager | 自治节点 / 集群管理面角色 |
-| CentStar | 管理面的中心化组件（独立进程/容器，推荐生产形态）；`-role=manager` 为同能力的内置角色 |
+| PolarStar | 管理面的中心化组件（独立进程/容器，推荐生产形态）；`-role=manager` 为同能力的内置角色 |
 | managerEpoch | 管理面写入代；HA 选主/恢复时递增，节点持久化已见最大值并拒绝更低值 |
 | nodeJoinEpoch | 节点身份代；重新加入/重装时递增，旧凭据与授权快照作废 |
 | 聚合读 | manager 并行读取多个节点并合并，允许 `partial` |
@@ -909,7 +909,7 @@ data: {"id":"ce-1043","seq":1043,"type":"instance.ready","time":"...",
 | `pkg/http/host.go`、`pkg/libstar/proxy.go` | 泛化为 `/api/v1/nodes/{node}/proxy`；加超时、并发、环检测、TLS 校验；保留兼容别名 |
 | `pkg/http/api/zone.go` | 保留兼容只读/转发；新增 `/api/v1/nodes` 资源 API |
 | 新增 `pkg/cluster/` | 注册表、放置、聚合读、断言、任务索引、事件水位 |
-| 新增 `cmd/centstar` | 独立中心化组件：装配注册表/聚合读/放置/断言/任务与事件索引，复用 `pkg/cluster` 与服务层；不初始化 libvirt/存储/网络 |
+| 新增 `cmd/polarstar` | 独立中心化组件：装配注册表/聚合读/放置/断言/任务与事件索引，复用 `pkg/cluster` 与服务层；不初始化 libvirt/存储/网络 |
 | 新增节点 `pkg/http/api/v1_node.go` | `identity/facts/admission/heartbeat/register` |
 | `pkg/http/api/v1.go` 与路由 | 注册 `cluster/*` 端点；能力声明与版本头 |
 | `pkg/http/audit.go`、`pkg/schema/history.go` | 增加 `requestId`/actor/epoch；补 WS 审计 |
@@ -922,6 +922,6 @@ data: {"id":"ce-1043","seq":1043,"type":"instance.ready","time":"...",
 - 现状与模块职责以[架构说明](architecture.md)为准；本文不替代架构说明。
 - 产品目标与阶段以[产品路线图](product-roadmap.md)为准；本文是该路线图「多节点」议题的设计展开，落地时需回写路线图。
 - 上层 AI 控制循环与交付门禁见 [AI 原生测试与交付架构](ai-native-test-delivery.md)；本文只定义 manager 与节点之间的契约，不改变上层判定边界。
-- 部署步骤见[容器与迁移指南](../docker/README.zh-CN.md)、[二进制安装](../dist/README.zh-CN.md)与 [Kubernetes 示例](../deploy/k8s/README.zh-CN.md)；多节点部署落盘时需补充 CentStar 的部署拓扑章节。
-- **边界变更声明**：本文把跨节点统一事实（聚合读）与放置（统一创建）实现在 LightStar 自带的管理面（CentStar/manager）中，而当前 `docs/architecture.md:54-56,437-441` 描述为「由上层平台补齐、当前没有跨节点调度器」。这是有意变更，落地时需回写上述段落与 `docs/product-roadmap.md:95,200,394`。
+- 部署步骤见[容器与迁移指南](../docker/README.zh-CN.md)、[二进制安装](../dist/README.zh-CN.md)与 [Kubernetes 示例](../deploy/k8s/README.zh-CN.md)；多节点部署落盘时需补充 PolarStar 的部署拓扑章节。
+- **边界变更声明**：本文把跨节点统一事实（聚合读）与放置（统一创建）实现在 LightStar 自带的管理面（PolarStar/manager）中，而当前 `docs/architecture.md:54-56,437-441` 描述为「由上层平台补齐、当前没有跨节点调度器」。这是有意变更，落地时需回写上述段落与 `docs/product-roadmap.md:95,200,394`。
 - AITD 侧需补一句：跨节点事实可由管理面聚合读提供，但 Guard 仍是每节点唯一写入口，判定边界不变。

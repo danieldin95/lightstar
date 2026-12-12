@@ -1,8 +1,8 @@
-import {CentStarPage, stateClass, stateLabel} from "./centstar-guests.js";
+import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 
 // Storage pools aggregated across nodes. Read-only: the page only reports
 // capacity and allocation, no operation is routed from here.
-export class DataStores extends CentStarPage {
+export class DataStores extends PolarStarPage {
     // {
     //    parent: "#container",
     // }

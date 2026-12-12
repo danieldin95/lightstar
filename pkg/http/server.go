@@ -156,7 +156,7 @@ func (h *Server) Initialize() {
 			Handler: r,
 		}
 	}
-	// The cluster listener (CentStar) serves only the manager API and its own
+	// The cluster listener (PolarStar) serves only the manager API and its own
 	// dashboard. It deliberately skips the node filesystem/libvirt bootstrap.
 	if h.clusterOnly {
 		h.LoadClusterRouter()

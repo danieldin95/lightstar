@@ -10,7 +10,7 @@ import (
 	"github.com/gorilla/mux"
 )
 
-// NewClusterServer builds the CentStar listener. It shares the process and
+// NewClusterServer builds the PolarStar listener. It shares the process and
 // configuration with the node, but owns a separate port, API namespace and
 // dashboard; the node dashboard never serves manager endpoints.
 func NewClusterServer(listen, staticDir, authFile string) *Server {
@@ -36,7 +36,7 @@ func (h *Server) LoadClusterRouter() {
 	router.HandleFunc("/api/health", api.Health{}.Liveness).Methods("GET")
 }
 
-// ClusterUI serves the standalone CentStar dashboard shell.
+// ClusterUI serves the standalone PolarStar dashboard shell.
 type ClusterUI struct{}
 
 func (ClusterUI) Router(router *mux.Router) {
@@ -63,7 +63,7 @@ func (ClusterUI) Index(w http.ResponseWriter, r *http.Request) {
 		User:    service.PublicUser(user),
 		Version: schema.NewVersion(),
 	}
-	file := api.GetFile("ui/centstar.html")
+	file := api.GetFile("ui/polarstar.html")
 	if err := api.ParseFiles(w, file, data); err != nil {
 		libstar.Error("ClusterUI.Index %s", err)
 	}

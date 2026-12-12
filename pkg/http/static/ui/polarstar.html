@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg">
-    <title>CentStar</title>
+    <title>PolarStar</title>
     <!-- Bootstrap CSS -->
     <link rel="stylesheet" href="/static/asset/bootstrap/4.0.0/css/bootstrap.css">
     <!-- Bootstrap icons -->
@@ -15,27 +15,27 @@
     <link rel="stylesheet" href="/static/css/modal.css">
     <link rel="stylesheet" href="/static/css/instance.css">
     <style>
-        .centstar-head {
+        .polarstar-head {
             display: flex;
             align-items: baseline;
             gap: 10px;
             padding: 14px 22px;
             border-bottom: 1px solid rgba(127, 127, 127, .22);
         }
-        .centstar-head .brand { font-size: 20px; font-weight: 700; letter-spacing: .4px; }
-        .centstar-head .sub { font-size: 12px; opacity: .65; }
-        .centstar-head .meta { margin-left: auto; font-size: 12px; opacity: .65; }
-        .centstar-head .meta a { margin-left: 12px; }
+        .polarstar-head .brand { font-size: 20px; font-weight: 700; letter-spacing: .4px; }
+        .polarstar-head .sub { font-size: 12px; opacity: .65; }
+        .polarstar-head .meta { margin-left: auto; font-size: 12px; opacity: .65; }
+        .polarstar-head .meta a { margin-left: 12px; }
 
         /* Section tabs sit directly under the brand row; the content keeps its
            normal card gutter below them. */
-        .centstar-tabs {
+        .polarstar-tabs {
             display: flex;
             gap: 2px;
             padding: 0 22px;
             border-bottom: 1px solid rgba(127, 127, 127, .22);
         }
-        .centstar-tab {
+        .polarstar-tab {
             padding: 7px 14px 6px;
             color: inherit;
             font-size: 13px;
@@ -44,13 +44,13 @@
             border-bottom: 2px solid transparent;
             margin-bottom: -1px;
         }
-        .centstar-tab:hover,
-        .centstar-tab:focus {
+        .polarstar-tab:hover,
+        .polarstar-tab:focus {
             color: inherit;
             text-decoration: none;
             opacity: .92;
         }
-        .centstar-tab.active {
+        .polarstar-tab.active {
             opacity: 1;
             font-weight: 600;
             border-bottom-color: #38bdf8;
@@ -58,26 +58,26 @@
 
         /* Standalone shell: the node dashboard's sidebar offset does not
            apply, so the content starts at the header gutter. */
-        .centstar .context {
+        .polarstar .context {
             margin-left: 0;
             padding-top: .75rem;
         }
     </style>
 </head>
-<body class="centstar">
-<hyper name="CentStar" default="" alias="CentStar" user="{{.User.Name}}" role="{{.User.Type}}" scopes="{{.User.ScopeAttr}}" groups="{{.User.GroupAttr}}">
+<body class="polarstar">
+<hyper name="PolarStar" default="" alias="PolarStar" user="{{.User.Name}}" role="{{.User.Type}}" scopes="{{.User.ScopeAttr}}" groups="{{.User.GroupAttr}}">
     <!--Loading-->
 </hyper>
-<header class="centstar-head">
-    <span class="brand"><i class="bi bi-hdd-rack" aria-hidden="true"></i> CentStar</span>
+<header class="polarstar-head">
+    <span class="brand"><i class="bi bi-hdd-rack" aria-hidden="true"></i> PolarStar</span>
     <span class="sub">LightStar cluster manager</span>
     <span class="meta">{{.Version.Version}} <a href="/ui/login">Log out</a></span>
 </header>
-<nav id="centstar-tabs" class="centstar-tabs" aria-label="CentStar sections">
-    <a class="centstar-tab active" href="#/cluster" data-tab="cluster">Cluster</a>
-    <a class="centstar-tab" href="#/guests" data-tab="guests">Guests</a>
-    <a class="centstar-tab" href="#/networks" data-tab="networks">Networks</a>
-    <a class="centstar-tab" href="#/datastores" data-tab="datastores">Datastores</a>
+<nav id="polarstar-tabs" class="polarstar-tabs" aria-label="PolarStar sections">
+    <a class="polarstar-tab active" href="#/cluster" data-tab="cluster">Cluster</a>
+    <a class="polarstar-tab" href="#/guests" data-tab="guests">Guests</a>
+    <a class="polarstar-tab" href="#/networks" data-tab="networks">Networks</a>
+    <a class="polarstar-tab" href="#/datastores" data-tab="datastores">Datastores</a>
 </nav>
 <div class="context">
     <div id="container" class="">
@@ -101,7 +101,7 @@
 <script src="/static/asset/jquery.i18n/src/jquery.i18n.emitter.js"></script>
 <script src="/static/asset/jquery.i18n/src/jquery.i18n.language.js"></script>
 <script src="/static/asset/jquery.cookie.js"></script>
-<!-- CentStar dashboard -->
-<script src="/static/js/centstar.js" type="module"></script>
+<!-- PolarStar dashboard -->
+<script src="/static/js/polarstar.js" type="module"></script>
 </body>
 </html>

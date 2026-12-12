@@ -19,7 +19,7 @@ import (
 )
 
 // Node exposes the read-only federation surface of a node. These endpoints are
-// what a cluster manager (CentStar) calls; they never mutate node state.
+// what a cluster manager (PolarStar) calls; they never mutate node state.
 type Node struct{}
 
 var nodeStartedAt = time.Now().Format(time.RFC3339)

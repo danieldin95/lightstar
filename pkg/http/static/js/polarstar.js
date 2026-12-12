@@ -1,4 +1,4 @@
-// CentStar dashboard entry: a standalone shell that renders the cluster
+// PolarStar dashboard entry: a standalone shell that renders the cluster
 // overview and the guest/network/datastore management pages. It shares the
 // static assets with the node dashboard but not its navigation or page graph.
 // The section lives in the hash (#/cluster, #/guests, #/networks,
@@ -7,9 +7,9 @@ import {I18N} from "./lib/i18n.js";
 import {Template} from "./lib/template.js";
 import {Container} from "./container/container.js";
 import {Cluster} from "./container/cluster.js";
-import {Guests} from "./container/centstar-guests.js";
-import {Networks} from "./container/centstar-networks.js";
-import {DataStores} from "./container/centstar-datastores.js";
+import {Guests} from "./container/polarstar-guests.js";
+import {Networks} from "./container/polarstar-networks.js";
+import {DataStores} from "./container/polarstar-datastores.js";
 
 const PAGES = {
     cluster: Cluster,
@@ -37,7 +37,7 @@ function currentPage() {
     return PAGES[path] ? path : "";
 }
 
-export class CentStarRouter {
+export class PolarStarRouter {
     // {
     //   parent: "#container",
     // }
@@ -67,7 +67,7 @@ export class CentStarRouter {
         }
         this.shown = name;
         this.page = new PAGES[name]({parent: this.parent});
-        $("#centstar-tabs .centstar-tab").each(function () {
+        $("#polarstar-tabs .polarstar-tab").each(function () {
             const tab = $(this);
             const active = tab.attr("data-tab") === name;
             tab.toggleClass("active", active);
@@ -89,9 +89,9 @@ $(function () {
     I18N.promise().then(function () {
         // Registers the shared art-template imports (i18n and byte formatters).
         new Template();
-        Container.alias("CentStar");
+        Container.alias("PolarStar");
 
-        $("#centstar-tabs .centstar-tab").each(function () {
+        $("#polarstar-tabs .polarstar-tab").each(function () {
             const tab = $(this);
             const key = TAB_LABELS[tab.attr("data-tab")];
             if (key) {
@@ -99,6 +99,6 @@ $(function () {
             }
         });
 
-        new CentStarRouter({parent: "#container"}).start();
+        new PolarStarRouter({parent: "#container"}).start();
     });
 });
