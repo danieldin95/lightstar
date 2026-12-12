@@ -111,6 +111,7 @@ func main() {
 	}
 	// Initialize hyper
 	_, _ = compute.SetHyper(cfg.Hyper)
+	compute.StartSampler()
 	_, _ = storage.SetHyper(cfg.Hyper)
 	if err := storage.InitializeDirectories(cfg.ConfDir); err != nil {
 		libstar.Error("initialize directory datastores: %v", err)

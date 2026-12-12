@@ -421,7 +421,18 @@ func AddHyperListener(listen HyperListener) {
 	hyper.AddListener(listen)
 }
 
+// StartSampler starts the CPU-usage sampler. Only a node process (the
+// dashboard that owns a hypervisor) starts it; the standalone PolarStar
+// manager imports compute for node federation helpers but has no local
+// libvirt, so starting the sampler there only produced virsh warnings.
+func StartSampler() {
+	samplerOnce.Do(func() {
+		go hyper.LoopForever()
+	})
+}
+
+var samplerOnce sync.Once
+
 func init() {
 	hyper.SetUrl("qemu:///system")
-	go hyper.LoopForever()
 }
