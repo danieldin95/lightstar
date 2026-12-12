@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
@@ -94,10 +95,41 @@ func localNodeIdentity() schema.NodeIdentity {
 	return id
 }
 
+// Local collections are expensive (one virsh round-trip per guest), and one
+// cluster page load asks for facts, instances and health at once. A short TTL
+// cache keeps those concurrent requests from multiplying virsh calls while
+// staying fresh enough for a read-only view.
+var localFactsCache struct {
+	sync.Mutex
+	at    time.Time
+	facts schema.NodeFacts
+	ok    bool
+}
+
+var localInstancesCache struct {
+	sync.Mutex
+	at   time.Time
+	list schema.ListInstance
+	ok   bool
+}
+
 // collectLocalInstances returns every guest with the node's administrator view.
 // The cluster manager is an administrator-only surface in the MVP, so ownership
 // filtering happens on the manager side (and not here).
 func collectLocalInstances() schema.ListInstance {
+	localInstancesCache.Lock()
+	defer localInstancesCache.Unlock()
+	if localInstancesCache.ok && time.Since(localInstancesCache.at) < 2*time.Second {
+		return localInstancesCache.list
+	}
+	list := collectLocalInstancesUncached()
+	localInstancesCache.list = list
+	localInstancesCache.at = time.Now()
+	localInstancesCache.ok = true
+	return list
+}
+
+func collectLocalInstancesUncached() schema.ListInstance {
 	admin := schema.User{Type: "admin", Name: "cluster"}
 	list := schema.ListInstance{Items: make([]schema.Instance, 0, 32)}
 	Instance{}.GetByUser(&admin, "", &list)
@@ -111,6 +143,19 @@ func collectLocalInstances() schema.ListInstance {
 
 // collectLocalFacts gathers the node facts a manager needs for placement views.
 func collectLocalFacts() schema.NodeFacts {
+	localFactsCache.Lock()
+	defer localFactsCache.Unlock()
+	if localFactsCache.ok && time.Since(localFactsCache.at) < 3*time.Second {
+		return localFactsCache.facts
+	}
+	facts := collectLocalFactsUncached()
+	localFactsCache.facts = facts
+	localFactsCache.at = time.Now()
+	localFactsCache.ok = true
+	return facts
+}
+
+func collectLocalFactsUncached() schema.NodeFacts {
 	hyper := compute.NewHyper()
 	instances := collectLocalInstances()
 	stats := instanceStats(instances.Items)

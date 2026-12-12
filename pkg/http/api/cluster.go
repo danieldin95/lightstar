@@ -450,18 +450,21 @@ func nodeGetJSON(node schema.ClusterNode, path string, out interface{}) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		message := strings.TrimSpace(string(body))
-		probe := &probeError{status: resp.StatusCode, message: message}
+		probe := &probeError{status: resp.StatusCode}
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
 			probe.code = "node_auth"
+			probe.message = fmt.Sprintf("node rejected the service token (HTTP %d): %.200s", resp.StatusCode, strings.TrimSpace(string(body)))
 		case http.StatusNotFound:
 			probe.code = "capability_missing"
 			probe.legacy = true
+			probe.message = "node does not expose the /api/v1/node federation surface (HTTP 404); upgrade the node"
 		case http.StatusServiceUnavailable:
 			probe.code = "capability_missing"
+			probe.message = "node is unavailable (HTTP 503)"
 		default:
 			probe.code = "node_error"
+			probe.message = fmt.Sprintf("node returned HTTP %d: %.200s", resp.StatusCode, strings.TrimSpace(string(body)))
 		}
 		return probe
 	}
