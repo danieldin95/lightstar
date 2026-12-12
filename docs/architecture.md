@@ -4,15 +4,23 @@
 > 范围：基于当前仓库实现（`VERSION` 为 `2.0.1`）描述系统结构、模块职责和运行流程。
 > 产品目标与后续阶段见[产品路线图](product-roadmap.md)，部署步骤见[容器与迁移指南](../docker/README.zh-CN.md)。
 
-LightStar 是运行在 Linux/libvirt 宿主机旁的轻量级虚拟化管理面。一个 `lightstar`
-进程提供 Dashboard、REST API、控制台与 SSH 转发；`startctl` 是独立的 HTTP 客户端。
-虚拟机和虚拟网络由 libvirt/QEMU 执行，本地目录数据存储、镜像文件与管理元数据由
-LightStar 管理。系统使用 JSON 文件保存状态，无需部署数据库或消息队列。
+LightStar 是**面向 AI 的自动化测试平台**，以 Linux/libvirt 宿主机作为虚拟化执行
+底座：AI Agent 与 CI 控制循环通过机器可读接口创建一次性测试环境、执行测试、读取
+环境事实并采集证据；一个 `lightstar` 进程提供 Dashboard、REST API、控制台与 SSH
+转发，`startctl` 是独立的 HTTP 客户端。虚拟机和虚拟网络由 libvirt/QEMU 执行，本地
+目录数据存储、镜像文件与管理元数据由 LightStar 管理。系统使用 JSON 文件保存状态，
+无需部署数据库或消息队列。
+
+平台的核心价值不是 Dashboard，而是把「环境执行」与「环境事实」做成稳定契约，
+让 AI 可以在没有人类点页面、也不接触 libvirt 细节的情况下完成
+**创建 → 执行 → 观察 → 取证 → 判定/清理** 的完整测试闭环。
 
 <!-- TOC -->
 ## 目录
 
 - [1. 总体架构](#1-总体架构)
+  - [1.1 面向 AI 的自动化测试平台](#11-面向-ai-的自动化测试平台)
+  - [1.2 AI 控制循环与接口契约](#12-ai-控制循环与接口契约)
 - [2. 源码目录与模块职责](#2-源码目录与模块职责)
   - [2.1 接入与展示](#21-接入与展示)
   - [2.2 业务逻辑与资源适配](#22-业务逻辑与资源适配)
@@ -38,16 +46,72 @@ LightStar 管理。系统使用 JSON 文件保存状态，无需部署数据库�
 
 ## 1. 总体架构
 
-[![LightStar 总体架构：统一 API、资源管理与自动化环境](images/architecture.svg)](images/architecture.svg)
+[![LightStar 总体架构：面向 AI 自动化测试的统一 API、资源执行与环境事实](images/architecture.svg)](images/architecture.svg)
 
-核心链路是 **Dashboard / startctl / CI → 统一 API → LightStar 管理服务 → 宿主机资源**。
-服务提供资源管理与自动化环境两类能力；管理状态保存在本地 JSON 文件中。
-后台任务和事件总线也在同一进程内运行。Zone 负责将
+核心链路是 **AI Agent / CI / Dashboard / startctl → 统一 API → LightStar 管理服务
+→ 宿主机资源与事实层**。服务提供资源执行、自动化环境与环境事实三类能力；管理
+状态保存在本地 JSON 文件中。后台任务和事件总线也在同一进程内运行。Zone 负责将
 请求转发给另一台 LightStar，形成多个节点的统一访问入口。当前没有跨节点的
 调度器、共享任务队列或管理面高可用协调机制。
 
 主要入口：[服务启动](../cmd/lightstar/main.go)、[HTTP 服务](../pkg/http/server.go)、
 [v1 路由](../pkg/http/api/v1.go)、[Zone 代理](../pkg/http/host.go)。
+
+### 1.1 面向 AI 的自动化测试平台
+
+LightStar 的定位不是"给 VM 加一层 Web UI"，而是 **AI 驱动测试交付的执行底座与
+事实底座**：AI Agent 是控制循环的中心，LightStar 负责把 libvirt、网络、存储、
+cloud-init、任务、事件和证据做成确定、可审计、可回放的执行面。Dashboard、
+`startctl` 和 Python SDK 都是同一套 API 的消费者，人类与 AI 共享一份契约。
+
+职责边界保持分层，避免模型把"环境问题"误判成"业务问题"：
+
+| 问题 | 归属 |
+| --- | --- |
+| 环境是否创建成功、是否就绪、环境侧故障是什么 | **LightStar**：任务/状态、诊断、日志、漂移、证据包 |
+| 测试是否通过、失败的业务含义、发布还是回滚 | **上层 AI 控制循环与交付门禁** |
+| 环境如何创建、重跑、重建、删除 | LightStar 执行；AI 通过受控工具/API 调用 |
+
+设计原则：
+
+- **API 优先**：动作与事实都在 `/api/v1`，Dashboard 不承载独有能力；
+- **确定性**：后台任务、幂等键、事件水位、就绪探测使重试和重连可判定；
+- **稳定词表**：`errorClass`/`stage`/`exitCode`/`envSide`/`suggestedAction` 不随模型输出漂移；
+- **证据闭环**：日志 SHA-256、证据包、快照引用让判定在客户机删除后仍可回放；
+- **最小权限**：`ci-read`/`ci-write`/`admin-read`/`admin-write` Token 与细粒度 scope 隔离读写；
+- **分层判定**：LightStar 只给环境侧事实，业务 PASS/FAIL 与交付决策留给上层。
+
+### 1.2 AI 控制循环与接口契约
+
+![AI 测试交付逻辑架构](images/ai-test-delivery-architecture.svg)
+
+一次 AI 驱动的测试交付在 LightStar 上形成固定接口序列：
+
+```text
+AI Agent / CI 编排器
+  │ 1. 规划     POST /api/v1/environment | /api/v1/instance（模板/镜像）
+  │ 2. 执行     GET  /api/v1/task/{id}、/instance/{id}/status、SSH/WebSSH/portmap
+  │ 3. 重跑     POST /api/v1/environment/{name}/bootstrap/rerun
+  │ 4. 观察     GET  /instance/{id}/diagnostics、/logs、/diff；/api/v1/events
+  │ 5. 取证     POST /api/v1/instance/{id}/bundle（脱敏 XML/日志/快照/诊断，逐项 sha256）
+  │ 6. 清理     DELETE /api/v1/environment | /api/v1/instance，证据包保留
+  ▼
+LightStar 执行与事实底座（libvirt/QEMU、存储、网络、cloud-init、task/event、evidence）
+```
+
+接口契约要点：
+
+- **认证**：Bearer Token（固定前缀、只存哈希）、Cookie 会话或 HTTP Basic；Token
+  按 scope 限权，可直接用于 CI 与 AI 工具调用；
+- **异步与幂等**：长操作返回 task，`Idempotency-Key` 支持安全重试，事件流带
+  `id`/`seq` 水位，断线可续传；
+- **错误契约**：v1 统一 `{"error":{"code","message"}}`，错误码稳定可编程处理；
+- **事实与判定分层**：环境事实读接口与业务归因分离，AI 只读事实、经受控通道行动；
+- **可回放**：证据包保存脱敏 XML、串口/引导日志、诊断与快照引用，每条带 sha256。
+
+上层完整控制循环（Facts Sidecar、Guard Gateway、证据/判定/交付服务）与八层护栏
+见 [AI 原生测试与交付架构](ai-native-test-delivery.md)；本文档其余部分说明
+LightStar 如何实现其执行与事实底座。
 
 ## 2. 源码目录与模块职责
 
@@ -112,9 +176,10 @@ API handler 负责请求校验、身份与资源访问检查，并调用 `servic
 v1 还提供一组只读的环境事实接口（`diagnostics`、`logs`、`diff`、`bundle`）。
 `pkg/diagnostics` 只根据 LightStar 能观测到的事实判定环境侧故障并把词表固定下来；
 `pkg/evidence` 把日志、脱敏 XML、快照引用与诊断写成带 sha256 的证据包，供自动化
-控制循环在客户机删除后继续取证。业务失败归因不在这两个包里。基于这些事实的
-AI 原生测试与交付平台是独立部署的上层服务，设计见
-[AI 原生测试与交付架构](ai-native-test-delivery.md)。
+控制循环在客户机删除后继续取证。业务失败归因不在这两个包里。这组事实接口是
+LightStar「面向 AI 的自动化测试平台」定位的核心契约：AI 控制循环只读事实、经受控
+通道行动；完整的上层控制循环（Facts Sidecar、Guard Gateway、证据与交付门禁）
+是独立部署的服务，设计见 [AI 原生测试与交付架构](ai-native-test-delivery.md)。
 
 ### 2.3 libvirt、宿主网络与文件系统
 
@@ -162,7 +227,7 @@ libvirt 检查结果，调用方需要检查其中的 `libvirt.ok`。
 | --- | --- | --- |
 | `/ui`、`/static/...` | Dashboard 页面与静态资源 | 浏览器 |
 | `/api/instance`、`/api/network`、`/api/datastore` 等 | 原有虚拟化资源管理接口 | Dashboard、CLI |
-| `/api/v1/...` | Token、镜像/模板、项目环境、批量实例、状态、任务和事件 | 自动化中心、CLI、CI |
+| `/api/v1/...` | Token、镜像/模板、项目环境、批量实例、状态、任务和事件 | AI Agent、自动化中心、CLI、CI |
 | `/host/{name}/api/...`、`/host/{name}/ext/...` | 转发到已配置的远程 LightStar | 节点切换、CLI `--host` |
 | `/ext/ws/...` | 图形控制台与 TCP 的 WebSocket 转发 | noVNC、WebSSH |
 
@@ -309,7 +374,11 @@ scope 在具体 handler 内判定：实例写接口要 `instance:rw`，镜像注
 `image:rw`，模板创建/删除要 `template:rw`，deploy-key secret 读取要 `secret:r`、
 创建/删除要 `secret:rw`，Token 管理要 `admin` scope；`admin` scope 覆盖全部资源，
 镜像/模板读取对已认证身份开放。`GET /api/v1/token/self` 返回调用方 Token 的名称、
-owner、scope 与有效期，供 CI 自检。
+owner、scope 与有效期，供 CI 自检。创建 Token 时可用权限组预设
+`ci-read`/`ci-write`（客户机实例读/读写）和 `admin-read`/`admin-write`（模板、
+镜像与部署密钥读/读写），服务端展开为细粒度 scope 后存储；也可使用描述性别名
+`instance-read`/`instance-write`/`catalog-read`/`catalog-write`。这组预设是 AI
+控制循环与 CI 的最小权限入口，Dashboard 只显示对应的能力名称。
 密码凭据使用哈希保存，Token 明文仅在创建时返回，会话关联认证版本，使账号权限或
 密码变更能够使旧会话失效。具体规则见[Dashboard 权限说明](dashboard.zh-CN.md)。
 
@@ -359,6 +428,14 @@ SSH 接入需要 sshd，guest agent 可改善地址发现。
 任务记录写入 `tasks.json`，可在重启后查询既有记录，但执行中的 goroutine 不会
 随文件恢复为工作流。各节点使用自己的 JSON 状态和进程锁，多实例共享配置目录
 并不构成可并发写入的高可用部署。
+
+面向 AI 的自动化测试所依赖的事实层已经落地，但边界需要明确：`diagnostics` 只给
+环境侧判定与稳定词表，`logs` 提供带 SHA-256 的日志索引，`diff` 给出持久化/运行态
+漂移，`bundle` 保存可校验的证据包，事件流带水位可续传；这些接口都是**只读事实**。
+测试是否通过、失败的业务归因、发布/回滚决策属于上层 AI 控制循环与交付门禁，不能
+由 LightStar 或模型自我批准；写行动则必须通过 Token scope、资源归属和审计校验。
+当前事实层仍以单节点、内存事件与本地 JSON 为主，跨节点统一事实和事务回滚由上层
+平台补齐，设计见 [AI 原生测试与交付架构](ai-native-test-delivery.md)。
 
 路线图中的 TTL 自动回收、配额、多租户和 Prometheus 等能力，不能仅根据规划
 文字视为已实现。跨节点调度也不在当前实现中；宿主指标有 24 小时历史，客户机

@@ -2,22 +2,23 @@
 
 # LightStar
 
-LightStar 是一个面向 libvirt 宿主机的轻量级虚拟化管理平台。它通过 Web
-Dashboard、REST API 和 `startctl` 命令行客户端管理虚拟机、虚拟网络、存储和
-Linux 网桥。
+LightStar 是面向 AI 的自动化测试平台，以 libvirt 作为虚拟化执行底座。它为 AI
+Agent 与 CI/CD 控制循环提供可随时创建/销毁的虚拟环境，以及机器可读的环境事实，
+并通过 Web Dashboard、REST API、`startctl` 命令行客户端和 Python SDK 暴露完整
+生命周期；虚拟机、虚拟网络、存储和 Linux 网桥仍由同一套平台管理。
 
-除虚拟机管理外，它还提供面向 CI 的自动化能力：客户机模板与镜像、限权 API
-令牌、后台任务、SSH 接入（浏览器 WebSSH 与用户态端口映射）、"从镜像创建
-客户机、注入 deploy key、首次启动克隆 git 仓库"的项目环境，以及同一套自动化
-API 的 Python SDK。
+除虚拟机管理外，它还提供面向 AI Agent 与 CI 的自动化能力：客户机模板与镜像、
+限权 API 令牌、后台任务、SSH 接入（浏览器 WebSSH 与用户态端口映射）、"从镜像
+创建客户机、注入 deploy key、首次启动克隆 git 仓库"的项目环境，以及同一套
+自动化 API 的 Python SDK。
 
 所有项目文档及其英文版本见[文档索引](docs/README.md)。
 模块职责、请求链路、持久化与部署拓扑见[架构说明](docs/architecture.md)。
 
-版本 **2.0.1** 面向自动化补齐环境事实层：带稳定 `errorClass`/`suggestedAction`
-词表的诊断、带 SHA-256 的日志索引、持久化/运行态漂移、可校验的证据包，以及
-可续传的事件流。Dashboard、`startctl` 与 Python SDK 暴露同一组事实。构建工具链
-升级到 Go 1.26，并同步升级存在安全公告的 Go 依赖。
+版本 **2.0.1** 补齐了供 AI 控制循环消费的环境事实层：带稳定
+`errorClass`/`suggestedAction` 词表的诊断、带 SHA-256 的日志索引、持久化/运行态
+漂移、可校验的证据包，以及可续传的事件流。Dashboard、`startctl` 与 Python SDK
+暴露同一组事实。构建工具链升级到 Go 1.26，并同步升级存在安全公告的 Go 依赖。
 
 该版本仍以文件和目录的形式管理本地数据存储与客户机镜像。虚拟机、快照和虚拟
 网络仍由 libvirt 管理。已有的编号目录存储池会被就地导入，并保留其 UUID 和磁盘
@@ -27,6 +28,7 @@ API 的 Python SDK。
 ## 目录
 
 - [截图](#截图)
+- [面向 AI 的自动化测试](#面向-ai-的自动化测试)
 - [使用 Docker Compose 运行](#使用-docker-compose-运行)
   - [升级](#升级)
 - [Dashboard 与 CLI](#dashboard-与-cli)
@@ -44,6 +46,30 @@ API 的 Python SDK。
 
 客户机实例、虚拟网络、Linux 网桥和本地数据存储的截图见
 [Dashboard 指南](docs/dashboard.zh-CN.md)。
+
+## 面向 AI 的自动化测试
+
+LightStar 是 AI 驱动测试交付的**执行底座与事实底座**。Dashboard 只是便利入口，
+真正的产品契约是 AI Agent 或 CI 编排器直接驱动的机器可读接口：
+
+1. **规划** — 通过 `/api/v1` 选择模板/镜像，创建一次性的客户机或项目环境。
+2. **执行** — 等待后台任务与就绪状态，通过 SSH/WebSSH 或用户态端口映射运行
+   测试，需要时调用 bootstrap rerun 重跑项目初始化。
+3. **观察** — 读取带稳定词表的环境事实：诊断（`errorClass`、`stage`、
+   `suggestedAction`）、带 SHA-256 的日志索引、持久化/运行态漂移，以及可续传的
+   事件流。
+4. **取证** — 采集证据包（脱敏 XML、日志、快照引用、诊断），每个条目带哈希，
+   客户机删除后仍可回放判定依据。
+5. **判定与清理** — AI Agent 或交付门禁给出 PASS/FAIL，再删除环境；证据包继续
+   保留且可校验。
+
+两条性质让 AI 控制循环可以安全使用：环境事实是只读的，并与业务判定严格分层；
+所有动作都通过限权 API Token（`ci-read`、`ci-write`、`admin-read`、
+`admin-write`）执行，任务、事件与错误契约确定。`startctl`、Python SDK 与
+Dashboard 共用同一套 API，AI Agent、CI 任务和人工操作遵循同一契约。LightStar
+如何实现这层底座见[架构说明](docs/architecture.md)，上层控制循环（事实
+sidecar、护栏网关、证据与交付门禁）见
+[AI 原生测试与交付架构](docs/ai-native-test-delivery.md)。
 
 ## 使用 Docker Compose 运行
 
@@ -100,8 +126,9 @@ Dashboard 还包含 **自动化中心**（实例模板、镜像库、项目环�
 
 LightStar 在 Dashboard API 之外提供版本化的自动化 API（`/api/v1`）。同一套能力
 也可以通过 `startctl` 和 Python SDK（`python/lightstar`）调用，Dashboard 的自动化
-中心同样基于它实现：CI 任务可以注册镜像、按模板创建客户机、等待 SSH 就绪、转发
-端口，并在结束后删除全部资源，全程不依赖 Dashboard。
+中心同样基于它实现：AI Agent 或 CI 任务可以注册镜像、按模板创建客户机、等待 SSH
+就绪、转发端口、读取环境事实、采集证据，并在结束后删除全部资源，全程不依赖
+Dashboard。
 
 ### 可自动化的能力
 

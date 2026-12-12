@@ -2,27 +2,29 @@
 
 # LightStar
 
-LightStar is a lightweight virtualization management platform for libvirt hosts.
-It manages virtual machines, virtual networks, storage, and Linux bridges through
-a web Dashboard, REST API, and the `startctl` command line client.
+LightStar is an AI-oriented automated testing platform built on libvirt. It gives
+AI agents and CI/CD control loops disposable virtual environments plus
+machine-readable facts about them, and exposes the whole lifecycle through a web
+Dashboard, REST API, `startctl` command line client and a Python SDK. The same
+platform manages virtual machines, virtual networks, storage and Linux bridges.
 
-Beyond VM management it ships an automation surface built for CI: guest
-templates and images, scoped API tokens, background tasks, SSH access with
-browser WebSSH and user-space port mappings, project environments that create a
-guest from an image, inject an SSH deploy key and clone a git repository on
-first boot, and a standard-library Python SDK for the same API.
+Beyond VM management it ships an automation surface designed for AI agents and
+CI: guest templates and images, scoped API tokens, background tasks, SSH access
+with browser WebSSH and user-space port mappings, project environments that
+create a guest from an image, inject an SSH deploy key and clone a git repository
+on first boot, and a standard-library Python SDK for the same API.
 
 All project documentation and their Chinese versions are listed in the
 [documentation index](docs/README.md) (简体中文).
 For module responsibilities, request flows, persistence, and deployment topology,
 see the [architecture guide (中文)](docs/architecture.md).
 
-Version **2.0.1** adds environment facts for automation: diagnostics with a
-stable `errorClass`/`suggestedAction` vocabulary, a log index with SHA-256,
-persistent/live drift, verifiable evidence bundles, and a resumable event
-stream. The Dashboard, `startctl`, and the Python SDK expose the same facts.
-It also upgrades the build to Go 1.26 and current security releases of its Go
-dependencies.
+Version **2.0.1** adds the environment-fact layer that AI control loops consume:
+diagnostics with a stable `errorClass`/`suggestedAction` vocabulary, a log index
+with SHA-256, persistent/live drift, verifiable evidence bundles, and a resumable
+event stream. The Dashboard, `startctl`, and the Python SDK expose the same
+facts. It also upgrades the build to Go 1.26 and current security releases of its
+Go dependencies.
 
 The release continues to manage local datastores and guest images as files and
 directories. Libvirt continues to manage virtual machines, snapshots, and
@@ -34,6 +36,7 @@ retaining their UUIDs and disk paths. See the
 ## Contents
 
 - [Screenshots](#screenshots)
+- [AI-native test delivery](#ai-native-test-delivery)
 - [Run with Docker Compose](#run-with-docker-compose)
   - [Upgrade](#upgrade)
 - [Dashboard and CLI](#dashboard-and-cli)
@@ -52,6 +55,35 @@ retaining their UUIDs and disk paths. See the
 Screenshots of guest instances, virtual networks, Linux bridges, and local
 datastores are shown in the [Dashboard guide](docs/dashboard.md)
 ([中文](docs/dashboard.zh-CN.md)).
+
+## AI-native test delivery
+
+LightStar is the execution and evidence substrate for AI-driven test delivery.
+The Dashboard is a convenience; the product contract is the machine-readable
+surface that an agent or CI orchestrator drives:
+
+1. **Plan** — choose a template/image and create a disposable guest or project
+   environment through `/api/v1`.
+2. **Execute** — wait on the background task and readiness, run tests over
+   SSH/WebSSH or a user-space port map, and rerun project bootstrap when needed.
+3. **Observe** — read environment facts with a stable vocabulary: diagnostics
+   (`errorClass`, `stage`, `suggestedAction`), log index with SHA-256,
+   persistent/live drift and the resumable event stream.
+4. **Prove** — capture an evidence bundle (redacted XML, logs, snapshot
+   references, diagnostics) whose entries are hashed, so a decision can be
+   replayed after the guest is destroyed.
+5. **Decide and clean up** — the agent or delivery gate decides PASS/FAIL, then
+   deletes the environment; the evidence stays verifiable in the bundle store.
+
+Two properties make this safe for AI control loops: environment facts are
+read-only and separated from business verdicts, and every action is available
+through a scoped API token (`ci-read`, `ci-write`, `admin-read`, `admin-write`)
+with deterministic task, event and error contracts. `startctl` and the Python SDK
+expose the same API, so an AI agent, a CI job and a human operator share one
+contract. See the [architecture guide](docs/architecture.md) for how LightStar
+implements the substrate, and the
+[AI-native test delivery design](docs/ai-native-test-delivery.md) for the upper
+control loop (facts sidecar, guard gateway, evidence and delivery gates).
 
 ## Run with Docker Compose
 
@@ -115,9 +147,10 @@ filtering and revoking scoped tokens for any account.
 
 LightStar exposes a versioned automation API (`/api/v1`) next to the Dashboard
 API. The same surface is available from `startctl` and the Python SDK
-(`python/lightstar`), and the Dashboard's Automation Center is built on it, so
-a CI job can register an image, create a guest from a template, wait for SSH,
-forward a port, and delete everything again without touching the Dashboard.
+(`python/lightstar`), and the Dashboard's Automation Center is built on it, so an
+AI agent or a CI job can register an image, create a guest from a template, wait
+for SSH, forward a port, read the environment facts, capture evidence, and
+delete everything again without touching the Dashboard.
 
 ### What you can automate
 
