@@ -388,9 +388,11 @@ docker exec polarstar startctl --url https://127.0.0.1:10011 \
 
 A node is identified by its own `nodeId` (generated once into
 `<node-conf>/cluster/node-id`), so registering the same node through another URL
-is rejected with `409 node_duplicate`. The manager's config volume also gets a
-`cluster/node-id`; the manager never registers itself, so that file can be
-ignored.
+is rejected with `409 node_duplicate`. The daemon prints it in its startup log
+as `Cluster.Load local node id <nodeId>`, so `docker logs lightstar | grep
+'local node id'` shows the id to register. The manager's config volume also gets
+a `cluster/node-id`; the manager never registers itself, so that file and its
+startup log line can be ignored.
 
 ### Verify the manager
 

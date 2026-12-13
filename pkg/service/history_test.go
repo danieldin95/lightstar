@@ -116,11 +116,54 @@ func TestHistoryPersistenceAndCap(t *testing.T) {
 
 func TestHistoryFacets(t *testing.T) {
 	h, _ := historyFixture(t)
-	users, actions := h.Facets()
+	users, actions, nodes := h.Facets()
 	if len(users) != 3 || users[0] != "admin" || users[1] != "alice" || users[2] != "bob" {
 		t.Fatalf("users = %v", users)
 	}
 	if len(actions) != 4 {
 		t.Fatalf("actions = %v", actions)
+	}
+	// The node fixture carries no node attribution, so the additive facet is
+	// empty rather than missing.
+	if len(nodes) != 0 {
+		t.Fatalf("nodes = %v", nodes)
+	}
+}
+
+// The manager audit view filters by the cluster node a record was attributed to
+// and its request id; both participate in the free-text search as well.
+func TestHistoryNodeFilterAndSearch(t *testing.T) {
+	h := &History{}
+	base := time.Date(2026, 12, 12, 9, 0, 0, 0, time.Local)
+	add := func(node, requestID, path string, offset time.Duration) {
+		h.Add(&schema.History{
+			User: "admin", Date: base.Add(offset).Format(time.RFC3339),
+			Method: "PUT", Url: path, Action: "node.proxy.PUT",
+			Target: node, Node: node, RequestId: requestID,
+			Result: "success", Status: 200, Client: "10.0.0.1:4444",
+		})
+	}
+	add("node-a", "req-a", "/api/v1/nodes/node-a/proxy/api/instance/vm-1/start", 0)
+	add("node-b", "req-b", "/api/v1/nodes/node-b/proxy/api/instance/vm-2/start", time.Minute)
+	add("", "", "/api/user", 2*time.Minute)
+
+	if _, total := h.Query(HistoryFilter{Node: "node-a", Limit: -1}); total != 1 {
+		t.Fatalf("node filter total = %d", total)
+	}
+	if _, total := h.Query(HistoryFilter{Node: "node", Limit: -1}); total != 0 {
+		t.Fatalf("node filter must match exactly, got %d", total)
+	}
+	if _, total := h.Query(HistoryFilter{Search: "req-b", Limit: -1}); total != 1 {
+		t.Fatalf("request id search total = %d", total)
+	}
+	if _, total := h.Query(HistoryFilter{Search: "node-a", Limit: -1}); total != 1 {
+		t.Fatalf("node search total = %d", total)
+	}
+	users, actions, nodes := h.Facets()
+	if len(users) != 1 || len(actions) != 1 {
+		t.Fatalf("facets users=%v actions=%v", users, actions)
+	}
+	if len(nodes) != 2 || nodes[0] != "node-a" || nodes[1] != "node-b" {
+		t.Fatalf("facets nodes = %v", nodes)
 	}
 }

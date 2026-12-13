@@ -99,6 +99,11 @@ func cachePolicy(path string) (time.Duration, time.Duration, bool) {
 		// The guest usage chart slides with "now" as well, and both the
 		// sampled snapshot and the 1h series are in-memory reads.
 		return 0, 0, false
+	case strings.HasPrefix(path, "/api/audit"):
+		// The audit log is an in-memory read with an explicit refresh; a
+		// cached page would hide a record that was just written, and the
+		// node and manager dashboards both expect it to be current.
+		return 0, 0, false
 	case strings.HasPrefix(path, "/api/hyper/statics"):
 		return softStatics, hardStatics, true
 	case strings.HasPrefix(path, "/api/instance"):

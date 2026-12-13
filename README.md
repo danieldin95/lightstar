@@ -14,6 +14,10 @@ with browser WebSSH and user-space port mappings, project environments that
 create a guest from an image, inject an SSH deploy key and clone a git repository
 on first boot, and a standard-library Python SDK for the same API.
 
+The product is organized around two scenarios: SSH-reachable development/test
+environments, and disposable AI/CI-driven automated test environments. Both
+share the same Environment/Instance model and automation API.
+
 All project documentation and their Chinese versions are listed in the
 [documentation index](docs/README.md) (简体中文).
 For module responsibilities, request flows, persistence, and deployment topology,
@@ -40,6 +44,7 @@ retaining their UUIDs and disk paths. See the
 
 - [Screenshots](#screenshots)
 - [AI-native test delivery](#ai-native-test-delivery)
+  - [Status and next capabilities](#status-and-next-capabilities)
 - [Run with Docker Compose](#run-with-docker-compose)
   - [PolarStar cluster manager](#polarstar-cluster-manager)
   - [Upgrade](#upgrade)
@@ -88,6 +93,34 @@ contract. See the [architecture guide](docs/architecture.md) for how LightStar
 implements the substrate, and the
 [AI-native test delivery design](docs/ai-native-test-delivery.md) for the upper
 control loop (facts sidecar, guard gateway, evidence and delivery gates).
+
+### Status and next capabilities
+
+The AI-automation testing substrate is in place in the current tree: `/api/v1`
+with scoped tokens, images/templates, cloud-init project environments and
+bootstrap, SSH/port mapping/WebSSH, the environment facts layer (diagnostics,
+log hashes, drift, evidence bundles, event watermark), plus PolarStar P1 and
+single-member cluster environments. The automation skill lives in
+[docs/automation/SKILL.md](docs/automation/SKILL.md). The next capabilities fall
+into four groups:
+
+- **Run lifecycle**: TTL/janitor, label-based bulk cleanup, task cancellation,
+  failure compensation and a bounded task queue (environments still require an
+  explicit delete; TTL and bulk cleanup are not implemented).
+- **Run outputs**: artifact API, structured results and log follow (reports are
+  still pulled by CI/AI over SSH/rsync).
+- **Test topology**: Sandbox multi-VM, a `/api/v1` network API, static IP/DNS
+  (an environment is still a single guest).
+- **Observability and governance**: Prometheus `/metrics`, quotas/rate limits,
+  OpenAPI/webhook; PolarStar placement/admission, cluster events and cross-node
+  topology.
+
+The development-environment track adds persistence and ergonomics: `persistent`
+lifecycle, idle shutdown, durable port maps, snapshot rollback, deploy-key
+reuse/rotation. See [capability gaps (中文)](docs/capability-gaps.md) for the
+full list, priorities and sequencing, and the
+[product roadmap v0.13 (中文)](docs/product-roadmap.md) for implementation
+status.
 
 ## Run with Docker Compose
 
@@ -207,9 +240,9 @@ delete everything again without touching the Dashboard.
 | --- | --- | --- |
 | Image library | Register an existing qcow2/raw datastore file, detect its format and record its sha256 | `startctl image ...`, `/api/v1/image` |
 | Guest templates | Image, CPU/memory, NIC and initial-user defaults; protected while guests or environments reference it | `startctl template ...`, `/api/v1/template` |
-| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from five permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`, `node-service`); also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `startctl token ...`, `/api/v1/token` |
-| Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries, wait for SSH | `startctl guest ...`, `/api/v1/instance` |
-| SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding, WebSSH | `startctl guest ssh` / `startctl guest portmap`, `/api/v1/instance/{id}/ssh` |
+| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from node permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`, `node-service`) or the manager-only `cluster-read`/`cluster-write` presets; also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `startctl token ...`, `/api/v1/token` |
+| Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries (process-local cache), wait for SSH | `startctl guest ...`, `/api/v1/instance` |
+| SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding (listens on `0.0.0.0` by default; narrow with `--bind`), WebSSH | `startctl guest ssh` / `startctl guest portmap`, `/api/v1/instance/{id}/ssh` |
 | Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `startctl environment ...`, `/api/v1/environment` |
 | Environment diagnostics | Environment-side `errorClass`, stage, exit code and `suggestedAction`; never a business verdict | `startctl guest diagnostics`, `/api/v1/instance/{id}/diagnostics`, `/api/v1/environment/{name}/diagnostics` |
 | Log index | Console and bootstrap transcripts with sha256, size and first-seen, for read-only facts consumers | `startctl guest logs` / `guest log`, `/api/v1/instance/{id}/logs` |
@@ -258,7 +291,12 @@ capability name so the label matches what the group really grants:
 | `instance-write` | `instance:rw` | Guest instances · read/write |
 | `catalog-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
 | `catalog-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
-| `node-service` | `node:identity:r`, `node:facts:r`, `node:instances:r/rw`, `node:networks:r/rw`, `node:datastores:r`, `node:catalog:r` | Node service · cluster manager |
+| `node-service` | `node:identity:r`, `node:facts:r`, `node:instances:r/rw`, `node:networks:r/rw`, `node:datastores:r/rw`, `node:catalog:r`, `template:r/rw`, `image:r/rw`, `secret:r/rw` | Node service |
+| `cluster-read` | `cluster:r` | `cluster:r` |
+| `cluster-write` | `cluster:r`, `cluster:rw` | `cluster:rw` |
+
+The `cluster-*` presets are offered only on the PolarStar manager (port 10011);
+the node Dashboard lists the five node presets.
 
 Group names are accepted wherever a scope is: `startctl token create ci
 --scope instance-write --scope catalog-read ...` or the checkboxes in the Dashboard create
@@ -333,10 +371,10 @@ running, has an IP address and its SSH port answers.
 `startctl guest ssh <guest>` prints the ssh command, a `~/.ssh/config` snippet
 and a WebSSH URL, and `startctl guest portmap add <guest> --guest-port 22`
 forwards a guest port through a user-space proxy. `--bind` selects the
-listening address (`127.0.0.1` for loopback-only), while the server's
-`--public:host` or `LIGHTSTAR_PUBLIC_HOST` only changes the advertised connect
-address. Images without cloud-init can record a manual SSH address with
-`startctl guest address set`.
+listening address (defaults to `0.0.0.0`, all interfaces; use `127.0.0.1` for
+loopback-only), while the server's `--public:host` or `LIGHTSTAR_PUBLIC_HOST`
+only changes the advertised connect address. Images without cloud-init can
+record a manual SSH address with `startctl guest address set`.
 
 ### First boot, logs, and cleanup
 
@@ -356,7 +394,10 @@ Long-running work is tracked in the **Task Center**: batch creation and
 polls it. Task records survive a restart, while the `Idempotency-Key` cache
 (24 hours) and the event stream are process-local.
 `DELETE /api/v1/task/{id}?withInstances=true` also removes the guests a
-finished task created.
+finished task created. Environment cleanup still requires an explicit
+`DELETE /api/v1/environment/{name}` or guest deletion; TTL reaping, label-based
+bulk cleanup and the janitor are not implemented yet and are tracked in
+[capability gaps (中文)](docs/capability-gaps.md).
 
 ### Server prerequisites
 
@@ -369,8 +410,10 @@ The full command walkthrough, scope matrix, error-code table and
 troubleshooting order are in the [automation guide (中文)](docs/automation.md);
 the command reference is the [startctl CLI guide (中文)](docs/cli.md), the SDK
 is documented in [python/README.md](python/README.md), and the end-to-end suite
-is `tests/automation.sh` / `make test-automation`. The design and phased
-roadmap are in the [product roadmap](docs/product-roadmap.md).
+is `tests/automation.sh` / `make test-automation`. Implementation status and the
+phased roadmap are in the [product roadmap v0.13 (中文)](docs/product-roadmap.md);
+the next capabilities and their priorities are in
+[capability gaps (中文)](docs/capability-gaps.md).
 
 ## Test
 
@@ -402,9 +445,8 @@ lightstar/
 ├── pkg/                 # Backend modules and shared data models
 │   └── http/
 │       ├── api/         # Resource and automation APIs
-│       ├── client/      # Go HTTP client
 │       └── static/      # Dashboard, console, and WebSSH assets
-├── docs/                # Architecture, Dashboard, CLI, automation, and roadmap
+├── docs/                # Architecture, Dashboard, CLI, automation, roadmap, and capability gaps
 ├── docker/              # Images, Compose, and container entry points
 ├── dist/                # Native installation resources and systemd unit
 ├── deploy/k8s/          # Kubernetes deployment examples

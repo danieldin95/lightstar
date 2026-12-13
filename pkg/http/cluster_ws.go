@@ -81,13 +81,24 @@ func (ClusterWS) proxy(client *websocket.Conn, action, nodePath, target string, 
 	req := client.Request()
 	name, _ := api.GetArg(req, "node")
 	user, ok := api.GetUser(req)
-	if !ok || user.Type != "admin" {
-		status := http.StatusForbidden
-		if !ok {
-			status = http.StatusUnauthorized
+	if !ok {
+		libstar.Warn("ClusterWS.proxy denied anonymous user for %s", req.URL.Path)
+		ClusterWS{}.audit(req, user, false, action, name, target, "denied", http.StatusUnauthorized)
+		return
+	}
+	// Administrators may open any console/tunnel; a manager guest only the
+	// console/SSH endpoint of a guest recorded as its own in the manager
+	// ownership ledger. The node never sees the caller's identity (it is
+	// authenticated with the node service token), so this is the only gate.
+	if action == "cluster.console" {
+		if !api.ClusterConsoleAllowed(user, name, req.URL.Query().Get("id")) {
+			libstar.Warn("ClusterWS.proxy denied %q for console of %s on %s", user.Name, req.URL.Query().Get("id"), name)
+			ClusterWS{}.audit(req, user, true, action, name, target, "denied: guest not assigned", http.StatusForbidden)
+			return
 		}
-		libstar.Warn("ClusterWS.proxy denied user for %s", req.URL.Path)
-		ClusterWS{}.audit(req, user, ok, action, name, target, "denied", status)
+	} else if !api.ClusterSSHAllowed(user, name, target) {
+		libstar.Warn("ClusterWS.proxy denied %q for ssh %s on %s", user.Name, target, name)
+		ClusterWS{}.audit(req, user, true, action, name, target, "denied: guest not assigned", http.StatusForbidden)
 		return
 	}
 	node, found := service.SERVICE.Cluster.Get(name)

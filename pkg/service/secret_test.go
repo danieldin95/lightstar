@@ -191,3 +191,49 @@ func TestDeployKeyDuplicateAndValidation(t *testing.T) {
 		t.Fatalf("List = %+v", got)
 	}
 }
+
+func TestImportDeployKey(t *testing.T) {
+	source := secretFixture(t)
+	target := secretFixture(t)
+	original, err := source.CreateDeployKey("gh-deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKey, err := source.PrivateKey("gh-deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := target.ImportDeployKey("gh-deploy", original.PublicKey, privateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported.Type != "ssh_deploy_key" || imported.PublicKey != original.PublicKey ||
+		imported.Fingerprint != original.Fingerprint {
+		t.Fatalf("imported = %+v, original = %+v", imported, original)
+	}
+	gotPrivate, err := target.PrivateKey("gh-deploy")
+	if err != nil || !strings.Contains(gotPrivate, "OPENSSH PRIVATE KEY") {
+		t.Fatalf("target private key = %q, err = %v", gotPrivate, err)
+	}
+
+	// A mismatched public half must be rejected instead of storing a broken pair.
+	other, err := source.CreateDeployKey("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.ImportDeployKey("broken", other.PublicKey, privateKey); err == nil {
+		t.Fatal("mismatched public key was accepted")
+	}
+	// Importing the same name twice is refused so a sync cannot overwrite it.
+	if _, err := target.ImportDeployKey("gh-deploy", original.PublicKey, privateKey); err == nil {
+		t.Fatal("duplicate deploy key was accepted")
+	}
+	// Without a public half the key is derived from the private key.
+	derived, err := target.ImportDeployKey("derived", "", privateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if derived.Fingerprint != original.Fingerprint {
+		t.Fatalf("derived fingerprint = %q, want %q", derived.Fingerprint, original.Fingerprint)
+	}
+}

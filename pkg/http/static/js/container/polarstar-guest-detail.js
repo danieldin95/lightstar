@@ -1,5 +1,6 @@
 import {I18N} from "../lib/i18n.js";
 import {Alert} from "../lib/alert.js";
+import {Role} from "../lib/role.js";
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 
 // One guest on one node. The manager already returns the full instance
@@ -146,6 +147,15 @@ export class GuestDetail extends PolarStarPage {
             canDelete: state === "shutoff",
             canConsole: state === "running" && Array.isArray(inst.graphics) && inst.graphics.length > 0,
         });
+        // The action bar is writer-only for lifecycle/ownership changes. A
+        // manager guest account additionally gets the interactive channels
+        // (console and SSH) of the guests recorded as its own; the manager
+        // enforces the same ownership in /ui/console and the WebSocket proxy.
+        const me = String($("hyper").attr("user") || "").trim();
+        const guestOwner = !Role.isAdmin() && me !== "" && String(inst.owner || "") === me;
+        view.canOperate = this.writer;
+        view.showConsole = this.writer || (guestOwner && view.canConsole);
+        view.showSSH = this.writer || guestOwner;
         this.title(name);
         $(this.id("#guest-title")).text(name);
         $(this.id("#guest-subtitle")).text(view.titleText === "—" ? this.node : view.titleText);
@@ -246,7 +256,9 @@ export class GuestDetail extends PolarStarPage {
     get detailTemplate() {
         return `
         <div class="row card-body-hdl">
-            ${this.writer ? `<div class="col-auto mr-auto" id="guest-actions">
+            {{if canOperate || showConsole || showSSH}}
+            <div class="col-auto mr-auto" id="guest-actions">
+                {{if canOperate}}
                 <button data-action="start" type="button" class="btn btn-outline-dark btn-sm"
                         {{if !canStart}}disabled{{/if}}>
                     <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
@@ -270,14 +282,20 @@ export class GuestDetail extends PolarStarPage {
                         {{if !canDelete}}disabled{{/if}}>
                     <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
                 </button>
+                {{/if}}
+                {{if showConsole}}
                 <button data-action="console" type="button" class="btn btn-outline-dark btn-sm"
                         {{if !canConsole}}disabled{{/if}}>
                     <i class="bi bi-terminal" aria-hidden="true"></i>{{'console' | i}}
                 </button>
+                {{/if}}
+                {{if showSSH}}
                 <button data-action="ssh" type="button" class="btn btn-outline-dark btn-sm">
                     <i class="bi bi-terminal" aria-hidden="true"></i>{{'ssh access' | i}}
                 </button>
-            </div>` : ""}
+                {{/if}}
+            </div>
+            {{/if}}
             <div class="col-auto text-muted">
                 <i class="bi bi-hdd-rack" aria-hidden="true"></i>
                 {{'node' | i}} <span class="node-name">{{node}}</span>
@@ -509,6 +527,13 @@ export class GuestDetail extends PolarStarPage {
     onAction(button) {
         const action = String(button.attr("data-action") || "");
         if (!action || button.prop("disabled")) {
+            return;
+        }
+        // Console and SSH are the only actions a read-only owner account may
+        // use; lifecycle and ownership stay writer-only even if a stale page
+        // still shows the buttons.
+        const writeActions = ["start", "shutdown", "reset", "destroy", "delete", "owner"];
+        if (!this.writer && writeActions.indexOf(action) >= 0) {
             return;
         }
         const name = this.instance && this.instance.name ? String(this.instance.name) : this.uuid;

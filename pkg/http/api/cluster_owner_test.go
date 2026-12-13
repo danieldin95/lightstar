@@ -1,9 +1,12 @@
 package api
 
 import (
+	"encoding/json"
+	"net/http"
 	"testing"
 
 	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
 )
 
 func TestClusterOwnerVisibility(t *testing.T) {
@@ -31,5 +34,157 @@ func TestClusterOwnerVisibility(t *testing.T) {
 	}
 	if !clusterOwnerVisible(admin, "") || !clusterOwnerVisible(token, "") {
 		t.Fatal("admin/token should see ownerless guests")
+	}
+}
+
+// clusterOwnersFixture installs a temporary manager-local ownership ledger.
+func clusterOwnersFixture(t *testing.T) *service.ClusterOwners {
+	t.Helper()
+	old := service.SERVICE.ClusterOwners
+	owners := &service.ClusterOwners{}
+	service.SERVICE.ClusterOwners = owners
+	file := t.TempDir() + "/owners.json"
+	if err := owners.Load(file); err != nil {
+		t.Fatalf("load owners: %v", err)
+	}
+	t.Cleanup(func() { service.SERVICE.ClusterOwners = old })
+	return owners
+}
+
+func TestClusterOwnersStore(t *testing.T) {
+	owners := clusterOwnersFixture(t)
+	if err := owners.Set("node-a", "uuid-1", "app", "bob", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	record, ok := owners.Get("node-a", "uuid-1")
+	if !ok || record.Owner != "bob" || record.Node != "node-a" || record.Name != "app" {
+		t.Fatalf("record = %+v, ok=%v", record, ok)
+	}
+
+	// The ledger survives a reload (manager restart).
+	if err := owners.Save(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := &service.ClusterOwners{}
+	if err := reloaded.Load(owners.File); err != nil {
+		t.Fatal(err)
+	}
+	if record, ok := reloaded.Get("node-a", "uuid-1"); !ok || record.Owner != "bob" {
+		t.Fatalf("reloaded record = %+v, ok=%v", record, ok)
+	}
+
+	// An empty owner clears the assignment, by uuid or by guest name.
+	if err := owners.Set("node-a", "uuid-1", "app", "", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := owners.Get("node-a", "uuid-1"); ok {
+		t.Fatal("cleared owner is still present")
+	}
+	if err := owners.Set("node-a", "uuid-2", "db", "alice", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := owners.Del("node-a", "db"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := owners.Get("node-a", "uuid-2"); ok {
+		t.Fatal("deleted owner is still present")
+	}
+}
+
+// TestClusterSetInstanceOwnerUsesManagerLedger proves the owner feature never
+// depends on the node: PolarStar reads the guest to confirm it exists, then
+// records the assignment in its own ledger and merges it into its views.
+func TestClusterSetInstanceOwnerUsesManagerLedger(t *testing.T) {
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	owners := clusterOwnersFixture(t)
+	oldLocal := localNodeEnabled
+	localNodeEnabled = false
+	t.Cleanup(func() { localNodeEnabled = oldLocal })
+	router := federationRouter()
+
+	instance := schema.Instance{Name: "app", UUID: "uuid-app", State: "running"}
+	server, captured := fakeFederationNode(t, map[string]http.HandlerFunc{
+		"GET /api/v1/node/instances": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, schema.ListInstance{Items: []schema.Instance{instance}})
+		},
+		"GET /api/v1/node/instances/uuid-app": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, instance)
+		},
+	})
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-a", URL: server.URL, Token: "lst_owner_test",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+
+	w := serveAPI(router, basicRequest(http.MethodPut,
+		"http://lightstar/api/v1/cluster/instances/uuid-app/owner?node=node-a",
+		"admin", password, `{"owner":"bob"}`))
+	if w.Code != http.StatusOK {
+		t.Fatalf("set owner = %d %s", w.Code, w.Body.String())
+	}
+	var updated schema.ClusterInstance
+	if err := json.Unmarshal(w.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Owner != "bob" {
+		t.Fatalf("response owner = %q", updated.Owner)
+	}
+
+	// Only the existence read reached the node: ownership stays manager-local.
+	if request := nextCapturedRequest(t, captured); request.Method != http.MethodGet {
+		t.Fatalf("node received %s %s, want only a GET", request.Method, request.Path)
+	}
+	expectNoCapturedRequest(t, captured)
+	record, ok := owners.Get("node-a", "uuid-app")
+	if !ok || record.Owner != "bob" || record.UpdatedBy != "admin" {
+		t.Fatalf("ledger record = %+v, ok=%v", record, ok)
+	}
+
+	// Administrators see the assignment on the aggregated guest list.
+	w = serveAPI(router, basicRequest(http.MethodGet,
+		"http://lightstar/api/v1/cluster/instances", "admin", password, ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin list = %d %s", w.Code, w.Body.String())
+	}
+	var adminList schema.ListClusterInstance
+	if err := json.Unmarshal(w.Body.Bytes(), &adminList); err != nil {
+		t.Fatal(err)
+	}
+	if len(adminList.Items) != 1 || adminList.Items[0].Owner != "bob" {
+		t.Fatalf("admin list = %+v", adminList.Items)
+	}
+
+	// A guest sees only the guest assigned to it.
+	w = serveAPI(router, basicRequest(http.MethodGet,
+		"http://lightstar/api/v1/cluster/instances", "bob", "bob-secret", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("guest list = %d %s", w.Code, w.Body.String())
+	}
+	var guestList schema.ListClusterInstance
+	if err := json.Unmarshal(w.Body.Bytes(), &guestList); err != nil {
+		t.Fatal(err)
+	}
+	if len(guestList.Items) != 1 || guestList.Items[0].Name != "app" || guestList.Items[0].Owner != "bob" {
+		t.Fatalf("guest list = %+v", guestList.Items)
+	}
+
+	// Unknown owners are rejected against the manager's own user directory.
+	w = serveAPI(router, basicRequest(http.MethodPut,
+		"http://lightstar/api/v1/cluster/instances/uuid-app/owner?node=node-a",
+		"admin", password, `{"owner":"nobody"}`))
+	if w.Code != http.StatusUnprocessableEntity || decodeError(t, w.Body.String()).Error.Code != "unknown_owner" {
+		t.Fatalf("unknown owner = %d %s", w.Code, w.Body.String())
+	}
+
+	// An empty owner clears the assignment.
+	w = serveAPI(router, basicRequest(http.MethodPut,
+		"http://lightstar/api/v1/cluster/instances/uuid-app/owner?node=node-a",
+		"admin", password, `{"owner":""}`))
+	if w.Code != http.StatusOK {
+		t.Fatalf("clear owner = %d %s", w.Code, w.Body.String())
+	}
+	if _, ok := owners.Get("node-a", "uuid-app"); ok {
+		t.Fatal("owner was not cleared")
 	}
 }

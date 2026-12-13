@@ -1,9 +1,11 @@
 // PolarStar dashboard: row selection and the per-page batch bar, confirmation
 // dialogs, per-node request fan-out and the partial-failure summary for an
-// administrator, then the read-only guest shell (no Users tab, no write entry,
-// data views still readable and no admin-only API calls). Uses a local mock
-// manager API with the repository's real page and jQuery/Bootstrap assets, so
-// no LightStar service or libvirt is required.
+// administrator, the manager-local audit trail (rail entry, live search
+// toolbar, rows-per-page pager, row action menu and the record dialog), then the
+// read-only guest shell (no Users/Audit tab, no write entry, data views still
+// readable and no admin-only API calls). Uses a local mock manager API with the
+// repository's real page and jQuery/Bootstrap assets, so no LightStar service or
+// libvirt is required.
 // Node.js 22+ and Chrome/Chromium; override its path with LIGHTSTAR_TEST_CHROME
 // (add LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 when the sandbox forbids Chrome's own).
 import assert from "node:assert/strict";
@@ -62,8 +64,70 @@ const environments = [
         project: {url: "git@github.com:acme/repo.git"}, instance: "", instanceName: "",
         createdAt: "2026-12-13T11:00:00+08:00"},
 ];
+
+// Manager audit trail: 60 records, 40 attributed to node-a and 20 to node-b, so
+// the server-side pager has pages and the node filter narrows the table. The
+// first record is the searchable one; the last one has no request id, like a
+// record written by an older node, so its copy action stays disabled.
+const auditActions = ["instance.start", "instance.stop", "network.create"];
+const auditRecords = Array.from({length: 60}, (_, index) => {
+    const node = index < 40 ? "node-a" : "node-b";
+    const status = index % 7 === 0 ? 500 : 200;
+    return {
+        user: ["admin", "alice", "bob"][index % 3],
+        date: new Date(Date.UTC(2026, 11, 13, 10, 0, 0) - index * 60000).toISOString(),
+        method: node === "node-a"
+            ? (index % 2 === 0 ? "DELETE" : "POST")
+            : (index % 2 === 0 ? "PUT" : "GET"),
+        client: `192.168.122.${10 + index}`,
+        url: `/api/v1/nodes/${node}/proxy/api/v1/cluster/instances/g-${index + 1}/action`,
+        result: status >= 400 ? "node unreachable" : "success",
+        status,
+        action: auditActions[index % auditActions.length],
+        target: index === 0 ? "db-1" : `vm-${index}`,
+        node,
+        requestId: index === 59 ? "" : `req-${String(index).padStart(3, "0")}`,
+    };
+});
+
+// auditRows applies the manager audit filters the way the API does: the search
+// matches any field and every named filter narrows the trail.
+function auditRows(params) {
+    const q = (params.get("q") || "").trim().toLowerCase();
+    const user = params.get("user") || "";
+    const action = params.get("action") || "";
+    const node = params.get("node") || "";
+    const method = (params.get("method") || "").toUpperCase();
+    const statusClass = params.get("statusClass") || "";
+    const from = Date.parse(params.get("from") || "");
+    const to = Date.parse(params.get("to") || "");
+    return auditRecords.filter((row) => {
+        if (q && !JSON.stringify(row).toLowerCase().includes(q)) return false;
+        if (user && row.user !== user) return false;
+        if (action && row.action !== action) return false;
+        if (node && row.node !== node) return false;
+        if (method && row.method !== method) return false;
+        if (statusClass && Math.floor(row.status / 100) !== Number(statusClass)) return false;
+        const date = Date.parse(row.date);
+        if (Number.isFinite(from) && date < from) return false;
+        if (Number.isFinite(to) && date > to) return false;
+        return true;
+    });
+}
+
 const chromeFlags = process.env.LIGHTSTAR_TEST_CHROME_NO_SANDBOX ? ["--no-sandbox"] : [];
 const requests = [];
+// Catalog sync: the POST starts one cluster task and the dialog polls it. The
+// mock reports it running twice with a partial item list, then done, so both
+// the progress view and the final created/skipped/failed summary are exercised.
+let syncPolls = 0;
+const syncRunningItems = [
+    "secret/deploy-a: created",
+    "image/ubuntu: skipped (already exists)",
+];
+const syncDoneItems = syncRunningItems.concat([
+    "template/tpl: failed: image ubuntu not present on target",
+]);
 const mime = {".js": "text/javascript", ".css": "text/css", ".json": "application/json",
     ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".html": "text/html"};
 
@@ -102,10 +166,27 @@ const server = createServer(async (req, res) => {
     req.on("data", (chunk) => { body += chunk; });
     await new Promise((done) => req.on("end", done));
     requests.push({method: req.method, path: pathname + url.search, body, role});
-    // Users and access tokens stay administrator-only; a read-only guest must
-    // never probe them (the UI hides the page and the users counter).
-    if (role === "guest" && (pathname === "/api/user" || pathname === "/api/v1/token")) {
+    // Users, access tokens and the audit trail stay administrator-only; a
+    // read-only guest must never probe them (the UI hides the pages and the
+    // audit badge).
+    if (role === "guest" && (pathname === "/api/user" || pathname === "/api/v1/token" ||
+            pathname === "/api/audit" || pathname.startsWith("/api/audit/") ||
+            pathname === "/api/v1/cluster/catalog/sync")) {
         reply(res, {error: {code: "forbidden", message: "administrator access required"}}, 403);
+        return;
+    }
+    if (pathname === "/api/v1/cluster/catalog/sync" && req.method === "POST") {
+        syncPolls = 0;
+        const payload = JSON.parse(body || "{}");
+        // An unknown target datastore is rejected before the task is created;
+        // the dialog must show the manager message and keep the form usable.
+        if (payload.datastore === "bad-store") {
+            reply(res, {error: {code: "invalid_datastore",
+                message: "datastore bad-store does not exist on node-b"}}, 422);
+            return;
+        }
+        reply(res, {taskId: "ct-sync-1", source: payload.source, target: payload.target,
+            state: "pending"}, 202);
         return;
     }
     if (req.method !== "GET") {
@@ -145,6 +226,21 @@ const server = createServer(async (req, res) => {
         ]});
         return;
     }
+    // The manager CSV export streams every filtered record; paging is not
+    // forwarded, so the link only carries the filters.
+    if (pathname === "/api/audit/export") {
+        const rows = auditRows(url.searchParams);
+        const lines = [["Date", "User", "Action", "Method", "URL", "Target", "Node",
+            "RequestId", "Status", "Result", "Client"].join(",")];
+        for (const row of rows) {
+            lines.push([row.date, row.user, row.action, row.method, row.url, row.target,
+                row.node, row.requestId, row.status, row.result, row.client].join(","));
+        }
+        res.writeHead(200, {"Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="audit-20261213-100000.csv"'});
+        res.end(lines.join("\n") + "\n");
+        return;
+    }
     switch (pathname) {
     case "/api/v1/cluster/instances/g-1":
         reply(res, {
@@ -159,6 +255,21 @@ const server = createServer(async (req, res) => {
                 type: "network", model: "virtio", ipAddr: "192.168.122.10"}],
             graphics: [],
         });
+        return;
+    case "/api/v1/cluster/instances/g-9":
+        reply(res, {
+            node: "node-a", uuid: "g-9", name: "owned-1", state: "running",
+            maxCpu: 2, maxMem: 1048576, owner: "guest", title: "owned guest",
+            type: "qemu", arch: "x86_64", createdAt: "2026-12-13T10:00:00+08:00",
+            disks: [], interfaces: [],
+            graphics: [{type: "vnc", password: "secret"}],
+        });
+        return;
+    case "/api/v1/cluster/instances/g-9/snapshots":
+        reply(res, {metadata: meta(), items: []});
+        return;
+    case "/api/v1/cluster/instances/g-9/usage":
+        reply(res, {items: [{cpu: 1, memUsed: 1024, memTotal: 1048576}]});
         return;
     case "/api/v1/cluster/instances/g-1/snapshots":
         reply(res, {metadata: meta(), items: [
@@ -199,6 +310,19 @@ const server = createServer(async (req, res) => {
     case "/api/v1/cluster/tasks/t-1":
         reply(res, {id: "t-1", state: "done", progress: 100});
         return;
+    case "/api/v1/cluster/tasks/ct-sync-1": {
+        syncPolls += 1;
+        const done = syncPolls >= 3;
+        reply(res, {
+            id: "ct-sync-1", op: "cluster.catalog.sync", target: "node-a -> node-b",
+            state: done ? "done" : "running",
+            stage: done ? "done" : "images",
+            progress: done ? 100 : 40,
+            errorCode: done ? "partial_failure" : "",
+            items: done ? syncDoneItems : syncRunningItems,
+        });
+        return;
+    }
     case "/api/v1/cluster/instances":
         reply(res, {metadata: meta(), items: guests});
         return;
@@ -246,6 +370,18 @@ const server = createServer(async (req, res) => {
                 state: "done", progress: 100, createdAt: "2026-12-13T10:00:00+08:00"},
         ]});
         return;
+    case "/api/audit/meta":
+        reply(res, {users: ["admin", "alice", "bob"], actions: auditActions,
+            nodes: ["node-a", "node-b"]});
+        return;
+    case "/api/audit": {
+        const rows = auditRows(url.searchParams);
+        const limit = Number(url.searchParams.get("limit")) || 50;
+        const offset = Number(url.searchParams.get("offset")) || 0;
+        const page = rows.slice(offset, offset + limit);
+        reply(res, {items: page, metadata: {size: page.length, total: rows.length, offset}});
+        return;
+    }
     case "/api/user":
         reply(res, {items: [
             {name: "admin", type: "admin", authVersion: "v1"},
@@ -553,6 +689,97 @@ try {
         $('#catalog-body').text().includes('ci-key')`);
     console.log("PASS Catalog aggregates resources with node columns");
 
+    // ---- catalog sync (administrator) ------------------------------------
+    // A cluster writer copies deploy keys, images and templates from one node
+    // to another; the dialog follows the cluster task and summarises the
+    // per-item outcome before closing.
+    await check("Catalog shows the Sync action to a writer", `
+        $('#catalog-sync').length === 1 && $('#catalog-sync').text().includes('Sync')`);
+    await click("#catalog-sync");
+    await waitFor("$('#catalog-sync-modal').hasClass('show') && " +
+        "$('#catalog-sync-source option').length === 2 && $('#catalog-sync-target option').length === 1");
+    await check("Sync dialog offers source, target and every resource", `
+        $('#catalog-sync-source option').length === 2 &&
+        $('#catalog-sync-target option').length === 1 &&
+        $('#catalog-sync-source').val() === 'node-a' &&
+        $('#catalog-sync-target').val() === 'node-b' &&
+        $('#catalog-sync-secrets').prop('checked') === true &&
+        $('#catalog-sync-images').prop('checked') === true &&
+        $('#catalog-sync-templates').prop('checked') === true &&
+        $('#catalog-sync-datastore').length === 1 &&
+        $('#catalog-sync-submit').prop('disabled') === false`);
+    await evaluate("$('#catalog-sync-datastore').val('store-b')");
+    await click("#catalog-sync-submit");
+    {
+        const tally = await waitRequests((items) => items.some((item) =>
+            item.method === "POST" && item.path === "/api/v1/cluster/catalog/sync"),
+            "catalog sync POST");
+        const post = tally.find((item) =>
+            item.method === "POST" && item.path === "/api/v1/cluster/catalog/sync");
+        const payload = JSON.parse(post.body);
+        assert.equal(payload.source, "node-a");
+        assert.equal(payload.target, "node-b");
+        assert.deepEqual(payload.resources, ["secrets", "images", "templates"]);
+        assert.deepEqual(payload.names, {secrets: [], images: [], templates: []});
+        assert.equal(payload.datastore, "store-b");
+    }
+    console.log("PASS catalog sync posts the selected nodes and resources");
+    await waitFor("!$('#catalog-sync-progress').hasClass('d-none') && " +
+        "$('#catalog-sync-items').text().includes('image/ubuntu: skipped (already exists)')");
+    await check("Sync dialog follows the running task progress", `
+        $('#catalog-sync-form').hasClass('d-none') &&
+        $('#catalog-sync-task').text() === 'ct-sync-1' &&
+        $('#catalog-sync-bar').attr('aria-valuenow') === '40' &&
+        $('#catalog-sync-percent').text() === '40%' &&
+        $('#catalog-sync-stage').text() === 'Images' &&
+        $('#catalog-sync-items').text().includes('secret/deploy-a: created') &&
+        $('#catalog-sync-submit').prop('disabled') === true &&
+        $('#catalog-sync-close').prop('disabled') === true`);
+    await waitFor("!$('#catalog-sync-summary').hasClass('d-none') && " +
+        "$('#catalog-sync-summary').text().includes('1 created')");
+    await check("Sync dialog shows the final summary and re-enables Close", `
+        $('#catalog-sync-bar').attr('aria-valuenow') === '100' &&
+        $('#catalog-sync-percent').text() === '100%' &&
+        $('#catalog-sync-stage').text() === 'Done' &&
+        $('#catalog-sync-items').text().includes('template/tpl: failed') &&
+        $('#catalog-sync-summary').hasClass('alert-warning') &&
+        $('#catalog-sync-summary').text() === '1 created · 1 skipped · 1 failed' &&
+        $('#catalog-sync-submit').hasClass('d-none') &&
+        $('#catalog-sync-close').prop('disabled') === false`);
+    console.log("PASS catalog sync renders the task items and the created/skipped/failed summary");
+    await evaluate(`(() => {
+        window.__catalogStats = 0;
+        document.addEventListener('polarstar:stats', () => { window.__catalogStats += 1; });
+        return true;
+    })()`);
+    const syncCloseSnapshot = await evaluate("fetch('/__requests').then((r) => r.json())");
+    const secretsBeforeClose = count(syncCloseSnapshot, "GET", "/api/v1/cluster/secrets");
+    await click("#catalog-sync-close");
+    await waitFor("$('#catalog-sync-modal').hasClass('show') === false");
+    await waitRequests((tally) => count(tally, "GET", "/api/v1/cluster/secrets") > secretsBeforeClose,
+        "catalog reload after the sync dialog closed");
+    await check("Closing the sync dialog refreshes the catalog and the rail counters", `
+        window.__catalogStats >= 1 && $('#catalog-body').length === 1`);
+    console.log("PASS closing the sync dialog reloads the catalog");
+
+    // A rejected request (422 invalid datastore, 409 source==target, ...) puts
+    // the form back with the manager's message so the operator can fix it.
+    await click("#catalog-sync");
+    await waitFor("$('#catalog-sync-modal').hasClass('show') && $('#catalog-sync-source option').length === 2");
+    await evaluate("$('#catalog-sync-datastore').val('bad-store')");
+    await click("#catalog-sync-submit");
+    await waitFor("!$('#catalog-sync-error').hasClass('d-none') && " +
+        "$('#catalog-sync-error').text().includes('bad-store does not exist')");
+    await check("Sync dialog reports a rejected request and restores the form", `
+        $('#catalog-sync-form').hasClass('d-none') === false &&
+        $('#catalog-sync-progress').hasClass('d-none') &&
+        $('#catalog-sync-submit').prop('disabled') === false &&
+        $('#catalog-sync-close').prop('disabled') === false &&
+        $('#catalog-sync-error').hasClass('alert-danger')`);
+    await click("#catalog-sync-close");
+    await waitFor("$('#catalog-sync-modal').hasClass('show') === false");
+    console.log("PASS catalog sync surfaces the server validation error in the dialog");
+
     // PolarStar user management: the manager shell shows its own users and
     // access tokens, and the manager-only cluster presets are available in the
     // token dialog.
@@ -573,6 +800,303 @@ try {
     await check("manager token dialog hides node-only presets", `
         $('#tokenGroup-instance-read').length === 0 && $('#tokenGroup-node-service').length === 0`);
     console.log("PASS PolarStar users and access tokens pages");
+
+    // ---- audit trail (administrator) -------------------------------------
+    // The manager keeps its own audit trail behind the administrator-only
+    // /api/audit* endpoints. The page shares the guests chrome: one filter
+    // toolbar with a live search, a server-side rows-per-page pager and the
+    // shared row action menu (view details / copy request ID).
+    const auditCount = async (fragment) => (await evaluate(
+        "fetch('/__requests').then((r) => r.json())"))
+        .filter((item) => item.method === "GET" && item.path.startsWith("/api/audit?") &&
+            item.path.includes(fragment)).length;
+    await evaluate("location.hash = '#/audit'");
+    await waitFor("$('#audit-body tr.js-audit-row').length === 10 && location.hash === '#/audit'");
+    await check("Audit tab sits in the rail after Catalog and before Users", `
+        $('#polarstar-tabs .polarstar-tab[data-tab=audit]').length === 1 &&
+        (() => {
+            const order = $('#polarstar-tabs .polarstar-tab').map((i, el) =>
+                el.getAttribute('data-tab')).get();
+            return order.indexOf('catalog') < order.indexOf('audit') &&
+                order.indexOf('audit') < order.indexOf('users') &&
+                $('#polarstar-tabs .polarstar-tab[data-tab=audit]').hasClass('active');
+        })()`);
+    await check("Audit page renders 10 English columns, 10 rows and the Node column", `
+        document.title === 'Audit log - PolarStar' &&
+        $('#audit-page-card .page-head-title').text() === 'Audit log' &&
+        $('#audit-page-card thead th').map((i, el) => $(el).text()).get().join('|') ===
+            'Time|User|Action|Node|Target|Method|Status|Result|Client|Actions' &&
+        $('#audit-body tr.js-audit-row').length === 10 &&
+        $('#audit-body tr.js-audit-row').first().attr('data-index') === '0' &&
+        $('#audit-body tr.js-audit-row').first().find('.cell-audit-node').text() === 'node-a' &&
+        $('#audit-body tr.js-audit-row').first().attr('data-node') === 'node-a' &&
+        $('#audit-body tr.js-audit-row').first().attr('data-request-id') === 'req-000' &&
+        $('#audit-q').closest('.list-filter').length === 1 &&
+        $('#audit-q').attr('placeholder') === 'Search audit records' &&
+        $('#audit-apply').length === 0 && $('.audit-filters').length === 0 &&
+        $('#auditAdvanced').length === 1 &&
+        $('#audit-advanced').text().includes('Advanced filters') &&
+        $('#audit-export').text().includes('Export CSV') &&
+        $('#audit-export').attr('href') === '/api/audit/export'`);
+    await check("Audit toolbar, pager and total match the server metadata", `
+        $('#audit-total').text() === '60 records' &&
+        !$('#audit-pager').hasClass('d-none') &&
+        $('#audit-pager').hasClass('polarstar-pager') &&
+        $('#audit-pager-info').text() === '1–10 / 60' &&
+        $('#audit-page-size').val() === '10' &&
+        $('#audit-page-current').text() === '1' &&
+        $('#audit-prev').hasClass('disabled') &&
+        !$('#audit-next').hasClass('disabled')`);
+    await check("Audit rows expose the shared row action menu", `
+        $('#audit-body tr.js-audit-row').first().find('.table-row-actions').length === 1 &&
+        $('#audit-body tr.js-audit-row').first().find('.table-row-more').attr('aria-expanded') === 'false' &&
+        $('#audit-body tr.js-audit-row').first().find('.table-row-menu').attr('hidden') !== undefined &&
+        $('#audit-body tr.js-audit-row').first().find('[data-action=detail]').text().includes('View details') &&
+        $('#audit-body tr.js-audit-row').first().find('[data-action=copy-request-id]')
+            .text().includes('Copy Request ID') &&
+        $('#audit-body tr.js-audit-row').first().find('[data-action=copy-request-id]').prop('disabled') === false`);
+    await waitFor("$('#audit-node option').length === 3 && $('#audit-user option').length === 4");
+    await check("Audit advanced filters are populated from the meta endpoint", `
+        $('#audit-node option').length === 3 &&
+        $('#audit-user option').length === 4 &&
+        $('#audit-action option').length === 4`);
+    console.log("PASS audit trail renders guest-style toolbar, pager and row actions");
+
+    // Live search: typing reloads after the debounce, without an Apply button.
+    await evaluate("$('#audit-q').val('db-1').trigger('input')");
+    {
+        const list = await waitRequests((items) => items.some((item) => item.method === "GET" &&
+            item.path.startsWith("/api/audit?") && item.path.includes("q=db-1")), "live audit search");
+        const hit = list.find((item) => item.method === "GET" &&
+            item.path.startsWith("/api/audit?") && item.path.includes("q=db-1"));
+        assert.ok(hit.path.includes("limit=10") && hit.path.includes("offset=0"),
+            "live search must restart the default page: " + hit.path);
+    }
+    await waitFor("$('#audit-body tr.js-audit-row').length === 1");
+    await check("Live search debounces into a filtered request", `
+        $('#audit-body tr.js-audit-row').length === 1 &&
+        $('#audit-body').text().includes('db-1') &&
+        $('#audit-total').text() === '1 records' &&
+        $('#audit-pager-info').text() === '1–1 / 1' &&
+        $('#audit-page-current').text() === '1' &&
+        $('#audit-prev').hasClass('disabled') && $('#audit-next').hasClass('disabled') &&
+        $('#audit-export').attr('href') === '/api/audit/export?q=db-1'`);
+    await evaluate("$('#audit-q').val('nothing-matches').trigger('input')");
+    await waitRequests((items) => items.some((item) => item.method === "GET" &&
+        item.path.startsWith("/api/audit?") && item.path.includes("q=nothing-matches")), "empty audit search");
+    await waitFor("$('#audit-empty').length === 1");
+    await check("An empty search shows the colspan row and hides the pager", `
+        $('#audit-empty td').attr('colspan') === '10' &&
+        $('#audit-body').text().includes('No audit records found.') &&
+        $('#audit-pager').hasClass('d-none') &&
+        $('#audit-total').text() === '0 records'`);
+    console.log("PASS audit live search filters and renders the empty state");
+
+    await click("#audit-reset");
+    await waitFor("$('#audit-q').val() === '' && $('#audit-body tr.js-audit-row').length === 10");
+    await check("Audit reset clears the search and restores the trail", `
+        $('#audit-q').val() === '' &&
+        $('#audit-total').text() === '60 records' &&
+        $('#audit-pager-info').text() === '1–10 / 60' &&
+        $('#audit-export').attr('href') === '/api/audit/export'`);
+    await click("#audit-advanced");
+    await check("Audit advanced filters expand", `
+        $('#auditAdvanced').hasClass('is-open') &&
+        $('#audit-advanced').attr('aria-expanded') === 'true' &&
+        $('#audit-advanced').text().includes('Hide advanced filters')`);
+    await evaluate("$('#audit-node').val('node-a').trigger('change')");
+    {
+        const list = await waitRequests((items) => items.some((item) => item.method === "GET" &&
+            item.path.startsWith("/api/audit?") && item.path.includes("node=node-a")), "audit node filter");
+        const hit = list.find((item) => item.method === "GET" &&
+            item.path.startsWith("/api/audit?") && item.path.includes("node=node-a"));
+        assert.ok(hit.path.includes("limit=10") && hit.path.includes("offset=0"),
+            "a filter change must restart at the first page: " + hit.path);
+    }
+    await waitFor("$('#audit-body tr.js-audit-row').length === 10 && $('#audit-total').text() === '40 records'");
+    await check("Audit node filter narrows the rows to that node", `
+        $('#audit-body tr.js-audit-row').length === 10 &&
+        $('#audit-body tr.js-audit-row').toArray().every((row) =>
+            row.getAttribute('data-node') === 'node-a') &&
+        $('#audit-total').text() === '40 records' &&
+        $('#audit-pager-info').text() === '1–10 / 40'`);
+    await check("Audit CSV link carries the active filters", `
+        $('#audit-export').attr('href') === '/api/audit/export?node=node-a'`);
+    {
+        const csv = await evaluate(`fetch($('#audit-export').attr('href')).then((r) => r.text())`);
+        const lines = csv.trim().split(/\r?\n/);
+        assert.equal(lines[0],
+            "Date,User,Action,Method,URL,Target,Node,RequestId,Status,Result,Client",
+            "manager CSV header");
+        assert.equal(lines.length, 41, "CSV export must follow the active node filter");
+    }
+    console.log("PASS audit node filter narrows the rows and the CSV export follows it");
+
+    await click("#audit-reset");
+    await waitFor("$('#audit-node').val() === '' && $('#audit-body tr.js-audit-row').length === 10 && " +
+        "$('#audit-total').text() === '60 records'");
+    await check("Audit reset keeps the advanced panel open and clears its filters", `
+        $('#auditAdvanced').hasClass('is-open') &&
+        $('#audit-advanced').attr('aria-expanded') === 'true' &&
+        $('#audit-node').val() === '' && $('#audit-q').val() === '' &&
+        $('#audit-total').text() === '60 records' &&
+        $('#audit-export').attr('href') === '/api/audit/export'`);
+    console.log("PASS audit reset clears the filters and keeps the advanced panel open");
+
+    // Rows per page: the guest-style select changes the server page size, and
+    // the pager walks the offsets with that size.
+    await evaluate("$('#audit-page-size').val('50').trigger('change')");
+    await waitRequests((items) => items.some((item) => item.method === "GET" &&
+        item.path.startsWith("/api/audit?") && item.path.includes("limit=50&offset=0")), "audit page size 50");
+    await waitFor("$('#audit-body tr.js-audit-row').length === 50");
+    await check("Audit rows per page renders 50 rows", `
+        $('#audit-body tr.js-audit-row').length === 50 &&
+        $('#audit-page-size').val() === '50' &&
+        $('#audit-pager-info').text() === '1–50 / 60' &&
+        $('#audit-page-current').text() === '1' &&
+        $('#audit-prev').hasClass('disabled') && !$('#audit-next').hasClass('disabled')`);
+    await click("#audit-next a.page-link");
+    await waitRequests((items) => items.some((item) => item.method === "GET" &&
+        item.path.startsWith("/api/audit?") && item.path.includes("limit=50&offset=50")), "audit next page");
+    await waitFor("$('#audit-body tr.js-audit-row').length === 10 && $('#audit-page-current').text() === '2'");
+    await check("Audit Next moves to the second page", `
+        $('#audit-body tr.js-audit-row').length === 10 &&
+        $('#audit-pager-info').text() === '51–60 / 60' &&
+        $('#audit-page-current').text() === '2' &&
+        !$('#audit-prev').hasClass('disabled') && $('#audit-next').hasClass('disabled') &&
+        $('#audit-body tr.js-audit-row').last().attr('data-request-id') === '-' &&
+        $('#audit-body tr.js-audit-row').last().find('[data-action=copy-request-id]').prop('disabled') === true`);
+    await click("#audit-prev a.page-link");
+    await waitRequests((items) => {
+        const paths = items.filter((item) => item.method === "GET" &&
+            item.path.startsWith("/api/audit?")).map((item) => item.path)
+            .filter((path) => path.includes("limit=50"));
+        return (paths[paths.length - 1] || "").includes("offset=0");
+    }, "audit previous page");
+    await waitFor("$('#audit-body tr.js-audit-row').length === 50 && $('#audit-page-current').text() === '1'");
+    await check("Audit Prev returns to the first page", `
+        $('#audit-body tr.js-audit-row').length === 50 &&
+        $('#audit-pager-info').text() === '1–50 / 60' &&
+        $('#audit-page-current').text() === '1' &&
+        $('#audit-prev').hasClass('disabled') && !$('#audit-next').hasClass('disabled')`);
+    console.log("PASS audit rows-per-page and pager send offsets 50 then 0");
+
+    const pageTenBefore = await auditCount("limit=10&offset=0");
+    await evaluate("$('#audit-page-size').val('10').trigger('change')");
+    await waitRequests((items) => items.filter((item) => item.method === "GET" &&
+        item.path.startsWith("/api/audit?") && item.path.includes("limit=10&offset=0")).length >
+        pageTenBefore, "audit page size 10");
+    await waitFor("$('#audit-body tr.js-audit-row').length === 10");
+    await check("Audit rows per page returns to the default", `
+        $('#audit-body tr.js-audit-row').length === 10 &&
+        $('#audit-page-size').val() === '10' &&
+        $('#audit-pager-info').text() === '1–10 / 60' &&
+        $('#audit-page-current').text() === '1' &&
+        $('#audit-prev').hasClass('disabled')`);
+    await click("#audit-next a.page-link");
+    await waitRequests((items) => items.some((item) => item.method === "GET" &&
+        item.path.startsWith("/api/audit?") && item.path.includes("limit=10") &&
+        item.path.includes("offset=10")), "audit default next page");
+    await waitFor("$('#audit-body tr.js-audit-row').length === 10 && $('#audit-page-current').text() === '2'");
+    await check("Audit pager at the default size sends offset 10", `
+        $('#audit-body tr.js-audit-row').length === 10 &&
+        $('#audit-body tr.js-audit-row').first().attr('data-request-id') === 'req-010' &&
+        $('#audit-pager-info').text() === '11–20 / 60' &&
+        $('#audit-page-current').text() === '2' &&
+        !$('#audit-prev').hasClass('disabled') && !$('#audit-next').hasClass('disabled')`);
+    await click("#audit-prev a.page-link");
+    await waitRequests((items) => {
+        const paths = items.filter((item) => item.method === "GET" &&
+            item.path.startsWith("/api/audit?")).map((item) => item.path)
+            .filter((path) => path.includes("limit=10"));
+        return (paths[paths.length - 1] || "").includes("offset=0");
+    }, "audit default previous page");
+    await waitFor("$('#audit-body tr.js-audit-row').length === 10 && $('#audit-page-current').text() === '1'");
+    console.log("PASS audit pager keeps the rows-per-page size across pages");
+
+    await click("#audit-body tr.js-audit-row");
+    await waitFor("$('#audit-detail-modal').hasClass('show')");
+    await check("Audit row opens the record detail with node and request ID", `
+        $('#audit-detail-modal [data-audit-detail="node"]').text() === 'node-a' &&
+        $('#audit-detail-modal [data-audit-detail="requestId"]').text() === 'req-000' &&
+        $('#audit-detail-modal [data-audit-detail="requestId"]').attr('title') === 'req-000' &&
+        $('#audit-detail-modal [data-audit-detail="user"]').text() === 'admin' &&
+        $('#audit-detail-modal [data-audit-detail="target"]').text() === 'db-1' &&
+        $('#audit-detail-modal .modal-title').text() === 'Audit record'`);
+    await evaluate("$('#audit-detail-modal .modal-footer [data-dismiss=modal]').click()");
+    await waitFor("$('#audit-detail-modal').hasClass('show') === false");
+    console.log("PASS audit row detail shows node, request ID and the full record");
+
+    // Row action menu: the shared binder toggles it without opening the row,
+    // its items open the record or copy the request id, and each action closes
+    // the menu.
+    await click("#audit-body tr.js-audit-row .table-row-more");
+    await waitFor("!$('#audit-body tr.js-audit-row').first().find('.table-row-menu').attr('hidden')");
+    await check("Audit row menu opens without opening the detail", `
+        $('#audit-body tr.js-audit-row').first().find('.table-row-menu').hasClass('show') &&
+        $('#audit-body tr.js-audit-row').first().find('.table-row-more').attr('aria-expanded') === 'true' &&
+        $('#audit-detail-modal').hasClass('show') === false &&
+        $('.table-row-menu.show').length === 1`);
+    await evaluate("$('#audit-body tr.js-audit-row').first().find('[data-action=detail]').click()");
+    await waitFor("$('#audit-detail-modal').hasClass('show')");
+    await check("Audit row menu opens the node and request ID detail", `
+        $('#audit-detail-modal [data-audit-detail="node"]').text() === 'node-a' &&
+        $('#audit-detail-modal [data-audit-detail="requestId"]').text() === 'req-000' &&
+        $('#audit-detail-modal .modal-title').text() === 'Audit record'`);
+    await check("Audit row menu closes after an action", `
+        $('.table-row-menu.show').length === 0 &&
+        $('#audit-body .table-row-more[aria-expanded=true]').length === 0`);
+    await evaluate("$('#audit-detail-modal .modal-footer [data-dismiss=modal]').click()");
+    await waitFor("$('#audit-detail-modal').hasClass('show') === false");
+
+    // Copy the correlation id: stub the async clipboard API and confirm the
+    // row value, the toast and the closed menu.
+    await evaluate(`(() => {
+        window.__auditCopied = null;
+        const clipboard = {writeText: (text) => {
+            window.__auditCopied = String(text);
+            return Promise.resolve();
+        }};
+        try {
+            Object.defineProperty(navigator, 'clipboard', {value: clipboard, configurable: true});
+        } catch (e) {
+            navigator.clipboard.writeText = clipboard.writeText;
+        }
+        return typeof navigator.clipboard.writeText === 'function';
+    })()`);
+    await click("#audit-body tr.js-audit-row .table-row-more");
+    await waitFor("$('#audit-body tr.js-audit-row').first().find('.table-row-menu').hasClass('show')");
+    await evaluate("$('#audit-body tr.js-audit-row').first().find('[data-action=copy-request-id]').click()");
+    await waitFor("window.__auditCopied !== null && window.__auditCopied === " +
+        "$('#audit-body tr.js-audit-row').first().attr('data-request-id')");
+    await waitFor(`${toastText}.includes('Request ID copied')`);
+    await check("Audit row menu copies the request id and toasts", `
+        window.__auditCopied === $('#audit-body tr.js-audit-row').first().attr('data-request-id') &&
+        window.__auditCopied === 'req-000' &&
+        ${toastText}.includes('Request ID copied') &&
+        $('.table-row-menu.show').length === 0 &&
+        $('#audit-body .table-row-more[aria-expanded=true]').length === 0`);
+    console.log("PASS audit row menu copies the request id and closes");
+
+    {
+        const before = await auditCount("limit=10&offset=0");
+        await click("#audit-refresh");
+        await waitRequests((items) => items.filter((item) => item.method === "GET" &&
+            item.path.startsWith("/api/audit?") && item.path.includes("limit=10&offset=0")).length > before,
+            "audit refresh");
+    }
+    console.log("PASS audit refresh re-requests the current page");
+
+    await waitFor("$('[data-tab-count=audit]').text() === '60'");
+    await check("Audit rail badge counts the trail", `
+        $('[data-tab-count=audit]').text() === '60'`);
+    {
+        const list = await evaluate("fetch('/__requests').then((r) => r.json())");
+        assert.ok(list.some((item) => item.method === "GET" &&
+            item.path.startsWith("/api/audit?") && item.path.includes("limit=1") &&
+            item.path.includes("offset=0")), "the rail badge must probe /api/audit for its count");
+    }
+    console.log("PASS audit rail badge counts the trail and probes the API for its total");
 
     // ---- guest read-only shell -------------------------------------------
     // A guest account can sign in to PolarStar but only browse: the Users tab
@@ -661,12 +1185,27 @@ try {
         $('#guest-body').text().includes('192.168.122.10')`);
     console.log("PASS guest guest detail is read-only but complete");
 
+    // A guest account owns one client: it gets that client's console and SSH
+    // buttons, but never the lifecycle/ownership actions.
+    await evaluate("location.hash = '#/guests/node-a/g-9'");
+    await waitFor("$('#guest-title').text() === 'owned-1'");
+    await check("guest owner gets console and SSH for its own guest", `
+        $('#guest-actions').length === 1 &&
+        $('#guest-actions [data-action=console]').length === 1 &&
+        $('#guest-actions [data-action=ssh]').length === 1 &&
+        $('#guest-actions [data-action=start]').length === 0 &&
+        $('#guest-actions [data-action=delete]').length === 0 &&
+        $('#guest-actions [data-action=owner]').length === 0`);
+    console.log("PASS guest console/SSH access is scoped to owned guests");
+
     await evaluate("location.hash = '#/catalog'");
     await waitFor("$('#catalog-body tr').length > 0 && $('#catalog-body').text().includes('ubuntu-24.04')");
-    await check("guest catalog still renders aggregated rows", `
+    await check("guest catalog still renders aggregated rows without Sync", `
         $('#catalog-body tr').length > 0 &&
         $('#catalog-body').text().includes('node-a') &&
-        $('#catalog-refresh').length === 1`);
+        $('#catalog-refresh').length === 1 &&
+        $('#catalog-sync').length === 0 &&
+        $('#catalog-sync-modal').length === 0`);
     console.log("PASS guest catalog remains a read-only aggregate");
 
     // A hand-typed #/users is not a valid page for a guest shell: the router
@@ -675,16 +1214,31 @@ try {
     await waitFor("location.hash === '#/cluster' && $('#node-body .js-node-row').length === 2");
     console.log("PASS guest #/users falls back to the cluster view");
 
+    // The audit trail is manager-local and administrator-only: a guest shell
+    // has no Audit tab (its badge never probes /api/audit either) and a
+    // hand-typed #/audit falls back to the cluster view.
+    await check("guest shell hides the Audit tab and badge", `
+        $('#polarstar-tabs .polarstar-tab[data-tab=audit]').length === 0 &&
+        $('[data-tab-count=audit]').length === 0`);
+    await evaluate("location.hash = '#/guests'");
+    await waitFor("$('#table-body .js-row').length === 3 && location.hash === '#/guests'");
+    await evaluate("location.hash = '#/audit'");
+    await waitFor("location.hash === '#/cluster' && $('#node-body .js-node-row').length === 2");
+    console.log("PASS guest #/audit falls back to the cluster view");
+
     {
         const audit = await evaluate("fetch('/__requests').then((r) => r.json())");
         const forbidden = audit.filter((item) => item.role === "guest" &&
-            (item.path.startsWith("/api/user") || item.path.startsWith("/api/v1/token")));
+            (item.path.startsWith("/api/user") || item.path.startsWith("/api/v1/token") ||
+                item.path.startsWith("/api/audit") ||
+                item.path.startsWith("/api/v1/cluster/catalog/sync") ||
+                item.path.startsWith("/api/v1/cluster/tasks/ct-sync-1")));
         assert.equal(forbidden.length, 0,
             "guest shell must not call admin-only endpoints: " + JSON.stringify(forbidden));
         assert.ok(audit.some((item) => item.role === "guest" &&
             item.path.startsWith("/api/v1/cluster/instances")), "guest reads should still be issued");
     }
-    console.log("PASS guest shell never calls the admin-only user/token APIs");
+    console.log("PASS guest shell never calls the admin-only user/token/audit APIs");
 
     assert.equal(browserErrors, 0, "browser exceptions");
     console.log("ALL POLARSTAR DASHBOARD CHECKS PASSED");

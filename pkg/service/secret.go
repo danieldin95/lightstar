@@ -243,6 +243,120 @@ func (s *Secrets) ImportPublicKey(name, publicKey string) (schema.Secret, error)
 	return record.Secret, nil
 }
 
+// ImportDeployKey stores a deploy key copied from another node: the private
+// half is re-sealed with this node's key, and the public half is checked
+// against it so a mismatched pair cannot be recorded. This backs the manager's
+// catalog sync; generated keys normally go through CreateDeployKey.
+func (s *Secrets) ImportDeployKey(name, publicKey, privateKey string) (schema.Secret, error) {
+	name = strings.TrimSpace(name)
+	if !ValidCatalogName(name) {
+		return schema.Secret{}, fmt.Errorf("a valid key name is required")
+	}
+	if len(publicKey) > 16384 {
+		return schema.Secret{}, fmt.Errorf("public key must not exceed 16 KiB")
+	}
+	if len(privateKey) == 0 {
+		return schema.Secret{}, fmt.Errorf("private key is required")
+	}
+	if len(privateKey) > 64<<10 {
+		return schema.Secret{}, fmt.Errorf("private key must not exceed 64 KiB")
+	}
+	derived, err := deriveDeployPublicKey(privateKey)
+	if err != nil {
+		return schema.Secret{}, err
+	}
+	publicLine, fingerprint := "", ""
+	if strings.TrimSpace(publicKey) != "" {
+		publicLine, fingerprint, err = validateLoginPublicKey(publicKey)
+		if err != nil {
+			return schema.Secret{}, err
+		}
+		derivedFields := strings.Fields(derived)
+		lineFields := strings.Fields(publicLine)
+		if len(derivedFields) < 2 || len(lineFields) < 2 ||
+			derivedFields[0] != lineFields[0] || derivedFields[1] != lineFields[1] {
+			return schema.Secret{}, fmt.Errorf("public key does not match the private key")
+		}
+	} else {
+		publicLine = derived + " lightstar-" + name
+		fingerprint, err = publicKeyFingerprint(publicLine)
+		if err != nil {
+			return schema.Secret{}, err
+		}
+	}
+	s.Lock.Lock()
+	defer s.Lock.Unlock()
+	if err := s.ensureKeyLocked(); err != nil {
+		return schema.Secret{}, err
+	}
+	if s.Items == nil {
+		s.Items = make(map[string]*secretRecord)
+	}
+	if _, ok := s.Items[name]; ok {
+		return schema.Secret{}, fmt.Errorf("secret %q already exists", name)
+	}
+	sealed, err := s.seal([]byte(privateKey))
+	if err != nil {
+		return schema.Secret{}, err
+	}
+	id, err := NewToken()
+	if err != nil {
+		return schema.Secret{}, err
+	}
+	record := &secretRecord{
+		Secret: schema.Secret{
+			Id:          id[:16],
+			Name:        name,
+			Type:        "ssh_deploy_key",
+			PublicKey:   publicLine,
+			Fingerprint: fingerprint,
+			CreatedAt:   time.Now().Format(time.RFC3339),
+		},
+		PrivateKey: sealed,
+	}
+	s.Items[name] = record
+	if err := s.saveLocked(); err != nil {
+		delete(s.Items, name)
+		return schema.Secret{}, err
+	}
+	return record.Secret, nil
+}
+
+// deriveDeployPublicKey asks ssh-keygen for the public half of an OpenSSH
+// private key. The private material only ever lives in a 0600 temp file that is
+// removed before returning.
+func deriveDeployPublicKey(privateKey string) (string, error) {
+	file, err := os.CreateTemp("", "lightstar-deploy-key-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if _, err := file.WriteString(privateKey); err != nil {
+		return "", err
+	}
+	if err := file.Chmod(0600); err != nil {
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ssh-keygen", "-y", "-f", file.Name()).Output()
+	if err != nil {
+		if _, missing := err.(*exec.Error); missing {
+			return "", fmt.Errorf("ssh-keygen is required to import deploy keys")
+		}
+		return "", fmt.Errorf("invalid OpenSSH private key")
+	}
+	line := strings.TrimSpace(string(out))
+	if fields := strings.Fields(line); len(fields) < 2 {
+		return "", fmt.Errorf("invalid OpenSSH private key")
+	}
+	return line, nil
+}
+
 // Fingerprints hash the SSH wire encoding, matching ssh-keygen -l.
 func publicKeyFingerprint(publicKey string) (string, error) {
 	fields := strings.Fields(publicKey)

@@ -10,8 +10,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/schema"
 )
+
+// drainClusterLogs returns every message currently recorded by the logger.
+// Log.List holds the logger lock until the channel is fully consumed, so the
+// helper always drains it even when only one message is needed.
+func drainClusterLogs() []string {
+	messages := make([]string, 0, 16)
+	for m := range libstar.Log.List() {
+		if m == nil {
+			break
+		}
+		messages = append(messages, m.Message)
+	}
+	return messages
+}
 
 // clusterFixture loads an empty registry from a temporary directory. The
 // registry never touches the shared SERVICE state, so tests stay isolated.
@@ -78,6 +93,20 @@ func TestClusterLoadCreatesPrivateState(t *testing.T) {
 	if len(empty.List()) != 0 {
 		t.Fatalf("missing registry has nodes: %+v", empty.List())
 	}
+}
+
+func TestClusterLoadLogsNodeIDAtStartup(t *testing.T) {
+	c := &Cluster{}
+	if err := c.Load(t.TempDir()); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := "Cluster.Load local node id " + c.NodeIDValue
+	for _, message := range drainClusterLogs() {
+		if message == want {
+			return
+		}
+	}
+	t.Fatalf("startup log is missing %q", want)
 }
 
 func TestClusterAddValidation(t *testing.T) {

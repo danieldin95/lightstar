@@ -129,6 +129,7 @@ func TestCacheSkipsUploadsAndWrites(t *testing.T) {
 		"/api/upload/01/volume/a.iso", "/api/proxy/tcp", "/api/hyper/history",
 		"/api/instance/usage", "/api/instance/usage/history",
 		"/api/network/net-1/stats",
+		"/api/audit", "/api/audit/meta", "/api/audit/export",
 	} {
 		if cache.Serve(httptest.NewRecorder(), cacheRequest(path), "admin", next) {
 			t.Fatalf("%s must not be cached", path)

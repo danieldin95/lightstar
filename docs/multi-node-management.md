@@ -285,7 +285,7 @@ manager 每次探测读取节点 `GET /api/v1/node/identity` 的 `capabilities[]
 
 | 文件 | 内容 | 权限/加密 | 可重建 | 损坏处置 |
 | --- | --- | --- | --- | --- |
-| `node-id` | 节点稳定身份 | 0600 | 删除/重装后视为新节点 | 重新注册（`nodeJoinEpoch` 递增） |
+| `node-id` | 节点稳定身份；启动时以 `Cluster.Load local node id <id>` 写入日志 | 0600 | 删除/重装后视为新节点 | 重新注册（`nodeJoinEpoch` 递增） |
 | `tokens.json`（既有） | 节点 service token（哈希） | 0600 | 由管理面重新轮换 | 轮换并更新注册表 |
 | `grants.json` | 管理面签名的授权快照（版本单调） | 0600 | 从管理面重新拉取 | 回退本地 `auth.json:Instances` 并告警 |
 | `manager-epoch.json` | 已见最大 `managerEpoch`（fencing） | 0600 | **否**（回退破坏 fencing） | 本地 `allow-epoch-reset` + 强审计 |

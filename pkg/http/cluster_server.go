@@ -2,6 +2,7 @@ package http
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/danieldin95/lightstar/pkg/http/api"
 	"github.com/danieldin95/lightstar/pkg/libstar"
@@ -39,6 +40,9 @@ func (h *Server) LoadClusterRouter() {
 	// own accounts and mint cluster:r/cluster:rw tokens on 10011.
 	api.User{}.Router(router)
 	api.Token{Manager: true}.Router(router)
+	// The manager reads its own audit trail (including the node-attributed
+	// proxy writes) here; the node listener registers the node-scoped variant.
+	api.Audit{Manager: true}.Router(router)
 	router.HandleFunc("/api/health", api.Health{}.Liveness).Methods("GET")
 }
 
@@ -63,18 +67,20 @@ func (ClusterUI) Router(router *mux.Router) {
 // to /api/v1/nodes/<node>/proxy/ext/ws/graphics; the page's path query selects
 // that proxy so the browser never has to reach the node listener.
 //
-// The console is an interactive channel, not a read-only view: it stays
-// administrator-only. An authenticated non-administrator gets a plain 403
-// instead of a login redirect, because rendering the login page would clear the
-// session and silently sign the user out.
+// Administrators may open any console; a manager guest account may open the
+// console of a guest recorded as its own in the manager ownership ledger. An
+// authenticated non-owner gets a plain 403 instead of a login redirect, because
+// rendering the login page would clear the session and sign the user out.
 func (ClusterUI) Console(w http.ResponseWriter, r *http.Request) {
 	user, ok := api.GetUser(r)
 	if !ok {
 		http.Redirect(w, r, "/ui/login", http.StatusFound)
 		return
 	}
-	if user.Type != "admin" {
-		http.Error(w, "PolarStar console requires an administrator account", http.StatusForbidden)
+	node := strings.TrimSpace(r.URL.Query().Get("node"))
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if !api.ClusterConsoleAllowed(user, node, id) {
+		http.Error(w, "PolarStar console is not assigned to this account", http.StatusForbidden)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")

@@ -12,6 +12,9 @@ Agent 与 CI/CD 控制循环提供可随时创建/销毁的虚拟环境，以及
 创建客户机、注入 deploy key、首次启动克隆 git 仓库"的项目环境，以及同一套
 自动化 API 的 Python SDK。
 
+当前产品围绕两类场景：可远程 SSH 的开发/测试环境，以及面向 AI Agent 与 CI 的
+一次性自动化测试环境。两者共用同一套 Environment/Instance 模型与自动化 API。
+
 所有项目文档及其英文版本见[文档索引](docs/README.md)。
 模块职责、请求链路、持久化与部署拓扑见[架构说明](docs/architecture.md)。
 
@@ -33,6 +36,7 @@ Dashboard 的节点选择器、`startctl --host` 与 `zone.json` 均已移除，
 
 - [截图](#截图)
 - [面向 AI 的自动化测试](#面向-ai-的自动化测试)
+  - [当前状态与下一步](#当前状态与下一步)
 - [使用 Docker Compose 运行](#使用-docker-compose-运行)
   - [PolarStar 集群管理面](#polarstar-集群管理面)
   - [升级](#升级)
@@ -75,6 +79,27 @@ Dashboard 共用同一套 API，AI Agent、CI 任务和人工操作遵循同一�
 如何实现这层底座见[架构说明](docs/architecture.md)，上层控制循环（事实
 sidecar、护栏网关、证据与交付门禁）见
 [AI 原生测试与交付架构](docs/ai-native-test-delivery.md)。
+
+### 当前状态与下一步
+
+AI 自动化测试的底座在当前代码库中已经具备：`/api/v1` 与限权 Token、镜像/模板、cloud-init
+项目环境与 bootstrap、SSH/端口映射/WebSSH、环境事实层（诊断/日志哈希/漂移/
+证据包/事件水位），以及 PolarStar P1 与单成员集群环境；自动化 skill 见
+[docs/automation/SKILL.md](docs/automation/SKILL.md)。下一阶段补齐四类能力：
+
+- **运行闭环**：TTL/janitor、按 label 批量回收、任务取消、失败补偿与任务队列
+  并发上限（当前环境仍需显式删除，TTL 与批量回收尚未实现）。
+- **运行产物**：产物 API、结构化运行结果与日志 follow（当前报告仍由 CI/AI
+  通过 SSH/rsync 回收）。
+- **测试拓扑**：Sandbox 多 VM、`/api/v1` 网络 API、静态 IP/DNS（当前环境仍是
+  单客户机）。
+- **可观测与治理**：Prometheus `/metrics`、配额/限流、OpenAPI/webhook；
+  PolarStar 的放置/准入、集群事件与跨节点拓扑。
+
+开发环境方向补"持久化与体验"：`persistent` 生命周期、空闲关机、端口映射持久化、
+快照回滚、deploy key 复用/轮换。完整差异、优先级与实施顺序见
+[能力补齐建议](docs/capability-gaps.md)，实现状态见
+[产品路线图 v0.13](docs/product-roadmap.md)。
 
 ## 使用 Docker Compose 运行
 
@@ -176,9 +201,9 @@ Dashboard。
 | --- | --- | --- |
 | 镜像库 | 把数据存储中已有的 qcow2/raw 文件注册为镜像，识别格式并记录 sha256 | `startctl image ...`、`/api/v1/image` |
 | 实例模板 | 固化镜像、CPU/内存、网卡与初始用户；被实例或环境引用时自动受保护 | `startctl template ...`、`/api/v1/template` |
-| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write`/`node-service` 等权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`startctl token ...`、`/api/v1/token` |
-| 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试与等待 SSH | `startctl guest ...`、`/api/v1/instance` |
-| SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发与 WebSSH | `startctl guest ssh`、`startctl guest portmap`、`/api/v1/instance/{id}/ssh` |
+| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write`/`node-service` 以及管理面专用的 `cluster-read`/`cluster-write` 等权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`startctl token ...`、`/api/v1/token` |
+| 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试（进程内缓存）与等待 SSH | `startctl guest ...`、`/api/v1/instance` |
+| SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发（默认监听 `0.0.0.0`，可用 `--bind` 收窄）与 WebSSH | `startctl guest ssh`、`startctl guest portmap`、`/api/v1/instance/{id}/ssh` |
 | 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `startctl environment ...`、`/api/v1/environment` |
 | 环境诊断 | 环境侧 `errorClass`、阶段、退出码与 `suggestedAction`，不输出业务结论 | `startctl guest diagnostics`、`/api/v1/instance/{id}/diagnostics`、`/api/v1/environment/{name}/diagnostics` |
 | 日志索引 | 串口与引导日志的 sha256、大小、首次出现时间，供只读事实消费方同步 | `startctl guest logs` / `guest log`、`/api/v1/instance/{id}/logs` |
@@ -218,7 +243,12 @@ Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 | `instance-write` | `instance:rw` | 客户机实例 · 读写 |
 | `catalog-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
 | `catalog-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
-| `node-service` | `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r`、`node:catalog:r` | 节点服务 · 集群管理面 |
+| `node-service` | `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`、`template:r/rw`、`image:r/rw`、`secret:r/rw` | 节点服务 |
+| `cluster-read` | `cluster:r` | `cluster:r` |
+| `cluster-write` | `cluster:r`、`cluster:rw` | `cluster:rw` |
+
+`cluster-*` 预设只在 PolarStar 管理面（`10011` 端口）提供；节点 Dashboard 只列出
+五个节点侧预设。
 
 凡接受 scope 的地方都可以直接使用权限组名：`startctl token create ci
 --scope instance-write --scope catalog-read ...`，或 Dashboard 创建对话框里的复选
@@ -286,9 +316,10 @@ startctl environment log app-dev --follow
 拿到 IP 且 SSH 端口可达。`startctl guest ssh <guest>` 输出 ssh 命令、
 `~/.ssh/config` 片段和 WebSSH 地址；
 `startctl guest portmap add <guest> --guest-port 22` 通过用户态代理转发客户机
-端口，`--bind` 选择监听地址（`127.0.0.1` 仅本机），服务端的 `--public:host`
-或 `LIGHTSTAR_PUBLIC_HOST` 只改变对外公布的连接地址。没有 cloud-init 的镜像
-可用 `startctl guest address set` 手工录入 SSH 地址后接入。
+端口，`--bind` 选择监听地址（默认 `0.0.0.0` 即所有网卡；设为 `127.0.0.1`
+仅本机），服务端的 `--public:host` 或 `LIGHTSTAR_PUBLIC_HOST` 只改变对外公布的
+连接地址。没有 cloud-init 的镜像可用 `startctl guest address set` 手工录入
+SSH 地址后接入。
 
 ### 首次启动、日志与清理
 
@@ -306,6 +337,8 @@ startctl environment log app-dev --follow
 `taskId`，用 `startctl task show` 轮询。任务记录在重启后保留，而
 `Idempotency-Key` 幂等缓存（24 小时）和事件流只存在于进程内。
 `DELETE /api/v1/task/{id}?withInstances=true` 会同时删除该任务已创建的客户机。
+环境回收仍依赖显式 `DELETE /api/v1/environment/{name}` 或删除客户机；TTL 自动
+回收、按 label 批量删除与 janitor 尚未实现，已列入[能力补齐建议](docs/capability-gaps.md)。
 
 ### 服务端依赖
 
@@ -316,8 +349,9 @@ cloud-init 与 sshd（若包管理器可用，bootstrap 会通过 cloud-init 安
 完整命令清单、scope 矩阵、错误码表和排查顺序见
 [自动化工作流实战](docs/automation.md)；命令参考见
 [startctl CLI 指南](docs/cli.md)；SDK 用法见 [Python SDK](python/README.md)；
-端到端套件为 `tests/automation.sh`（`make test-automation`）。设计与分阶段
-路线见[产品路线图](docs/product-roadmap.md)。
+端到端套件为 `tests/automation.sh`（`make test-automation`）。实现状态与分阶段
+路线见[产品路线图 v0.13](docs/product-roadmap.md)，下一批能力与优先级见
+[能力补齐建议](docs/capability-gaps.md)。
 
 ## 测试
 
@@ -347,9 +381,8 @@ lightstar/
 ├── pkg/                 # 后端模块与公共数据模型
 │   └── http/
 │       ├── api/         # 资源管理与自动化 API
-│       ├── client/      # Go HTTP 客户端
 │       └── static/      # Dashboard、控制台与 WebSSH 资源
-├── docs/                # 架构、Dashboard、CLI、自动化与产品路线图
+├── docs/                # 架构、Dashboard、CLI、自动化、路线图与能力补齐建议
 ├── docker/              # 镜像、Compose 与容器入口脚本
 ├── dist/                # 原生安装资源与 systemd 单元
 ├── deploy/k8s/          # Kubernetes 部署示例

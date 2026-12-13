@@ -2,8 +2,10 @@ package api
 
 import (
 	"errors"
+	"mime"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -60,6 +62,9 @@ func (Node) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/node/datastores/{name}/volumes/{volume}", Node{}.DatastoreVolumeDelete).Methods("DELETE")
 	router.HandleFunc("/api/v1/node/templates", Node{}.Templates).Methods("GET")
 	router.HandleFunc("/api/v1/node/images", Node{}.Images).Methods("GET")
+	// Raw image bytes for the manager's catalog sync. The manager streams this
+	// into the target node's image upload endpoint.
+	router.HandleFunc("/api/v1/node/images/{name}/data", Node{}.ImageData).Methods("GET")
 	router.HandleFunc("/api/v1/node/environments", Node{}.Environments).Methods("GET")
 	router.HandleFunc("/api/v1/node/instances", Node{}.CreateInstance).Methods("POST")
 	router.HandleFunc("/api/v1/node/networks", Node{}.CreateNetwork).Methods("POST")
@@ -474,6 +479,47 @@ func (Node) Templates(w http.ResponseWriter, r *http.Request) {
 }
 
 // Images returns the node's image catalog to a cluster manager.
+// ImageData streams one registered image's datastore file to the manager for
+// catalog sync. Names are resolved through the image record, so the caller can
+// never select an arbitrary path.
+func (Node) ImageData(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeCatalogR) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	if service.SERVICE.Images == nil {
+		ErrorJson(w, http.StatusNotFound, "not_found", "image not found")
+		return
+	}
+	image, exists := service.SERVICE.Images.Get(name)
+	if !exists {
+		ErrorJson(w, http.StatusNotFound, "not_found", "image not found")
+		return
+	}
+	filePath, err := imageDatastoreFile(image.Datastore, image.File)
+	if err != nil {
+		ErrorJson(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	file, err := os.Open(filePath)
+	if err != nil {
+		ErrorJson(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "image_data", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment",
+		map[string]string{"filename": filepath.Base(image.File)}))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, filepath.Base(image.File), info.ModTime(), file)
+}
+
 func (Node) Images(w http.ResponseWriter, r *http.Request) {
 	if !nodeScopeAllowed(w, r, service.ScopeNodeCatalogR) {
 		return

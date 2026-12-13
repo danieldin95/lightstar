@@ -37,6 +37,11 @@ func (EnvV1) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/secret", EnvV1{}.Secrets).Methods("GET")
 	router.HandleFunc("/api/v1/secret/{name}", EnvV1{}.SecretDelete).Methods("DELETE")
 	router.HandleFunc("/api/v1/secret/{name}/public-key", EnvV1{}.SecretPublicKey).Methods("GET")
+	// Catalog sync moves one deploy key to another node: export carries the
+	// encrypted-at-rest private half, import re-seals it locally. Both need the
+	// write scope because the private material is sensitive.
+	router.HandleFunc("/api/v1/secret/{name}/private-key", EnvV1{}.SecretPrivateKey).Methods("GET")
+	router.HandleFunc("/api/v1/secret/import", EnvV1{}.SecretImport).Methods("POST")
 	router.HandleFunc("/api/v1/environment", EnvV1{}.Environments).Methods("GET")
 	router.HandleFunc("/api/v1/environment", EnvV1{}.EnvironmentCreate).Methods("POST")
 	router.HandleFunc("/api/v1/environment/{name}/clone", EnvV1{}.EnvironmentClone).Methods("POST")
@@ -111,6 +116,84 @@ func (EnvV1) SecretPublicKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = io.WriteString(w, strings.TrimSpace(key.PublicKey)+"\n")
+}
+
+// SecretExport is the catalog-sync body: the full key pair plus metadata.
+type SecretExport struct {
+	schema.Secret
+	PrivateKey string `json:"privateKey,omitempty"`
+}
+
+// SecretPrivateKey exports a deploy key for the manager's catalog sync. Only
+// the write scope may read private material; login public keys have none.
+func (EnvV1) SecretPrivateKey(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireScope(w, r, service.ScopeSecretRW); !ok {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	if service.SERVICE.Secrets == nil {
+		ErrorJson(w, http.StatusNotFound, "not_found", "key not found")
+		return
+	}
+	key, exists := service.SERVICE.Secrets.Get(name)
+	if !exists {
+		ErrorJson(w, http.StatusNotFound, "not_found", "key not found")
+		return
+	}
+	if key.Type != "ssh_deploy_key" {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_type",
+			"only deploy keys have private material")
+		return
+	}
+	privateKey, err := service.SERVICE.Secrets.PrivateKey(name)
+	if err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "secret_store", err.Error())
+		return
+	}
+	ResponseJson(w, SecretExport{Secret: key, PrivateKey: privateKey})
+}
+
+type secretImportRequest struct {
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	PublicKey  string `json:"publicKey"`
+	PrivateKey string `json:"privateKey"`
+}
+
+// SecretImport stores a key exported from another node. Deploy keys keep the
+// same pair; login public keys import their public half only.
+func (EnvV1) SecretImport(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireScope(w, r, service.ScopeSecretRW); !ok {
+		return
+	}
+	req := secretImportRequest{}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 128<<10)).Decode(&req); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	if req.Type != "" && req.Type != "ssh_deploy_key" && req.Type != "ssh_public_key" {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_type",
+			"type must be ssh_deploy_key or ssh_public_key")
+		return
+	}
+	if service.SERVICE.Secrets == nil {
+		ErrorJson(w, http.StatusServiceUnavailable, "secret_store", "secret store is not available")
+		return
+	}
+	var (
+		secret schema.Secret
+		err    error
+	)
+	if req.Type == "ssh_public_key" || strings.TrimSpace(req.PrivateKey) == "" {
+		secret, err = service.SERVICE.Secrets.ImportPublicKey(req.Name, req.PublicKey)
+	} else {
+		secret, err = service.SERVICE.Secrets.ImportDeployKey(req.Name, req.PublicKey, req.PrivateKey)
+	}
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_secret", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, secret)
 }
 
 // Secrets lists generated deploy keys and imported login public keys.

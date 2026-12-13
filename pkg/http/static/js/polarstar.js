@@ -2,8 +2,8 @@
 // overview and the guest/network/datastore/environment management pages. It
 // shares the static assets with the node dashboard but not its navigation or
 // page graph. The section lives in the hash (#/cluster, #/guests, #/networks,
-// #/datastores, #/environments) so a reload keeps it and a link can point at a
-// page. Guests
+// #/datastores, #/environments, #/catalog, #/audit, #/users) so a reload keeps
+// it and a link can point at a page. Guests
 // also have a detail view at #/guests/<node>/<uuid>; the sidebar is rendered by
 // polarstar.html, this module only marks the active entry and translates its
 // label.
@@ -21,6 +21,7 @@ import {Networks} from "./container/polarstar-networks.js";
 import {DataStores} from "./container/polarstar-datastores.js";
 import {Environments, EnvironmentDetail} from "./container/polarstar-environments.js";
 import {Catalog} from "./container/polarstar-catalog.js";
+import {Audit} from "./container/polarstar-audit.js";
 import {Users} from "./container/users.js";
 import {initPolarStarMenu, restorePolarStarMenu} from "./widget/polarstar-menu.js";
 import {bindRowActionMenus} from "./widget/common/rowactions.js";
@@ -32,6 +33,7 @@ const PAGES = {
     datastores: DataStores,
     environments: Environments,
     catalog: Catalog,
+    audit: Audit,
     users: Users,
 };
 
@@ -46,6 +48,7 @@ const TAB_LABELS = {
     datastores: "tab datastores",
     environments: "environments",
     catalog: "catalog",
+    audit: "audit",
     users: "users",
 };
 
@@ -64,10 +67,12 @@ function parseRoute() {
 // networks/<node>/<name>, datastores/<node>/<name> and
 // environments/<name> (the manager records an environment by name).
 function resolveRoute(route) {
-    // Users and access tokens are manager-local accounts (/api/user and
-    // /api/v1/token stay administrator-only), so a guest shell has no Users
-    // page even when the hash was typed by hand.
-    const page = route && PAGES[route.page] && (route.page !== "users" || Role.isAdmin())
+    // Users/access tokens (/api/user, /api/v1/token) and the audit trail
+    // (/api/audit, /api/audit/meta) are manager-local data behind
+    // administrator-only endpoints, so a guest shell has neither page even when
+    // the hash was typed by hand: it falls back to the cluster overview.
+    const adminOnly = route && (route.page === "users" || route.page === "audit");
+    const page = route && PAGES[route.page] && (adminOnly ? Role.isAdmin() : true)
         ? route.page : "";
     if (!page) {
         return null;

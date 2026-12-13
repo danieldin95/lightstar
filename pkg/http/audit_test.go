@@ -201,13 +201,22 @@ func TestHistoryNodeRequestID(t *testing.T) {
 	local := httptest.NewRequest(http.MethodDelete, "/api/instance/uuid-2", nil)
 	srv.History(admin, local, http.StatusOK, "")
 
+	// PATCH is an API write too: the manager edits its node registry with it.
+	edit := httptest.NewRequest(http.MethodPatch, "/api/v1/nodes/node-c", nil)
+	srv.History(admin, edit, http.StatusOK, `{"message":"updated"}`)
+
 	records, total := service.SERVICE.History.Query(service.HistoryFilter{Limit: -1})
-	if total != 3 {
-		t.Fatalf("history records = %d, want 3", total)
+	if total != 4 {
+		t.Fatalf("history records = %d, want 4", total)
 	}
 	byURL := make(map[string]schema.History, len(records))
 	for _, rec := range records {
 		byURL[rec.Url] = rec
+	}
+	if rec := byURL["/api/v1/nodes/node-c"]; rec.Method != "PATCH" || rec.Action != "nodes.update" ||
+		rec.Node != "node-c" || rec.Target != "node-c" || rec.Result != "updated" {
+		t.Fatalf("patch record = method %q action %q node %q target %q result %q",
+			rec.Method, rec.Action, rec.Node, rec.Target, rec.Result)
 	}
 	if rec := byURL["/api/v1/nodes/node-a/proxy/api/v1/instance"]; rec.Node != "node-a" ||
 		rec.RequestId != "req-42" || rec.Action != "node.proxy.create" || rec.Target != "node-a" {

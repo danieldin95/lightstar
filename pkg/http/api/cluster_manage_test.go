@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -30,6 +31,8 @@ func fakeFederationNode(t *testing.T, routes map[string]http.HandlerFunc) (*http
 	captured := make(chan capturedRequest, 64)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		// Handlers below often need the body too; keep it readable.
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		captured <- capturedRequest{
 			Method:      r.Method,
 			Path:        r.URL.Path,

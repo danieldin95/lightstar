@@ -1,17 +1,29 @@
 [English](dashboard.md) | [简体中文](dashboard.zh-CN.md)
 
-# LightStar Dashboard guide
+# LightStar and PolarStar Dashboard guide
 
-LightStar's web Dashboard is the primary management interface for libvirt hosts.
-It manages virtual machines, virtual networks, storage, Linux bridges, an audit
-log, and user accounts. The Dashboard and the `startctl` client use the same
-REST API, so permissions and ownership rules described here apply to both.
+LightStar ships two web dashboards. The **LightStar Dashboard** (a node,
+default port `10010`) is the primary management interface for one libvirt
+host: virtual machines, virtual networks, storage, Linux bridges, an audit log,
+user accounts and the Automation Center. The **PolarStar Dashboard** (the
+cluster manager, default port `10011`) is a separate management plane that
+registers LightStar nodes and gives one entry point for their health, guests,
+networks, datastores, environments and catalog (see
+[PolarStar dashboard](#polarstar-dashboard)).
 
-Every timestamp is rendered in the browser's time zone and carries the UTC
-offset, for example `2026-12-10 15:04:05 +08:00`. The API returns RFC3339 in
-the server's zone (usually UTC), so a clock without the offset would be easy to
-misread; audit rows, the task/token/image tables, diagnostics dialogs, the
-dashboard clock and the performance chart all follow this rule.
+The node Dashboard and the `startctl` client use the same node REST API, so the
+permissions and ownership rules described here apply to both; PolarStar keeps
+its own accounts, tokens and cluster API. The node Dashboard remains fully
+usable on its own — PolarStar only aggregates and routes, and a node keeps
+working when the manager is down.
+
+Every timestamp the Dashboard formats is rendered in the browser's time zone
+and carries the UTC offset, for example `2026-12-10 15:04:05 +08:00`. The API
+returns RFC3339 in the server's zone (usually UTC), so a clock without the
+offset would be easy to misread; audit rows, the task/token/image tables,
+diagnostics dialogs, the dashboard clock and the performance chart all follow
+this rule. (The PolarStar guest and environment detail pages print their
+`created at` value exactly as the server stored it.)
 
 <!-- TOC -->
 ## Contents
@@ -25,10 +37,17 @@ dashboard clock and the performance chart all follow this rule.
 - [Device settings and SR-IOV](#device-settings-and-sr-iov)
 - [Linux bridges](#linux-bridges)
 - [Automation Center](#automation-center)
+- [PolarStar dashboard](#polarstar-dashboard)
 - [Related documentation](#related-documentation)
 <!-- /TOC -->
 
 ## Screenshots
+
+LightStar node Dashboard
+
+Dashboard home
+
+![Dashboard home](../misc/images/dashboard.png)
 
 Guest instances
 
@@ -46,9 +65,49 @@ Local datastores
 
 ![Local datastores](../misc/images/datastores.png)
 
-The datastore overview shows capacity, allocation and free space. A usage
-trend window on the left samples the pool capacity every 30 seconds for the
-last hour; clicking it opens the same series with axes and a hover tooltip.
+The datastore list shows each pool's type, source, capacity, autostart and
+state. Opening a datastore shows capacity, allocation and free space, and a
+usage trend window on the left samples the pool capacity every 30 seconds for
+the last hour; clicking it opens the same series with axes and a hover tooltip.
+
+### PolarStar screenshots
+
+These screenshots come from the cluster manager on port `10011`, with two
+registered nodes. See [PolarStar dashboard](#polarstar-dashboard) for the pages
+behind them.
+
+PolarStar login
+
+![PolarStar login](../misc/images/polarstar-login.png)
+
+Cluster and nodes
+
+![PolarStar cluster](../misc/images/polarstar-cluster.png)
+
+Guests across nodes
+
+![PolarStar guests](../misc/images/polarstar-guests.png)
+
+Guest detail
+
+![PolarStar guest detail](../misc/images/polarstar-guest-detail.png)
+
+Networks
+
+![PolarStar networks](../misc/images/polarstar-networks.png)
+
+Datastores
+
+![PolarStar datastores](../misc/images/polarstar-datastores.png)
+
+Catalog
+
+![PolarStar catalog](../misc/images/polarstar-catalog.png)
+
+Users and access tokens
+
+![PolarStar users](../misc/images/polarstar-users.png)
+
 
 ## Overview
 
@@ -56,9 +115,18 @@ The Dashboard supports guest lifecycle and devices, snapshots, virtual
 networks, storage, an audit log, and Linux Bridge management. Audit records live
 in the left navigation rail with click-through details; administrators can open
 the full audit log for search, filters, paging and CSV export. The rail shows
-counts for guests, datastores, networks, and Linux bridges. Instance, datastore,
-and network lists have search boxes; bulk selection only includes the rows
-currently visible.
+live counts for guest instances, datastores and virtual networks, a fixed `2` on
+**Device Settings** (its two tabs) and the combined image + template count on
+**Automation Center**; Linux bridges are managed inside Device Settings and are
+not counted in the rail. Instance, datastore, and network lists have search
+boxes; bulk selection only includes the rows currently visible.
+
+The Dashboard home also shows cards: resource counters for guests, datastores,
+networks and virtual ports (a guest account sees only guests and ports), host
+processor/memory gauges, a **Host information** card (hypervisor, host URI,
+version, build date, commit and CPU vendor), datastore usage and performance (administrator-only),
+guest usage, and — for administrators — a user summary card with the account
+counts and **Manage**/**Create** shortcuts.
 
 Navigation count badges have a fixed width: 0–99 display exactly and larger
 counts display `99+`, with the full count on hover. Labels stay on one line,
@@ -71,18 +139,21 @@ The monitoring cards on the Dashboard cover both the host and its guests:
 - **Host resources**: processor and memory ring gauges read from the host's
   `/proc` and `/sys`.
 - **Performance**: host CPU usage, the receive/transmit rates of the selected
-  physical NIC, and the disk read/write throughput summed over every guest, over
-  a 2h or 24h window. Samples are taken every 30 seconds, kept in memory for 24
-  hours, and aggregated into 5 minute buckets for the 24h view.
+  physical NIC (or **All interfaces** for the aggregate of every physical NIC),
+  and the disk read/write throughput summed over every guest, over a 2h or 24h
+  window. Samples are taken every 30 seconds, kept in memory for 24 hours, and
+  aggregated into 5 minute buckets for the 24h view.
 - **Guest usage**: one row per running guest with its newest CPU and disk
   read/write numbers and a compact one hour trend. The trend is drawn as thin
   lines only, without axes or labels; clicking a row (or pressing Enter on it)
   opens that guest's chart with the clock-aligned time axis, both value axes
-  and a hover tooltip. The rows refresh every 30 seconds. The guest detail page
-  still shows the sampled CPU and memory numbers in its overview panel: the
-  processor tile adds the live usage and the cores in use, the memory tile
-  replaces the configured value with the memory the guest actually uses, and the
-  disk I/O tile shows the current read and write throughput.
+  and a hover tooltip, while the guest name in the row links to its detail
+  page. The rows refresh every 30 seconds. The guest detail page still shows the
+  sampled CPU and memory numbers in its overview panel: the processor tile adds
+  the live usage and the cores in use, the memory tile keeps the configured size
+  as its main value and shows the memory the guest actually uses plus its
+  percentage underneath, and the disk I/O tile shows the current read and write
+  throughput.
 
 Guest usage is sampled in the background by the daemon: one
 `virsh domstats --list-active --state --cpu-total --balloon --vcpu --block` call
@@ -139,7 +210,8 @@ permission groups, expanded scopes, creation, expiry and last use are shown in
 the row and its detail dialog. The secret is displayed exactly once, with a copy
 button; the list stays usable, and revocation takes effect immediately. Selecting one user in the
 **Users** tab and choosing **Access tokens** opens the same tab filtered to that
-owner, and a badge on the tab clears the filter.
+owner; the filter is shown as a read-only name badge, and the **All users**
+button clears it.
 
 API tokens authenticate automation clients and can also open a browser session:
 the login page offers a **password / access token** switch and the token can be
@@ -162,11 +234,18 @@ CLI; the dialog and badges show the capability name:
 | `instance-write` | `instance:rw` | Guest instances · read/write |
 | `catalog-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
 | `catalog-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
-| `node-service` | `node:identity:r`, `node:facts:r`, `node:instances:r/rw`, `node:networks:r/rw`, `node:datastores:r/rw`, `node:catalog:r` | Node service · cluster manager |
+| `node-service` | `node:identity:r`, `node:facts:r`, `node:instances:r/rw`, `node:networks:r/rw`, `node:datastores:r/rw`, `node:catalog:r`, `template:r/rw`, `image:r/rw`, `secret:r/rw` | Node service |
 
-The create dialog offers one checkbox per group, defaults to `instance-write`, and
-shows the fine scopes each preset grants; the token list and detail dialog show
-the groups as badges plus the expanded scopes. Fine scopes can still be passed
+`cluster-read` (`cluster:r`) and `cluster-write` (`cluster:r` + `cluster:rw`)
+are manager-only presets: the node Dashboard does not offer them and the node
+API rejects `cluster:*`. Issue them on the PolarStar Dashboard (see
+[Users and access tokens](#users-and-access-tokens)); PolarStar's token dialog
+likewise offers only the cluster presets and its API rejects
+`instance:*`/`node:*`.
+
+The create dialog offers one checkbox per group and defaults to
+`instance-write`; the token list and detail dialog show the groups as badges
+plus the expanded scopes the token stores. Fine scopes can still be passed
 to the API directly, and a token created that way reports every group whose
 complete scope set it holds.
 
@@ -204,19 +283,24 @@ virtual networks are not supported. A Linux bridge network is backed by a
 host-only Linux bridge selected from the bridges that are not already bound to
 a network.
 
-A NAT or isolated network is configured in one dialog: the name, the bridge IP
+A NAT network is configured in one dialog: the name, the bridge IP
 address with a prefix (or a netmask), the DHCP range and, for NAT, the upstream DNS servers and
 the local DNS domain. The DHCP range is optional: when it is left empty the
 bridge address is reserved and the range starts after it and ends before the
 broadcast address, so a /24 with `10.77.0.1` hands out `10.77.0.2-10.77.0.254`.
 The bridge name is not part of the dialog; libvirt generates one, and an
-explicit name can still be passed through the API, `startctl` or the XML.
+explicit name can still be passed through the API, `startctl` or the XML. The
+node Dashboard creates NAT networks and Linux-bridge networks in two dialogs;
+an isolated network has no Dashboard form yet, but the API, `startctl` and the
+XML accept it and the list shows it as **isolated**.
 
 Network settings can be changed later from **Actions → Edit**: address, prefix,
 DHCP range, DNS servers and DNS domain. The name and the bridge are structural
 and stay read-only. Saving an active network restarts it so the new definition
 takes effect; guests connected to it may lose connectivity briefly, and the
-previous definition is restored when the restart fails.
+previous definition is restored when the restart fails. **Edit** is offered for
+NAT and isolated networks only; a Linux-bridge network has no IP settings, and
+its page offers autostart, destroy and remove instead.
 
 A NAT network's dnsmasq resolves guest names in the configured domain and
 forwards everything else to the configured DNS servers (the host resolver when
@@ -274,9 +358,9 @@ place instead of being scattered across the Dashboard:
 
 | Module | What it does |
 | --- | --- |
-| **Guest Templates** | List guest templates, create one from a registered image (name, version, default CPU, memory in GB, minimum disk in GB, initial user, network interfaces, protected flag), instantiate a selected template as a background task, and delete unused templates. The template's minimum disk grows the cloned guest disk; an image that is already larger keeps its own size. Templates referenced by guests or environments automatically show Protected and reject ordinary deletion. Automatic protection clears when all references are removed; manual protection remains. Explicit administrator force deletion is still available. |
-| **Image Library** | Register a qcow2/raw file that already lives in a datastore, or use **Upload Image** to stream a local file into the datastore or download a remote image from a URL. The API detects the format, records the size and SHA-256, and refuses to remove an image that a template still uses. |
-| **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory and initial user, so those fields are not duplicated; the dialog asks for the project, deploy key, the user's SSH keys and the clone mode (linked by default, full for a guest that does not depend on the template image). GitHub, Gerrit and other Git URLs are detected automatically: the guest path is derived from the repository name and initial user, an existing deploy key is selected for SSH URLs, and provider-specific guidance is shown. **Test access** runs the same repository preflight with the selected key before creation and reports reachability inline. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. **Actions → Clone environment** (also available in the detail dialog) opens the same dialog pre-filled from the selected environment, so a duplicate only needs a new name; the server copies the project, template, clone mode, deploy key and SSH keys, then clones the repository and bootstraps a fresh guest. |
+| **Guest Templates** | List guest templates, create one from a registered image (name, version, operating system, default CPU, memory in GB, minimum disk in GB, initial user, network interfaces, protected flag), instantiate a selected template as a background task, and delete unused templates. The template's minimum disk grows the cloned guest disk; an image that is already larger keeps its own size. Templates referenced by guests or environments automatically show Protected and reject ordinary deletion. Automatic protection clears when all references are removed; manual protection remains. Explicit administrator force deletion is still available. |
+| **Image Library** | Register a qcow2/raw file that already lives in a datastore, or use **Upload Image** to stream a local file into the datastore or download a remote image from a URL. **Upload Image** offers a **Check url** reachability probe before submission, rejects a duplicate image or file with 409, and rejects loopback, link-local and multicast URLs with `422 url_not_allowed` (private addresses are still allowed as an internal image source). The API detects the format, records the size and SHA-256, and refuses to remove an image that a template still uses. |
+| **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory and initial user, so those fields are not duplicated; the dialog asks for the project, the git ref (branch or tag), deploy key, the user's SSH keys and the clone mode (linked by default, full for a guest that does not depend on the template image). GitHub, Gerrit and other Git URLs are detected automatically: the guest path is derived from the repository name and initial user, an existing deploy key is selected for SSH URLs, and provider-specific guidance is shown. **Test access** runs the same repository preflight with the selected key before creation and reports reachability inline. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. **Actions → Clone environment** (also available in the detail dialog) opens the same dialog pre-filled from the selected environment, so a duplicate only needs a new name; the server copies the project, git ref, template, clone mode, deploy key, SSH keys and post-create commands, then clones the repository and bootstraps a fresh guest. |
 | **Deploy Keys** | Generate repository deploy keys or import SSH login public keys by pasting a key or choosing a `.pub` file. View, copy and download any public key later; see its type and fingerprint, and delete unused records. |
 | **Task Center** | Inspect background operations such as template instantiation and environment creation, including state, progress, failure reason and the created instances. |
 
@@ -321,7 +405,7 @@ keys stay on the server. Importing a login public key saves it and confirms with
 a toast without reopening the key; a newly generated deploy key opens once so its
 public half can be copied.
 Saved login keys can be added to the SSH public-key field in template
-instantiation, batch-task and project-environment dialogs. The project credential
+instantiation and project-environment dialogs. The project credential
 selector lists generated deploy keys; imported login public keys are selected
 separately for guest access. Public keys must be single OpenSSH keys (up to 16 KiB)
 and are validated using `ssh-keygen`. Public-key downloads use
@@ -462,10 +546,378 @@ address without leaving the browser. **Instantiate Template** runs as a
 background task: submission opens the Task Center with the task details, and
 the task links to the created guest.
 
+## PolarStar dashboard
+
+PolarStar is the cluster manager for a fleet of LightStar nodes. The standalone
+`polarstar` process or container listens on `10011` by default, with its own
+configuration directory (`/etc/polarstar`), its own user and token store and its
+own Dashboard. It does not need libvirt and never hosts guests: it registers
+LightStar nodes, aggregates their resources and routes writes to the node that
+owns them. A node keeps working exactly as before when PolarStar is down; the
+node Dashboard on `10010` stays the single-node interface. A LightStar node can
+also start the manager listener in-process with `-cluster:listen` /
+`LIGHTSTAR_CLUSTER_LISTEN` (default `0.0.0.0:10011`, empty disables it); that
+form is for lab and small deployments and shares the node's users,
+`auth.json` and audit log, while the standalone PolarStar binary keeps manager
+accounts and its audit trail separate.
+
+The manager Dashboard reuses the node Dashboard's static assets but not its
+navigation or page graph. It has its own mark and favicon (`polarstar.svg`, the
+silver-white mark and `polarstar-favicon.svg`) and its own login page. Sign in
+with a PolarStar administrator account — the manager has its own accounts,
+separate from node accounts — or with a manager access token through the same
+password / access-token switch. A `cluster:r` token opens the read-only shell;
+administrators and `cluster:rw` tokens get the write entries. A node token is
+not accepted by the manager API.
+
+Pages are hash routes: `#/cluster`, `#/guests`, `#/networks`, `#/datastores`,
+`#/environments`, `#/catalog`, plus the administrator-only `#/audit` and
+`#/users`. Detail views carry the owning node and the resource: `#/guests/<node>/<uuid>`, `#/networks/<node>/<name>`,
+`#/datastores/<node>/<name>` and `#/environments/<name>`. Old `#/automation`
+links redirect to `#/catalog`; the short-lived
+`#/automation?tab=environments` URL redirects to the standalone Environments
+page.
+
+### Navigation rail
+
+The left rail lists, in order, **Cluster**, **Guests**, **Networks**,
+**Datastores**, **Environments**, **Catalog** and — for administrators only —
+**Audit** and **Users**. Each entry carries one counter that refreshes every 30
+seconds, right after boot and again after a successful change: cluster shows
+ready nodes over the registered total (for example `3/4`), guests shows running
+over the aggregated total, networks shows active over the total, catalog shows
+the combined template and image counts, audit shows the number of audit records,
+and datastores, environments and users show their counts. Counts above 99 render
+`99+` (the node ratio caps at `999+` for the total); the full value is in the
+tooltip. A failed load shows `—` instead of
+a fabricated count. The rail collapses to icons with a toggle that keeps its
+state in browser storage, and becomes a top bar on narrow screens. The footer
+shows the manager version and a log-out link.
+
+The aggregated list pages (Guests, Networks, Datastores, Environments) show an
+**updated** timestamp and warn when data is partial: a yellow banner lists each
+unreachable node with its error code, and data served from the stale window adds
+**Data may be stale** after the timestamp; Catalog shows the same banner without
+its own timestamp. The Cluster page instead shows each node's own status and the
+health timestamp. Missing nodes are never silently presented as empty.
+
+### Cluster page
+
+The Cluster page is the node registry and health view. The summary line reads
+`N nodes · running/total instances running`; the table lists every registered
+node (the built-in `localhost` row is marked **Local**):
+
+| Column | Content |
+| --- | --- |
+| Node | Name (with the **Local** badge) and the node URL |
+| Auth | **Service token** or **Legacy basic**, plus an **Insecure** badge when TLS verification is skipped for that node |
+| Node ID | The node identity reported by the node |
+| Status | **Ready**, **Degraded**, **Unreachable**, **Legacy**, **Disabled**, **Draining**, **Maintenance**, **Quarantined** or **Unknown**, with the node's message in the tooltip |
+| Version | The node version, with commit and date in the tooltip |
+| Instances | Running / total guests on that node |
+| Last seen | Last successful probe, in browser local time with the UTC offset |
+| Actions | Per-node menu (write access only) |
+
+**Add node** registers a node with a name, URL, authentication (**Service
+token** with a token, or **Legacy basic** with username and password), an
+optional **Insecure** TLS switch for self-signed lab nodes, and `key=value`
+labels, one per line. The credential is write-only: the manager seals it in its
+registry and never shows it again.
+
+The actions menu offers **Edit**, **Token permissions**, lifecycle actions,
+**Disable**/**Enable** and **Remove**:
+
+- **Edit** changes the URL, authentication, credential (leave the password or
+  token blank to keep the stored one), **Insecure**, `role`, `tenant` and labels;
+  the node name is immutable. Saving with nothing changed reports **No changes
+  to save**.
+- **Token permissions** shows the service token as the node itself sees it:
+  token name, owner, expiry, permission groups and expanded scopes. A missing
+  scope is what appears as `node_auth` or `capability_missing` in aggregated
+  reads.
+- **Drain**/**Undrain**, **Enter**/**Exit maintenance** and
+  **Quarantine**/**Release** change the manager-side lifecycle state after a
+  confirmation. Reads keep working; writes are rejected by the states that
+  require it, and the node itself is not stopped. **Disable** parks the node (no
+  probes, excluded from aggregates) while keeping its registration, and
+  **Enable** probes it again.
+- **Remove** unregisters the node. **Force unregister** also removes a node that
+  still reports instances.
+
+Legacy 2.0.1 nodes use HTTP Basic and stay read-only: they are probed for
+health and version but do not take part in aggregated reads or writes. A
+read-only session sees the same registry without **Add node**, the actions
+column or any lifecycle entry.
+
+### Guests page
+
+The Guests page aggregates the guests of every reachable node. Columns are
+**Node**, **Name** (links to the guest detail page), **State**, **VCPU**,
+**Memory** and **Owner** (the PolarStar user recorded in the guest's automation
+metadata). Search matches name, node, owner and state; a client-side pager
+offers 5/10/20/50 rows over the aggregated result (the manager caps an
+aggregated guest list at 1000 rows). A write session also gets a selection
+column and a batch bar.
+
+**Create guest** creates one guest on a selected ready node from that node's
+guest template. The dialog asks for the node, template (with its version), guest
+name, owner, vCPU and memory — pre-filled from the template defaults — and
+**Start after creation**. The owner must be an existing PolarStar user; when it
+is left empty the signed-in account owns the guest. The request is routed to
+the selected node and the list refreshes.
+
+Row actions: **Power on** (shutoff guests), **Shutdown** and **Reset** (running
+guests), **Set owner**, **Force off** (running or paused) and **Delete**
+(shutoff only); the detail page can also start a crashed guest. **Force off**
+and **Delete** ask for confirmation. The batch bar offers power on, shutdown,
+reset, force off and delete; it acts only on the selected rows whose state
+applies (the rest are reported as skipped), asks once for a destructive action,
+then runs sequentially per node and reports the `succeeded/failed` counts with
+the first error. Selection covers the current page only and is cleared by
+filtering, paging, refreshing and after a batch.
+
+**Set owner** edits the owner recorded in the guest's node-side automation
+metadata. Ownership drives what a guest-role account can see (see
+[Read-only access](#read-only-access)); clearing it makes the guest
+administrator-only.
+
+The guest detail page (`#/guests/<node>/<uuid>`) shows the newest sampled CPU
+and memory usage next to the vCPU and memory configuration, disk and interface
+counts, architecture, UUID, owner, creation time, title and labels, with tabs
+for **Virtual disk**, **Network interface** and **Snapshots**. Its action bar
+offers the same power actions and **Set owner**, plus **Console** and **SSH
+access**. Console opens the shared noVNC page through the manager's
+authenticated WebSocket proxy, and SSH opens the bundled WebSSH client through
+the same proxy, so the browser never reaches the node listener directly.
+**Console** needs a running guest with a configured graphical console, and
+**SSH access** resolves the address and port the node computed (it needs
+cloud-init or the guest agent to report one). Both interactive channels are
+administrator-only: a `cluster:rw` token session sees the buttons, but the
+console and proxy endpoints reject non-administrator roles.
+
+### Networks page
+
+The Networks page aggregates virtual networks across nodes with **Node**,
+**Name** (links to the detail page), **State**, **Mode**, **Bridge** and
+**Address** columns, the same search and pager, and a batch bar for write
+sessions. Row and batch actions are **Start**, **Stop** and **Delete** (with
+confirmation); the manager routes each one to the owning node.
+
+**Create network** asks for the node (ready nodes), name, mode (**NAT** or
+**Bridge**), bridge, and for NAT the address, prefix (`/8`–`/30`, default `/24`)
+and optional DHCP range start/end. Bridge mode disables the address fields and
+requires an existing bridge; the bridge field suggests bridges already seen on
+the selected node. A NAT network may also leave the bridge empty so the node
+creates one.
+
+The network detail page (`#/networks/<node>/<name>`) shows the node, the
+start/stop and delete actions, and three tabs: **Overview** (bridge, mode,
+address and netmask, live port and lease counts, UUID, type, DHCP range, DNS,
+domain, autostart, and RX/TX rates with a one-hour trend), **Ports** (guest,
+device, MAC, IP, model, type, source) and **Leases** (IP, MAC, hostname,
+prefix, type). Statistics are best effort: a node that cannot report them
+leaves the counters at `--`.
+
+### Datastores page
+
+The Datastores page lists storage pools across nodes: **Node**, **Name** (links
+to the detail page), **Type**, **State**, **Capacity**, **Available** and
+**Used %** with a usage bar that turns amber at 75% and red at 90%. Search,
+pager and the batch bar are shared; the only batch action is **Delete** (with
+confirmation, routed to the owning node).
+
+The datastore detail page (`#/datastores/<node>/<name>`) shows
+capacity/used/available, type, UUID, id, source and autostart with a one-hour
+usage trend, plus a **Volumes** tab. The volume list reports name, type,
+capacity and allocation. Directories can be opened (a breadcrumb with **Root**
+and **Up one level** navigates nested listings), and a write session can select
+several volumes and delete them with one confirmation; each removal is routed
+to the owning node and a batch reports its `succeeded/failed` summary. Creating
+a datastore is not available from PolarStar; use the node Dashboard.
+
+### Environments page
+
+The Environments page aggregates project environments — a guest template plus a
+git project — across nodes: **Node**, **Name**, **State** (with the cluster
+task ID underneath while the environment is being created), **Owner**,
+**Template**, **Project** (URL and ref; only http(s) URLs become links),
+**Instance** (links to the guest) and **Created at**. Managed environments link
+to their detail page; node-local environments recorded on a node are shown as
+read-only rows.
+
+**Create environment** asks for the name, an optional node (**Auto-select
+node** lets the manager place it on a ready node that has the template),
+template, clone mode (**Linked** or **Full** — the disk clone mode, not an
+environment copy), project URL, git ref, guest path, deploy key name,
+post-create commands and SSH public keys. The manager queues a cluster task and
+returns its ID, so creation continues in the background; the list shows the
+task ID under the state, and the detail page shows the task's state, stage,
+progress and error.
+
+Environments has no row action menu, selection column or batch bar: creation
+and deletion are the only Dashboard actions. Copying an environment definition
+is available from the API/CLI (`POST /api/v1/cluster/environments/{name}/clone`),
+not from this page.
+
+The environment detail page (`#/environments/<name>`) shows the state and
+owner, the cluster task, template and clone mode, the instance link, the project
+definition and a **Members** table (member, node, template, clone mode, state,
+instance, error). **Delete** removes the manager record and its member guests;
+it asks for confirmation and is refused with an explanatory hint while the
+creation task is still running.
+
+### Catalog
+
+The Catalog page is the manager-wide, read-only view of each node's automation
+catalog, with four tabs: **Guest Templates**, **Image Library**, **Deploy Keys**
+and **Task Center**
+(`#/catalog?tab=templates|images|secrets|tasks`). Every row starts with the
+**Node** that owns it, so the aggregate needs no node filter; a search box
+filters the current tab and a refresh button reloads it.
+
+| Tab | Columns |
+| --- | --- |
+| Guest Templates | node, name, image, version, vCPU, memory, protected |
+| Image Library | node, name, datastore, file, format, size |
+| Deploy Keys | node, name, type, fingerprint, created |
+| Task Center | node, ID, operation, target, state, progress, created |
+
+PolarStar only reads the catalog: creating, uploading and deleting templates,
+images and deploy keys stays on the owning node's **Automation Center** (or its
+API).
+
+### Audit page
+
+The **Audit** page (`#/audit`) is administrator-only, like **Users**, and the
+rail entry sits between Catalog and Users. A guest session — or a token owned
+by a guest account — does not see the entry and falls back to `#/cluster` if it
+opens the hash (see [Read-only access](#read-only-access)). The page reads the
+manager's own audit trail: the writes the manager performs, including the
+records it attributes to the targeted cluster node, with one row per request.
+Every non-GET `/api` write is recorded: manager-local writes such as accounts,
+access tokens and the node registry, and writes routed to a node through
+`/api/v1/nodes/{node}/proxy/...`, which are audited as
+`node.proxy.create`/`node.proxy.update`/`node.proxy.delete` against the node
+they targeted. The owning node keeps its own detailed record of the same
+request, and `requestId` joins the two. The rail badge shows the record count.
+In the in-process manager form the trail is the node's shared history, so that
+node's local records appear too.
+
+The table has ten columns: **time** (browser time zone with the UTC offset),
+**user**, **action**, **node**, **target** (with the URL underneath),
+**method**, **status**, **result** (truncated), **client** and a trailing
+**Actions** column. The ⋯ menu in that column offers **View details** (opens the
+record dialog) and **Copy Request ID** (copies the correlation ID; disabled when
+the record has none).
+
+The search box filters the trail live — it applies as you type, and Enter
+applies immediately — and also matches node and request ID. **Advanced filters**
+keep the user, action, node, method, status class (`2xx`–`5xx`) and from/to
+date-time filters and apply on change; **Reset** clears the search and every
+advanced filter. The search box, **Advanced filters**, **Reset**, **Export CSV**,
+**Refresh** and the total count all sit in one toolbar row. Paging is
+server-side with 5/10/20/50 rows per page (10 is the default): the pager shows
+the `start–end / total` range plus previous/current/next controls, and
+**Export CSV** downloads every record matching the current filters, not only the
+current page. The manager's CSV header is
+`Date,User,Action,Method,URL,Target,Node,RequestId,Status,Result,Client`; the
+node Dashboard's own audit page is unchanged — its CSV export keeps nine columns
+without Node and Request ID, its guests still read only their own records, and
+its meta endpoint still returns only users and actions. Clicking a row (or
+pressing Enter on it) opens the record: its method and status in the header,
+plus date, user, action, URL, target, node, request ID, status, result and the
+client address.
+
+The request ID is the correlation key between the two trails: the manager sets
+`X-LightStar-Request-Id` (generated when the caller did not supply one), stores
+it with the row and forwards it to the node with the proxied request, so the
+node audit record carries the same ID and a manager row can be matched to the
+node record.
+
+### Users and access tokens
+
+The **Users** page is administrator-only and manages PolarStar's own accounts,
+not node accounts: create a user (role **Guest** or **Administrator**, with a
+password), edit the role, reset a password, select one or several users in
+**Actions → Delete user**, and open a user's **Access Tokens**. Deleting an
+account revokes its tokens.
+
+The **Access Tokens** tab (`#/users?tab=tokens`, optionally `&user=<name>`)
+lists manager tokens with name, owner, permission groups, creation and expiry
+time, opens a read-only detail dialog on a row click, and revokes tokens from
+the row action. **Create Access Token** uses the same permission-group dialog,
+but only the manager presets are offered:
+
+| Group | Expands to |
+| --- | --- |
+| `cluster-read` | `cluster:r` |
+| `cluster-write` | `cluster:r`, `cluster:rw` |
+
+The dialog also asks for the owner, token name and expiry (default `720h`), and
+shows the expanded scopes. A manager token created without a group defaults to
+`cluster:r`. The secret is shown exactly once with a copy button, and
+revocation takes effect immediately. Manager and node tokens are not
+interchangeable: the node API rejects `cluster:*`, the manager API rejects
+`instance:*`/`node:*`, and the node Dashboard's token dialog hides the cluster
+presets. In the token list the group badges abbreviate to `cluster:r` and
+`cluster:rw`.
+
+### Read-only access
+
+PolarStar admits read-only sessions: a password account with the **Guest** role,
+and any manager token without the write capability (`cluster:rw` or `admin`).
+The shell renders the same data views but hides every write entry — **Add
+node**, create dialogs, row action menus, batch bars, owner and lifecycle
+actions — with the role-gated Audit and Users pages as the only exceptions (see
+below), and shows a **Read only** chip in the rail footer. The manager API
+enforces the same rule: GET/HEAD are allowed and every mutation is rejected, so
+hiding the UI is not the only guard.
+
+A Guest-role password session additionally sees only the guests and
+environments whose automation metadata owner is its PolarStar username:
+aggregated lists are filtered before pagination, and a direct read of a guest it
+does not own returns `instance_not_found`. Networks, datastores and catalog are
+not owner-filtered, and administrator and token sessions are not owner-filtered
+at all. The **Audit** and **Users** pages (and the Users token tab) follow the
+owning account's role rather than cluster scopes: a token owned by a Guest
+account does not see them, while a `cluster:r` token owned by an administrator
+still opens them, including user/token management and the audit trail, which the
+underlying APIs also gate on the administrator role. The remote console is
+administrator-only too, so the read-only shell does not expose it.
+
+### Manager API and refresh behaviour
+
+Manager endpoints live under `/api/v1/nodes` and `/api/v1/cluster`, and the
+manager's own audit trail under `/api/audit`; a node API
+without a typed manager endpoint is reachable through
+`/api/v1/nodes/{node}/proxy/...`, which swaps the caller's session for the
+node's service token. `startctl cluster …` uses the same endpoints. Reads are cached briefly (instances, networks and datastores 2 s;
+templates, images and environments 5 s) and may be served stale for up to 30 s
+while a node is unreachable, with `partial`/`stale` metadata and the banner
+described above. Writes go to the owning node with a request id and are audited
+on the manager. Aggregated lists are requested with a per-request limit (1000
+rows for guests, environments and catalog; the network and datastore lists use
+the manager's default 100-row page), so an extremely large fleet can be
+truncated. Pages refresh on demand (the **Refresh** button) unless noted; the
+rail counters also refresh after a successful change and every 30 seconds.
+Cluster API responses are `no-store`. For the full design see
+[multi-node management](multi-node-management.md) and
+[multi-node MVP](multi-node-mvp.md).
+
 ## Related documentation
 
 - [Architecture guide (中文)](architecture.md) — modules, request flows, persistence,
   and deployment topology.
 
 - [startctl CLI guide (中文)](cli.md)
+- [Multi-node management design (中文)](multi-node-management.md) and
+  [multi-node MVP (中文)](multi-node-mvp.md) — the PolarStar control plane,
+  node registration, scopes and rollback.
+- [Multi-node automation (中文)](automation-multi-node.md) — cluster environments
+  and topology orchestration.
+- [API permissions (中文)](api-permissions.md) — the scope matrix behind accounts
+  and tokens.
 - [README](../README.md)
+
+The node Dashboard has no cluster page of its own: an old `#/cluster` bookmark
+is redirected to the PolarStar Dashboard on port `10011`.

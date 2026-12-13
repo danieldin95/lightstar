@@ -95,7 +95,8 @@ type HistoryFilter struct {
 	Method      string
 	Result      string
 	Search      string
-	StatusClass int // 2, 3, 4 or 5; 0 means any
+	Node        string // cluster node the record targeted; exact match
+	StatusClass int    // 2, 3, 4 or 5; 0 means any
 	From        time.Time
 	To          time.Time
 	Limit       int
@@ -110,6 +111,9 @@ func (f HistoryFilter) matches(record *schema.History) bool {
 		return false
 	}
 	if f.Action != "" && record.Action != f.Action {
+		return false
+	}
+	if f.Node != "" && record.Node != f.Node {
 		return false
 	}
 	if f.Method != "" && !strings.EqualFold(record.Method, f.Method) {
@@ -137,6 +141,7 @@ func (f HistoryFilter) matches(record *schema.History) bool {
 		haystack := strings.ToLower(strings.Join([]string{
 			record.User, record.Action, record.Method,
 			record.Url, record.Target, record.Result, record.Client,
+			record.Node, record.RequestId,
 		}, " "))
 		if !strings.Contains(haystack, strings.ToLower(f.Search)) {
 			return false
@@ -184,13 +189,14 @@ func (h *History) Query(filter HistoryFilter) ([]schema.History, int) {
 }
 
 // Facets returns the distinct filter values currently present in the audit
-// log.
-func (h *History) Facets() (users, actions []string) {
+// log: users, actions and the cluster nodes records were attributed to.
+func (h *History) Facets() (users, actions, nodes []string) {
 	h.Lock.RLock()
 	defer h.Lock.RUnlock()
 
 	uniqueUsers := make(map[string]struct{})
 	uniqueActions := make(map[string]struct{})
+	uniqueNodes := make(map[string]struct{})
 	for _, record := range h.History {
 		if record == nil {
 			continue
@@ -201,8 +207,11 @@ func (h *History) Facets() (users, actions []string) {
 		if record.Action != "" {
 			uniqueActions[record.Action] = struct{}{}
 		}
+		if record.Node != "" {
+			uniqueNodes[record.Node] = struct{}{}
+		}
 	}
-	return sortedKeys(uniqueUsers), sortedKeys(uniqueActions)
+	return sortedKeys(uniqueUsers), sortedKeys(uniqueActions), sortedKeys(uniqueNodes)
 }
 
 func sortedKeys(values map[string]struct{}) []string {

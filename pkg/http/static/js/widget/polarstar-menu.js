@@ -3,6 +3,7 @@
 // users). Counts come from the same manager list endpoints the pages use,
 // so a menu badge never introduces a new backend surface.
 import {ClusterApi} from "../api/clusterapi.js";
+import {AuditApi} from "../api/auditapi.js";
 import {UsersApi} from "../api/usersapi.js";
 import {I18N} from "../lib/i18n.js";
 import {Role} from "../lib/role.js";
@@ -220,6 +221,23 @@ export function refreshPolarStarStats() {
         }, () => {
             if (seq === statsSeq) {
                 unavailable("users");
+            }
+        });
+    }
+
+    // The audit trail is manager-local and administrator-only (/api/audit), so
+    // a guest shell must not probe it: the Audit tab is not rendered and the
+    // badge and its request are gated on the role too.
+    if (Role.isAdmin()) {
+        new AuditApi({silent: true}).list({}, {limit: 1, offset: 0}, (resp) => {
+            if (seq !== statsSeq) {
+                return;
+            }
+            const total = totalOf(resp);
+            setStat("audit", countText(total), `${total} ${I18N.i("audit records")}`);
+        }, () => {
+            if (seq === statsSeq) {
+                unavailable("audit");
             }
         });
     }

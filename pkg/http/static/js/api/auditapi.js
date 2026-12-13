@@ -27,7 +27,7 @@ export class AuditApi {
     params(filters) {
         let f = filters || {};
         let params = {};
-        for (let key of ["q", "user", "action", "method", "statusClass"]) {
+        for (let key of ["q", "user", "action", "node", "method", "statusClass"]) {
             let value = f[key] == null ? "" : String(f[key]).trim();
             if (value) {
                 params[key] = value;
@@ -85,5 +85,11 @@ export class AuditApi {
 
     static users(resp) {
         return normalizeList(resp && resp.users);
+    }
+
+    // Nodes that occur in the manager's aggregated audit trail (the node
+    // dashboard's own meta response has no such list, so it stays empty there).
+    static nodes(resp) {
+        return normalizeList(resp && resp.nodes);
     }
 }

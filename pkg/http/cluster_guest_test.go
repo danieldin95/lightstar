@@ -25,6 +25,14 @@ func clusterGuestFixture(t *testing.T) (http.Handler, *http.Cookie) {
 		t.Fatal(err)
 	}
 	readCache.Clear()
+	// Manager-local ownership: guest "bob" owns node-a/guest-1, which is what
+	// the console/SSH gate checks at the manager.
+	oldOwners := service.SERVICE.ClusterOwners
+	service.SERVICE.ClusterOwners = &service.ClusterOwners{Items: map[string]service.ClusterOwnerRecord{}}
+	t.Cleanup(func() { service.SERVICE.ClusterOwners = oldOwners })
+	if err := service.SERVICE.ClusterOwners.Set("node-a", "guest-1", "app", "bob", "test"); err != nil {
+		t.Fatal(err)
+	}
 
 	server := NewClusterServer("", "static", "")
 	server.LoadClusterRouter()
@@ -118,10 +126,20 @@ func TestClusterGuestReadOnlyDashboard(t *testing.T) {
 		t.Fatalf("guest POST /api/v1/nodes = %d %s", w.Code, w.Body.String())
 	}
 
-	// An interactive console is not part of the read-only view, and asking for
-	// it must not sign the guest out of the dashboard.
+	// The console page is open to the owner of the guest and refused for any
+	// other guest; a refusal must not sign the session out.
+	w = withSession(router, http.MethodGet,
+		"http://polarstar/ui/console?node=node-a&id=guest-1", cookie)
+	if w.Code != http.StatusOK {
+		t.Fatalf("guest GET own console = %d %s", w.Code, w.Body.String())
+	}
+	w = withSession(router, http.MethodGet,
+		"http://polarstar/ui/console?node=node-a&id=other", cookie)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("guest GET foreign console = %d %s", w.Code, w.Body.String())
+	}
 	if w = withSession(router, http.MethodGet, "http://polarstar/ui/console", cookie); w.Code != http.StatusForbidden {
-		t.Fatalf("guest GET /ui/console = %d %s", w.Code, w.Body.String())
+		t.Fatalf("guest GET console without guest = %d %s", w.Code, w.Body.String())
 	}
 	if w = withSession(router, http.MethodGet, "http://polarstar/api/v1/nodes", cookie); w.Code != http.StatusOK {
 		t.Fatalf("guest session was lost after /ui/console: %d %s", w.Code, w.Body.String())

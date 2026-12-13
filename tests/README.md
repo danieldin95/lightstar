@@ -264,6 +264,7 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-polarstar
 | Networks and datastores | Start/stop follow the state; delete asks first and is forwarded per owning node; the datastore batch lists every selected pool |
 | Volumes | The datastore detail volume tab has its own select-all and batch bar; delete asks first, forwards one request per volume with the owning node, and a referenced volume fails without blocking the rest |
 | Partial failure | Successful items still apply, the table refreshes, and the toast reports the succeeded/failed counts with the first error message |
+| Audit trail | The Audit rail entry sits between Catalog and Users; the guest-style toolbar has a live debounced search (no Apply button) and the table adds a trailing Actions menu (view details / copy request ID) after the Node column; rows per page (5/10/20/50) and Next/Prev page the server trail, the node filter and CSV link carry the active query, the row menu opens the node/request-ID detail or copies the id with a toast; a guest shell hides the entry and `#/audit` falls back to `#/cluster` |
 
 ### Not implemented yet
 

@@ -229,7 +229,10 @@ func (h *Server) History(user schema.User, r *http.Request, status int, body str
 	if strings.HasPrefix(r.URL.Path, "/ui") {
 		return
 	}
-	if r.Method == "POST" || r.Method == "PUT" || r.Method == "DELETE" {
+	// PATCH is used by the manager's node-registry edit endpoint; it is an API
+	// write like POST/PUT/DELETE and belongs in the audit trail (PolarStar
+	// shows it as nodes.update against the edited node).
+	if r.Method == "POST" || r.Method == "PUT" || r.Method == "PATCH" || r.Method == "DELETE" {
 		method := strings.ToUpper(strings.TrimSpace(r.Method))
 		if method == "" {
 			method = "UNKNOWN"

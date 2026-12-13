@@ -96,6 +96,10 @@ func (c *Cluster) Load(dir string) error {
 	if err := c.loadNodeIDLocked(); err != nil {
 		return err
 	}
+	// The node id is the identity a node is registered under, so print it in
+	// the startup log: an operator can copy it from `docker logs` instead of
+	// reading the private state file or calling the identity endpoint.
+	libstar.Info("Cluster.Load local node id %s", c.NodeIDValue)
 	data, err := os.ReadFile(c.File)
 	if err != nil {
 		if os.IsNotExist(err) {

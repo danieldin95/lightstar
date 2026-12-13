@@ -1,11 +1,16 @@
 package http
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/danieldin95/lightstar/pkg/http/api"
+	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/gorilla/mux"
 )
 
@@ -59,11 +64,90 @@ func TestClusterServerRoutes(t *testing.T) {
 	check(http.MethodGet, "/", http.StatusTemporaryRedirect)
 	check(http.MethodGet, "/api/v1/node/identity", http.StatusUnauthorized)
 
+	// The manager audit API is registered on the cluster listener (the node
+	// listener keeps its own node-scoped Audit routes). Route walk is used
+	// instead of ServeHTTP because the middleware answers 401 for every
+	// anonymous path, registered or not.
+	registered := make(map[string]bool)
+	if err := router.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
+		if tpl, err := route.GetPathTemplate(); err == nil && tpl != "" {
+			registered[tpl] = true
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("walk cluster routes: %v", err)
+	}
+	for _, path := range []string{"/api/audit", "/api/audit/meta", "/api/audit/export"} {
+		if !registered[path] {
+			t.Fatalf("cluster router must serve %s", path)
+		}
+	}
+
 	// The cluster dashboard itself is behind the login redirect.
 	req := httptest.NewRequest(http.MethodGet, "/ui", nil)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusMovedPermanently && w.Code != http.StatusFound {
 		t.Fatalf("GET /ui = %d, want a redirect to /ui/login", w.Code)
+	}
+}
+
+// TestClusterServerAuditAPI exercises the manager audit API through the real
+// PolarStar listener, middleware included: administrators read their own trail
+// with node attribution, guests get the manager API error envelope.
+func TestClusterServerAuditAPI(t *testing.T) {
+	authFixture(t)
+	if err := service.SERVICE.Users.Add(&schema.User{
+		Name: "bob", Type: "guest", Password: "bob-secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service.SERVICE.History.Add(&schema.History{
+		User: "admin", Date: time.Now().Format(time.RFC3339), Method: "POST",
+		Url: "/api/v1/nodes/node-a/proxy/api/user", Action: "node.proxy.POST",
+		Target: "node-a", Node: "node-a", RequestId: "req-1",
+		Result: "success", Status: 200, Client: "10.0.0.1:4444",
+	})
+	server := NewClusterServer("", "static", "")
+	server.LoadClusterRouter()
+	router := server.Router()
+	get := func(target, user, pass string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.SetBasicAuth(user, pass)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	w := get("/api/audit", "admin", "login-secret")
+	if w.Code != http.StatusOK {
+		t.Fatalf("manager audit = %d (%s)", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+	var list schema.ListHistory
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if list.Metadata.Total != 1 || len(list.Items) != 1 ||
+		list.Items[0].Node != "node-a" || list.Items[0].RequestId != "req-1" {
+		t.Fatalf("manager audit list = %+v", list)
+	}
+
+	w = get("/api/audit/meta", "admin", "login-secret")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"nodes":["node-a"]`) {
+		t.Fatalf("manager audit meta = %d (%s)", w.Code, w.Body.String())
+	}
+	w = get("/api/audit/export?node=node-a", "admin", "login-secret")
+	if w.Code != http.StatusOK ||
+		!strings.HasPrefix(w.Body.String(), "Date,User,Action,Method,URL,Target,Node,RequestId,Status,Result,Client") {
+		t.Fatalf("manager audit export = %d (%s)", w.Code, w.Body.String())
+	}
+
+	w = get("/api/audit", "bob", "bob-secret")
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"forbidden"`) {
+		t.Fatalf("guest audit = %d (%s)", w.Code, w.Body.String())
 	}
 }

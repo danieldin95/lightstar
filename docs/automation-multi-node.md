@@ -484,7 +484,9 @@ Phase B/C 目标：
 | 共享 datastore | 已有 NFS/目录 datastore | 可让多节点看到同一镜像/模板；manager 尚未记录 datastore 亲和 | Phase C 起在 placement 中记录 datastore 亲和，作为镜像同步的过渡方案 |
 | 镜像同步/预热 | 无 | 未实现 | Phase D 可选：创建前把镜像复制到目标节点 datastore，失败回退为显式预置 |
 
-规则：目录/密钥不做隐式复制。Phase A 的目录检查是**尽力而为**（选节点时优先命中 catalog，但最终以节点创建结果为准）；Phase B/C 收敛为「预检失败得早、错误可读」，任务错误里带 `node` 与缺失资源名，便于运维预置。
+规则：目录/密钥**不做隐式复制**（放置时不会为创建环境自动搬镜像/密钥）。Phase A 的目录检查是**尽力而为**（选节点时优先命中 catalog，但最终以节点创建结果为准）；Phase B/C 收敛为「预检失败得早、错误可读」，任务错误里带 `node` 与缺失资源名，便于运维预置。
+
+显式复制由 **Catalog 同步**提供（2026-12-13）：`POST /api/v1/cluster/catalog/sync` 把 deploy key / image / template 从一个 node 复制到另一个 node，只补缺、不覆盖、幂等，作为「节点目录/密钥不一致」的运维手段；它不改变放置逻辑，也不做后台自动同步。需要源与目标节点都运行含该能力的版本（旧节点逐项返回 `capability_missing`）。
 
 ## 9. 安全与审计
 

@@ -263,6 +263,18 @@ export class ClusterApi extends V1Api {
         this.getJSON("/cluster/node-tasks" + this.limitQuery(options), done, fail);
     }
 
+    // Copies deploy keys, images and guest templates from one node to another.
+    // The body is {source, target, resources: ["secrets","images","templates"],
+    // names: {secrets: [], images: [], templates: []}, datastore: ""}.
+    // resources/names are optional (empty = every resource); datastore only
+    // applies to images and an empty value lets the manager pick the target
+    // node's same-name datastore, else its first available one. The manager
+    // answers 202 {taskId, source, target, state:"pending"}; follow the task
+    // with task(id) until its state is done or failed.
+    syncCatalog(body, done, fail) {
+        this.postJSON("/cluster/catalog/sync", body, done, fail);
+    }
+
     limitQuery(options) {
         const limit = Number(options && options.limit);
         return limit > 0 ? `?limit=${Math.trunc(limit)}` : "";

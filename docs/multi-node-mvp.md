@@ -247,7 +247,7 @@ Dashboard / startctl / curl
 | --- | --- | --- |
 | 节点侧 | `GET /api/v1/node/{identity,facts,instances,networks,datastores,templates,images,environments}`；`GET/POST /node/instances`、`GET /node/instances/{id}`、`POST /node/instances/{id}/action`、`DELETE /node/instances/{id}`、`GET/POST /node/networks`、`POST /node/networks/{name}/action`、`DELETE /node/networks/{name}`、`DELETE /node/datastores/{name}`、`DELETE /node/datastores/{name}/volumes/{volume}`；scope `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`；facts 10s、实例 2s 进程内缓存 | `pkg/http/api/node.go`、`pkg/http/api/node_facts.go`、`pkg/http/api/cluster_ops.go` |
 | 管理面 | 节点注册/探测/健康；聚合实例、网络、数据存储、模板、镜像、环境；guest/network 创建（模板/规格/网络参数）、电源动作与删除（按 `node` 路由到所属节点）、datastore 与卷删除（按 `node` 路由） | `pkg/http/api/cluster.go` |
-| 注册表 | `nodes.json`（service token 与 legacy Basic 密码均用 AES-GCM 加密，密钥 `cluster.key` 0600）；`node-id` 稳定标识；探测态只存内存；按节点保存 `authType`/`insecure`/`role`/`tenant`/`capacity`/`reserved` | `pkg/service/cluster.go` |
+| 注册表 | `nodes.json`（service token 与 legacy Basic 密码均用 AES-GCM 加密，密钥 `cluster.key` 0600）；`node-id` 稳定标识（启动时以 `Cluster.Load local node id <id>` 写入日志）；探测态只存内存；按节点保存 `authType`/`insecure`/`role`/`tenant`/`capacity`/`reserved` | `pkg/service/cluster.go` |
 | 节点接入与 TLS（2026-12-13 第二批） | `authType`（`service_token`/`legacy_basic`）、`username`/`password`（仅 legacy_basic，加密存储、只写不回显）、按节点 `insecure`（仅对 https 生效；全局 `-cluster:insecure` 保留为实验兜底）；`PATCH` 可改 url/token/labels/insecure/auth/role/tenant/capacity/reserved | `pkg/service/cluster.go`、`pkg/http/api/cluster.go`、`cmd/startctl/cluster.go` |
 | legacy_basic 只读接入（2026-12-13 第二批） | 2.0.1 节点用 HTTP Basic 探测 `/api/health`（存活+版本），状态显示 `legacy`；不参与实例/网络/存储/环境聚合读（按 `capability_missing` 计入 `partial`）；通用代理仅允许 `GET/HEAD` 且限节点 `/api/` 路径，写返回 409 `node_read_only` | `pkg/http/api/cluster.go`、`pkg/http/api/cluster_proxy.go` |
 | facts 契约（2026-12-13 第二批） | 节点 `GET /api/v1/node/facts?include=catalog,network,secrets&fresh&timeoutMs`；新增 CPU `model/threads/load5`、内存 `availableMiB/usedPercent`、存储 `path/poolState`、NIC/bridge、镜像/模板名与 secret 名；基础 TTL 10s，可选块按请求采集不缓存；manager 补 `fetchedAt/ageMs/transport` | `pkg/http/api/node_facts.go`、`pkg/http/api/node.go`、`pkg/http/api/cluster.go` |
@@ -266,7 +266,7 @@ Dashboard / startctl / curl
 > 2026-12-13 增补（两批）：第一批为通用写代理、聚合读缓存与查询契约、跨节点单实例解析、requestId 审计、探测语义对齐；第二批为按节点 `insecure`、`legacy_basic` 只读接入、facts 契约扩展、节点模型/生命周期、`cluster:r/rw` scope 与对应 CLI/UI。明细见 §11.1 中标注 2026-12-13 的行；原先列在「未实现」中的「缓存 TTL 配置」已移除。
 
 - **PolarStar 以独立进程/容器运行**：节点容器（`LIGHTSTAR_ROLE=node`，`LIGHTSTAR_CLUSTER_LISTEN=off`）只在 10010 提供 LightStar 节点功能；PolarStar 是独立容器（`LIGHTSTAR_ROLE=polarstar`），监听 10011，使用自己的 `/opt/polarstar/conf`（用户、Token、注册表、密钥独立；初始管理员从节点复制以保持登录一致）。节点必须先登记到 PolarStar 注册表才会被管理；`10010` 不提供 `/api/v1/nodes` 与 `/api/v1/cluster/*`，`10011` 不提供 `/api/v1/node/*`。
-- **集群面按角色 + scope 授权**：管理员会话全量；guest 会话（manager 用户文件里的 guest 帐号）可登录 PolarStar 并只读（GET/HEAD）访问 `/api/v1/nodes*`、`/api/v1/cluster/*`，写操作、`/api/user`、`/api/v1/token`、通用代理与控制台仍拒绝；用户 token 继续按 `cluster:r`（读）/`cluster:rw`（写）授权。仍未引入身份断言与授权快照（P2），节点侧仍按 service token 的 node scope 授权。
+- **集群面按角色 + scope 授权**：管理员会话全量；guest 会话（manager 用户文件里的 guest 帐号）可登录 PolarStar 并只读（GET/HEAD）访问 `/api/v1/nodes*`、`/api/v1/cluster/*`，写操作、`/api/user`、`/api/v1/token`、通用代理仍拒绝；用户 token 继续按 `cluster:r`（读）/`cluster:rw`（写）授权；console/SSH 对 admin 任意、对 guest 仅其 owner 账本内的客户机（§11.10）。仍未引入身份断言与授权快照（P2），节点侧仍按 service token 的 node scope 授权。
 - **管理能力范围**：PolarStar 支持 guest/network 的创建（guest 选节点+模板+规格+启动，network 选节点+模式/网桥/地址/DHCP）与生命周期（guest 启停/重置/强制关机/删除，network 启停/删除）；datastore 支持批量删除存储池与卷（manager 按 `node` 转发到节点，节点校验 `node:datastores:rw`）。2026-12-13 起其余节点 API（snapshots/devices/catalog/users/tasks/evidence 等）可经通用写代理原样透传，不再逐个新增 typed 端点（实际授权仍取决于节点侧 service token 的 scope）。
 - **未实现**：datastore 创建、统一放置/配额/亲和、集群任务/事件合并、drain/维护/隔离的放置联动（管理面状态动作已实现，`drain` 目前仅改状态）、HA、多租户；P1 收尾缺口（完整 CLI/Dashboard、能力协商扩展、TLS 默认校验）与 P2/P3 范围见[多节点管理](multi-node-management.md) §13.1.1。
 
@@ -452,3 +452,65 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
   - 简单放置：显式 `node` 优先；否则优先选 facts catalog 命中模板/镜像的 ready 节点，退化到第一个 ready 节点；disabled/quarantined/legacy 节点不可放置。
 - 已知边界：单成员；无拓扑/网络段/VNI/IPAM；无 `cleanupPolicy`/自动补偿；无 `Idempotency-Key`；无集群事件；任务只有 `create/done` 两个 stage；节点侧不产生 `t-` 子任务；UI 未接 clone；节点校验错误目前经 manager 收口为 `node_error` 原文。
 - 254 部署验证（2026-12-13，最终镜像 `...-20261213-094142`）：两个容器 healthy、`/api/health` 为 `2.0.2`/`c5259dcd-local`、`node-250`/`node-254` probe recovered；`/api/v1/nodes/node-254/token` 与 `/api/user` 路由存在（未认证均 401）；PolarStar shell 含 Users tab 与 `data-manager`；Phase A 的 `POST /api/v1/cluster/environments`、失败任务、DELETE、manager Token 角色隔离与存储卷目录浏览（名称与整行均可点击）均已实测；250 升级后两节点聚合 `partial=false`。
+
+### 11.9 2026-12-13 第三批升级记录（PolarStar guest 只读 + admin/guest 用户与 owner 管理）
+
+- 主机与镜像：`100.100.5.254`（CentOS 7，node+manager 两容器，host 网络）。最终镜像 `lightstar:2.0.2-polarstar-20261213-121044`（同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `c5259dcd-local`）。中间镜像 `...-20261213-111613`、`...-113330`、`...-114040`、`...-115517` 与上一版 `...-20261213-103937` 均保留，后者用于回滚；`...-114040` 曾短暂部署（约 12 分钟），因构建快照恰好落在并行开发中的 Audit 页面「已加 import、静态文件尚未生成」的窗口，`polarstar.js` 的模块图缺 `polarstar-audit.js`，已由后续镜像取代，勿回滚到该镜像。`...-115517` 含 Audit 页但 owner 仍是「写节点 + 节点联邦回读」的旧方案，owner 依赖节点版本，已由 `...-121044`（owner 改 manager 本地账本）取代，同样不用于回滚。
+- 本次范围：
+  - **PolarStar guest 只读登录**：修复「guest 用户无法登录」根因（`/ui` 的 admin 门槛把 guest 302 回 `/ui/login`，而该 GET 是服务端登出会清掉会话）。新语义：manager 中间件与 `clusterAccessAllowed` 允许已认证 guest 的 GET/HEAD；写操作、`/api/user`、`/api/v1/token`、节点通用代理仍拒绝；控制台/WS 随后按「只限自己的客户机」放开（见 §11.10）；UI 侧隐藏 Users 页与全部写入口（只读 chip）。
+  - **manager admin/guest 用户与 owner 管理**：PolarStar Users 页（账号创建/编辑/删除 + Access Tokens）+ `PUT /api/v1/cluster/instances/{id}/owner`；guest/environment 的列表与详情按 `owner == PolarStar 用户名` 过滤；**owner 是 manager 本地状态**（`<conf>/cluster/owners.json`，`{node,uuid,name,owner,updatedAt,updatedBy}`），manager 只对节点做一次 GET 确认客户机存在，不写节点、不读节点 owner，因此节点版本无关（node-250 未升级也可用）。
+  - **PolarStar Audit 页**（同一批本地改动）：manager 本地审计（`/api/audit`、`/api/audit/meta`）管理员可读；guest 在侧栏不出现 Audit tab，直接访问 `#/audit` 回退到 Cluster，接口 403。
+- owner 架构按评审调整为 **manager 本地账本**：最初实现把 owner 写进节点 `instances.json` 并通过节点 federation 回读，导致 owner 依赖 LightStar 节点版本/元数据；最终改为 `cluster/owners.json`（manager 唯一事实源），节点只被读一次做存在性校验，不再需要节点 owner 端点、节点 scope 轮换或节点升级。
+- 备份与回滚：`/root/polarstar-deploy/20261213-111613/`、`.../113330/`、`.../114040/`、`.../115517/`、`.../121044/`（compose、env、nodes.json、auth.json、session 快照、owners.json、容器/镜像 inspect、`DEPLOY`）；源码构建目录 `/root/lightstar-build-20261213-{111613,113330,114040,115517,121044}/`。回滚：恢复 `.../20261213-111613/docker-compose.yml`（node 镜像指回 `...-103937`），`docker tag lightstar:2.0.2-polarstar-20261213-103937 lightstar:2.0.2`，再 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`。
+- 实测（最终镜像）：
+  - 两容器 `healthy`；`https://100.100.5.254:10010|10011/api/health` 均 200，`version=2.0.2`、`commit=c5259dcd-local`；`docker logs polarstar`：`cluster probe node-250/node-254 recovered`；
+  - manager 管理员登录 + Users 页正常；通过 `POST /api/user` 创建 guest → guest 登录 301 → `/ui` 200（`role="guest"`、无 Users tab）→ 无归属时实例列表 0 条 → `DELETE /api/user/{name}` 后该账号登录返回 “Invalid username or password”；
+  - owner 指派（manager 本地账本）：管理员对**未升级的 node-250** `PUT /api/v1/cluster/instances/{id}/owner?node=node-250` → 200，`cluster/owners.json` 落盘 `{node,uuid,name,owner,updatedAt,updatedBy}`，聚合列表立即显示 owner；该节点日志无 owner 写请求（只被 GET 一次）；同一路径在 node-254 也 200；manager `restart` 后 owners.json 保留、owner 视图不变；
+  - guest 过滤：guest 只看到被指派的客户机（node-250 的旧节点同样生效，证明 owner 不依赖节点版本）；自己的 detail/usage 200（含旧 node-250），他人 404；
+  - admin `/api/audit`、`/api/audit/meta` 200（Audit 页），guest 同接口 403 且侧栏无 Audit tab；
+  - guest 写与管理员面：`POST /api/v1/nodes`、`PUT .../owner`、`GET /api/user`、`GET /api/v1/token`、`GET /ui/console` 均 403，且 `/ui/console` 之后会话仍有效（不再被清）；
+  - 清理：临时验证账号 `polar-verify-admin`/`polar-verify-guest`（及临时创建的 guest2）已从 manager `auth.json` 删除，临时会话已登出/过滤；`admin`/`daniel` 账号与既有会话未被修改，测试 owner 全部清空（`owners.json` 为 `[]`），未创建 manager token。清理临时会话时曾因脚本写坏 `session.json` 导致 manager 短暂重启失败，已用本批部署备份恢复并核对 admin 会话未受影响。
+- 兼容：owner 写/过滤不依赖节点版本，本批在未升级的 `node-250` 上同样实测可用；guest 只读登录/浏览同样不依赖节点侧变更。`node-250` 仍缺的是与 owner 无关的旧版联邦能力（由后续 250 升级单独处理）。
+- 已知边界：guest 只读可见范围仍是集群级；owner 过滤只覆盖 guest/environment，网络/存储/模板/镜像等无 owner 概念的聚合资源仍全量可见。多租户隔离仍待 P2 授权快照/身份断言。
+
+### 11.10 2026-12-13 第三批补充：guest console/SSH（仅限自己的客户机）
+
+- 镜像：`lightstar:2.0.2-polarstar-20261213-124448`（同时打 `lightstar:2.0.2`，版本 `2.0.2`，commit `c5259dcd-local`）；上一版 `...-121044` 保留，回滚可用。
+- 变更：
+  - manager guest 账号可对自己的客户机使用 **noVNC console** 与 **WebSSH**：`/ui/console` 与 WS 代理（`/api/v1/nodes/{node}/proxy/ext/ws/graphics`、`.../ws/proxy/{target}`）不再仅限 admin；
+  - 授权只读 manager 本地账本：graphics 按 `node + id` 查 `owner == 用户名`；SSH 页面只携带 `host:port`，manager 用该账号所有已归属客户机的 SSH bundle 反查匹配（避免 guest 借 SSH 目标连到别人的机器）；
+  - UI：guest 的客户机详情页只显示 console/SSH 两个按钮；开关机/重置/删除/owner 变更仍只对 writer 显示并由后端拒绝；
+  - 节点侧无需任何改动（节点仍用 service token 鉴权，manager 负责按 owner 收口）。
+- 实测（最终镜像，node-250/node-254 均在线）：
+  - 临时 guest 被指派 `node-254` 一台运行中的客户机后：`GET /ui/console?node=node-254&id=<uuid>` → 200；未归属的客户机同请求 → 403；
+  - WS graphics（guest cookie）→ `101` 且首帧 `RFB 003.008`；WS SSH（guest cookie，target 为该客户机 SSH bundle 的 `ip:22`）→ `101` 且首帧为 `SSH-2.0-OpenSSH_9.9`（SSHy `base64` 子协议）；
+  - 负向：guest 打开别人客户机的 graphics/SSH → `101` 后立即收到 close frame（无数据），manager 日志 `ClusterWS.proxy denied ... guest not assigned`；
+  - admin 回归：同一个别人客户机 graphics → `RFB 003.008`，未受限制；
+  - guest 的客户机详情页实测只有 console/ssh 两个动作按钮，无开关机/删除/owner。
+- 清理：测试 owner 已清空（保留此前管理端创建的 `daniel` 的两条 owner 记录）；临时验证账号从 manager `auth.json` 删除；未创建 token。
+- 部署记录：`/root/polarstar-deploy/20261213-124448/`（compose、env、nodes.json、auth.json、session.json、owners.json、容器/镜像 inspect、`DEPLOY`）；回滚：恢复同目录 `docker-compose.yml`（node 镜像 121044）并 `docker tag lightstar:2.0.2-polarstar-20261213-121044 lightstar:2.0.2`，再 force-recreate 两容器。
+
+### 11.11 2026-12-13 节点升级：254/250 → 130913（启动日志显示 node-id）
+
+- 镜像：`lightstar:2.0.2-polarstar-20261213-130913`（同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `c5259dcd-local`）。254 镜像 id `d516398faeff…`；250 通过 `docker save … | gzip -1 | ssh 250 'gunzip | docker load'` 从 254 同步同一构建（本地 id `adfc1d6f71df…`，Created/架构/配置一致）。
+- 启动日志：`pkg/service/cluster.go` 在加载集群注册表后输出 `Cluster.Load local node id <nodeId>`，节点与独立管理面启动时各一行；运维可直接 `docker logs lightstar | grep 'local node id'` 取 nodeId 用于 PolarStar 登记，nodeId 本身仍持久化在 `<conf>/cluster/node-id`。
+- 升级：254 由 `...-124448` 升到 `...-130913`（node + polarstar 两容器）；250 由 `...-102718` 经 `...-124448`（中间）升到 `...-130913`（`/opt/lightstar/docker-compose.autotest.yml` 固定镜像 tag，`LIGHTSTAR_CLUSTER_LISTEN=off`，证书目录不变，容器 healthy）。
+- 验证：250 `https://100.100.5.250:10010/api/health` 200（`version=2.0.2`、`commit=c5259dcd-local`）；启动日志 `Cluster.Load local node id nid-8a8d96999f29e131` 与 `cluster/node-id` 一致（nodeId 未变）；254 node/manager 同为 `...-130913`，启动日志输出 `nid-2403b84f9fbe4891`，manager `cluster probe node-250 recovered`，10010/10011 health 200；升级后无 degraded/unreachable 探测日志。
+- 备份与回滚：250 `/root/lightstar-upgrade-20261213-124448/`（102718 基线）与 `/root/lightstar-upgrade-20261213-130913/`（compose 备份、container-before/after、`DEPLOY`）；254 `/root/polarstar-deploy/20261213-130913/`。250 回滚：恢复 `docker-compose.autotest.yml.bak`（指回 `...-102718`）后 `docker compose -f docker-compose.yml -f docker-compose.autotest.yml up -d --force-recreate lightstar`。
+
+### 11.11 2026-12-13 第四批升级记录（Catalog 跨节点同步 + guest console/SSH 归并）
+
+- 镜像：`lightstar:2.0.2-polarstar-20261213-130913`（同时打 `lightstar:2.0.2`，版本 `2.0.2`，commit `c5259dcd-local`）；node-254（node+manager）已升级，`node-250` 未升级。
+- 新功能：**Catalog 跨节点同步**（`POST /api/v1/cluster/catalog/sync`，202 + `ct-` 任务）。manager 读取源节点 automation API，把 deploy key / image / template 复制到目标节点：
+  - 只补目标节点缺失的同名资源，重复执行返回 skipped，不覆盖/不删除；
+  - 固定顺序 `secrets → images → templates`；image 走字节流（源节点 `GET /api/v1/node/images/{name}/data` → 目标节点 `POST /api/v1/image/upload`），deploy key 通过 `GET /api/v1/secret/{name}/private-key` 与 `POST /api/v1/secret/import`（均需 `secret:rw`）保留同一密钥对；
+  - 目标 datastore 可选：留空时优先同名 datastore，否则第一个可用；目标节点处于 disabled/quarantine/maintenance/legacy_basic 时直接拒绝；
+  - UI：Catalog 页头 writer-only Sync 按钮，弹窗选择 source/target/资源/datastore，轮询任务显示进度、逐项结果（created/skipped/failed）与汇总；guest 不显示。
+- E2E 实测（254 上额外起了一台临时第二节点 `node-b`：同镜像、host 网络、端口 10012、独立 conf 与独立 `/lightstar`，注册到 PolarStar 后测试；测试结束已删除）：
+  - `node-254 → node-b` 同步 node-254 当时的全部 catalog（3 个 deploy key、2 个 image、3 个 template）：任务 `done`、progress 100，items 全部 `created`；
+  - 校验：deploy key 的 `publicKey`/`fingerprint` 完全一致，**私钥 PEM 逐字节一致**；`jammy`（691 MB qcow2）与测试 raw 镜像的 `sha256/size/format` 一致；模板的 image/cpu/mem/interfaces 一致；
+  - 第二次同步：`created=0 / skipped=8 / failed=0`（幂等）；
+  - 校验错误：`datastore=nope` → 422 `invalid_datastore`；source==target → 409 `source_equals_target`；
+  - 清理：临时 node-b 注销并删除容器/目录；node-254 上的 `sync-e2e*` 资源全部删除（image purge 同时删文件）；临时 manager 管理员账号删除（`admin`/`daniel` hash 未变）；真实 admin 会话保留。
+- 版本要求/兼容：**同步需要源与目标节点都升级到本版本**（新节点端点 `node/images/{name}/data`、`secret/{name}/private-key`、`secret/import`）；`node-250` 仍是旧版：254→250 的 image/template 可能成功（旧节点已有 upload/template 接口），deploy key 会因缺 `secret/import` 失败；250→254 全部失败。正式使用前请先升级全部参与同步的节点并轮换/确认 service token 含 `node:catalog:r`、`secret:rw`、`image:rw`、`template:rw`。
+- 备份/回滚：`/root/polarstar-deploy/20261213-130913/`（含升级前 compose/env/nodes/auth/session/owners 与容器、镜像 inspect）；回滚到 `...-20261213-124448`（guest console/SSH 版本）或 `...-103937`。

@@ -239,6 +239,9 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/cluster/images", Cluster{}.Images).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/secrets", Cluster{}.Secrets).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/node-tasks", Cluster{}.NodeTasks).Methods("GET")
+	// Catalog sync copies deploy keys, images and templates from one node to
+	// another; it runs as a ct- cluster task.
+	router.HandleFunc("/api/v1/cluster/catalog/sync", Cluster{}.CatalogSync).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/instances", Cluster{}.CreateInstance).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/networks", Cluster{}.CreateNetwork).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/health", Cluster{}.Health).Methods("GET")
@@ -315,6 +318,49 @@ func clusterOwnerVisible(user schema.User, owner string) bool {
 
 // filterClusterOwnedGuests applies the manager guest view to an aggregated
 // page. It keeps metadata totals coherent because it runs before pagination.
+// errClusterOwnerStore reports a manager that has no ownership ledger
+// initialized (the node role, or a test fixture).
+var errClusterOwnerStore = errors.New("cluster owner ledger is not available")
+
+// clusterOwnerStore returns the manager-local ownership ledger. It is nil on
+// the node role and in tests that do not install one.
+func clusterOwnerStore() *service.ClusterOwners {
+	return service.SERVICE.ClusterOwners
+}
+
+// clusterOwnerFor returns the manager-local owner of one guest. Ownership is
+// recorded by PolarStar only; the value the node keeps in its own automation
+// metadata is LightStar-local state and is not consulted.
+func clusterOwnerFor(node, uuid string) string {
+	store := clusterOwnerStore()
+	if store == nil || strings.TrimSpace(uuid) == "" {
+		return ""
+	}
+	if record, ok := store.Get(node, uuid); ok {
+		return record.Owner
+	}
+	return ""
+}
+
+// applyClusterOwner replaces the node-reported owner with the manager ledger,
+// so PolarStar views and guest filtering never depend on the node version.
+func applyClusterOwner(node string, inst *schema.Instance) {
+	if inst == nil {
+		return
+	}
+	inst.Owner = clusterOwnerFor(node, inst.UUID)
+}
+
+// clusterOwnerStoreSet records one ownership assignment (or clears it when
+// owner is empty) without contacting the node.
+func clusterOwnerStoreSet(node string, inst schema.Instance, owner, actor string) error {
+	store := clusterOwnerStore()
+	if store == nil {
+		return errClusterOwnerStore
+	}
+	return store.Set(node, inst.UUID, inst.Name, owner, actor)
+}
+
 func filterClusterOwnedGuests(items []schema.ClusterInstance, user schema.User) []schema.ClusterInstance {
 	if user.Token != "" || IsAdmin(user) {
 		return items
@@ -686,6 +732,9 @@ func (Cluster) Instances(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, _ := GetUser(r)
+	for i := range items {
+		applyClusterOwner(items[i].Node, &items[i].Instance)
+	}
 	items = filterClusterOwnedGuests(items, user)
 	items = filterClusterInstances(items, q.state)
 	sortClusterList(items, q.sort,
@@ -1646,6 +1695,7 @@ func readNodeInstance(ctx context.Context, node schema.ClusterNode, id string, t
 		if err != nil {
 			return schema.Instance{}, &nodeNotFoundError{name: id}
 		}
+		applyClusterOwner(node.Name, &value)
 		return value, nil
 	}
 	instance := schema.Instance{}
@@ -1657,6 +1707,7 @@ func readNodeInstance(ctx context.Context, node schema.ClusterNode, id string, t
 		}
 		return schema.Instance{}, err
 	}
+	applyClusterOwner(node.Name, &instance)
 	return instance, nil
 }
 
@@ -1751,6 +1802,11 @@ func (Cluster) DeleteInstance(w http.ResponseWriter, r *http.Request) {
 		if err := nodeRequestJSON(node, http.MethodDelete, path, nil, nil); err != nil {
 			writeClusterOpError(w, err)
 			return
+		}
+	}
+	if store := clusterOwnerStore(); store != nil {
+		if err := store.Del(node.Name, id); err != nil {
+			libstar.Warn("cluster owner delete %s/%s: %s", node.Name, id, err)
 		}
 	}
 	clusterCache.invalidateNode(node.Name)
@@ -2461,6 +2517,12 @@ func (Cluster) CreateInstance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Ownership is manager-local: record it in PolarStar's ledger, never on the
+	// node, so the assignment works for every node version.
+	if err := clusterOwnerStoreSet(node.Name, instance, owner, user.Name); err != nil {
+		libstar.Warn("cluster owner record %s/%s: %s", node.Name, instance.UUID, err)
+	}
+	applyClusterOwner(node.Name, &instance)
 	clusterCache.invalidateNode(node.Name)
 	w.WriteHeader(http.StatusCreated)
 	ResponseJson(w, schema.ClusterInstance{Node: node.Name, Instance: instance})

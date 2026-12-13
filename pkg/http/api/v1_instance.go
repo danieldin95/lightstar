@@ -160,7 +160,8 @@ func guestOwnerAdmin(user schema.User) bool {
 
 // SetOwner updates the owner recorded in the guest's automation metadata. The
 // owner is a username, not a libvirt field: it is what CanAccessInstance uses
-// for guests and what PolarStar displays in the cluster guest list.
+// for guests. PolarStar keeps its own manager-local ownership ledger and never
+// writes this field, so the node stays independent of the manager's accounts.
 func (InstanceV1) SetOwner(w http.ResponseWriter, r *http.Request) {
 	user, ok := GetUser(r)
 	if !ok {

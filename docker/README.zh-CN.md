@@ -351,8 +351,11 @@ docker exec polarstar startctl --url https://127.0.0.1:10011 \
 ```
 
 节点的身份是它自己的 `nodeId`（首次启动时生成在 `<节点 conf>/cluster/node-id`），
-所以同一节点换 URL 再次登记会返回 `409 node_duplicate`。管理面的配置卷里也会出现
-一个 `cluster/node-id`，但管理面从不登记自己，该文件可以忽略。
+所以同一节点换 URL 再次登记会返回 `409 node_duplicate`。守护进程启动时会把它
+写入日志（`Cluster.Load local node id <nodeId>`），因此
+`docker logs lightstar | grep 'local node id'` 就能取到登记用的 nodeId。
+管理面的配置卷里也会出现一个 `cluster/node-id`，但管理面从不登记自己，该文件
+及其启动日志中的同一行可以忽略。
 
 ### 验证管理面
 

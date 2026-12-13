@@ -214,7 +214,7 @@ secret:r/rw
 |---|---|
 | 模板 | `GET/POST /api/v1/template`、`DELETE /api/v1/template/{name}` |
 | 镜像 | `GET/POST /api/v1/image`、`POST /api/v1/image/upload`、`POST /api/v1/image/download`、`POST /api/v1/image/preflight`、`DELETE /api/v1/image/{name}` |
-| deploy key | `GET/POST /api/v1/secret`、`GET /api/v1/secret/{name}/public-key`、`DELETE /api/v1/secret/{name}` |
+| deploy key | `GET/POST /api/v1/secret`、`GET /api/v1/secret/{name}/public-key`、`GET /api/v1/secret/{name}/private-key`（catalog sync 导出，`secret:rw`）、`POST /api/v1/secret/import`（catalog sync 导入，`secret:rw`）、`DELETE /api/v1/secret/{name}` |
 | 实例 | `/api/v1/instance`、`/api/v1/instance/batch`、`/api/v1/instance/{id}/owner`、`/api/v1/instance/{id}/...` |
 | 项目环境 | `/api/v1/environment`、`/api/v1/environment/{name}/...`（含 preflight、ssh、clone、bundle、log、diagnostics、bootstrap/rerun） |
 | 任务 | `/api/v1/task`、`/api/v1/task/{id}` |
@@ -241,6 +241,7 @@ secret:r/rw
 /api/v1/node/networks
 /api/v1/node/networks/{name}
 /api/v1/node/networks/{name}/action
+/api/v1/node/images/{name}/data
 /api/v1/node/datastores
 /api/v1/node/datastores/{name}
 /api/v1/node/datastores/{name}/volumes
@@ -291,12 +292,13 @@ secret:r/rw
 | 层 | 路径 | 用途 | 授权 |
 |---|---|---|---|
 | 公共 | `/api/health`、静态资源、`/ui/login` | 健康检查、登录 | 放行 |
-| UI | `/ui`、`/ui/console` | PolarStar Dashboard、控制台 | `/ui` 任意已认证账号（guest 只读渲染）；`/ui/console` 仍 admin 角色 |
+| UI | `/ui`、`/ui/console` | PolarStar Dashboard、控制台 | `/ui` 任意已认证账号（guest 只读渲染）；`/ui/console`：admin 任意客户机，guest 仅 manager 账本里属于自己（`owner == 用户名`）的客户机 |
 | 节点注册/生命周期 | `/api/v1/nodes*` | 注册、编辑、删除、probe、disable/enable、drain、maintenance、quarantine、facts、token 自检 | `clusterAccessAllowed`（guest 会话只读） |
 | 聚合读/typed 写 | `/api/v1/cluster/*` | 实例、网络、存储、模板、镜像、环境、任务、健康 | 同上 |
 | Manager 用户/token | `/api/user`、`/api/v1/token` | PolarStar 自己的用户与 token | 用户接口 admin 角色；token 创建 admin 角色 + `admin` scope |
+| Manager 审计 | `/api/audit`、`/api/audit/meta`、`/api/audit/export` | 管理面自己的写操作审计（含归属到节点的转发写） | 仅 admin 角色（匿名 401、非 admin 403）；`Cache-Control: no-store` |
 | 通用代理 | `/api/v1/nodes/{node}/proxy/api/...`、`.../proxy/ext/...` | 请求原样转给节点 | admin 会话或 cluster token（guest 会话拒绝，即使 GET） |
-| 代理 WS | `/api/v1/nodes/{node}/proxy/ext/ws/graphics`、`.../ws/proxy/{target}` | 跨节点 noVNC / WebSSH | 当前仅 admin 角色 |
+| 代理 WS | `/api/v1/nodes/{node}/proxy/ext/ws/graphics`、`.../ws/proxy/{target}` | 跨节点 noVNC / WebSSH | admin 任意目标；guest 仅自己的客户机（graphics 按 owner 账本，SSH 按该客户机 SSH bundle 的 host:port 反查） |
 
 ### 5.2 clusterAccessAllowed
 
@@ -352,6 +354,7 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
 | 目录 | `GET /api/v1/cluster/templates`、`GET /api/v1/cluster/images` |
 | 集群环境 | `GET/POST /api/v1/cluster/environments`、`GET/DELETE .../environments/{name}`、`POST .../clone` |
 | 集群任务 | `GET /api/v1/cluster/tasks`、`GET /api/v1/cluster/tasks/{id}` |
+| Catalog 同步 | `POST /api/v1/cluster/catalog/sync`（202 + `ct-` 任务） |
 | 健康 | `GET /api/v1/cluster/health` |
 
 授权：
@@ -359,6 +362,23 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
 - 所有端点都先走 `clusterAccessAllowed`（guest 会话只读）；
 - 写操作还要求具体节点可用（disabled/quarantine/maintenance 门禁）；
 - manager 的聚合读返回 `nodes[]`、`errors[]`、`partial`、`metadata`，不因一个节点失败而整体失败。
+
+### 5.4.1 Catalog 跨节点同步
+
+`POST /api/v1/cluster/catalog/sync` 把一个 node 的 deploy key / image / template 复制到另一个 node：
+
+```json
+{"source":"node-a","target":"node-b","resources":["secrets","images","templates"],
+ "names":{"secrets":["gh-deploy"]},"datastore":""}
+```
+
+- 只复制目标节点不存在的同名资源，重复执行幂等（已有项记为 skipped，不覆盖、不删除）；
+- 固定依赖顺序 `secrets → images → templates`（模板引用镜像）；`names` 为空表示全量；
+- `datastore` 仅用于 image：为空时优先目标节点同名 datastore，否则第一个可用 datastore；
+- 返回 `202 {"taskId":"ct-...","source","target","state":"pending"}`，任务可通过 `GET /api/v1/cluster/tasks/{id}` 轮询；`items` 逐项记录 `secret/x: created|skipped|failed: ...`，`stage` 为 `secrets|images|templates|done`；
+- 实现路径：manager 用节点 service token 读源节点 automation API（secret 列表/私钥导出、image 列表、template 列表），把 image 字节从 `GET /api/v1/node/images/{name}/data` 流式转发到目标节点 `POST /api/v1/image/upload`，再用目标节点 automation API 创建 secret/template；
+- 授权：`cluster:rw` token 或 admin 会话；源/目标节点需为 `service_token` 接入的新版本节点（旧节点缺 automation/新端点会逐项失败并提示 `capability_missing`），目标节点处于 disabled/quarantine/maintenance/legacy_basic 时直接拒绝；
+- 安全：私钥导出/导入只允许 `secret:rw`（manager 的 node service token），私钥不写 manager 磁盘、不入日志；所有目标写操作由节点审计（`token:<name>`）。该接口适合受信节点之间同步，不用于跨租户复制凭据。
 
 ### 5.5 通用代理
 
@@ -393,6 +413,54 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
 - 节点侧用节点 service token 打开 WS；
 - manager 记录 WS 审计记录（打开/拒绝/节点不存在/拨号失败等）。
 
+### 5.7 Manager 审计 API
+
+manager listener 注册的是 `Manager: true` 版本（读管理面自己的记录、强制 admin 角色）；
+节点 listener 的 `/api/audit*` 保持既有语义（见本节末）。
+
+| 方法 | 路径 | 说明 | 授权 |
+|---|---|---|---|
+| GET | `/api/audit` | 分页读取管理面审计，按时间倒序 | admin 角色 |
+| GET | `/api/audit/meta` | 返回 `users`、`actions`、`nodes` 三个去重排序后的筛选值（`nodes` 为 manager 独有） | admin 角色 |
+| GET | `/api/audit/export` | 把匹配筛选的全部记录导出为 CSV 附件 | admin 角色 |
+
+授权按 **admin 角色**判定，而不是 cluster scope：匿名请求 401，已认证的非 admin 身份
+403（`forbidden`，含 guest 会话和 guest 账号名下的 cluster token）；admin 名下的
+`cluster:r`/`cluster:rw` token 因继承 owner 的 admin 类型而可读。成功响应与 handler 返回
+的错误都带 `Cache-Control: no-store`。
+
+`GET /api/audit` 的查询参数：
+
+| 参数 | 说明 |
+|---|---|
+| `q` | 全文搜索，覆盖 user、action、method、url、target、result、client、node、requestId |
+| `user`、`action`、`node` | 精确匹配；`node` 为记录归属的集群节点 |
+| `method` | 忽略大小写匹配 |
+| `statusClass` | 1–5，对应 1xx–5xx |
+| `from`、`to` | RFC3339、不带时区的日期时间或纯日期；纯日期按服务器本地时区，`to` 取当日末尾 |
+| `limit` | 1–500，默认 50，超过 500 截为 500 |
+| `offset` | 从 0 开始的偏移 |
+
+响应为 `{items, metadata:{size,total,offset}}`；非法参数返回 400
+`{"error":{"code":"invalid_filter","message":"invalid audit filter: ..."}}`。
+
+`GET /api/audit/export` 复用同一组筛选参数，忽略分页（导出全部匹配），表头为
+`Date,User,Action,Method,URL,Target,Node,RequestId,Status,Result,Client`（11 列，比节点
+侧多 `Node`、`RequestId`），文件名为 `audit-<YYYYMMDD-HHMMSS>.csv`，字符串字段做表格
+公式注入转义。
+
+记录内容与关联：manager 中间件为每个非 GET 的 `/api` 写请求写一条记录——既包括管理面
+本地写（`/api/user`、`/api/v1/token`、`/api/v1/nodes*` 等，`user` 为 `token:<name>` 时
+表示 token 身份），也包括经 `/api/v1/nodes/{node}/proxy/...` 转发的写；转发写记为
+`node.proxy.create|update|delete`（按方法），`node` 取路径中的节点（也接受 `?node=`
+归属），`requestId` 取 `X-LightStar-Request-Id`（缺失时生成）。`clusterAccessAllowed`
+为每个 cluster 请求生成/回显该响应头，代理再把它透传给节点；节点审计记录同一 ID，因此
+两端可按 requestId 对账。
+
+节点 listener 的 `/api/audit*` 行为不变：GET 仍允许 guest 读取自己的记录（`user` 被强制
+过滤为本人），`/api/audit/meta` 与 `/api/audit/export` 仍仅 admin，meta 响应仍只有
+`users`/`actions`，CSV 仍为不含 `Node`、`RequestId` 的 9 列。
+
 ## 6. 权限矩阵
 
 ### 6.1 LightStar 节点
@@ -411,7 +479,7 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
 |---|---|---|---|---|---|---|
 | 未认证 | 401 | 401 | 401 | 401 | 401 | 登录跳转 |
 | manager admin 会话 | 全部 | 全部 | 全部 | 允许 | 允许 | 允许 |
-| manager guest 会话 | 只读（GET/HEAD） | 只读（GET/HEAD）；guest/environment 按 owner 过滤 | 403 | 403 | 403 | `/ui` 只读；`/ui/console`、WS 403 |
+| manager guest 会话 | 只读（GET/HEAD） | 只读（GET/HEAD）；guest/environment 按 owner 过滤 | 403 | 403 | 403 | `/ui` 只读；自己客户机的 console/SSH 允许，其他 403 |
 | manager `cluster:r` token | 只读 | 只读 | 只读 | admin 类型时可能绕过 | admin 角色 + admin scope | 可能绕过（risk） |
 | manager `cluster:rw` token | 读写 | 读写 | 读写 | admin 类型时可能绕过 | admin 角色 + admin scope | 可能绕过（risk） |
 | manager `admin` token | 全部 | 全部 | 全部 | 允许 | 允许 | 允许 |
@@ -419,11 +487,15 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
 说明：
 
 - manager guest 的 owner 是 **PolarStar 用户名字段**，不是节点账号；manager 在设置 owner 时校验该用户存在于 manager 用户库；
-- 节点只把 owner 存进 `instances.json` 元数据，不参与 manager 的角色判定；
+- owner 是 **manager 本地状态**：保存在 `<conf>/cluster/owners.json`（`{node,uuid,name,owner,updatedAt,updatedBy}`），随 manager 配置卷持久化；**不写节点、不读节点 owner**，因此 owner 功能与节点版本无关（node-250 这类未升级节点同样可用）；
+- owner 写路径：`PUT /api/v1/cluster/instances/{id}/owner` 只需 manager 鉴权（admin 会话或 `cluster:rw` token），校验目标客户机存在（对节点只做一次 GET 确认）后写本地账本；清空 owner 用 `{"owner":""}`；
+- **guest 的 console/SSH**：`/ui/console` 与 WS 代理（graphics、SSH）对 manager guest 开放，但只限其 owner 账本内的客户机：graphics 按 `node+id` 查 owner；SSH 目标 `host:port` 通过该账号所有已归属客户机的 SSH bundle 反查匹配。生命周期（开关机/重置/删除）与 owner 变更仍只对 writer 开放；
+- 节点自己的 owner（节点 `instances.json` 元数据 + `PUT /api/v1/instance/{id}/owner`）属于 LightStar 节点本地语义，只服务节点 Dashboard，PolarStar 不依赖也不回写；
 - 节点 token 和 manager token 库独立，不能跨端认证；
 - manager 的 cluster token 只能访问 manager API；
 - manager 的 `/api/user` 当前只检查 admin 角色，不检查 scope，因此 admin-owned cluster token 的访问需要按风险处理；
-- manager guest 会话是**只读观察者**：可以登入 PolarStar 看统一视图，但不能写、不能管理用户/token、不能用节点通用代理或控制台；guest 和 environment 的列表/详情按 `owner == PolarStar 用户名` 过滤，网络/存储/模板/镜像等没有 owner 概念的聚合资源仍是集群范围。完整多租户隔离仍需后续的授权快照/身份断言。
+- manager guest 会话是**只读观察者**：可以登入 PolarStar 看统一视图，并能对自己的客户机使用 console/SSH（见下条），但不能写、不能管理用户/token、不能用节点通用代理；guest 和 environment 的列表/详情按 `owner == PolarStar 用户名` 过滤，网络/存储/模板/镜像等没有 owner 概念的聚合资源仍是集群范围。完整多租户隔离仍需后续的授权快照/身份断言。
+- manager 审计 `/api/audit*` 不经过 `clusterAccessAllowed`，只按 admin 角色判定：guest 会话、guest 账号名下的 cluster token 一律 403，admin 名下的 cluster token 可读（见 §5.7）。
 
 ## 7. 双层授权与代理模型
 
@@ -498,7 +570,8 @@ manager 的聚合读还会在成功响应中带：
 ### 9.3 审计与关联
 
 - manager 为每个 cluster 请求生成 `X-LightStar-Request-Id`；
-- manager 的写操作和 WS 尝试写入 manager 审计；
+- manager 的写操作和 WS 尝试写入 manager 审计；写操作指非 GET 的 `/api` 写，转发写在管理面记为 `node.proxy.<verb>` 并归属目标节点（见 §5.7）；
+- manager 通过 `/api/audit`、`/api/audit/meta`、`/api/audit/export` 读取管理面审计，仅 admin 角色，响应 `no-store`；
 - 代理把请求 ID 透传给节点，节点 audit 记录同一 ID；
 - 代理透传 `Idempotency-Key`，供节点做幂等。
 
@@ -542,7 +615,7 @@ manager 到节点只使用 service token，节点无法知道真实操作者。r
 
 ### 10.6 manager guest 只读视图的 owner 过滤（P2 剩余项）
 
-manager guest 会话可以登录 PolarStar 并以 GET/HEAD 只读浏览统一视图。当前实现已把 **guest 列表/详情**和 **环境列表/详情** 按 `owner == PolarStar 用户名` 过滤；owner 是 manager 用户字段，由 manager 校验，节点只负责持久化。通用节点代理对 guest 会话直接 403，避免绕过 typed 端点的 owner 过滤。
+manager guest 会话可以登录 PolarStar 并以 GET/HEAD 只读浏览统一视图。当前实现已把 **guest 列表/详情**和 **环境列表/详情** 按 `owner == PolarStar 用户名` 过滤；guest 的 owner 来自 manager 本地账本（`cluster/owners.json`），环境 owner 来自 manager 环境记录，二者都不依赖节点。通用节点代理对 guest 会话直接 403，避免绕过 typed 端点的 owner 过滤。
 
 仍需注意：网络、存储、模板、镜像等聚合资源没有 owner 概念，guest 仍能看到集群范围；这属于后续的租户隔离/授权快照问题。`nodes`/`health` 等节点级视图也保持只读全量。UI 侧通过 `Permission.has("cluster:rw")` 隐藏写入口，后端同时拒绝写请求。
 
@@ -582,6 +655,9 @@ manager guest 会话可以登录 PolarStar 并以 GET/HEAD 只读浏览统一视
 | Manager 路由、聚合读、typed 写、`clusterAccessAllowed` | [pkg/http/api/cluster.go](../pkg/http/api/cluster.go) |
 | Manager 通用代理、节点凭据与生命周期门禁 | [pkg/http/api/cluster_proxy.go](../pkg/http/api/cluster_proxy.go) |
 | Manager 节点 token 自检 | [pkg/http/api/cluster_token.go](../pkg/http/api/cluster_token.go) |
+| Manager 审计 API（列表/筛选/meta/CSV） | [pkg/http/api/audit.go](../pkg/http/api/audit.go) |
+| Manager 写审计、action 派生与 request ID | [pkg/http/server.go](../pkg/http/server.go)、[pkg/http/audit.go](../pkg/http/audit.go) |
+| 审计存储、筛选、分页与 facets | [pkg/service/history.go](../pkg/service/history.go) |
 | Manager 用户账号 | [pkg/http/api/user.go](../pkg/http/api/user.go) |
 | Manager token 路由与角色隔离 | [pkg/http/api/token.go](../pkg/http/api/token.go)、[pkg/service/tokens.go](../pkg/service/tokens.go) |
 | Manager 独立 listener | [pkg/http/cluster_server.go](../pkg/http/cluster_server.go) |
