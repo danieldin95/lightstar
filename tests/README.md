@@ -243,13 +243,15 @@ cloning replaced by test shims. It verifies multiline order, Windows line ending
 shared variables, quoting and working directory, stop-on-failure behavior and
 temporary deploy-key cleanup after failures.
 
-### PolarStar dashboard bulk actions
+### PolarStar dashboard checks
 
 `tests/dashboard-polarstar.mjs` loads the standalone PolarStar shell with a mock
-manager API and checks that the Guest, Network and Datastore tables select rows
-on the current page, gate destructive batches behind the confirmation dialog,
-fan a batch out to one request per owning node, and summarise partial failures.
-It needs Node.js 22+ and Chrome/Chromium:
+manager API and checks the administrator write surface, the manager-local audit
+trail and the read-only guest shell. On the administrator side it covers row
+selection and the per-page batch bar, the create/owner/delete dialogs, the
+detail pages of the five node-scoped pages (Guests, Networks, Datastores,
+Catalog and Environments), per-node request fan-out and the partial-failure
+summary. It needs Node.js 22+ and Chrome/Chromium:
 
 ```bash
 make test-polarstar
@@ -261,8 +263,14 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-polarstar
 | --- | --- |
 | Selection scope | The batch bar stays hidden until a row is selected; select-all covers the visible page and clears again; a partial selection marks the header indeterminate; filtering, paging and refreshing drop the selection |
 | Guests | Power on/shutdown/reset only target rows in the matching state; force off and delete ask first; the batch sends one action per selected guest and shows the result summary |
+| Guest create and owner | The create dialog lists only ready nodes, reloads that node's template list and its CPU/memory defaults, and posts the definition with the owner and memory converted to KiB; the owner dialog offers the manager accounts and PUTs the cluster owner |
+| Guest detail | The detail page renders the usage meters, disks, interfaces and snapshots from the manager federation; the lifecycle buttons follow the state, and a running guest with graphics opens the shared Console (proxied WebSocket path) and SSH (node-computed target) pages |
 | Networks and datastores | Start/stop follow the state; delete asks first and is forwarded per owning node; the datastore batch lists every selected pool |
+| Network detail | The create dialog posts a NAT definition (address, prefix, DHCP range) or a bridge definition (bridge only); the row menu and the detail page send start/stop/delete to the owning node, and the detail page renders the configuration, ports, DHCP leases and traffic counters |
 | Volumes | The datastore detail volume tab has its own select-all and batch bar; delete asks first, forwards one request per volume with the owning node, and a referenced volume fails without blocking the rest |
+| Datastore detail | The datastores page has no create entry; the detail page renders capacity/used/available facts and the usage-trend placeholder and reloads them on refresh |
+| Catalog | Templates, images and deploy keys aggregate per node; the Add dialogs post through the manager's node proxy (template JSON, image multipart upload or datastore registration, deploy key generation/import) and their node-scoped dropdowns follow the selected node; the detail dialog renders every resource; writer-only Actions download the image data or public key and delete with a forced retry on 409; a guest gets the aggregate and detail without any write entry |
+| Environments | Managed rows link to the detail page; the create dialog offers auto placement or a node-scoped template list and posts the project, deploy-key and SSH-key definition; the detail page shows the ct- task (including a failed task and record error), renders the members and deletes with confirmation, and a delete while the task is still running is refused on the page |
 | Partial failure | Successful items still apply, the table refreshes, and the toast reports the succeeded/failed counts with the first error message |
 | Audit trail | The Audit rail entry sits between Catalog and Users; the guest-style toolbar has a live debounced search (no Apply button) and the table adds a trailing Actions menu (view details / copy request ID) after the Node column; rows per page (5/10/20/50) and Next/Prev page the server trail, the node filter and CSV link carry the active query, the row menu opens the node/request-ID detail or copies the id with a toast; a guest shell hides the entry and `#/audit` falls back to `#/cluster` |
 

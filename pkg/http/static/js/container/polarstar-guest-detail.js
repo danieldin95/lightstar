@@ -180,7 +180,13 @@ export class GuestDetail extends PolarStarPage {
                 memPct = Math.max(0, Math.min(100, Number(usage.memUsed) / Number(usage.memTotal) * 100));
             }
             $(this.id("#guest-cpu-usage")).text(usage ? `${cpuPct.toFixed(1)}%` : "—");
-            $(this.id("#guest-mem-usage")).text(usage ? `${Number(usage.memUsed) ? (Number(usage.memUsed) / 1024).toFixed(2) : "0.00"} GiB / ${(Number(usage.memTotal) / 1024).toFixed(2)} GiB` : "—");
+            // The usage sample carries memory in KiB, so one GiB is 1048576
+            // KiB; dividing by 1024 would label MiB as GiB.
+            const memUsedGiB = (Number(usage && usage.memUsed) || 0) / 1048576;
+            const memTotalGiB = (Number(usage && usage.memTotal) || 0) / 1048576;
+            $(this.id("#guest-mem-usage")).text(usage
+                ? `${memUsedGiB.toFixed(2)} GiB / ${memTotalGiB.toFixed(2)} GiB`
+                : "—");
             let cpuBar = $(this.id("#guest-cpu-meter"));
             cpuBar.attr("class", `res-meter-fill ${cpuPct >= 85 ? "crit" : cpuPct >= 70 ? "warn" : "ok"}`)
                 .css("width", `${cpuPct}%`);

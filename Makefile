@@ -112,7 +112,7 @@ test-python: ## Python SDK tests (standard library only, see python/README.md)
 test-dashboard: ## Dashboard browser checks (Node.js 22+ and Chrome/Chromium)
 	node tests/dashboard-tasks.mjs
 
-test-polarstar: ## PolarStar dashboard bulk-action checks (Node.js 22+ and Chrome/Chromium)
+test-polarstar: ## PolarStar dashboard browser checks (Node.js 22+ and Chrome/Chromium)
 	node tests/dashboard-polarstar.mjs
 
 test-webssh: ## WebSSH key login parser/signature checks (Node.js 20+)

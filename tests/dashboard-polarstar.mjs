@@ -248,7 +248,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "DELETE" && pathname === "/api/v1/cluster/environments/env-busy") {
         reply(res, {error: {code: "environment_busy",
-            message: "environment is being created"}}, 409);
+            message: "environment operation is still running"}}, 409);
         return;
     }
     if (req.method !== "GET") {
@@ -370,7 +370,7 @@ const server = createServer(async (req, res) => {
             template: "ubuntu-24.04", state: "ready", taskId: "t-1", clone: "linked",
             createdAt: "2026-12-13T10:00:00+08:00",
             project: {url: "https://github.com/acme/repo", ref: "main", path: "/srv/app"},
-            members: [{name: "db-1", node: "node-a", template: "ubuntu-24.04",
+            members: [{name: "env-1", node: "node-a", template: "ubuntu-24.04",
                 clone: "linked", state: "shutoff", instance: "g-1", instanceName: "db-1"}]});
         return;
     case "/api/v1/cluster/environments/env-busy":
@@ -380,8 +380,19 @@ const server = createServer(async (req, res) => {
             project: {url: "https://github.com/acme/busy"},
             members: []});
         return;
+    case "/api/v1/cluster/environments/env-failed":
+        reply(res, {managed: true, name: "env-failed", node: "node-a", owner: "bob",
+            template: "ubuntu-24.04", state: "failed", taskId: "t-failed", clone: "linked",
+            createdAt: "2026-12-13T12:30:00+08:00",
+            error: "image ubuntu is not present on node-a",
+            project: {url: "https://github.com/acme/fail"}, members: []});
+        return;
     case "/api/v1/cluster/tasks/t-busy":
         reply(res, {id: "t-busy", state: "running", stage: "guest", progress: 40});
+        return;
+    case "/api/v1/cluster/tasks/t-failed":
+        reply(res, {id: "t-failed", state: "failed", stage: "guest", progress: 60,
+            error: "clone failed"});
         return;
     case "/api/v1/cluster/tasks/t-1":
         reply(res, {id: "t-1", state: "done", progress: 100});
@@ -834,12 +845,14 @@ try {
         $('#table-body tr:first-child [data-action=owner]').prop('disabled') === false &&
         $('#table-body tr:first-child [data-action=destroy]').prop('disabled') === true &&
         $('#table-body tr:first-child [data-action=delete]').prop('disabled') === false`);
-    await click("#table-body tr:first-child [data-action=start]");
     {
-        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
-            item.path === "/api/v1/cluster/instances/g-1/action"), "guest start");
-        const post = tally.find((item) => item.method === "POST" &&
-            item.path === "/api/v1/cluster/instances/g-1/action");
+        const actionBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "POST", "/api/v1/cluster/instances/g-1/action");
+        await click("#table-body tr:first-child [data-action=start]");
+        const tally = await waitRequests((items) => count(items, "POST",
+            "/api/v1/cluster/instances/g-1/action") === actionBefore + 1, "guest row action");
+        const post = tally.filter((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/instances/g-1/action").pop();
         assert.deepEqual(JSON.parse(post.body), {node: "node-a", action: "start"});
     }
     await waitFor(`${toastText}.includes('Action completed')`);
@@ -1022,12 +1035,14 @@ try {
         $('#table-body tr:nth-child(2) [data-action=start]').prop('disabled') === false &&
         $('#table-body tr:nth-child(2) [data-action=stop]').prop('disabled') === true &&
         $('#table-body tr:nth-child(2) [data-action=delete]').prop('disabled') === false`);
-    await click("#table-body tr:nth-child(2) [data-action=start]");
     {
-        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
-            item.path === "/api/v1/cluster/networks/net-b/action"), "network row start");
-        const post = tally.find((item) => item.method === "POST" &&
-            item.path === "/api/v1/cluster/networks/net-b/action");
+        const actionBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "POST", "/api/v1/cluster/networks/net-b/action");
+        await click("#table-body tr:nth-child(2) [data-action=start]");
+        const tally = await waitRequests((items) => count(items, "POST",
+            "/api/v1/cluster/networks/net-b/action") === actionBefore + 1, "network row action");
+        const post = tally.filter((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/networks/net-b/action").pop();
         assert.deepEqual(JSON.parse(post.body), {node: "node-b", action: "start"});
     }
     await waitFor(`${toastText}.includes('Action completed')`);
@@ -1037,7 +1052,9 @@ try {
     // traffic trend; start/stop/delete fan out to the owning node.
     await evaluate("location.hash = '#/networks/node-a/net-a'");
     await waitFor("$('#net-title').text() === 'net-a' && " +
-        "$('#net-port-body').text().includes('db-1')");
+        "$('#net-port-body').text().includes('db-1') && " +
+        "$('[data-net-rx]').text() === '1.00 KiB/s' && " +
+        "$('[data-net-spark-plot] .line-spark-empty').length === 1");
     await check("network detail renders the configuration and live counters", `
         $('#net-subtitle').text() === 'virbr0 · nat' &&
         $('#net-state').attr('data-state') === 'active' &&
@@ -1071,15 +1088,21 @@ try {
             item.path === "/api/v1/cluster/networks/net-a/action");
         assert.deepEqual(JSON.parse(post.body), {node: "node-a", action: "stop"});
     }
-    await waitFor(`${toastText}.includes('Action completed')`);
+    await waitFor(`${toastText}.includes('Action completed') && ` +
+        "$('#net-actions [data-action=delete]').length === 1");
     await click("#net-actions [data-action=delete]");
     await waitFor("$('#confirm-modal').hasClass('show')");
     await check("the network detail delete asks first", `
         $('#confirm-modal').text().includes('Confirm delete network') &&
         $('#confirm-modal').text().includes('net-a')`);
-    await click("#confirm-modal [name=finish-btn]");
-    await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
-        item.path === "/api/v1/cluster/networks/net-a?node=node-a"), "network detail delete");
+    {
+        const deleteBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "DELETE", "/api/v1/cluster/networks/net-a?node=node-a");
+        await click("#confirm-modal [name=finish-btn]");
+        await waitRequests((items) => count(items, "DELETE",
+            "/api/v1/cluster/networks/net-a?node=node-a") === deleteBefore + 1,
+            "network detail delete");
+    }
     await waitFor(`${toastText}.includes('Action completed')`);
     console.log("PASS network detail renders ports, leases, stats and fans the actions out");
 
@@ -1092,7 +1115,8 @@ try {
         $('#create').length === 0 && $('#batch-bar').length === 1`);
     await evaluate("location.hash = '#/datastores/node-a/store-a'");
     await waitFor("$('#ds-title').text() === 'store-a' && " +
-        "$('#ds-body').text().includes('Usage trend')");
+        "$('#ds-body').text().includes('Usage trend') && " +
+        "$('[data-ds-spark-plot] .line-spark-empty').length === 1");
     await check("datastore detail shows capacity, usage and the trend placeholder", `
         $('#ds-subtitle').text() === 'dir · node-a' &&
         $('#ds-state').attr('data-state') === 'running' &&
@@ -1112,8 +1136,8 @@ try {
 
     // ---- environments: create dialog, task detail and delete -------------
     // A managed environment is an asynchronous ct- task: the create dialog
-    // posts the definition and the detail page follows the task while it
-    // builds the member guest.
+    // posts the definition and the detail page shows the task, the project and
+    // the member guest the manager placed.
     await evaluate("location.hash = '#/environments'");
     await waitFor("$('#table-body .js-row').length === 2 && $('#create').length === 1");
     await check("managed environments link to their detail page", `
@@ -1188,7 +1212,7 @@ try {
         item.path === "/api/v1/cluster/environments/env-1"), "environment delete");
     await waitFor("location.hash === '#/environments' && $('#table-body .js-row').length === 2");
     await waitFor(`${toastText}.includes('Environment deleted')`);
-    console.log("PASS environment detail follows the task and returns to the list after delete");
+    console.log("PASS environment detail renders the task and returns to the list after delete");
 
     await evaluate("location.hash = '#/environments/env-busy'");
     await waitFor("$('#env-title').text() === 'env-busy' && " +
@@ -1203,12 +1227,24 @@ try {
     await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
         item.path === "/api/v1/cluster/environments/env-busy"), "busy environment delete");
     await waitFor("$('#env-error').hasClass('d-none') === false && " +
-        "$('#env-error').text().includes('environment is being created')");
+        "$('#env-error').text().includes('environment operation is still running')");
     await check("a delete while creating stays on the page and explains the wait", `
         location.hash === '#/environments/env-busy' &&
+        $('#env-error').text().includes('environment operation is still running') &&
         $('#env-error').text().includes('still being created') &&
         $('#env-actions [data-action=delete]').length === 1`);
     console.log("PASS a delete while the create task runs is refused in the page");
+
+    // A failed create keeps the record error and the task error on the page.
+    await evaluate("location.hash = '#/environments/env-failed'");
+    await waitFor("$('#env-title').text() === 'env-failed' && " +
+        "$('#env-task-state').text().includes('clone failed')");
+    await check("a failed environment keeps both error sources on the page", `
+        $('#env-state').attr('data-state') === 'failed' &&
+        $('#env-task-state').text() === 'Failed · guest (60%) · clone failed' &&
+        $('#env-body .alert-danger').text().includes('image ubuntu is not present on node-a') &&
+        $('#env-actions [data-action=delete]').length === 1`);
+    console.log("PASS a failed environment shows the record and task errors");
 
     // Automation is renamed Catalog; old links redirect and the first tab is
     // guest templates. Catalog is an aggregate view with a Node column and no
@@ -1568,7 +1604,8 @@ try {
         $('#catalog-add-image-register-pane').hasClass('d-none') === false`);
     await evaluate(`$('#catalog-add-image-name').val('registered');
         $('#catalog-add-image-path').val('images/base.qcow2');
-        $('#catalog-add-image-os').val('linux')`);
+        $('#catalog-add-image-os').val('linux');
+        $('#catalog-add-image-user').val('ubuntu')`);
     await click("#catalog-add-image-submit");
     {
         const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
@@ -1577,7 +1614,7 @@ try {
             item.path === "/api/v1/nodes/node-a/proxy/api/v1/image");
         assert.deepEqual(JSON.parse(post.body), {
             datastore: "datastore@01", file: "images/base.qcow2",
-            name: "registered", osFamily: "linux",
+            name: "registered", osFamily: "linux", defaultUser: "ubuntu",
         });
     }
     await waitFor("$('#catalog-add-image-modal').hasClass('show') === false");
@@ -1643,10 +1680,13 @@ try {
         $('#catalog-add-secret-import-pane').hasClass('d-none') === false`);
     await evaluate(`$('#catalog-add-secret-name').val('imp-key');
         $('#catalog-add-secret-public').val('ssh-ed25519 AAAAIMPORT imp-key')`);
-    await click("#catalog-add-secret-submit");
     {
-        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
-            item.path === "/api/v1/nodes/node-a/proxy/api/v1/secret"), "deploy key import");
+        const postBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "POST", "/api/v1/nodes/node-a/proxy/api/v1/secret");
+        await click("#catalog-add-secret-submit");
+        const tally = await waitRequests((items) => count(items, "POST",
+            "/api/v1/nodes/node-a/proxy/api/v1/secret") === postBefore + 1,
+            "deploy key import");
         const post = tally.filter((item) => item.method === "POST" &&
             item.path === "/api/v1/nodes/node-a/proxy/api/v1/secret").pop();
         assert.deepEqual(JSON.parse(post.body), {name: "imp-key", type: "ssh_public_key",

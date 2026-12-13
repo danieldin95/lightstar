@@ -203,11 +203,13 @@ Deploy Key 传递、预检/建机失败、成功结果与归属、输入校验�
 验证多行顺序、Windows 换行、变量共享、引号与项目目录、失败即停止，以及临时
 Deploy Key 在失败后仍会被清理。
 
-### PolarStar 批量操作
+### PolarStar 页面检查
 
 `tests/dashboard-polarstar.mjs` 用模拟管理面 API 加载独立的 PolarStar 页面，检查
-Guests / Networks / Datastores 三张表：全选与行勾选只覆盖当前页、危险操作先确认、
-批量动作按节点逐个下发、部分失败有汇总。需要 Node.js 22+ 和 Chrome/Chromium：
+管理员写入口、管理面本地审计和只读 guest 外壳。管理员侧覆盖：当前页的行勾选与
+批量栏、创建/owner/删除弹窗、五个节点级页面（Guests、Networks、Datastores、
+Catalog、Environments）的详情页、按节点逐个下发以及部分失败汇总。需要
+Node.js 22+ 和 Chrome/Chromium：
 
 ```bash
 make test-polarstar
@@ -219,8 +221,14 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-polarstar
 | --- | --- |
 | 勾选范围 | 未勾选时批量栏隐藏；全选只覆盖当前页并可清空；部分勾选时表头显示 indeterminate；筛选、翻页、刷新都会清空勾选 |
 | Guests | 开机/关机/重置只作用于状态匹配的行；强制关闭与删除先弹确认；批量按勾选逐个下发并显示结果汇总 |
+| Guest 创建与 owner | 创建弹窗只列出 ready 节点，切换节点会重载该节点模板及 CPU/内存默认值，提交的定义带 owner 且内存换算为 KiB；owner 弹窗提供管理面账号并 PUT 集群 owner |
+| Guest 详情 | 详情页渲染管理面联邦返回的用量、磁盘、网卡与快照；生命周期按钮跟随状态；运行中且有 graphics 的客户机可打开共享 Console（走代理 WebSocket 路径）与 SSH（节点计算的 target）页面 |
 | Networks 与 Datastores | 启停跟随状态；删除先确认并按所属节点下发；数据存储批量删除会列出选中的存储池 |
+| Network 详情 | 创建弹窗可提交 NAT（地址/前缀/DHCP 范围）或 bridge（仅网桥）定义；行菜单与详情页的启停/删除按所属节点下发；详情页渲染配置、端口、DHCP 租约与流量计数 |
 | Volumes | 数据存储详情页的卷列表有独立的全选与批量栏；删除先确认，按所属节点逐个下发；被引用的卷失败不影响其余卷 |
+| Datastore 详情 | 数据存储页没有创建入口；详情页渲染容量/已用/可用与用量趋势占位，并在刷新时重新拉取 |
+| Catalog | 模板、镜像、部署密钥按节点聚合；Add 弹窗经管理面节点代理提交（模板 JSON、镜像 multipart 上传或 datastore 登记、部署密钥生成/导入），节点级下拉跟随所选节点；详情弹窗渲染三类资源；writer 才有的 Actions 下载镜像数据或公钥，遇到 409 二次确认后带 force 删除；guest 只读聚合与详情、无任何写入口 |
+| Environments | 托管行链接到详情页；创建弹窗支持自动放置或按节点筛选模板，提交 project、部署密钥与 SSH key 定义；详情页展示 ct- 任务（含失败任务与记录错误）、渲染成员并确认删除，创建任务未结束时删除会被页面拒绝 |
 | 部分失败 | 成功的项照常生效，表格刷新，提示中给出成功/失败数量与首个错误信息 |
 
 ### 尚未实现能力
