@@ -24,10 +24,11 @@ scenario_instance() {
     api GET "/api/datastore/.$VM_NAME/volume"
     [[ "$HTTP_CODE" == 200 ]] && ok "legacy guest directory URL" ||
         bad "legacy guest directory URL" "$HTTP_CODE $(head -c 200 "$BODY")"
-    if [[ -n "$LIBVIRT_CONTAINER" ]]; then
+    if libvirt_enabled; then
         local pools
-        if pools=$(docker exec "$LIBVIRT_CONTAINER" virsh pool-list --all --name) &&
-            ! grep -Fxq ".$VM_NAME" <<<"$pools" &&
+        if ! pools=$(libvirt_cmd pool-list --all --name 2>&1); then
+            bad "cannot list libvirt storage pools; check the test hypervisor target" "$pools"
+        elif ! grep -Fxq ".$VM_NAME" <<<"$pools" &&
             { [[ -z "$STORE_ALIAS" ]] || ! grep -Fxq "${STORE_ALIAS#datastore@}" <<<"$pools"; }; then
             ok "guest and scratch datastore have no libvirt storage pools"
         else
@@ -147,13 +148,8 @@ scenario_instance() {
         expect autostart True
         expect state shutoff
     fi
-    if [[ -n "$LIBVIRT_CONTAINER" ]]; then
-        if docker exec "$LIBVIRT_CONTAINER" virsh dominfo "$VM_NAME" 2>/dev/null |
-            grep -qi 'Autostart:.*disable'; then
-            ok "libvirt autostart stays off"
-        else
-            bad "libvirt autostart flag is set"
-        fi
+    if libvirt_enabled; then
+        libvirt_autostart_off dominfo "$CREATED_VM"
     fi
     cli_check "disable guest autostart" guest autostart "$CREATED_VM" false
     if cli_check "read guest autostart after disable" guest show "$CREATED_VM"; then

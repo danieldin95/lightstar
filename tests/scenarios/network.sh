@@ -31,13 +31,8 @@ scenario_network() {
     if cli_check "read enabled network autostart" network show "$CREATED_NET"; then
         expect autostart True
     fi
-    if [[ -n "$LIBVIRT_CONTAINER" ]]; then
-        if docker exec "$LIBVIRT_CONTAINER" virsh net-info "$NET_NAME" 2>/dev/null |
-            grep -qi 'Autostart:.*no'; then
-            ok "libvirt autostart stays off"
-        else
-            bad "libvirt autostart flag is set"
-        fi
+    if libvirt_enabled; then
+        libvirt_autostart_off net-info "$CREATED_NET"
     fi
     cli_check "disable network autostart" network autostart "$CREATED_NET" false
     if cli_check "read network autostart after disable" network show "$CREATED_NET"; then

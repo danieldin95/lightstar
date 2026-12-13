@@ -17,7 +17,7 @@ scenario_dashboard() {
     cli_check "host bridges" bridge list
     cli_check "all DHCP leases" network leases
     cli_check "audit log" audit
-    if cli audit --csv >"$WORK/audit.csv" && head -n 1 "$WORK/audit.csv" | grep -qx 'User,Date,Client,Action,Node,Method,URL,Target,Status,Message'; then
+    if cli audit --csv >"$WORK/audit.csv" && head -n 1 "$WORK/audit.csv" | grep -qx 'User,Date,Client,Action,Method,URL,Target,Status,Message'; then
         ok "audit CSV header"
     else
         bad "audit CSV export"

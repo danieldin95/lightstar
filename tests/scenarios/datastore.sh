@@ -34,14 +34,9 @@ scenario_datastore() {
     if cli_check "read enabled datastore autostart" datastore show "$CREATED_STORE"; then
         expect autostart True
     fi
-    if [[ -n "$LIBVIRT_CONTAINER" ]] &&
-        docker exec "$LIBVIRT_CONTAINER" virsh pool-info "$CREATED_STORE" >/dev/null 2>&1; then
-        if docker exec "$LIBVIRT_CONTAINER" virsh pool-info "$CREATED_STORE" 2>/dev/null |
-            grep -qi 'Autostart:.*no'; then
-            ok "libvirt autostart stays off"
-        else
-            bad "libvirt autostart flag is set"
-        fi
+    if libvirt_enabled &&
+        libvirt_cmd pool-info "$CREATED_STORE" >/dev/null 2>&1; then
+        libvirt_autostart_off pool-info "$CREATED_STORE"
     fi
     cli_check "disable datastore autostart after enable" datastore autostart "$CREATED_STORE" false
     if cli_check "read datastore autostart after disable" datastore show "$CREATED_STORE"; then

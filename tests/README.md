@@ -361,10 +361,16 @@ names and pass, fail, and skip counts.
 | `--no-insecure` | `LIGHTSTAR_INSECURE=0` | verify TLS certificates |
 | | `LIGHTSTAR_STARTCTL` | `build/startctl` |
 | | `LIGHTSTAR_TEST_LIBVIRT_CONTAINER` | optional container with `virsh` connected to the tested hypervisor, for verifying that new directory datastores and guests have no libvirt pools |
+| | `LIGHTSTAR_TEST_LIBVIRT_URI` | explicit `virsh` connection URI; enables host-side checks when no container is set, or selects the connection inside the configured container |
 | | `LIGHTSTAR_TEST_BRIDGE_CONTAINER` | optional LightStar container with `ip` and `NET_ADMIN`, in the same network namespace as the tested service |
 | | `LIGHTSTAR_TEST_SERVICE_CONTAINER` | optional LightStar service container to restart, for the host-state and boot-id checks. It needs `LIGHTSTAR_TEST_BRIDGE_CONTAINER` as well |
 
 ```bash
+# When LightStar uses the host's libvirt socket (as on 250), run virsh on
+# that host, not in an independent libvirt container:
+LIGHTSTAR_TEST_LIBVIRT_URI=qemu:///system \
+  tests/scenario.sh --report build/test-report
+
 # Full run including the restart checks (the service and bridge containers
 # share the host network namespace):
 LIGHTSTAR_TEST_SERVICE_CONTAINER=lightstar \
@@ -372,6 +378,12 @@ LIGHTSTAR_TEST_BRIDGE_CONTAINER=lightstar \
 LIGHTSTAR_TEST_LIBVIRT_CONTAINER=lightstar-libvirtd \
   tests/scenario.sh --url https://127.0.0.1:10010 --password secret
 ```
+
+The selected libvirt connection must contain the same guests and networks as
+LightStar. A matching URI string alone does not imply that two containers use
+the same daemon. Missing resources are reported as inspection errors, not as
+enabled autostart flags. The audit CSV check follows the nine-column
+`startctl audit --csv` format; the HTTP audit export has its own schema.
 
 ## Coverage
 

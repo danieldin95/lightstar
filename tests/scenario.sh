@@ -30,6 +30,7 @@ REPORT=""
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STARTCTL="${LIGHTSTAR_STARTCTL:-$ROOT/build/startctl}"
 LIBVIRT_CONTAINER="${LIGHTSTAR_TEST_LIBVIRT_CONTAINER:-}"
+LIBVIRT_URI="${LIGHTSTAR_TEST_LIBVIRT_URI:-}"
 BRIDGE_TEST_CONTAINER="${LIGHTSTAR_TEST_BRIDGE_CONTAINER:-}"
 SERVICE_CONTAINER="${LIGHTSTAR_TEST_SERVICE_CONTAINER:-}"
 
@@ -306,6 +307,7 @@ expect_state() {
 # -------------------------------------------------------------- scenarios ---
 
 source "$ROOT/tests/scenarios/access.sh"
+source "$ROOT/tests/scenarios/libvirt.sh"
 source "$ROOT/tests/scenarios/dashboard.sh"
 source "$ROOT/tests/scenarios/bridge.sh"
 source "$ROOT/tests/scenarios/datastore.sh"
@@ -320,6 +322,13 @@ say "  url    $URL"
 say "  store  $STORE"
 say "  names  $VM_NAME / $NET_NAME / $BRIDGE_NAME"
 say ""
+
+if libvirt_enabled; then
+    if ! libvirt_cmd uri; then
+        bad "cannot connect to the configured test hypervisor"
+        exit 1
+    fi
+fi
 
 scenario_ui
 scenario_auth

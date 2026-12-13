@@ -293,16 +293,27 @@ LIGHTSTAR_STARTCTL=/path/to/startctl tests/scenario.sh --report build/test-repor
 | `--no-insecure` | `LIGHTSTAR_INSECURE=0` | 校验 TLS 证书 |
 | | `LIGHTSTAR_STARTCTL` | `build/startctl` |
 | | `LIGHTSTAR_TEST_LIBVIRT_CONTAINER` | 可选容器，其中的 `virsh` 已连接被测虚拟机监控程序，用于验证新建的目录数据存储和客户机不产生 libvirt 存储池 |
+| | `LIGHTSTAR_TEST_LIBVIRT_URI` | 显式 `virsh` 连接 URI；未指定容器时启用宿主机检查，指定容器时选择容器内的连接 |
 | | `LIGHTSTAR_TEST_BRIDGE_CONTAINER` | 可选 LightStar 容器，带有 `ip` 和 `NET_ADMIN`，与被测服务处于同一网络命名空间 |
 | | `LIGHTSTAR_TEST_SERVICE_CONTAINER` | 可选 LightStar 服务容器，用于重启以进行宿主机状态和启动 ID 检查。它还需要 `LIGHTSTAR_TEST_BRIDGE_CONTAINER` |
 
 ```bash
+# LightStar 使用宿主机 libvirt socket 时（如 250），直接连接宿主机，
+# 不要选择运行独立 libvirt daemon 的容器：
+LIGHTSTAR_TEST_LIBVIRT_URI=qemu:///system \
+  tests/scenario.sh --report build/test-report
+
 # 完整运行，包含重启检查（服务容器和网桥容器共享宿主机网络命名空间）：
 LIGHTSTAR_TEST_SERVICE_CONTAINER=lightstar \
 LIGHTSTAR_TEST_BRIDGE_CONTAINER=lightstar \
 LIGHTSTAR_TEST_LIBVIRT_CONTAINER=lightstar-libvirtd \
   tests/scenario.sh --url https://127.0.0.1:10010 --password secret
 ```
+
+所选 libvirt 连接必须能看到 LightStar 管理的同一批客户机和网络。不同容器中
+相同的 URI 字符串不代表同一个 daemon。找不到资源会报告检查目标错误，不再
+误报为自动启动已开启。审计 CSV 检查遵循 `startctl audit --csv` 的九列表头，
+HTTP 审计导出使用单独的格式。
 
 ## PolarStar 节点管理生命周期
 
