@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func loadTestUsers(t *testing.T) *Users {
@@ -101,6 +102,130 @@ func TestPasswordLengthAndLoadFailure(t *testing.T) {
 	if _, ok := u.Authenticate("admin", "original-secret"); ok {
 		t.Fatal("load failure retained access")
 	}
+}
+
+func writeUsersFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUsersReload(t *testing.T) {
+	u := loadTestUsers(t)
+	original, _ := u.Get("admin")
+
+	// A manual edit (or a copied auth.json) is applied without a restart.
+	writeUsersFile(t, u.File, `{"admin":{"type":"admin","password":"admin-secret"},"bob":{"type":"guest","password":"bob-secret"}}`)
+	if err := u.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := u.Authenticate("admin", "original-secret"); ok {
+		t.Fatal("old password accepted after reload")
+	}
+	admin, ok := u.Authenticate("admin", "admin-secret")
+	if !ok {
+		t.Fatal("reloaded password rejected")
+	}
+	if admin.AuthVersion == original.AuthVersion {
+		t.Fatal("reload did not refresh the credential version")
+	}
+	if _, ok := u.Authenticate("bob", "bob-secret"); !ok {
+		t.Fatal("new user missing after reload")
+	}
+
+	// A half-written file keeps the last good table serving requests.
+	writeUsersFile(t, u.File, `{"admin":`)
+	if err := u.Reload(); err == nil {
+		t.Fatal("corrupt reload accepted")
+	}
+	if _, ok := u.Authenticate("admin", "admin-secret"); !ok {
+		t.Fatal("corrupt reload dropped credentials")
+	}
+
+	// Deleting auth.json is not a reload trigger either.
+	if err := os.Remove(u.File); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.Reload(); err == nil {
+		t.Fatal("missing file reload accepted")
+	}
+	if _, ok := u.Get("admin"); !ok {
+		t.Fatal("missing file dropped credentials")
+	}
+}
+
+func TestUsersReloadIfChanged(t *testing.T) {
+	u := loadTestUsers(t)
+	changed, err := u.ReloadIfChanged()
+	if err != nil || changed {
+		t.Fatalf("unchanged file reloaded: changed=%v err=%v", changed, err)
+	}
+
+	writeUsersFile(t, u.File, `{"admin":{"type":"admin","password":"rotated-secret"}}`)
+	changed, err = u.ReloadIfChanged()
+	if err != nil || !changed {
+		t.Fatalf("changed file not reloaded: changed=%v err=%v", changed, err)
+	}
+	if _, ok := u.Authenticate("admin", "rotated-secret"); !ok {
+		t.Fatal("rotated password rejected")
+	}
+
+	// The reload recorded the new signature, so the next tick is a no-op.
+	changed, err = u.ReloadIfChanged()
+	if err != nil || changed {
+		t.Fatalf("signature not recorded: changed=%v err=%v", changed, err)
+	}
+
+	// A dashboard write updates the signature too; it must not look like an
+	// external edit and force a reload of the process's own change.
+	if err := u.SetPass("admin", "rotated-secret", "again-secret"); err != nil {
+		t.Fatal(err)
+	}
+	changed, err = u.ReloadIfChanged()
+	if err != nil || changed {
+		t.Fatalf("own save triggered a reload: changed=%v err=%v", changed, err)
+	}
+
+	// A broken edit is reported once and keeps the current table.
+	writeUsersFile(t, u.File, `{"admin":`)
+	changed, err = u.ReloadIfChanged()
+	if err == nil || changed {
+		t.Fatalf("corrupt change accepted: changed=%v err=%v", changed, err)
+	}
+	if _, ok := u.Authenticate("admin", "again-secret"); !ok {
+		t.Fatal("corrupt change dropped credentials")
+	}
+	// The failed revision is remembered; an identical file does not retry.
+	if _, err = u.ReloadIfChanged(); err != nil {
+		t.Fatalf("failed revision retried: %v", err)
+	}
+}
+
+func TestWatchAuthFile(t *testing.T) {
+	interval := authReloadInterval
+	authReloadInterval = 10 * time.Millisecond
+	defer func() { authReloadInterval = interval }()
+
+	path := filepath.Join(t.TempDir(), "auth.json")
+	writeUsersFile(t, path, `{"admin":{"type":"admin","password":"first-secret"}}`)
+	users := &Users{}
+	if err := users.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Users: users, Done: make(chan bool)}
+	s.watchAuthFile(path)
+	defer close(s.Done)
+
+	writeUsersFile(t, path, `{"admin":{"type":"admin","password":"second-secret"},"bob":{"type":"guest","password":"bob-secret"}}`)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := users.Authenticate("bob", "bob-secret"); ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("watcher did not hot-reload auth.json")
 }
 
 func TestUpdateUserRoleAssignmentsAndPassword(t *testing.T) {

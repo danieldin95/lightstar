@@ -63,11 +63,17 @@ var SERVICE = Service{
 	Ticker: time.NewTicker(2 * time.Second),
 }
 
+// authReloadInterval is how often the credential file is checked for changes.
+// Polling one stat is cheap and works the same on every platform without a
+// file-watcher dependency. It is a variable so tests can shorten it.
+var authReloadInterval = 2 * time.Second
+
 func (s *Service) Load(path string) error {
 	s.Path = path
 	if err := s.Users.Load(path + "/auth.json"); err != nil {
 		return err
 	}
+	s.watchAuthFile(path + "/auth.json")
 	if err := s.Permission.Load(path + "/permission.json"); err != nil {
 		libstar.Error("Service.Load.Permission %s", err)
 	}
@@ -121,6 +127,32 @@ func (s *Service) Load(path string) error {
 		libstar.Error("Service.Load.Cluster %s", err)
 	}
 	return nil
+}
+
+// watchAuthFile hot-reloads auth.json for the life of the process: an offline
+// password reset, a copied user file or a manual edit takes effect within one
+// interval without restarting the daemon. A broken or missing file keeps the
+// previous credentials serving requests.
+func (s *Service) watchAuthFile(file string) {
+	go func() {
+		ticker := time.NewTicker(authReloadInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-s.Done:
+				return
+			case <-ticker.C:
+				reloaded, err := s.Users.ReloadIfChanged()
+				if err != nil {
+					libstar.Warn("Service.authReload %s: %v", file, err)
+					continue
+				}
+				if reloaded {
+					libstar.Info("Service.authReload %s: credentials reloaded", file)
+				}
+			}
+		}
+	}()
 }
 
 func (s *Service) Flush() {

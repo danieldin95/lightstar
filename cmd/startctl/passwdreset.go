@@ -25,8 +25,8 @@ const passwordAlphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ234567
 
 // passwdReset resets a local account password without the old password. It is
 // the break-glass path when auth.json only contains a bcrypt hash and the
-// administrator forgot the plaintext. The service must be stopped (or restarted
-// afterwards) because users are loaded into memory at startup.
+// administrator forgot the plaintext. A running service hot-reloads auth.json
+// within a couple of seconds, so no restart is required.
 func (c *commands) passwdReset(args []string) int {
 	fs := flag.NewFlagSet("passwd-reset", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -38,8 +38,9 @@ func (c *commands) passwdReset(args []string) int {
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: startctl passwd-reset [--conf <dir>|--auth-file <file>] [--user <name>] [--generate] [--hash]")
 		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintln(os.Stderr, "Reset a forgotten local account password offline. The service must be restarted")
-		fmt.Fprintln(os.Stderr, "afterwards; the new credential version also invalidates existing sessions.")
+		fmt.Fprintln(os.Stderr, "Reset a forgotten local account password offline. A running service hot-reloads")
+		fmt.Fprintln(os.Stderr, "auth.json within a couple of seconds; the new credential version also")
+		fmt.Fprintln(os.Stderr, "invalidates existing sessions.")
 		fmt.Fprintln(os.Stderr, "With --hash the password, bcrypt hash and authVersion are printed without touching")
 		fmt.Fprintln(os.Stderr, "auth.json, so the two fields can be pasted in by hand.")
 	}
@@ -125,10 +126,10 @@ func (c *commands) printPasswordReset(user, path, password string, generated boo
 	fmt.Printf("authVersion   %s\n", version)
 	if path != "" {
 		fmt.Println()
-		fmt.Println("The new password takes effect after LightStar restarts; existing sessions are invalidated.")
+		fmt.Println("The new password takes effect within a couple of seconds; existing sessions are invalidated.")
 	} else {
 		fmt.Println()
-		fmt.Println("Set passwordHash and authVersion for this user in auth.json, then restart LightStar.")
+		fmt.Println("Set passwordHash and authVersion in auth.json; a running LightStar hot-reloads it.")
 	}
 	return 0
 }

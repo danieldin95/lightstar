@@ -194,8 +194,11 @@ volume and prints the generated password once:
 ```bash
 docker exec lightstar /usr/bin/startctl passwd-reset \
   --conf /etc/lightstar --user admin --generate
-docker restart lightstar
 ```
+
+The running container hot-reloads the file within about two seconds, so no
+restart is needed. A missing or half-written file keeps the previous
+credentials serving requests, so an incomplete edit cannot lock anyone out.
 
 Add `--hash` to print the hash and credential version without writing the file
 (for example when maintaining `auth.json` by hand).

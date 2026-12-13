@@ -144,10 +144,11 @@ Web Dashboard 管理客户机生命周期与设备、快照、存储、虚拟网
 
 `auth.json` 只保存 bcrypt 哈希，忘记密码后无法从文件恢复。可离线重置：
 `startctl passwd-reset --conf /etc/lightstar --user admin --generate` 会写入新的
-哈希和凭据版本，并只打印一次生成的密码，之后重启 LightStar 生效。容器部署可执行
+哈希和凭据版本，并只打印一次生成的密码；运行中的 LightStar 会在约 2 秒内热加载
+`auth.json`，无需重启（凭据版本轮换仍会使旧会话失效）。容器部署可执行
 `docker exec lightstar /usr/bin/startctl passwd-reset --conf /etc/lightstar
---user admin --generate`，再 `docker restart lightstar`；加 `--hash` 只打印哈希
-和凭据版本，不修改 `auth.json`。
+--user admin --generate`，容器会自动生效；加 `--hash` 只打印哈希和凭据版本，不
+修改 `auth.json`。
 
 Dashboard 还包含 **自动化中心**（实例模板、镜像库、项目环境、部署密钥、任务中心），
 每个客户机详情页也提供 SSH 接入面板。API 访问令牌归入用户管理：**用户** 页面的

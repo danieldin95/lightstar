@@ -179,8 +179,10 @@ bcrypt 哈希和凭据版本，并只打印一次生成的密码：
 ```bash
 docker exec lightstar /usr/bin/startctl passwd-reset \
   --conf /etc/lightstar --user admin --generate
-docker restart lightstar
 ```
+
+运行中的容器会在约 2 秒内热加载该文件，无需重启。文件缺失或只写了一半时，服务会
+继续使用上一份可用凭据，编辑失误不会把任何人锁在外面。
 
 加 `--hash` 则只打印哈希和凭据版本，不写文件（适合手工维护 `auth.json`）。
 

@@ -151,14 +151,14 @@ sudo LIGHTSTAR_NEW_PASSWORD='<新密码>' \
 sudo startctl passwd-reset --hash --generate
 ```
 
-命令会原子写入 `auth.json`（`0600`）：替换 `passwordHash`、轮换 `authVersion`，并删除遗留的明文 `password`/`session` 字段，因此该账号现有会话全部失效；重启 LightStar 后新密码生效。容器部署可在容器内执行：
+命令会原子写入 `auth.json`（`0600`）：替换 `passwordHash`、轮换 `authVersion`，并删除遗留的明文 `password`/`session` 字段，因此该账号现有会话全部失效；运行中的 LightStar（节点或 PolarStar）会在 2 秒内热加载 `auth.json`，无需重启即生效（服务已停止时下次启动生效）。容器部署可在容器内执行：
 
 ```bash
 docker exec lightstar /usr/bin/startctl passwd-reset --conf /etc/lightstar --user admin --generate
-docker restart lightstar
+# 运行中的容器会在 2 秒内自动热加载，无需重启
 ```
 
-`--hash` 不读取也不写文件，适合手工维护 `auth.json`；记得同时替换 `passwordHash` 和 `authVersion`。手工方式仍然可用：停止服务，删除该用户的 `passwordHash` 和 `authVersion`，设置新的 `password` 后重启，由启动迁移重新生成哈希。哈希格式的配置文件不兼容旧版 LightStar 二进制。
+`--hash` 不读取也不写文件，适合手工维护 `auth.json`；记得同时替换 `passwordHash` 和 `authVersion`。手工方式仍然可用：直接编辑 `auth.json`（写入新的 `password`，或同时替换 `passwordHash` 和 `authVersion`），运行中的服务会在 2 秒内热加载并完成迁移；文件解析失败或文件不存在时继续使用内存中的上一份凭据，不会把操作者锁在门外。哈希格式的配置文件不兼容旧版 LightStar 二进制。
 
 ### 会话与凭据安全
 

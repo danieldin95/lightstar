@@ -166,10 +166,12 @@ authentication, commands, scripting, and troubleshooting.
 `auth.json` stores only bcrypt hashes, so a forgotten password cannot be
 recovered. Reset it offline instead: `startctl passwd-reset --conf
 /etc/lightstar --user admin --generate` writes a new hash and credential
-version and prints the generated password once; restart LightStar afterwards.
-In the container run `docker exec lightstar /usr/bin/startctl passwd-reset
---conf /etc/lightstar --user admin --generate` and then `docker restart
-lightstar`. Add `--hash` to print the hash and version without touching
+version and prints the generated password once. A running LightStar
+hot-reloads the file within about two seconds, so no restart is needed; the
+new credential version still invalidates existing sessions. In the container
+run `docker exec lightstar /usr/bin/startctl passwd-reset --conf
+/etc/lightstar --user admin --generate` and the container picks the change up
+automatically. Add `--hash` to print the hash and version without touching
 `auth.json`.
 
 The Dashboard also has an **Automation Center** with **Guest Templates**, an

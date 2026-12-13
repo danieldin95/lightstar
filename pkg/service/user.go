@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"golang.org/x/crypto/bcrypt"
@@ -16,6 +17,11 @@ type Users struct {
 	Lock  sync.RWMutex
 	File  string
 	Users map[string]*schema.User `json:"user"`
+
+	// Signature of the credential file as last loaded or saved, guarded by
+	// Lock. The watcher only re-reads the file when it changed.
+	modTime time.Time
+	size    int64
 }
 
 const maxPasswordLen = 72
@@ -23,7 +29,17 @@ const maxPasswordLen = 72
 func (u *Users) Save() error {
 	u.Lock.Lock()
 	defer u.Lock.Unlock()
-	return savePrivateJSON(u.File, u.Users)
+	return u.saveLocked()
+}
+
+// saveLocked writes the table and records the file signature, so a change made
+// by this process is not mistaken for an external edit by the watcher.
+func (u *Users) saveLocked() error {
+	if err := savePrivateJSON(u.File, u.Users); err != nil {
+		return err
+	}
+	u.recordSignatureLocked()
+	return nil
 }
 
 func (u *Users) Load(file string) error {
@@ -32,13 +48,96 @@ func (u *Users) Load(file string) error {
 	// Do not serve partially loaded or unmigrated credentials on failure.
 	u.Users = make(map[string]*schema.User)
 	u.File = file
-	data, err := os.ReadFile(file)
+	users, err := parseUserFile(file)
 	if err != nil {
 		return err
 	}
+	// Also tightens permissions on existing installations; no plaintext backup.
+	if err := savePrivateJSON(file, users); err != nil {
+		return err
+	}
+	u.Users = users
+	u.recordSignatureLocked()
+	return nil
+}
+
+// Reload re-reads the credential file and swaps the table only when the file
+// parses and every record is valid. Unlike Load it keeps the current table on
+// failure: a half-written file must not lock an operator out, and a reload can
+// also be triggered by an external writer at any moment.
+func (u *Users) Reload() error {
+	u.Lock.Lock()
+	defer u.Lock.Unlock()
+	if u.File == "" {
+		return nil
+	}
+	users, err := parseUserFile(u.File)
+	if err != nil {
+		return err
+	}
+	if err := savePrivateJSON(u.File, users); err != nil {
+		return err
+	}
+	u.Users = users
+	u.recordSignatureLocked()
+	return nil
+}
+
+// ReloadIfChanged reloads the credential file when its size or modification
+// time changed, and reports whether the table was replaced. A missing file or a
+// parse failure keeps the current table serving requests.
+func (u *Users) ReloadIfChanged() (bool, error) {
+	u.Lock.Lock()
+	defer u.Lock.Unlock()
+	if u.File == "" {
+		return false, nil
+	}
+	info, err := os.Stat(u.File)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if info.ModTime().Equal(u.modTime) && info.Size() == u.size {
+		return false, nil
+	}
+	users, err := parseUserFile(u.File)
+	if err != nil {
+		// Remember the broken revision so the watcher logs the failure once
+		// instead of every tick; the next operator edit changes it again.
+		u.modTime, u.size = info.ModTime(), info.Size()
+		return false, err
+	}
+	if err := savePrivateJSON(u.File, users); err != nil {
+		// A read-only or full volume has to log once, not every tick; the
+		// current table keeps serving and the next file edit retries.
+		u.modTime, u.size = info.ModTime(), info.Size()
+		return false, err
+	}
+	u.Users = users
+	u.recordSignatureLocked()
+	return true, nil
+}
+
+func (u *Users) recordSignatureLocked() {
+	info, err := os.Stat(u.File)
+	if err != nil {
+		return
+	}
+	u.modTime, u.size = info.ModTime(), info.Size()
+}
+
+// parseUserFile reads and validates one credential file and performs the same
+// in-memory migration as the startup load, without touching the live table.
+func parseUserFile(file string) (map[string]*schema.User, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
 	users := make(map[string]*schema.User)
 	if err := json.Unmarshal(data, &users); err != nil {
-		return err
+		return nil, err
 	}
 	for name, user := range users {
 		if user == nil {
@@ -57,31 +156,26 @@ func (u *Users) Load(file string) error {
 		user.Token, user.TokenId = "", ""
 		if user.PasswordHash == "" {
 			if user.Password == "" {
-				return fmt.Errorf("user %q: password is required", name)
+				return nil, fmt.Errorf("user %q: password is required", name)
 			}
 			hash, err := bcrypt.GenerateFromPassword([]byte(user.Password), bcrypt.DefaultCost)
 			if err != nil {
-				return fmt.Errorf("migrate password for %q: %w", name, err)
+				return nil, fmt.Errorf("migrate password for %q: %w", name, err)
 			}
 			user.PasswordHash = string(hash)
 		}
 		if _, err := bcrypt.Cost([]byte(user.PasswordHash)); err != nil {
-			return fmt.Errorf("invalid password hash for %q", name)
+			return nil, fmt.Errorf("invalid password hash for %q", name)
 		}
 		user.Password = ""
 		if user.AuthVersion == "" {
 			user.AuthVersion, err = NewToken()
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	// Also tightens permissions on existing installations; no plaintext backup.
-	if err := savePrivateJSON(file, users); err != nil {
-		return err
-	}
-	u.Users = users
-	return nil
+	return users, nil
 }
 
 func (u *Users) Add(v *schema.User) error {
@@ -119,7 +213,7 @@ func (u *Users) Add(v *schema.User) error {
 		return fmt.Errorf("user already exists")
 	}
 	u.Users[user.Name] = &user
-	if err := savePrivateJSON(u.File, u.Users); err != nil {
+	if err := u.saveLocked(); err != nil {
 		delete(u.Users, user.Name)
 		return err
 	}
@@ -137,7 +231,7 @@ func (u *Users) Del(name string) error {
 		return fmt.Errorf("cannot remove the last administrator")
 	}
 	delete(u.Users, name)
-	if err := savePrivateJSON(u.File, u.Users); err != nil {
+	if err := u.saveLocked(); err != nil {
 		u.Users[name] = old
 		return err
 	}
@@ -193,7 +287,7 @@ func (u *Users) SetPass(name, old, password string) error {
 	updated.Password, updated.PasswordHash, updated.AuthVersion = "", string(hash), version
 	updated.Token, updated.TokenId, updated.Scopes, updated.Groups = "", "", nil, nil
 	u.Users[name] = &updated
-	if err := savePrivateJSON(u.File, u.Users); err != nil {
+	if err := u.saveLocked(); err != nil {
 		u.Users[name] = current
 		return err
 	}
@@ -312,7 +406,7 @@ func (u *Users) Update(name, role string, instances []string, password string) e
 		updated.PasswordHash = string(hash)
 	}
 	u.Users[name] = &updated
-	if err := savePrivateJSON(u.File, u.Users); err != nil {
+	if err := u.saveLocked(); err != nil {
 		u.Users[name] = old
 		return err
 	}
