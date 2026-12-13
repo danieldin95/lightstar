@@ -118,6 +118,14 @@ docker compose -f docker/docker-compose.yml \
 
 节点用带 `node-service` scope 的 service token 登记一次即可
 （`startctl cluster node add`）；没有管理面时节点也能独立工作。
+自签名实验节点可用 `--insecure` 按节点跳过 TLS 校验；没有联邦面的 2.0.1 节点
+可用 `--auth legacy_basic --username … --password …` 只读接入。
+PolarStar 自己用户库里 `guest` 角色的账号也能登录，但只是**只读观察者**：
+能看到统一视图，看不到也不会执行写操作、用户/token 管理、通用代理与控制台。
+
+集群自动化（跨节点环境/拓扑编排）建立在同一控制面之上，范围与阶段见
+[多节点自动化与拓扑环境设计](docs/automation-multi-node.md)（Phase A 单成员集群
+环境；跨节点 VXLAN 拓扑属 Phase C）。
 
 ### 升级
 

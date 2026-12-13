@@ -134,12 +134,18 @@ func TestClusterInstanceForwarding(t *testing.T) {
 		t.Fatalf("read forwarded a body: %q", request.Body)
 	}
 
-	// The node is required because instance ids are node scoped.
+	// Without ?node= the manager resolves the UUID across the cluster.
 	w := call("GET", "http://lightstar/api/v1/cluster/instances/uuid-1", "")
-	if w.Code != http.StatusBadRequest || decodeError(t, w.Body.String()).Error.Code != "ambiguous_node" {
-		t.Fatalf("missing node = %d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK {
+		t.Fatalf("uuid resolution = %d %s", w.Code, w.Body.String())
 	}
-	expectNoCapturedRequest(t, captured)
+	if resolved := decodeClusterInstance(t, w); resolved.Node != "node-a" {
+		t.Fatalf("resolved node = %q", resolved.Node)
+	}
+	request = nextCapturedRequest(t, captured)
+	if request.Path != "/api/v1/node/instances/uuid-1" {
+		t.Fatalf("resolution forwarded = %s", request.Path)
+	}
 
 	w = call("GET", "http://lightstar/api/v1/cluster/instances/uuid-1?node=missing", "")
 	if w.Code != http.StatusNotFound || decodeError(t, w.Body.String()).Error.Code != "node_not_found" {
@@ -156,19 +162,22 @@ func TestClusterInstanceForwarding(t *testing.T) {
 	cases := []struct {
 		name       string
 		status     int
+		state      string
 		wantStatus int
 		wantCode   string
 	}{
-		{"node error", http.StatusInternalServerError, http.StatusBadGateway, "node_error"},
-		{"node auth", http.StatusUnauthorized, http.StatusBadGateway, "node_auth"},
-		{"node missing surface", http.StatusNotFound, http.StatusBadGateway, "capability_missing"},
+		{"node error", http.StatusInternalServerError, schema.NodeStateReady, http.StatusBadGateway, "node_error"},
+		{"node auth", http.StatusUnauthorized, schema.NodeStateReady, http.StatusBadGateway, "node_auth"},
+		{"node missing surface", http.StatusNotFound, schema.NodeStateLegacy, http.StatusBadGateway, "capability_missing"},
+		{"instance missing", http.StatusNotFound, schema.NodeStateReady, http.StatusNotFound, "instance_not_found"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			server, _ := fakeFederationNode(t, map[string]http.HandlerFunc{
 				"GET /api/v1/node/instances/uuid-1": statusReply(c.status, "node failure"),
 			})
-			injectNode(t, cluster, schema.ClusterNode{Name: "node-x", URL: server.URL, Token: "tok"})
+			injectNode(t, cluster, schema.ClusterNode{Name: "node-x", URL: server.URL, Token: "tok",
+				Status: schema.NodeStatus{State: c.state}})
 			w := serveAPI(router, basicRequest("GET", "http://lightstar/api/v1/cluster/instances/uuid-1?node=node-x", "admin", password, ""))
 			if w.Code != c.wantStatus || decodeError(t, w.Body.String()).Error.Code != c.wantCode {
 				t.Fatalf("%s = %d %s", c.name, w.Code, w.Body.String())
@@ -644,7 +653,11 @@ func TestClusterDatastoreVolumeDeleteForwarding(t *testing.T) {
 	cluster := clusterApiFixture(t)
 	router := federationRouter()
 	server, captured := fakeFederationNode(t, map[string]http.HandlerFunc{
-		"DELETE /api/v1/node/datastores/datastore@01/volumes/vol-1": jsonReply(map[string]interface{}{"code": 0, "message": "success"}),
+		"DELETE /api/v1/node/datastores/datastore@01/volumes/vol-1":      jsonReply(map[string]interface{}{"code": 0, "message": "success"}),
+		"DELETE /api/v1/node/datastores/datastore@01/volumes/nested.img": jsonReply(map[string]interface{}{"code": 0, "message": "success"}),
+		"GET /api/v1/node/datastores/datastore@01/volumes": jsonReply(schema.Volumes{Items: []schema.Volume{
+			{Name: "nested.img", Type: "file", Capacity: 1024, Allocation: 512},
+		}}),
 	})
 	injectNode(t, cluster, schema.ClusterNode{Name: "node-a", URL: server.URL, Token: "lst_node_a"})
 	call := func(target string) *httptest.ResponseRecorder {
@@ -659,6 +672,30 @@ func TestClusterDatastoreVolumeDeleteForwarding(t *testing.T) {
 	if request.Method != http.MethodDelete ||
 		request.Path != "/api/v1/node/datastores/datastore@01/volumes/vol-1" || request.Body != "" {
 		t.Fatalf("forwarded request = %s %s %q", request.Method, request.Path, request.Body)
+	}
+
+	// A nested directory is forwarded as ?directory=..., for both listing and
+	// deletion. The manager must not flatten it into the volume name.
+	w = serveAPI(router, basicRequest("GET",
+		"http://lightstar/api/v1/cluster/datastores/datastore@01/volumes?node=node-a&directory=dir-1",
+		"admin", password, ""))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "nested.img") {
+		t.Fatalf("directory list = %d %s", w.Code, w.Body.String())
+	}
+	request = nextCapturedRequest(t, captured)
+	if request.Method != http.MethodGet || request.Path != "/api/v1/node/datastores/datastore@01/volumes" ||
+		request.RawQuery != "directory=dir-1" {
+		t.Fatalf("forwarded directory list = %s %s?%s", request.Method, request.Path, request.RawQuery)
+	}
+	w = call("/api/v1/cluster/datastores/datastore@01/volumes/nested.img?node=node-a&directory=dir-1")
+	if w.Code != http.StatusOK {
+		t.Fatalf("nested delete = %d %s", w.Code, w.Body.String())
+	}
+	request = nextCapturedRequest(t, captured)
+	if request.Method != http.MethodDelete ||
+		request.Path != "/api/v1/node/datastores/datastore@01/volumes/nested.img" ||
+		request.RawQuery != "directory=dir-1" {
+		t.Fatalf("forwarded nested delete = %s %s?%s", request.Method, request.Path, request.RawQuery)
 	}
 
 	w = call("/api/v1/cluster/datastores/datastore@01/volumes/vol-1")

@@ -33,7 +33,12 @@
   - [SSH 接入与端口映射](#ssh-接入与端口映射)
   - [项目环境（Secret + Environment）](#项目环境secret--environment)
   - [标签、幂等与批量（REST v1）](#标签幂等与批量rest-v1)
-- [11. 常见问题](#11-常见问题)
+- [11. 集群管理（PolarStar）](#11-集群管理polarstar)
+  - [节点登记与认证](#节点登记与认证)
+  - [生命周期动作](#生命周期动作)
+  - [集群环境（Phase A）](#集群环境phase-a)
+  - [聚合视图与单实例查询](#聚合视图与单实例查询)
+- [12. 常见问题](#12-常见问题)
 <!-- /TOC -->
 
 ## 1. 安装与首次连接
@@ -191,7 +196,7 @@ startctl --url https://lightstar.example.com:10010 --verify hyper
 startctl --url https://lightstar.example.com:10010 --json guest list
 ```
 
-CLI 一次只面向一个 LightStar 节点。需要统一管理多个节点时使用 PolarStar 集群管理器，见[多节点管理](multi-node-management.md)。
+CLI 一次只面向一个 LightStar 节点；需要统一管理多个节点时用 `startctl --url <PolarStar>:10011 cluster …`（见 §11 与[多节点管理](multi-node-management.md)）。
 
 ## 4. 虚拟机
 
@@ -499,15 +504,20 @@ startctl token create ci --scope instance-write --expires 24h
 
 # 集群管理面接入节点：node-service 预设一次授予全部 node scope
 startctl token create polarstar-node --scope node-service --expires 720h
+
+# 管理面（PolarStar 10011）的 CI/AI token：cluster-read 只读，cluster-write 读写
+startctl --url https://<manager>:10011 token create cluster-ci --scope cluster-read --expires 24h
+startctl --url https://<manager>:10011 token create cluster-ops --scope cluster-write --expires 24h
 # 输出中的 token 只显示一次，请立即保存
 export LIGHTSTAR_TOKEN=lst_...
 startctl --token "$LIGHTSTAR_TOKEN" health
 ```
 
 - 也可以使用全局参数 `--token`；设置后不再需要密码或会话。
-- 权限组：`instance-read`（客户机实例只读，展开为 `instance:r`）、`instance-write`（客户机实例读写，`instance:rw`）、`catalog-read`（目录与部署密钥只读，`template:r`、`image:r`、`secret:r`）、`catalog-write`（目录与部署密钥读写，`template:rw`、`image:rw`、`secret:rw`）、`node-service`（节点联邦，`node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`）。Dashboard 显示实际能力名称；旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受。权限组可直接作为 `--scope` 或 `--group` 使用，也可与下面的细粒度 scope 混用（创建时展开并去重）；`token create` 会额外输出展开后的 scope 与匹配的 `groups`，`token list` 有 `GROUPS` 列，`token whoami` 同时显示 `groups` 与 scopes。
-- scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`secret:r`、`secret:rw`、`node:identity:r`、`node:facts:r`、`node:instances:r`、`node:instances:rw`、`node:networks:r`、`node:networks:rw`、`node:datastores:r`、`node:datastores:rw`、`node:catalog:r`、`admin`。
-- scope 强制点：实例写接口需要 `instance:rw`；镜像注册/删除需要 `image:rw`；模板创建/删除需要 `template:rw`；deploy-key secret 的读取需要 `secret:r`，创建/删除需要 `secret:rw`；Token 管理仍要求管理员且具备 `admin` scope。`admin` scope 覆盖全部资源。
+- 权限组：`instance-read`（客户机实例只读，展开为 `instance:r`）、`instance-write`（客户机实例读写，`instance:rw`）、`catalog-read`（目录与部署密钥只读，`template:r`、`image:r`、`secret:r`）、`catalog-write`（目录与部署密钥读写，`template:rw`、`image:rw`、`secret:rw`）、`node-service`（节点联邦 + 管理面 Catalog 代理，`node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`、`template:r/rw`、`image:r/rw`、`secret:r/rw`）、`cluster-read`（管理面只读，`cluster:r`）、`cluster-write`（管理面读写，`cluster:r`+`cluster:rw`）。Dashboard 显示实际能力名称；旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受。权限组可直接作为 `--scope` 或 `--group` 使用，也可与下面的细粒度 scope 混用（创建时展开并去重）；`token create` 会额外输出展开后的 scope 与匹配的 `groups`，`token list` 有 `GROUPS` 列，`token whoami` 同时显示 `groups` 与 scopes。
+- scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`secret:r`、`secret:rw`、`node:identity:r`、`node:facts:r`、`node:instances:r`、`node:instances:rw`、`node:networks:r`、`node:networks:rw`、`node:datastores:r`、`node:datastores:rw`、`node:catalog:r`、`cluster:r`、`cluster:rw`、`admin`。
+- scope 强制点：实例写接口需要 `instance:rw`；镜像注册/删除需要 `image:rw`；模板创建/删除需要 `template:rw`；deploy-key secret 的读取需要 `secret:r`，创建/删除需要 `secret:rw`；Token 管理仍要求管理员且具备 `admin` scope。`admin` scope 覆盖全部资源。管理面的 `/api/v1/nodes*` 与 `/api/v1/cluster*`：`GET/HEAD` 需要 `cluster:r`，写需要 `cluster:rw`（管理员会话不受这些 scope 限制）；节点 service token 的 `node:*` scope 与管理面用户 token 是两套凭据。
+- **角色隔离**：`cluster-read`/`cluster-write` 只在 PolarStar（10011）有效，管理面自己的 Token API 在 10011 的 `/api/v1/token`，所以请用 `startctl --url https://<manager>:10011 token create ...` 创建；节点（10010）的 Token API 会拒绝 `cluster:*`，节点 Dashboard 的 Token 页面也不再显示这两个预设组。反过来，PolarStar 的 Token API 会拒绝 `instance:*`/`node:*` 等节点侧 scope。PolarStar Dashboard 的 Users 页（Users/Access Tokens 两个标签）使用管理面自己的用户与 Token 库，Token 弹窗只显示 cluster 预设。Catalog 页为跨节点聚合只读视图（`/api/v1/cluster/templates|images|secrets|node-tasks`，每条带 `node`），节点侧创建/删除仍在节点 Automation Center。
 - 镜像/模板的读接口对已认证身份开放；`template:r`、`image:r` 目前不改变读取权限，保留给未来的按资源读取隔离。secret 的读接口要求 `secret:r` 或 `secret:rw`。
 - `token whoami` 读取当前 Token 的名称、owner、scope 与过期时间（`GET /api/v1/token/self`），非管理员 Token 也能用，便于 CI 自检。
 - `token list` 只显示元信息（不含明文与哈希）；`token delete <id>` 立即吊销，吊销后携带该 token 的请求返回 401。
@@ -678,7 +688,104 @@ startctl task delete <taskId>
 
 `task delete` 对应 `DELETE /api/v1/task/{id}`，仅删除已完成或失败的任务记录，保留已创建的实例和项目环境；等待中、执行中的任务返回 409 `task_active`。任务所有者或管理员可删除，Token 需要 `instance:rw` 或 `admin` scope。删除结果会持久化；持久化失败时返回错误并保留记录。任务在服务重启后恢复，未完成任务会标记为失败；事件仅保存在进程内。实例最终状态以 `guest show` 或 REST API 查询为准。
 
-## 11. 常见问题
+## 11. 集群管理（PolarStar）
+
+PolarStar 是独立的集群管理面（默认监听 10011）。`startctl cluster …` 只连接管理面，不直连节点；节点自身的命令（`guest`/`network`/`datastore` 等）仍指向节点 10010。管理面使用管理员会话，或带 `cluster:r`/`cluster:rw` 的用户 token：
+
+```bash
+# 管理员会话
+startctl --url https://<manager>:10011 --user admin --password '<password>' cluster node list
+
+# 用户 token：cluster-read/cluster-write 预设组，或细粒度 cluster:r / cluster:rw
+export LIGHTSTAR_TOKEN=lst_...
+startctl --url https://<manager>:10011 --token "$LIGHTSTAR_TOKEN" cluster instances
+```
+
+### 节点登记与认证
+
+```bash
+# 标准节点：service token（节点侧 startctl token create polarstar-node --scope node-service）
+startctl --url https://<manager>:10011 cluster node add --name node-a \
+  --url https://10.0.0.11:10010 --token lst_xxx --label site=sh-a
+
+# 自签名/实验证书：只对这一个节点跳过 TLS 校验（仅 https 节点可用）
+startctl --url https://<manager>:10011 cluster node add --name node-a \
+  --url https://10.0.0.11:10010 --token lst_xxx --insecure
+
+# 2.0.1 老节点：用节点管理员 Basic 凭据登记，只读接入
+startctl --url https://<manager>:10011 cluster node add --name node-old \
+  --url https://10.0.0.12:10010 --auth legacy_basic --username admin --password '<node-password>'
+```
+
+- `--auth service_token`（默认）用 Bearer token；`--auth legacy_basic` 用 HTTP Basic，只用于没有联邦面的 2.0.1 节点，接入成功时状态为 `legacy`、只读：manager 通用代理仅允许 `GET/HEAD` 且限节点 `/api/`，代理写请求返回 409 `node_read_only`；节点没有联邦写接口，typed 集群写会以 `capability_missing` 失败。`--token` 与 `--auth legacy_basic` 不能同时使用。
+- `--insecure` 按节点保存，只对 `https://` URL 生效；不指定时沿用 PolarStar 进程的 `-cluster:insecure`（实验兜底）。生产建议给 PolarStar 配置 `-cluster:ca`。
+- 注意区分：`cluster node add`/`update --insecure` 是**命令参数**，写入节点注册表、只作用于 manager→该节点的调用；全局 `startctl --insecure`（默认 true）只影响 startctl 连接管理面/节点本身的 TLS 校验，两者互不替代（全局校验用 `--verify` 或 `--insecure=false` 开启）。
+- `cluster node update <name> …` 只发送显式给出的字段：`--insecure=false` 恢复证书校验；`--token`/`--password` 留空保留原凭据；`update` 还接受 `--role`、`--tenant`、`--capacity-cpu/--capacity-mem/--capacity-disk`（申报值，供展示与后续放置参考）。
+- `cluster node list` 显示名称、URL、认证方式、INSECURE、生命周期状态等；`cluster node show` 显示 role/tenant/capacity/reserved、labels 与凭据 ID。
+
+```bash
+startctl --url https://<manager>:10011 cluster node list
+startctl --url https://<manager>:10011 cluster node show node-a
+startctl --url https://<manager>:10011 cluster node facts node-a   # legacy 节点无 facts，只有 /api/health 探测结果
+startctl --url https://<manager>:10011 cluster node probe node-a
+```
+
+### 生命周期动作
+
+```bash
+startctl --url https://<manager>:10011 cluster node drain node-a
+startctl --url https://<manager>:10011 cluster node undrain node-a
+startctl --url https://<manager>:10011 cluster node maintenance node-a --enabled=true
+startctl --url https://<manager>:10011 cluster node maintenance node-a --enabled=false
+startctl --url https://<manager>:10011 cluster node quarantine node-a
+startctl --url https://<manager>:10011 cluster node release node-a
+```
+
+- 这些是**管理面状态**：`drain` 只改状态，不迁移、不阻断既有资源；放置联动属 P2，当前没有实际调度影响。
+- `maintenance` 期间聚合读继续，资源写（typed 写与通用代理）返回 409 `node_maintenance`；生命周期动作本身仍可用。
+- `quarantined` 期间该节点不参与代理与聚合读，聚合结果标记 `partial` 并带 `node_quarantined`；排查后用 `release` 解除。
+- `disable`/`enable` 仍然完全停用/恢复探测与聚合；`remove` 只注销注册表，不删除节点数据；节点仍上报实例时返回 409 `node_has_instances`，需显式 `remove <name> --force` 才注销。
+
+### 集群环境（Phase A）
+
+Phase A 的集群环境由 manager 托管：创建请求立即返回 `ct-` 任务，manager 负责放置（可显式 `--node`，否则选一个就绪且具备模板/镜像的节点），节点侧同步创建客户机。详见[多节点自动化与拓扑环境](automation-multi-node.md)。
+
+```bash
+# 创建：返回 cluster task id（ct-...）与 state；--json 输出原始 202 响应
+startctl --url https://<manager>:10011 cluster environment create --name app-dev \
+  --template ubuntu-24.04 --project-url git@github.com:acme/app.git \
+  --project-ref main --secret repo-key --ssh-key ~/.ssh/id_ed25519.pub \
+  --cpu 4 --mem 4096
+
+startctl --url https://<manager>:10011 cluster environment list  [--node <name>] [--limit N] [--offset N]
+startctl --url https://<manager>:10011 cluster environment show app-dev
+startctl --url https://<manager>:10011 cluster environment delete app-dev
+startctl --url https://<manager>:10011 cluster environment clone app-dev --name app-dev-2
+```
+
+- 权限：`create`/`delete`/`clone` 需要 `cluster:rw`（或管理员会话）；`list`/`show` 用 `cluster:r` 即可。
+- `create` 参数：`--name`、`--project-url` 必填；`--template` 与 `--image` 二选一（优先 `--template`）；可选 `--node`、`--clone linked|full`、`--project-ref`、`--project-path`、`--post-create`、`--secret`（节点上已存在的 deploy key 名）、`--ssh-key`（可重复，公钥文本或公钥文件路径）、`--cpu`、`--mem`（MiB，作为资源提示）。
+- `create`/`clone` 打印 `ct-` 任务 ID 与 `state`；任务进度可用 `curl -H "Authorization: Bearer $LIGHTSTAR_TOKEN" https://<manager>:10011/api/v1/cluster/tasks/<ct-id>` 查看（CLI 暂未提供 `cluster tasks` 子命令）。
+- `delete` 没有 `--force`；环境仍在创建中时 manager 返回 409，命令会把原因打印到 stderr，稍后重试即可。`clone` 沿用源环境的节点/模板/项目/SSH key，并创建新的 `ct-` 任务。
+- **命令区分**：`cluster environments`（复数、无子命令）仍是旧的**节点本地环境聚合只读列表**；`cluster environment <action>`（单数）才是 Phase A 的**托管集群环境** CRUD。
+- Phase A 只有单成员环境；多成员拓扑、跨节点网络（VXLAN）与拓扑编辑属 Phase B/C，见[多节点自动化与拓扑环境](automation-multi-node.md)。
+
+### 聚合视图与单实例查询
+
+```bash
+startctl --url https://<manager>:10011 cluster instances  [--node node-a] [--limit N] [--offset N]
+startctl --url https://<manager>:10011 cluster environments [--node node-a] [--limit N] [--offset N]
+startctl --url https://<manager>:10011 cluster health
+
+startctl --url https://<manager>:10011 cluster instance get <uuid> [--node node-a]
+startctl --url https://<manager>:10011 cluster instance by-name <name> --node node-a
+```
+
+- 聚合读在不可达/legacy 节点上返回 `partial`，命令会打印每节点错误；加全局 `--json` 可拿到完整 `metadata`/`errors`。
+- `cluster instance get` 省略 `--node` 时按 UUID 跨节点解析，重复 UUID 返回 409 `ambiguous_uuid`；`by-name` 的名称是节点作用域，必须带 `--node`，否则 409 `ambiguous_name`。
+- 其余资源的写操作走通用代理路径 `/api/v1/nodes/{node}/proxy/api/...`、`/proxy/ext/...`（`Idempotency-Key` 与 `X-LightStar-Request-Id` 透传）；目前 CLI 只提供上面的集群读取命令与节点管理命令，未按资源逐个封装。
+
+## 12. 常见问题
 
 | 现象 | 检查方式 |
 | --- | --- |
@@ -693,5 +800,8 @@ startctl task delete <taskId>
 | VF 已占用或无法确认占用 | 先解除原虚拟机绑定；查询失败时检查 libvirt 和虚拟机 XML，恢复后再试 |
 | 开机后资源未启动 | 查看服务日志及网络/存储状态；依赖失败会阻止后续启动阶段 |
 | `expected ...` 或选项未生效 | 检查全局选项是否位于命令前、创建选项是否位于资源名称后 |
+| `node_maintenance` / `node_quarantined` | 用 `cluster node show <name>` 查看生命周期状态；maintenance 下只允许读与生命周期动作，quarantined 需 `cluster node release <name>` 解除 |
+| `node_read_only` / legacy 节点写操作失败 | `legacy_basic` 节点只读：manager 代理写返回 409 `node_read_only`，typed 写因节点无联邦面返回 `capability_missing`；升级节点后改用 service token 登记，或经节点 10010 本地操作 |
+| `insecure only applies to https node urls` | `--insecure` 只适用于 `https://` 节点 URL；HTTP 节点无需该参数 |
 
 安装与部署参见 [项目 README](../README.zh-CN.md)、[容器部署指南](../docker/README.zh-CN.md) 和 [原生安装指南](../dist/README.zh-CN.md)。

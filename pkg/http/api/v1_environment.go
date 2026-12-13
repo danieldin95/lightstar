@@ -246,69 +246,65 @@ func (EnvV1) EnvironmentClone(w http.ResponseWriter, r *http.Request) {
 	createEnvironment(w, r, user, next)
 }
 
-// createEnvironment validates a create request and starts the sync or async
-// creation. Both POST /api/v1/environment and the clone endpoint share it.
-func createEnvironment(w http.ResponseWriter, r *http.Request, user schema.User, req schema.Environment) {
+// prepareEnvironmentPlan trims and validates a create request: name, template
+// or legacy image, project URL, SSH keys, clone mode and deploy key. It is the
+// single validation path shared by POST /api/v1/environment, the clone endpoint
+// and the node federation endpoint the cluster manager calls, so every caller
+// reports the same status and error codes. It returns an HTTP status and error
+// code plus the error when the request is invalid.
+func prepareEnvironmentPlan(req schema.Environment) (environmentPlan, int, string, error) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.Image = strings.TrimSpace(req.Image)
 	req.Project.Url = strings.TrimSpace(req.Project.Url)
 	if !service.ValidCatalogName(req.Name) {
-		ErrorJson(w, http.StatusBadRequest, "invalid_name", "a valid environment name is required")
-		return
+		return environmentPlan{}, http.StatusBadRequest, "invalid_name",
+			fmt.Errorf("a valid environment name is required")
 	}
 	if service.SERVICE.Environments != nil {
 		if _, exists := service.SERVICE.Environments.Get(req.Name); exists {
-			ErrorJson(w, http.StatusConflict, "already_exists", "environment "+req.Name+" already exists")
-			return
+			return environmentPlan{}, http.StatusConflict, "already_exists",
+				fmt.Errorf("environment %s already exists", req.Name)
 		}
 	}
 	req.Template = strings.TrimSpace(req.Template)
 	if req.Template != "" && req.Image != "" {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_template",
-			"template and image cannot be combined; template is the preferred source")
-		return
+		return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_template",
+			fmt.Errorf("template and image cannot be combined; template is the preferred source")
 	}
 	var template schema.Template
 	var image schema.Image
 	useTemplate := req.Template != ""
 	if useTemplate {
 		if service.SERVICE.Templates == nil {
-			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_template", "no templates are registered")
-			return
+			return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_template", fmt.Errorf("no templates are registered")
 		}
 		var exists bool
 		template, exists = service.SERVICE.Templates.Get(req.Template)
 		if !exists {
-			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_template",
-				"template "+req.Template+" does not exist")
-			return
+			return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_template",
+				fmt.Errorf("template %s does not exist", req.Template)
 		}
 		req.Image = template.Image
 	} else if req.Image != "" {
 		// Legacy clients may still send an image and explicit resources.
 		if service.SERVICE.Images == nil {
-			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_image", "no images are registered")
-			return
+			return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_image", fmt.Errorf("no images are registered")
 		}
 		var exists bool
 		image, exists = service.SERVICE.Images.Get(req.Image)
 		if !exists {
-			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_image", "image "+req.Image+" does not exist")
-			return
+			return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_image", fmt.Errorf("image %s does not exist", req.Image)
 		}
 	} else {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_template",
-			"template is required (image is accepted only for legacy clients)")
-		return
+		return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_template",
+			fmt.Errorf("template is required (image is accepted only for legacy clients)")
 	}
 	if req.Project.Url == "" {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_project", "project.url is required")
-		return
+		return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_project", fmt.Errorf("project.url is required")
 	}
 	for _, key := range req.SSHKeys {
 		if key = strings.TrimSpace(key); key != "" && !validSSHPublicKey(key) {
-			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_ssh_key", "invalid SSH public key")
-			return
+			return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_ssh_key", fmt.Errorf("invalid SSH public key")
 		}
 	}
 	clone := strings.TrimSpace(req.Clone)
@@ -316,39 +312,54 @@ func createEnvironment(w http.ResponseWriter, r *http.Request, user schema.User,
 		clone = "linked"
 	}
 	if clone != "linked" && clone != "full" {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_clone", "clone must be linked or full")
-		return
+		return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_clone", fmt.Errorf("clone must be linked or full")
 	}
 	req.Clone = clone
 	privateKey := ""
 	authType := strings.TrimSpace(req.Project.Auth.Type)
 	if authType != "" && authType != "ssh_deploy_key" {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_auth",
-			"only ssh_deploy_key project credentials are supported")
-		return
+		return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_auth",
+			fmt.Errorf("only ssh_deploy_key project credentials are supported")
 	}
 	if authType == "ssh_deploy_key" {
 		if req.Project.Auth.SecretRef == "" {
-			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_auth", "auth.secretRef is required")
-			return
+			return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_auth", fmt.Errorf("auth.secretRef is required")
 		}
 		if service.SERVICE.Secrets == nil {
-			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_auth", "secret store is not available")
-			return
+			return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_auth", fmt.Errorf("secret store is not available")
 		}
 		key, err := service.SERVICE.Secrets.PrivateKey(req.Project.Auth.SecretRef)
 		if err != nil {
-			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_auth", err.Error())
-			return
+			return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_auth", err
 		}
 		privateKey = key
 	}
+	return environmentPlan{Request: req, Template: template, Image: image, PrivateKey: privateKey}, 0, "", nil
+}
+
+// reserveEnvironmentCreation marks a name busy until its creation finishes, so
+// concurrent sync and async requests cannot race for the same environment name.
+func reserveEnvironmentCreation(name string) bool {
+	if _, busy := environmentCreations.LoadOrStore(name, struct{}{}); busy {
+		return false
+	}
+	return true
+}
+
+// createEnvironment validates a create request and starts the sync or async
+// creation. Both POST /api/v1/environment and the clone endpoint share it.
+func createEnvironment(w http.ResponseWriter, r *http.Request, user schema.User, req schema.Environment) {
+	plan, status, code, err := prepareEnvironmentPlan(req)
+	if err != nil {
+		ErrorJson(w, status, code, err.Error())
+		return
+	}
+	req = plan.Request
 	// Reserve names across both sync and async requests until creation finishes.
-	if _, busy := environmentCreations.LoadOrStore(req.Name, struct{}{}); busy {
+	if !reserveEnvironmentCreation(req.Name) {
 		ErrorJson(w, http.StatusConflict, "already_exists", "environment "+req.Name+" is being created")
 		return
 	}
-	plan := environmentPlan{Request: req, Template: template, Image: image, PrivateKey: privateKey}
 	if queryBool(r, "async") {
 		created := task.Create("environment.create", user.Name)
 		task.Update(created.Id, func(item *task.Task) { item.Target = req.Name })
@@ -363,6 +374,24 @@ func createEnvironment(w http.ResponseWriter, r *http.Request, user schema.User,
 		return
 	}
 	writeJSON(w, http.StatusCreated, result)
+}
+
+// createEnvironmentForManager creates a node-local environment on behalf of the
+// cluster manager. The owner comes from the manager's request (cluster policy),
+// and the caller's node scope is the authorization, so unlike the user API this
+// path never requires instance:rw or an administrator role. It is synchronous
+// on purpose: the manager reports the guest and SSH bundle from this response.
+func createEnvironmentForManager(owner string, req schema.Environment) (environmentCreationResult, int, string, error) {
+	plan, status, code, err := prepareEnvironmentPlan(req)
+	if err != nil {
+		return environmentCreationResult{}, status, code, err
+	}
+	if !reserveEnvironmentCreation(plan.Request.Name) {
+		return environmentCreationResult{}, http.StatusConflict, "already_exists",
+			fmt.Errorf("environment %s is being created", plan.Request.Name)
+	}
+	defer environmentCreations.Delete(plan.Request.Name)
+	return createProjectEnvironment(owner, plan, func(string, int) {})
 }
 
 // environmentPreflightTimeout bounds the synchronous access test, so an

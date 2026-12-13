@@ -196,6 +196,13 @@ export class TasksPage extends AutomationPage {
         });
     }
 
+    destroy() {
+        if (this.timer) {
+            window.clearTimeout(this.timer);
+            this.timer = 0;
+        }
+    }
+
     loading() {
         this.q("#refresh").on("click", () => this.refresh());
         this.q("[data-task-search]").on("input", () => this.renderTable());

@@ -27,6 +27,9 @@ export class Networks extends PolarStarPage {
     }
 
     toolbar() {
+        if (!this.writer) {
+            return "";
+        }
         return `
         <button id="create" type="button" class="btn btn-outline-info btn-sm mr-2">
             <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'create network' | i}}
@@ -34,11 +37,17 @@ export class Networks extends PolarStarPage {
     }
 
     modals() {
+        if (!this.writer) {
+            return "";
+        }
         return `<div id="create-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>`;
     }
 
     loading() {
         super.loading();
+        if (!this.writer) {
+            return;
+        }
         this.renderCreate();
         $(this.id("#create")).off("click").on("click", () => this.openCreate());
     }
@@ -254,11 +263,12 @@ export class Networks extends PolarStarPage {
                             <th>{{'mode' | i}}</th>
                             <th>{{'bridge' | i}}</th>
                             <th>{{'address' | i}}</th>
-                            <th>{{'actions' | i}}</th>`;
+                            ${this.writer ? `<th>{{'actions' | i}}</th>` : ""}`;
     }
 
     columnCount() {
-        return 8;
+        // select + node, name, state, mode, bridge, address + actions
+        return this.writer ? 8 : 6;
     }
 
     fetch(done, fail) {
@@ -303,7 +313,7 @@ export class Networks extends PolarStarPage {
     renderRows(items) {
         $(this.id("#table-body")).html(this.compile(`
             {{if (items.length === 0)}}
-            <tr id="empty-row"><td colspan="8" class="text-center text-muted">
+            <tr id="empty-row"><td colspan="${this.columnCount()}" class="text-center text-muted">
                 <i class="bi bi-diagram-3" aria-hidden="true"></i>
                 {{'no cluster networks' | i}}
             </td></tr>
@@ -311,8 +321,8 @@ export class Networks extends PolarStarPage {
             {{each items v}}
             <tr class="js-row" data-search="{{v.search}}" data-name="{{v.name}}"
                 data-node="{{v.node}}" data-state="{{v.state}}">
-                <td class="cell-select"><input class="js-select" type="checkbox"
-                        aria-label="{{'select row' | i}}"></td>
+                ${this.writer ? `<td class="cell-select"><input class="js-select" type="checkbox"
+                        aria-label="{{'select row' | i}}"></td>` : ""}
                 <td class="cell-node-name text-nowrap">
                     <span class="node-name">{{v.node}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
@@ -322,7 +332,7 @@ export class Networks extends PolarStarPage {
                 <td title="{{v.modeTitle}}">{{v.mode}}</td>
                 <td>{{v.bridge}}</td>
                 <td title="{{v.addressTitle}}">{{v.address}}</td>
-                <td class="text-nowrap">
+                ${this.writer ? `<td class="text-nowrap">
                     <div class="table-row-actions">
                         <button type="button" class="btn btn-outline-dark btn-sm table-row-more"
                                 aria-haspopup="true" aria-expanded="false"
@@ -344,11 +354,11 @@ export class Networks extends PolarStarPage {
                             </button>
                         </div>
                     </div>
-                </td>
+                </td>` : ""}
             </tr>
             {{/each}}
             <tr id="filter-empty" class="d-none">
-                <td colspan="8" class="text-center text-muted">{{'no matching entries' | i}}</td>
+                <td colspan="${this.columnCount()}" class="text-center text-muted">{{'no matching entries' | i}}</td>
             </tr>`, {items: items}));
     }
 

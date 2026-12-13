@@ -181,16 +181,57 @@ Commands:
 
   cluster node list              list registered nodes and their probe state
   cluster node show <name>       show one node (localhost is the local node)
-  cluster node add --name <n> --url <u> --token <t> [--label k=v]
-                                 register a node with its service token
-  cluster node update <name> [--url <u>] [--token <t>] [--label k=v]
-                                 change a node URL, token or labels
-  cluster node remove <name>     unregister a node (keeps the node's data)
+  cluster node add --name <n> --url <u> --token <t>
+        [--auth service_token|legacy_basic] [--username <u>] [--password <p>]
+        [--insecure] [--label k=v]
+                                 register a node; legacy_basic uses HTTP Basic and
+                                 is read-only, service_token uses a Bearer token
+  cluster node update <name> [--url <u>] [--token <t>] [--auth <type>]
+        [--username <u>] [--password <p>] [--insecure[=false]]
+        [--role <role>] [--tenant <tenant>] [--label k=v]
+        [--capacity-cpu N] [--capacity-mem MiB] [--capacity-disk GiB]
+                                 change only the fields that are given; an empty
+                                 token/password keeps the stored credential
+  cluster node remove <name> [--force]
+                                 unregister a node (keeps the node's data);
+                                 --force is required if it still has instances
   cluster node probe <name>      probe a node now
   cluster node facts <name>      show a node's capacity and health facts
+  cluster node drain|undrain <name>
+                                 stop/allow new placement on the node
+  cluster node maintenance <name> --enabled=true|false
+                                 enter/exit maintenance (writes rejected)
+  cluster node quarantine|release <name>
+                                 isolate a node from placement/proxy, or release it
   cluster instances [--node <name>] [--limit N] [--offset N]
                                  aggregated instance view across nodes
+  cluster instance get <uuid> [--node <name>]
+                                 one guest; the manager resolves the UUID across
+                                 nodes unless --node pins the lookup
+  cluster instance by-name <name> --node <name>
+                                 one guest by its node-scoped name
+  cluster environments [--node <name>] [--limit N] [--offset N]
+                                 aggregated automation environments across nodes
+  cluster environment create --name <n> --template <t> --project-url <url>
+        [--node <name>] [--image <img>] [--clone linked|full]
+        [--project-ref <ref>] [--project-path <path>]
+        [--post-create <cmd>] [--secret <deploy-key>]
+        [--ssh-key <path|key>] [--cpu N] [--mem MiB]
+                                 create a manager-owned environment and print
+                                 the cluster task id (ct-...); when --node is
+                                 omitted the manager places a ready node
+  cluster environment list [--node <name>] [--limit N] [--offset N]
+                                 manager environments with state and task
+  cluster environment show <name>
+                                 one environment, its members and task state
+  cluster environment delete <name>
+                                 remove an environment and its member guest
+  cluster environment clone <source> --name <new-name>
+                                 clone an environment definition as a new task
   cluster health                 cluster-wide node health summary
+
+  Tokens for manager API access use the cluster:r (reads) and cluster:rw
+  (writes) scopes, e.g. startctl token create ops --scope cluster:r
 `
 
 type options struct {

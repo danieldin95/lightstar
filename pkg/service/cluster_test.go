@@ -350,10 +350,12 @@ func TestClusterObserveStateMachine(t *testing.T) {
 	}
 	c.Observe("missing", schema.NodeStatus{State: schema.NodeStateReady}, schema.Version{}, nil, nil)
 
-	// Two failures degrade the node, the third makes it unreachable.
+	// A failed probe only degrades a node that has gone stale; two quick
+	// failures keep a freshly successful node ready and the third consecutive
+	// failure makes it unreachable.
 	for attempt := 1; attempt <= 3; attempt++ {
 		status := c.ObserveFailure("node-a", "connection refused")
-		want := schema.NodeStateDegraded
+		want := schema.NodeStateReady
 		if attempt >= 3 {
 			want = schema.NodeStateUnreachable
 		}
@@ -369,9 +371,10 @@ func TestClusterObserveStateMachine(t *testing.T) {
 	}
 
 	// A single success resets the counter and restores ready.
-	c.Observe("node-a", schema.NodeStatus{State: schema.NodeStateReady}, schema.Version{}, nil, nil)
+	recoveredAt := time.Now().Format(time.RFC3339)
+	c.Observe("node-a", schema.NodeStatus{State: schema.NodeStateReady, LastSeenAt: recoveredAt}, schema.Version{}, nil, nil)
 	current, _ := c.Get("node-a")
-	if current.Status.State != schema.NodeStateReady || current.Status.ConsecutiveFailures != 0 {
+	if current.Status.State != schema.NodeStateReady || current.Status.ConsecutiveFailures != 0 || current.Status.LastSeenAt != recoveredAt {
 		t.Fatalf("recovered status = %+v", current.Status)
 	}
 	if status := c.ObserveFailure("missing", "timeout"); status.State != schema.NodeStateUnknown {
@@ -394,6 +397,62 @@ func TestClusterObserveStateMachine(t *testing.T) {
 		if strings.Contains(string(raw), leaked) {
 			t.Fatalf("nodes.json persisted probe state %q: %s", leaked, raw)
 		}
+	}
+}
+
+func TestClusterObserveFailureDegradedWindow(t *testing.T) {
+	c := clusterFixture(t)
+	addRemoteNode(t, c, "node-fresh", "https://10.0.0.5:10010", "lst_token_a")
+	addRemoteNode(t, c, "node-stale", "https://10.0.0.6:10010", "lst_token_b")
+	addRemoteNode(t, c, "node-never", "https://10.0.0.7:10010", "lst_token_c")
+
+	// A node whose last successful probe is older than the 90s window reports
+	// degraded on its first failed probe.
+	stale := time.Now().Add(-120 * time.Second).Format(time.RFC3339)
+	c.Observe("node-stale", schema.NodeStatus{State: schema.NodeStateReady, LastSeenAt: stale}, schema.Version{}, nil, nil)
+	if status := c.ObserveFailure("node-stale", "connection refused"); status.State != schema.NodeStateDegraded ||
+		status.ConsecutiveFailures != 1 || status.Message != "connection refused" || status.LastSeenAt != stale {
+		t.Fatalf("stale first failure = %+v", status)
+	}
+
+	// A node that never answered a probe is degraded from its first failure and
+	// becomes unreachable only on the third consecutive failure, independent of
+	// the time window.
+	for attempt := 1; attempt <= 3; attempt++ {
+		status := c.ObserveFailure("node-never", "dial timeout")
+		want := schema.NodeStateDegraded
+		if attempt >= 3 {
+			want = schema.NodeStateUnreachable
+		}
+		if status.State != want {
+			t.Fatalf("never-seen failure %d state = %q, want %q", attempt, status.State, want)
+		}
+		if status.ConsecutiveFailures != attempt || status.Message != "dial timeout" {
+			t.Fatalf("never-seen failure %d status = %+v", attempt, status)
+		}
+	}
+
+	// A fresh success keeps the node ready through two transient failures...
+	fresh := time.Now().Format(time.RFC3339)
+	c.Observe("node-fresh", schema.NodeStatus{State: schema.NodeStateReady, LastSeenAt: fresh}, schema.Version{}, nil, nil)
+	for attempt := 1; attempt <= 2; attempt++ {
+		status := c.ObserveFailure("node-fresh", "i/o timeout")
+		if status.State != schema.NodeStateReady || status.ConsecutiveFailures != attempt {
+			t.Fatalf("fresh failure %d = %+v", attempt, status)
+		}
+	}
+	// ...and the third consecutive failure makes it unreachable.
+	if status := c.ObserveFailure("node-fresh", "i/o timeout"); status.State != schema.NodeStateUnreachable || status.ConsecutiveFailures != 3 {
+		t.Fatalf("fresh third failure = %+v", status)
+	}
+
+	// One success after unreachable restores ready and clears the counter.
+	recovered := time.Now().Format(time.RFC3339)
+	c.Observe("node-fresh", schema.NodeStatus{State: schema.NodeStateReady, LastSeenAt: recovered}, schema.Version{}, nil, nil)
+	current, _ := c.Get("node-fresh")
+	if current.Status.State != schema.NodeStateReady || current.Status.ConsecutiveFailures != 0 ||
+		current.Status.LastSeenAt != recovered || current.Status.Message != "" {
+		t.Fatalf("recovered node status = %+v", current.Status)
 	}
 }
 
@@ -503,5 +562,103 @@ func TestClusterDuplicateURLAndNodeID(t *testing.T) {
 	}
 	if err := reloaded.Update("node-c", schema.ClusterNode{URL: "https://10.0.0.5:10010"}); err == nil {
 		t.Fatal("update accepted an existing URL")
+	}
+}
+
+func TestClusterLegacyBasicAndInsecurePersistence(t *testing.T) {
+	c := clusterFixture(t)
+	legacy := schema.ClusterNode{
+		Name: "node-legacy", URL: "https://10.0.0.9:10010",
+		AuthType: schema.NodeAuthLegacyBasic, Username: "admin", Password: "pw",
+		Insecure: true,
+	}
+	if err := c.Add(legacy); err != nil {
+		t.Fatalf("add legacy: %v", err)
+	}
+	node, ok := c.Get("node-legacy")
+	if !ok {
+		t.Fatal("legacy node missing")
+	}
+	if node.AuthType != schema.NodeAuthLegacyBasic || !node.Legacy || node.Token != "" ||
+		node.Username != "admin" || node.Password != "pw" || !node.Insecure {
+		t.Fatalf("legacy node = %+v", node)
+	}
+	reloaded := &Cluster{}
+	if err := reloaded.Load(c.Dir); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	node, ok = reloaded.Get("node-legacy")
+	if !ok {
+		t.Fatal("legacy node missing after reload")
+	}
+	if node.Username != "admin" || node.Password != "pw" || !node.Insecure ||
+		node.AuthType != schema.NodeAuthLegacyBasic {
+		t.Fatalf("reloaded legacy node = %+v", node)
+	}
+
+	if err := c.SetInsecure("node-legacy", false); err != nil {
+		t.Fatalf("set insecure: %v", err)
+	}
+	node, _ = c.Get("node-legacy")
+	if node.Insecure {
+		t.Fatal("insecure flag was not cleared")
+	}
+
+	// A malformed auth combination is rejected.
+	if err := c.Add(schema.ClusterNode{Name: "bad-legacy", URL: "https://10.0.0.10:10010",
+		AuthType: schema.NodeAuthLegacyBasic, Username: "admin"}); err == nil {
+		t.Fatal("legacy node without password accepted")
+	}
+}
+
+func TestClusterLifecycleStateMachine(t *testing.T) {
+	c := clusterFixture(t)
+	addRemoteNode(t, c, "node-a", "https://10.0.0.5:10010", "lst_token_a")
+	c.Observe("node-a", schema.NodeStatus{State: schema.NodeStateReady,
+		LastSeenAt: time.Now().Format(time.RFC3339)}, schema.Version{}, nil, nil)
+
+	check := func(want string) {
+		t.Helper()
+		node, _ := c.Get("node-a")
+		if node.Status.State != want {
+			t.Fatalf("state = %q, want %q", node.Status.State, want)
+		}
+	}
+	if err := c.SetLifecycle("node-a", "drain", true); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	check(schema.NodeStateDraining)
+	if err := c.SetLifecycle("node-a", "maintenance", true); err != nil {
+		t.Fatalf("maintenance: %v", err)
+	}
+	check(schema.NodeStateMaintenance)
+	if err := c.SetLifecycle("node-a", "quarantine", true); err != nil {
+		t.Fatalf("quarantine: %v", err)
+	}
+	check(schema.NodeStateQuarantined)
+	if err := c.SetLifecycle("node-a", "quarantine", false); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	check(schema.NodeStateMaintenance)
+	if err := c.SetLifecycle("node-a", "maintenance", false); err != nil {
+		t.Fatalf("maintenance exit: %v", err)
+	}
+	check(schema.NodeStateDraining)
+	if err := c.SetLifecycle("node-a", "drain", false); err != nil {
+		t.Fatalf("undrain: %v", err)
+	}
+	check(schema.NodeStateReady)
+
+	// Lifecycle flags survive a registry reload; the base state re-probes.
+	if err := c.SetLifecycle("node-a", "drain", true); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	reloaded := &Cluster{}
+	if err := reloaded.Load(c.Dir); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	node, _ := reloaded.Get("node-a")
+	if !node.Status.Drain || node.Status.State != schema.NodeStateDraining {
+		t.Fatalf("reloaded lifecycle = %+v", node.Status)
 	}
 }

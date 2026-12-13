@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -289,4 +290,74 @@ func localCreateInstance(conf *schema.Instance, owner string) (schema.Instance, 
 	saveInstanceMeta(&inst, owner, conf.Labels)
 	publishInstanceEvent("instance.created", owner, inst)
 	return inst, http.StatusCreated, nil
+}
+
+// SetInstanceOwner updates the owner recorded in a guest's node-side
+// automation metadata. The manager exposes it as a typed cluster operation so
+// the state checks and local-node path stay the same as other guest actions;
+// remote nodes receive the same PUT /api/v1/instance/{id}/owner call.
+func (Cluster) SetInstanceOwner(w http.ResponseWriter, r *http.Request) {
+	if !clusterAccessAllowed(w, r) {
+		return
+	}
+	id, _ := GetArg(r, "id")
+	if strings.TrimSpace(id) == "" {
+		ErrorJson(w, http.StatusBadRequest, "invalid_id", "guest id is required")
+		return
+	}
+	body := struct {
+		Owner string `json:"owner"`
+	}{}
+	if err := GetData(r, &body); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	body.Owner = strings.TrimSpace(body.Owner)
+	if len(body.Owner) > 128 || strings.ContainsAny(body.Owner, "\x00\r\n") {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_owner", "a valid owner is required")
+		return
+	}
+	if body.Owner != "" {
+		if _, ok := service.SERVICE.Users.Get(body.Owner); !ok {
+			ErrorJson(w, http.StatusUnprocessableEntity, "unknown_owner",
+				"owner must be a PolarStar user")
+			return
+		}
+	}
+	node, ok := clusterTargetNode(w, r, GetQueryOne(r, "node"))
+	if !ok {
+		return
+	}
+	if node.Name == schema.LocalNodeName {
+		if service.SERVICE.Meta == nil {
+			ErrorJson(w, http.StatusServiceUnavailable, "metadata_unavailable", "guest metadata store is not available")
+			return
+		}
+		dom, err := lookupGuest(id)
+		if err != nil {
+			ErrorJson(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		defer dom.Free()
+		meta, _ := service.SERVICE.Meta.Get(dom.Name)
+		meta.Name = dom.Name
+		meta.Owner = body.Owner
+		if err := service.SERVICE.Meta.Set(meta); err != nil {
+			ErrorJson(w, http.StatusInternalServerError, "metadata_error", err.Error())
+			return
+		}
+		inst := compute.NewInstance(*dom)
+		loadInstanceMeta(&inst)
+		clusterCache.invalidateNode(node.Name)
+		ResponseJson(w, schema.ClusterInstance{Node: node.Name, Instance: inst})
+		return
+	}
+	inst := schema.Instance{}
+	path := "/api/v1/instance/" + url.PathEscape(id) + "/owner"
+	if err := nodeRequestJSON(node, http.MethodPut, path, body, &inst); err != nil {
+		writeClusterOpError(w, err)
+		return
+	}
+	clusterCache.invalidateNode(node.Name)
+	ResponseJson(w, schema.ClusterInstance{Node: node.Name, Instance: inst})
 }

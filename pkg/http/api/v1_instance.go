@@ -30,6 +30,7 @@ func (InstanceV1) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/instance", InstanceV1{}.Create).Methods("POST")
 	router.HandleFunc("/api/v1/instance/by-name/{name}", InstanceV1{}.GetByName).Methods("GET")
 	router.HandleFunc("/api/v1/instance/batch", InstanceV1{}.Batch).Methods("POST")
+	router.HandleFunc("/api/v1/instance/{id}/owner", InstanceV1{}.SetOwner).Methods("PUT")
 }
 
 // automationUser is the audit identity for tokens.
@@ -150,6 +151,69 @@ func (InstanceV1) GetByName(w http.ResponseWriter, r *http.Request) {
 	ResponseJson(w, inst)
 }
 
+// guestOwnerAdmin reports whether the caller may reassign a guest owner.
+// Ownership changes are administrative: a guest token with instance:rw must
+// not be able to hand its guest to another account (or clear the owner).
+func guestOwnerAdmin(user schema.User) bool {
+	return user.Type == "admin" || HasScope(user, service.ScopeAdmin)
+}
+
+// SetOwner updates the owner recorded in the guest's automation metadata. The
+// owner is a username, not a libvirt field: it is what CanAccessInstance uses
+// for guests and what PolarStar displays in the cluster guest list.
+func (InstanceV1) SetOwner(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if !HasScope(user, service.ScopeInstanceRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+		return
+	}
+	if !guestOwnerAdmin(user) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role or admin scope required")
+		return
+	}
+	id, _ := GetArg(r, "id")
+	if strings.TrimSpace(id) == "" {
+		ErrorJson(w, http.StatusBadRequest, "invalid_id", "guest id is required")
+		return
+	}
+	body := struct {
+		Owner string `json:"owner"`
+	}{}
+	if err := GetData(r, &body); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	owner := strings.TrimSpace(body.Owner)
+	if len(owner) > 128 || strings.ContainsAny(owner, "\x00\r\n") {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_owner", "a valid owner is required")
+		return
+	}
+	dom, err := lookupGuest(id)
+	if err != nil {
+		ErrorJson(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	defer dom.Free()
+	if service.SERVICE.Meta == nil {
+		ErrorJson(w, http.StatusServiceUnavailable, "metadata_unavailable", "guest metadata store is not available")
+		return
+	}
+	meta, _ := service.SERVICE.Meta.Get(dom.Name)
+	meta.Name = dom.Name
+	meta.Owner = owner
+	if err := service.SERVICE.Meta.Set(meta); err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "metadata_error", err.Error())
+		return
+	}
+	inst := compute.NewInstance(*dom)
+	loadInstanceMeta(&inst)
+	ResponseJson(w, inst)
+}
+
 // Create creates one guest. It accepts labels and an Idempotency-Key header.
 func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
 	user, ok := GetUser(r)
@@ -213,6 +277,15 @@ func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	owner := strings.TrimSpace(conf.Owner)
+	if owner != "" && !guestOwnerAdmin(user) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role or admin scope required to set owner")
+		return
+	}
+	if owner == "" {
+		owner = user.Name
+	}
+
 	auditUser := automationUser(user)
 	if requestIsAsync(r, body) {
 		created := task.Create("instance.create", user.Name)
@@ -220,7 +293,7 @@ func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
 			item.State, item.Stage, item.Target = task.StateRunning, "creating", conf.Name
 			item.StartedAt = time.Now().Format(time.RFC3339)
 		})
-		go runInstanceCreate(created.Id, auditUser, user.Name, conf)
+		go runInstanceCreate(created.Id, auditUser, owner, conf)
 		payload := writeJSON(w, http.StatusAccepted, map[string]interface{}{
 			"taskId": created.Id,
 			"name":   conf.Name,
@@ -245,7 +318,7 @@ func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	defer dom.Free()
 	inst := compute.NewInstance(*dom)
-	saveInstanceMeta(&inst, user.Name, conf.Labels)
+	saveInstanceMeta(&inst, owner, conf.Labels)
 	publishInstanceEvent("instance.created", auditUser, inst)
 	payload := writeJSON(w, http.StatusCreated, inst)
 	if idemKey != "" && payload != nil {

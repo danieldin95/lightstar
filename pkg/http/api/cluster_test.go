@@ -27,6 +27,7 @@ func clusterApiFixture(t *testing.T) *service.Cluster {
 		t.Fatalf("cluster load: %v", err)
 	}
 	service.SERVICE.Cluster = cluster
+	clusterCache.reset()
 	return cluster
 }
 
@@ -708,14 +709,19 @@ func TestClusterHealthAndAuthorization(t *testing.T) {
 		Status:  schema.NodeStatus{State: schema.NodeStateReady},
 	})
 
-	// Authentication and administrator privileges are required.
+	// Authentication is required. A guest account is a read-only viewer of the
+	// cluster surface: reads are allowed and mutations are refused.
 	w := serveAPI(router, httptest.NewRequest("GET", "http://lightstar/api/v1/cluster/health", nil))
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous health = %d %s", w.Code, w.Body.String())
 	}
-	w = serveAPI(router, basicRequest("GET", "http://lightstar/api/v1/cluster/health", "bob", "bob-secret", ""))
+	w = serveAPI(router, basicRequest("GET", "http://lightstar/api/v1/nodes", "bob", "bob-secret", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("guest node list = %d %s", w.Code, w.Body.String())
+	}
+	w = serveAPI(router, basicRequest("POST", "http://lightstar/api/v1/nodes", "bob", "bob-secret", `{}`))
 	if w.Code != http.StatusForbidden || decodeError(t, w.Body.String()).Error.Code != "forbidden" {
-		t.Fatalf("guest health = %d %s", w.Code, w.Body.String())
+		t.Fatalf("guest node add = %d %s", w.Code, w.Body.String())
 	}
 	// A node-scoped token owned by a guest must not reach the manager surface.
 	nodeOnly := createToken(t, v1Router(), password, `{"name":"node-only","user":"bob","scopes":["node:facts:r"]}`)
@@ -843,8 +849,13 @@ func TestClusterNodeLifecycleAPI(t *testing.T) {
 		t.Fatalf("enabled node = %+v", node)
 	}
 
-	// Delete.
+	// Delete refuses to drop a node that still reports instances unless the
+	// caller explicitly forces it.
 	w = call("DELETE", "/api/v1/nodes/node-a", "")
+	if w.Code != http.StatusConflict || decodeError(t, w.Body.String()).Error.Code != "node_has_instances" {
+		t.Fatalf("delete with instances = %d %s", w.Code, w.Body.String())
+	}
+	w = call("DELETE", "/api/v1/nodes/node-a?force=true", "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("delete = %d %s", w.Code, w.Body.String())
 	}

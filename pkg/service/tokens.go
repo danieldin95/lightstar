@@ -41,6 +41,12 @@ const (
 	ScopeNodeDatastoresR  = "node:datastores:r"
 	ScopeNodeDatastoresRW = "node:datastores:rw"
 	ScopeNodeCatalogR     = "node:catalog:r"
+
+	// Cluster scopes gate the manager API (/api/v1/nodes/*,
+	// /api/v1/cluster/*). Admin sessions/tokens keep working; scoped tokens
+	// used by CI/AI get exactly the direction they need.
+	ScopeClusterR  = "cluster:r"
+	ScopeClusterRW = "cluster:rw"
 )
 
 // TokenPlainPrefix marks API tokens so a leaked value is easy to recognise.
@@ -67,6 +73,8 @@ var tokenScopes = map[string]struct{}{
 	ScopeNodeDatastoresR:  {},
 	ScopeNodeDatastoresRW: {},
 	ScopeNodeCatalogR:     {},
+	ScopeClusterR:         {},
+	ScopeClusterRW:        {},
 }
 
 // Token permission groups are coarse presets. A token always stores the
@@ -79,11 +87,16 @@ const (
 	GroupCatalogWrite  = "catalog-write"
 
 	// GroupNodeService is the node-side federation surface a cluster manager
-	// needs: identity/facts and catalog reads, datastore reads and removal,
-	// plus instance and network management. It exists for `startctl token
-	// create --scope node-service` and the Dashboard preset, which otherwise
-	// require enumerating nine fine-grained scopes by hand.
+	// needs: identity/facts, catalog reads, datastore reads/removal, instance
+	// and network management, plus the template/image/deploy-key scopes the
+	// manager's Catalog proxy uses. It exists for `startctl token create
+	// --scope node-service` and the Dashboard preset, which otherwise require
+	// enumerating the fine-grained scopes by hand.
 	GroupNodeService = "node-service"
+
+	// GroupClusterRead/Write are manager-side presets for CI/AI tokens.
+	GroupClusterRead  = "cluster-read"
+	GroupClusterWrite = "cluster-write"
 )
 
 // Deprecated: the original identifiers are still accepted as aliases so API
@@ -97,7 +110,7 @@ const (
 
 // scopeGroupOrder is the canonical ordering used for expansion and for the
 // groups reported by the API.
-var scopeGroupOrder = []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService}
+var scopeGroupOrder = []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService, GroupClusterRead, GroupClusterWrite}
 
 var scopeGroups = map[string][]string{
 	GroupInstanceRead:  {ScopeInstanceR},
@@ -114,7 +127,18 @@ var scopeGroups = map[string][]string{
 		ScopeNodeDatastoresR,
 		ScopeNodeDatastoresRW,
 		ScopeNodeCatalogR,
+		// The manager proxies Catalog tabs (templates, images, deploy keys)
+		// through the node service token, so the node-service preset carries
+		// the matching catalog scopes as well.
+		ScopeTemplateR,
+		ScopeTemplateRW,
+		ScopeImageR,
+		ScopeImageRW,
+		ScopeSecretR,
+		ScopeSecretRW,
 	},
+	GroupClusterRead:  {ScopeClusterR},
+	GroupClusterWrite: {ScopeClusterR, ScopeClusterRW},
 }
 
 // legacyScopeGroupAliases maps the pre-rename identifiers to the canonical
@@ -290,6 +314,43 @@ func NormalizeScopes(scopes []string) ([]string, error) {
 	}
 	if len(out) == 0 {
 		return []string{ScopeInstanceRW}, nil
+	}
+	return out, nil
+}
+
+// NormalizeScopesForRole validates token scopes for the process role. Cluster
+// scopes only make sense on PolarStar; node scopes only make sense on a
+// LightStar node. Keeping the split here stops a node token from advertising a
+// permission it can never exercise, and stops a manager token from carrying
+// credentials for a node it does not manage.
+func NormalizeScopesForRole(scopes []string, manager bool) ([]string, error) {
+	raw := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		if strings.TrimSpace(scope) != "" {
+			raw = append(raw, scope)
+		}
+	}
+	if len(raw) == 0 {
+		if manager {
+			return []string{ScopeClusterR}, nil
+		}
+		return []string{ScopeInstanceRW}, nil
+	}
+	out, err := NormalizeScopes(raw)
+	if err != nil {
+		return nil, err
+	}
+	for _, scope := range out {
+		if scope == ScopeAdmin {
+			continue
+		}
+		clusterScope := scope == ScopeClusterR || scope == ScopeClusterRW
+		if manager && !clusterScope {
+			return nil, fmt.Errorf("scope %q is node-only; create that token on a LightStar node", scope)
+		}
+		if !manager && clusterScope {
+			return nil, fmt.Errorf("scope %q is manager-only; create that token on PolarStar", scope)
+		}
 	}
 	return out, nil
 }

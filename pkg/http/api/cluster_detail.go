@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/danieldin95/lightstar/pkg/schema"
 )
@@ -22,7 +23,7 @@ func writeDetailError(w http.ResponseWriter, err error) {
 
 // Network returns one network plus its node.
 func (Cluster) Network(w http.ResponseWriter, r *http.Request) {
-	if !clusterAdminAllowed(w, r) {
+	if !clusterAccessAllowed(w, r) {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -46,7 +47,7 @@ func (Cluster) Network(w http.ResponseWriter, r *http.Request) {
 
 // Datastore returns one datastore plus its node.
 func (Cluster) Datastore(w http.ResponseWriter, r *http.Request) {
-	if !clusterAdminAllowed(w, r) {
+	if !clusterAccessAllowed(w, r) {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -70,12 +71,15 @@ func (Cluster) Datastore(w http.ResponseWriter, r *http.Request) {
 
 // InstanceSnapshots returns one guest's snapshots.
 func (Cluster) InstanceSnapshots(w http.ResponseWriter, r *http.Request) {
-	if !clusterAdminAllowed(w, r) {
+	if !clusterAccessAllowed(w, r) {
 		return
 	}
 	id, _ := GetArg(r, "id")
 	node, ok := clusterTargetNode(w, r, "")
 	if !ok {
+		return
+	}
+	if !clusterGuestReadable(w, r, node, id) {
 		return
 	}
 	list := schema.ListSnapshot{}
@@ -94,12 +98,15 @@ func (Cluster) InstanceSnapshots(w http.ResponseWriter, r *http.Request) {
 
 // InstanceUsage returns the newest usage sample of one guest.
 func (Cluster) InstanceUsage(w http.ResponseWriter, r *http.Request) {
-	if !clusterAdminAllowed(w, r) {
+	if !clusterAccessAllowed(w, r) {
 		return
 	}
 	id, _ := GetArg(r, "id")
 	node, ok := clusterTargetNode(w, r, "")
 	if !ok {
+		return
+	}
+	if !clusterGuestReadable(w, r, node, id) {
 		return
 	}
 	list := guestUsageList{}
@@ -119,12 +126,15 @@ func (Cluster) InstanceUsage(w http.ResponseWriter, r *http.Request) {
 // InstanceSSH returns the SSH access bundle of one guest, including the
 // node-local target that the manager's WebSSH proxy tunnels to.
 func (Cluster) InstanceSSH(w http.ResponseWriter, r *http.Request) {
-	if !clusterAdminAllowed(w, r) {
+	if !clusterAccessAllowed(w, r) {
 		return
 	}
 	id, _ := GetArg(r, "id")
 	node, ok := clusterTargetNode(w, r, "")
 	if !ok {
+		return
+	}
+	if !clusterGuestReadable(w, r, node, id) {
 		return
 	}
 	info := sshInfo{}
@@ -143,7 +153,7 @@ func (Cluster) InstanceSSH(w http.ResponseWriter, r *http.Request) {
 
 // DatastoreVolumes lists one datastore's volumes.
 func (Cluster) DatastoreVolumes(w http.ResponseWriter, r *http.Request) {
-	if !clusterAdminAllowed(w, r) {
+	if !clusterAccessAllowed(w, r) {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -151,12 +161,17 @@ func (Cluster) DatastoreVolumes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	directory := strings.TrimSpace(r.URL.Query().Get("directory"))
 	list := schema.Volumes{}
 	var err error
 	if node.Name == schema.LocalNodeName {
-		list, err = localDatastoreVolumes(name)
+		list, err = localDatastoreVolumesAt(name, directory)
 	} else {
-		err = nodeGetJSON(node, "/api/v1/node/datastores/"+url.PathEscape(name)+"/volumes", &list)
+		query := ""
+		if directory != "" {
+			query = "?directory=" + url.QueryEscape(directory)
+		}
+		err = nodeGetJSON(node, "/api/v1/node/datastores/"+url.PathEscape(name)+"/volumes"+query, &list)
 	}
 	if err != nil {
 		writeDetailError(w, err)
@@ -167,7 +182,7 @@ func (Cluster) DatastoreVolumes(w http.ResponseWriter, r *http.Request) {
 
 // DatastoreStats returns current usage and the last-hour trend.
 func (Cluster) DatastoreStats(w http.ResponseWriter, r *http.Request) {
-	if !clusterAdminAllowed(w, r) {
+	if !clusterAccessAllowed(w, r) {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -191,7 +206,7 @@ func (Cluster) DatastoreStats(w http.ResponseWriter, r *http.Request) {
 
 // NetworkPorts lists the guest interfaces attached to one network.
 func (Cluster) NetworkPorts(w http.ResponseWriter, r *http.Request) {
-	if !clusterAdminAllowed(w, r) {
+	if !clusterAccessAllowed(w, r) {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -215,7 +230,7 @@ func (Cluster) NetworkPorts(w http.ResponseWriter, r *http.Request) {
 
 // NetworkLeases lists the DHCP leases of one network.
 func (Cluster) NetworkLeases(w http.ResponseWriter, r *http.Request) {
-	if !clusterAdminAllowed(w, r) {
+	if !clusterAccessAllowed(w, r) {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -239,7 +254,7 @@ func (Cluster) NetworkLeases(w http.ResponseWriter, r *http.Request) {
 
 // NetworkStats returns port/lease counts and last-hour bridge traffic.
 func (Cluster) NetworkStats(w http.ResponseWriter, r *http.Request) {
-	if !clusterAdminAllowed(w, r) {
+	if !clusterAccessAllowed(w, r) {
 		return
 	}
 	name, _ := GetArg(r, "name")

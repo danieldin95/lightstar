@@ -221,7 +221,8 @@ func TestNormalizeScopes(t *testing.T) {
 		{"group node-service", []string{GroupNodeService}, []string{
 			ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
 			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeDatastoresRW,
-			ScopeNodeCatalogR,
+			ScopeNodeCatalogR, ScopeTemplateR, ScopeTemplateRW, ScopeImageR, ScopeImageRW,
+			ScopeSecretR, ScopeSecretRW,
 		}, false},
 		{"mixed groups and fine scopes", []string{GroupInstanceRead, ScopeInstanceR, GroupCatalogRead},
 			[]string{ScopeInstanceR, ScopeTemplateR, ScopeImageR, ScopeSecretR}, false},
@@ -278,7 +279,7 @@ func assertStrings(t *testing.T, label string, got, want []string) {
 // The permission groups are fixed presets over the existing fine scopes; the
 // helpers describe them in canonical order and return copies.
 func TestScopeGroupDefinitions(t *testing.T) {
-	want := []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService}
+	want := []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService, GroupClusterRead, GroupClusterWrite}
 	names := ScopeGroupNames()
 	assertStrings(t, "ScopeGroupNames", names, want)
 	// The caller must not be able to mutate the canonical order.
@@ -293,8 +294,11 @@ func TestScopeGroupDefinitions(t *testing.T) {
 		GroupNodeService: {
 			ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
 			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeDatastoresRW,
-			ScopeNodeCatalogR,
+			ScopeNodeCatalogR, ScopeTemplateR, ScopeTemplateRW, ScopeImageR, ScopeImageRW,
+			ScopeSecretR, ScopeSecretRW,
 		},
+		GroupClusterRead:  {ScopeClusterR},
+		GroupClusterWrite: {ScopeClusterR, ScopeClusterRW},
 	}
 	for _, group := range want {
 		if !IsScopeGroup(group) {
@@ -343,8 +347,9 @@ func TestScopeGroupDefinitions(t *testing.T) {
 		{"node-service", []string{
 			ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
 			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeDatastoresRW,
-			ScopeNodeCatalogR,
-		}, []string{GroupNodeService}},
+			ScopeNodeCatalogR, ScopeTemplateR, ScopeTemplateRW, ScopeImageR, ScopeImageRW,
+			ScopeSecretR, ScopeSecretRW,
+		}, []string{GroupCatalogRead, GroupCatalogWrite, GroupNodeService}},
 		{"canonical order", []string{ScopeInstanceRW, ScopeInstanceR}, []string{GroupInstanceRead, GroupInstanceWrite}},
 		{"incomplete catalog-read", []string{ScopeTemplateR, ScopeImageR}, nil},
 		{"no match", []string{ScopeImageR}, nil},
@@ -412,7 +417,8 @@ func TestTokenCreateWithPermissionGroups(t *testing.T) {
 	wantNodeScopes := []string{
 		ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
 		ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeDatastoresRW,
-		ScopeNodeCatalogR,
+		ScopeNodeCatalogR, ScopeTemplateR, ScopeTemplateRW, ScopeImageR, ScopeImageRW,
+		ScopeSecretR, ScopeSecretRW,
 	}
 	assertStrings(t, "node-service scopes", node.Scopes, wantNodeScopes)
 	reloaded := &Tokens{}
@@ -424,7 +430,42 @@ func TestTokenCreateWithPermissionGroups(t *testing.T) {
 		case fine.Id:
 			assertStrings(t, "fine token groups", item.Groups, []string{GroupInstanceWrite})
 		case node.Id:
-			assertStrings(t, "node-service token groups", item.Groups, []string{GroupNodeService})
+			assertStrings(t, "node-service token groups", item.Groups,
+				[]string{GroupCatalogRead, GroupCatalogWrite, GroupNodeService})
 		}
+	}
+}
+
+func TestNormalizeScopesForRole(t *testing.T) {
+	cases := []struct {
+		name    string
+		scopes  []string
+		manager bool
+		want    []string
+		wantErr bool
+	}{
+		{"node instance write", []string{"instance-write"}, false, []string{ScopeInstanceRW}, false},
+		{"node cluster read rejected", []string{"cluster-read"}, false, nil, true},
+		{"node empty defaults instance:rw", nil, false, []string{ScopeInstanceRW}, false},
+		{"manager cluster read", []string{"cluster-read"}, true, []string{ScopeClusterR}, false},
+		{"manager cluster write", []string{"cluster-write"}, true, []string{ScopeClusterR, ScopeClusterRW}, false},
+		{"manager empty defaults cluster:r", nil, true, []string{ScopeClusterR}, false},
+		{"manager node scope rejected", []string{"instance-write"}, true, nil, true},
+		{"manager admin allowed", []string{"admin"}, true, []string{ScopeAdmin}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := NormalizeScopesForRole(c.scopes, c.manager)
+			if c.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got scopes %v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			assertStrings(t, "NormalizeScopesForRole", got, c.want)
+		})
 	}
 }

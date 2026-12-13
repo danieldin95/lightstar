@@ -33,9 +33,12 @@ export class Users extends Container {
     constructor(props) {
         super(props);
         // Routes already redirect guests; guard directly too in case this
-        // container is created from somewhere else.
+        // container is created from somewhere else. PolarStar admits read-only
+        // guest sessions, so inside its shell the fallback is the cluster view
+        // rather than the node dashboard home route.
         if (!Role.isAdmin()) {
-            Location.set("/");
+            const manager = document.documentElement.getAttribute("data-manager") === "true";
+            Location.set(manager ? "/cluster" : "/");
             return;
         }
         this.current = '#index';

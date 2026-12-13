@@ -33,6 +33,9 @@ export class DataStoreDetail extends PolarStarPage {
         // clears the selection.
         this.volumeSelection = new Map();
         this.volumeBusy = false;
+        // Relative directory currently shown in the Volumes tab; "" is the
+        // datastore root. Directory rows are navigable.
+        this.volumeDirectory = "";
         this.render();
         this.loading();
     }
@@ -55,7 +58,28 @@ export class DataStoreDetail extends PolarStarPage {
             .off("click.polarstar", "#ds-volume-delete")
             .on("click.polarstar", "#ds-volume-delete", () => this.deleteSelectedVolumes())
             .off("click.polarstar", "#ds-volume-clear")
-            .on("click.polarstar", "#ds-volume-clear", () => this.volumeClear());
+            .on("click.polarstar", "#ds-volume-clear", () => this.volumeClear())
+            .off("click.polarstar", ".js-volume-open")
+            .on("click.polarstar", ".js-volume-open", (e) => {
+                e.preventDefault();
+                this.openVolumeDirectory($(e.currentTarget).attr("data-dir") || "");
+            })
+            // A directory row is clickable as a whole; the name button remains
+            // for keyboard users, so skip the bubbling click it generates.
+            .off("click.polarstar", "#ds-volume-body tr[data-type='dir']")
+            .on("click.polarstar", "#ds-volume-body tr[data-type='dir']", (e) => {
+                if ($(e.target).closest("input, .js-volume-open").length > 0) {
+                    return;
+                }
+                this.openVolumeDirectory($(e.currentTarget).attr("data-dir") || "");
+            })
+            .off("click.polarstar", ".js-volume-path")
+            .on("click.polarstar", ".js-volume-path", (e) => {
+                e.preventDefault();
+                this.openVolumeDirectory($(e.currentTarget).attr("data-dir") || "");
+            })
+            .off("click.polarstar", "#ds-volume-up")
+            .on("click.polarstar", "#ds-volume-up", () => this.openVolumeParent());
         this.refresh();
     }
 
@@ -160,6 +184,12 @@ export class DataStoreDetail extends PolarStarPage {
         $(this.id("#ds-body")).html(this.compile(this.detailTemplate, view));
     }
 
+    // A read-only session browses the volume list (including directories) but
+    // gets no selection column or batch bar, so the colspan shrinks by one.
+    volumeColumnCount() {
+        return this.writer ? 5 : 4;
+    }
+
     get detailTemplate() {
         return `
         <div class="row card-body-hdl">
@@ -220,7 +250,7 @@ export class DataStoreDetail extends PolarStarPage {
                     </div>
                 </div>
                 <div class="tab-pane fade" id="ds-volumes" role="tabpanel">
-                    <div id="ds-volume-batch" class="polarstar-batch d-none" role="region"
+                    ${this.writer ? `<div id="ds-volume-batch" class="polarstar-batch d-none" role="region"
                          aria-label="{{'batch actions' | i}}">
                         <span id="ds-volume-count" class="polarstar-batch-count">0</span>
                         <button id="ds-volume-delete" type="button" class="btn btn-outline-danger btn-sm" disabled>
@@ -229,13 +259,20 @@ export class DataStoreDetail extends PolarStarPage {
                         <button id="ds-volume-clear" type="button" class="btn btn-link btn-sm">
                             {{'clear selection' | i}}
                         </button>
-                    </div>
+                    </div>` : ""}
                     <div class="card-body-tbl">
+                        <div class="d-flex align-items-center mb-2" id="ds-volume-path-bar">
+                            <button id="ds-volume-up" type="button" class="btn btn-outline-dark btn-sm mr-2">
+                                <i class="bi bi-arrow-up" aria-hidden="true"></i>{{'parent directory' | i}}
+                            </button>
+                            <nav id="ds-volume-path" class="small text-muted"
+                                 aria-label="{{'volume path' | i}}"></nav>
+                        </div>
                         <table class="table table-striped">
                             <thead>
                             <tr>
-                                <th class="cell-select"><input id="ds-volume-all" type="checkbox"
-                                        aria-label="{{'select all rows' | i}}"></th>
+                                ${this.writer ? `<th class="cell-select"><input id="ds-volume-all" type="checkbox"
+                                        aria-label="{{'select all rows' | i}}"></th>` : ""}
                                 <th>{{'name' | i}}</th>
                                 <th>{{'type' | i}}</th>
                                 <th>{{'capacity' | i}}</th>
@@ -243,7 +280,7 @@ export class DataStoreDetail extends PolarStarPage {
                             </tr>
                             </thead>
                             <tbody id="ds-volume-body">
-                            <tr><td colspan="5" class="text-center text-muted">{{'loading' | i}}</td></tr>
+                            <tr><td colspan="${this.volumeColumnCount()}" class="text-center text-muted">{{'loading' | i}}</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -271,31 +308,81 @@ export class DataStoreDetail extends PolarStarPage {
     }
 
     loadVolumes() {
-        this.api.datastoreVolumes(this.node, this.name, (resp) => {
+        this.renderVolumePath();
+        this.api.datastoreVolumes(this.node, this.name, this.volumeDirectory, (resp) => {
             if (!this.alive) {
                 return;
             }
             const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
             $(this.id("#ds-volume-body")).html(this.compile(`
                 {{if (items.length === 0)}}
-                <tr><td colspan="5" class="text-center text-muted">{{'no volumes' | i}}</td></tr>
+                <tr><td colspan="${this.volumeColumnCount()}" class="text-center text-muted">{{'no volumes' | i}}</td></tr>
                 {{/if}}
                 {{each items vol}}
-                <tr data-volume="{{vol.name}}" data-type="{{vol.type}}">
-                    <td class="cell-select"><input class="js-volume-select" type="checkbox"
-                            aria-label="{{'select row' | i}}"></td>
-                    <td class="text-truncate" title="{{vol.name}}">{{vol.name}}</td>
+                <tr data-volume="{{vol.name}}" data-type="{{vol.type}}" data-dir="{{vol.name}}">
+                    ${this.writer ? `<td class="cell-select"><input class="js-volume-select" type="checkbox"
+                            aria-label="{{'select row' | i}}"></td>` : ""}
+                    <td class="text-truncate" title="{{vol.name}}">
+                        {{if vol.type === 'dir'}}
+                        <button type="button" class="btn btn-link btn-sm p-0 js-volume-open"
+                                data-dir="{{vol.name}}" title="{{'open directory' | i}}">
+                            <i class="bi bi-folder2-open" aria-hidden="true"></i>{{vol.name}}
+                        </button>
+                        {{else}}
+                        {{vol.name}}
+                        {{/if}}
+                    </td>
                     <td>{{vol.type || '—'}}</td>
                     <td>{{if vol.capacity}}{{vol.capacity | prettyByte}}{{else}}—{{/if}}</td>
                     <td>{{if vol.allocation}}{{vol.allocation | prettyByte}}{{else}}—{{/if}}</td>
                 </tr>
                 {{/each}}`, {items: items}));
+            this.renderVolumePath();
             this.volumeClear();
         }, () => {
             $(this.id("#ds-volume-body")).html(
-                `<tr><td colspan="5" class="text-center text-muted">${I18N.i("no volumes")}</td></tr>`);
+                `<tr><td colspan="${this.volumeColumnCount()}" class="text-center text-muted">${I18N.i("no volumes")}</td></tr>`);
+            this.renderVolumePath();
             this.volumeClear();
         });
+    }
+
+    // ---- directory navigation -------------------------------------------
+    openVolumeDirectory(directory) {
+        this.volumeDirectory = String(directory || "");
+        this.volumeClear();
+        this.loadVolumes();
+    }
+
+    openVolumeParent() {
+        if (this.volumeDirectory === "") {
+            return;
+        }
+        const parts = this.volumeDirectory.split("/").filter(Boolean);
+        parts.pop();
+        this.openVolumeDirectory(parts.join("/"));
+    }
+
+    // renderVolumePath draws Root / sub / dir and keeps the Up button in sync.
+    renderVolumePath() {
+        const box = $(this.id("#ds-volume-path"));
+        if (box.length === 0) {
+            return;
+        }
+        box.empty();
+        const root = $("<button type=\"button\" class=\"btn btn-link btn-sm p-0 js-volume-path\"></button>")
+            .attr("data-dir", "")
+            .text(I18N.i("root directory"));
+        box.append(root);
+        let prefix = "";
+        for (const part of this.volumeDirectory.split("/").filter(Boolean)) {
+            prefix = prefix ? `${prefix}/${part}` : part;
+            box.append($("<span class=\"mx-1\">/</span>"));
+            box.append($("<button type=\"button\" class=\"btn btn-link btn-sm p-0 js-volume-path\"></button>")
+                .attr("data-dir", prefix)
+                .text(part));
+        }
+        $(this.id("#ds-volume-up")).prop("disabled", this.volumeDirectory === "");
     }
 
     // ---- volume bulk selection ------------------------------------------
@@ -395,7 +482,7 @@ export class DataStoreDetail extends PolarStarPage {
                 return;
             }
             const item = items[index];
-            this.api.deleteVolume(this.name, item.name, this.node, () => {
+            this.api.deleteVolume(this.name, item.name, this.node, this.volumeDirectory, () => {
                 ok += 1;
                 next(index + 1);
             }, (err) => {

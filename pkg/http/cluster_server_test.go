@@ -51,6 +51,10 @@ func TestClusterServerRoutes(t *testing.T) {
 	check(http.MethodGet, "/api/health", http.StatusOK)
 	check(http.MethodGet, "/api/v1/nodes", http.StatusUnauthorized)
 	check(http.MethodGet, "/api/v1/cluster/instances", http.StatusUnauthorized)
+	// The manager token API must exist on 10011 so cluster:r/cluster:rw tokens
+	// can be minted where they are valid.
+	check(http.MethodGet, "/api/v1/token", http.StatusUnauthorized)
+	check(http.MethodGet, "/api/user", http.StatusUnauthorized)
 	check(http.MethodGet, "/ui/login", http.StatusOK)
 	check(http.MethodGet, "/", http.StatusTemporaryRedirect)
 	check(http.MethodGet, "/api/v1/node/identity", http.StatusUnauthorized)

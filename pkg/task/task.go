@@ -96,12 +96,12 @@ func Init(file string, max int) {
 	}
 }
 
-func newId() string {
+func newId(prefix string) string {
 	var data [8]byte
 	if _, err := rand.Read(data[:]); err != nil {
-		return time.Now().Format("20060102150405000000")
+		return prefix + time.Now().Format("20060102150405000000")
 	}
-	return "t-" + hex.EncodeToString(data[:])
+	return prefix + hex.EncodeToString(data[:])
 }
 
 func (r *Registry) saveLocked() error {
@@ -149,10 +149,19 @@ func (r *Registry) saveLocked() error {
 
 // Create registers a pending task.
 func (r *Registry) Create(op, user string) Task {
+	return r.CreatePrefix("t-", op, user)
+}
+
+// CreatePrefix is Create with a caller-chosen id prefix. The cluster manager
+// uses "ct-" so cluster task ids cannot be confused with node task ids.
+func (r *Registry) CreatePrefix(prefix, op, user string) Task {
+	if prefix == "" {
+		prefix = "t-"
+	}
 	r.Lock.Lock()
 	defer r.Lock.Unlock()
 	now := time.Now().Format(time.RFC3339)
-	task := &Task{Id: newId(), Op: op, User: user, State: StatePending, CreatedAt: now}
+	task := &Task{Id: newId(prefix), Op: op, User: user, State: StatePending, CreatedAt: now}
 	r.Tasks[task.Id] = task
 	r.saveLocked()
 	return *task
@@ -224,6 +233,9 @@ func (r *Registry) List(user string) []Task {
 // Package-level helpers on the default registry.
 
 func Create(op, user string) Task { return DEFAULT.Create(op, user) }
+
+// CreatePrefix creates a task with a custom id prefix (the manager uses ct-).
+func CreatePrefix(prefix, op, user string) Task { return DEFAULT.CreatePrefix(prefix, op, user) }
 
 func Update(id string, fn func(*Task)) { DEFAULT.Update(id, fn) }
 

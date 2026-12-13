@@ -39,6 +39,7 @@ export class GuestDetail extends PolarStarPage {
     loading() {
         this.title(I18N.i("guest details"));
         $(this.id("#refresh")).off("click").on("click", () => this.refresh());
+        this.bindOwnerModal();
         this.refresh();
     }
 
@@ -73,6 +74,7 @@ export class GuestDetail extends PolarStarPage {
             <div id="guest-body" class="card-body"></div>
         </div>
         <div id="confirm-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
+        ${this.ownerModal()}
         </div>`, {uuid: this.uuid});
     }
 
@@ -244,7 +246,7 @@ export class GuestDetail extends PolarStarPage {
     get detailTemplate() {
         return `
         <div class="row card-body-hdl">
-            <div class="col-auto mr-auto" id="guest-actions">
+            ${this.writer ? `<div class="col-auto mr-auto" id="guest-actions">
                 <button data-action="start" type="button" class="btn btn-outline-dark btn-sm"
                         {{if !canStart}}disabled{{/if}}>
                     <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
@@ -256,6 +258,9 @@ export class GuestDetail extends PolarStarPage {
                 <button data-action="reset" type="button" class="btn btn-outline-dark btn-sm"
                         {{if !canReset}}disabled{{/if}}>
                     <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'reset' | i}}
+                </button>
+                <button data-action="owner" type="button" class="btn btn-outline-dark btn-sm">
+                    <i class="bi bi-person-badge" aria-hidden="true"></i>{{'set owner' | i}}
                 </button>
                 <button data-action="destroy" type="button" class="btn btn-outline-danger btn-sm"
                         {{if !canDestroy}}disabled{{/if}}>
@@ -272,7 +277,7 @@ export class GuestDetail extends PolarStarPage {
                 <button data-action="ssh" type="button" class="btn btn-outline-dark btn-sm">
                     <i class="bi bi-terminal" aria-hidden="true"></i>{{'ssh access' | i}}
                 </button>
-            </div>
+            </div>` : ""}
             <div class="col-auto text-muted">
                 <i class="bi bi-hdd-rack" aria-hidden="true"></i>
                 {{'node' | i}} <span class="node-name">{{node}}</span>
@@ -507,6 +512,16 @@ export class GuestDetail extends PolarStarPage {
             return;
         }
         const name = this.instance && this.instance.name ? String(this.instance.name) : this.uuid;
+        if (action === "owner") {
+            const inst = this.instance || {};
+            this.openOwnerModal({
+                node: this.node,
+                uuid: this.uuid,
+                name: inst.name || this.uuid,
+                owner: inst.owner || "",
+            });
+            return;
+        }
         if (action === "console") {
             this.openConsole();
             return;

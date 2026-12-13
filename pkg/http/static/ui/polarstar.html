@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-manager="true">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -26,8 +26,8 @@
     <link rel="stylesheet" href="/static/css/modal.css">
     <link rel="stylesheet" href="/static/css/instance.css">
     <style>
-        /* Standalone shell: a fixed left rail with the brand and the four
-           sections, and the page content on the right. */
+        /* Standalone shell: a fixed left rail with the brand and the section
+           tabs, and the page content on the right. */
         .polarstar-shell {
             display: flex;
             min-height: 100vh;
@@ -88,6 +88,12 @@
             width: 17px;
             font-size: 15px;
             text-align: center;
+        }
+        .polarstar-tab-logo {
+            flex: 0 0 17px;
+            width: 17px;
+            height: 17px;
+            border-radius: 5px;
         }
         .polarstar-tab:hover,
         .polarstar-tab:focus {
@@ -163,6 +169,12 @@
             .polarstar-tab .bi {
                 width: 14px;
                 font-size: 13px;
+            }
+            .polarstar-tab-logo {
+                flex-basis: 14px;
+                width: 14px;
+                height: 14px;
+                border-radius: 4px;
             }
             .polarstar-side-foot {
                 flex-basis: 100%;
@@ -250,6 +262,35 @@
             align-items: center;
             gap: 5px;
         }
+        /* Read-only session marker: guests and cluster:r tokens browse the
+           same views without any write entry. The chip is inserted by
+           polarstar.js when Permission.canWriteCluster() is false. */
+        .polarstar-readonly-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            max-width: 100%;
+            padding: 2px 8px;
+            border: 1px solid rgba(251, 191, 36, .45);
+            border-radius: 999px;
+            background: rgba(251, 191, 36, .12);
+            color: #fbbf24;
+            font-size: 10.5px;
+            font-weight: 600;
+            letter-spacing: .02em;
+            white-space: nowrap;
+        }
+        .polarstar-readonly-chip .bi {
+            font-size: 11px;
+        }
+        /* Belt and braces: a read-only shell never renders the selection
+           column, but hiding it also covers an older cached page that does. */
+        .polarstar-readonly .cell-select {
+            display: none;
+        }
+        html.polarstar-collapsed .polarstar-readonly-chip span {
+            display: none;
+        }
 
         @media (min-width: 768px) {
             html.polarstar-collapsed .polarstar-side {
@@ -293,6 +334,11 @@
             html.polarstar-collapsed .polarstar-tab .bi {
                 width: auto;
                 font-size: 16px;
+            }
+            html.polarstar-collapsed .polarstar-tab-logo {
+                flex-basis: 18px;
+                width: 18px;
+                height: 18px;
             }
             html.polarstar-collapsed .polarstar-tab-count {
                 position: absolute;
@@ -346,6 +392,12 @@
         .polarstar-pager .pagination .page-item.disabled .page-link {
             opacity: .35;
             pointer-events: none;
+        }
+        /* The embedded node Automation Center owns its own card body; the
+           outer PolarStar card should not impose the 340px scroll cap again. */
+        .polarstar-page .automation-page .card-body {
+            max-height: none;
+            overflow: visible;
         }
 
         /* Row action menus are positioned with fixed coordinates and are
@@ -480,6 +532,26 @@
                 <span class="polarstar-tab-label">Datastores</span>
                 <span class="polarstar-tab-count" data-tab-count="datastores" aria-label="">—</span>
             </a>
+            <a class="polarstar-tab" href="#/environments" data-tab="environments">
+                <i class="bi bi-box-seam" aria-hidden="true"></i>
+                <span class="polarstar-tab-label">Environments</span>
+                <span class="polarstar-tab-count" data-tab-count="environments" aria-label="">—</span>
+            </a>
+            <a class="polarstar-tab" href="#/catalog" data-tab="catalog">
+                <img class="polarstar-tab-logo" src="/static/images/catalog.svg" alt="" aria-hidden="true">
+                <span class="polarstar-tab-label">Catalog</span>
+                <span class="polarstar-tab-count" data-tab-count="catalog" aria-label="">—</span>
+            </a>
+            <!-- Users and access tokens are manager-local accounts behind
+                 /api/user and /api/v1/token, which stay administrator-only:
+                 a guest (or read-only cluster token) never sees the entry. -->
+            {{ if eq .User.Type "admin" }}
+            <a class="polarstar-tab" href="#/users" data-tab="users">
+                <i class="bi bi-people" aria-hidden="true"></i>
+                <span class="polarstar-tab-label">Users</span>
+                <span class="polarstar-tab-count" data-tab-count="users" aria-label="">—</span>
+            </a>
+            {{ end }}
         </nav>
         <div class="polarstar-side-foot">
             <span class="polarstar-foot-version">{{.Version.Version}}</span>

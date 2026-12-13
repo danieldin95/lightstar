@@ -300,3 +300,45 @@ func TestV1TaskAndEventsHandlers(t *testing.T) {
 		t.Fatalf("event stream = %d %s", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestV1InstanceSetOwner(t *testing.T) {
+	password := automationFixture(t)
+	router := v1Router()
+	fakeV1Lookup(t, map[string]*compute.Domain{
+		"uuid-owner": {Name: "owner-1", UUID: "uuid-owner"},
+	})
+	if err := service.SERVICE.Meta.Set(service.InstanceMeta{
+		Name: "owner-1", Labels: map[string]string{"stage": "ci"}, Owner: "admin",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A scoped instance token may not reassign ownership.
+	_, plain, err := service.SERVICE.Tokens.Create("owner-test", "bob",
+		[]string{service.ScopeInstanceRW}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPut, "http://lightstar/api/v1/instance/uuid-owner/owner",
+		strings.NewReader(`{"owner":"alice"}`))
+	req.Header.Set("Authorization", "Bearer "+plain)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("guest token changed owner: %d %s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest(http.MethodPut, "http://lightstar/api/v1/instance/uuid-owner/owner",
+		"admin", password, `{"owner":"alice"}`))
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin set owner status = %d: %s", w.Code, w.Body.String())
+	}
+	meta, ok := service.SERVICE.Meta.Get("owner-1")
+	if !ok || meta.Owner != "alice" {
+		t.Fatalf("owner = %+v, want alice", meta)
+	}
+	if meta.Labels["stage"] != "ci" {
+		t.Fatalf("labels lost while setting owner: %+v", meta.Labels)
+	}
+}

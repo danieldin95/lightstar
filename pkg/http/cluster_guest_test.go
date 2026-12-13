@@ -1,0 +1,129 @@
+package http
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
+)
+
+// clusterGuestFixture mounts the PolarStar listener with a guest account and
+// the real dashboard templates. It returns the router and the guest's session
+// cookie, obtained exactly the way a browser obtains it: by posting the login
+// form and keeping the non-deletion cookies.
+func clusterGuestFixture(t *testing.T) (http.Handler, *http.Cookie) {
+	t.Helper()
+	authFixture(t)
+	if err := service.SERVICE.Users.Add(&schema.User{
+		Name: "bob", Type: "guest", Password: "bob-secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	readCache.Clear()
+
+	server := NewClusterServer("", "static", "")
+	server.LoadClusterRouter()
+	router := server.Router()
+
+	form := url.Values{"name": {"bob"}, "password": {"bob-secret"}}
+	req := httptest.NewRequest(http.MethodPost, "http://polarstar/ui/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/ui#" {
+		t.Fatalf("guest login = %d %q %s", w.Code, w.Header().Get("Location"), w.Body.String())
+	}
+	var cookie *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		// ClearSession first expires the old cookie; the new session cookie is
+		// the one with a value.
+		if c.MaxAge < 0 || (c.Name == "token" && c.Value == "") {
+			continue
+		}
+		if c.Name == "token" {
+			cookie = c
+		}
+	}
+	if cookie == nil || cookie.Value == "" {
+		t.Fatal("guest login did not set a session cookie")
+	}
+	return router, cookie
+}
+
+func withSession(router http.Handler, method, target string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	req.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+// TestClusterGuestReadOnlyDashboard is the regression test for the reported
+// "PolarStar guest cannot sign in" bug: a guest session used to be bounced from
+// /ui back to /ui/login, and rendering the login page then cleared the session.
+// The guest now gets the dashboard and a read-only cluster surface.
+func TestClusterGuestReadOnlyDashboard(t *testing.T) {
+	router, cookie := clusterGuestFixture(t)
+
+	// The dashboard shell renders for the guest, with its role exposed for the
+	// frontend to hide write controls.
+	w := withSession(router, http.MethodGet, "http://polarstar/ui", cookie)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /ui = %d %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	for _, want := range []string{`data-manager="true"`, `role="guest"`, `user="bob"`, "PolarStar"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("shell is missing %s", want)
+		}
+	}
+
+	// The guest keeps a valid session and can read the aggregated cluster
+	// endpoints.
+	w = withSession(router, http.MethodGet, "http://polarstar/api/v1/nodes", cookie)
+	if w.Code != http.StatusOK {
+		t.Fatalf("guest GET /api/v1/nodes = %d %s", w.Code, w.Body.String())
+	}
+	var list struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode node list: %v", err)
+	}
+
+	// Administrator-only surfaces stay administrator-only.
+	if w = withSession(router, http.MethodGet, "http://polarstar/api/user", cookie); w.Code != http.StatusForbidden {
+		t.Fatalf("guest GET /api/user = %d %s", w.Code, w.Body.String())
+	}
+	if w = withSession(router, http.MethodGet, "http://polarstar/api/v1/token", cookie); w.Code != http.StatusForbidden {
+		t.Fatalf("guest GET /api/v1/token = %d %s", w.Code, w.Body.String())
+	}
+
+	// The generic node proxy reaches node APIs with the node service token, so
+	// a read-only guest must not use it, not even for a GET.
+	w = withSession(router, http.MethodGet,
+		"http://polarstar/api/v1/nodes/node-a/proxy/api/v1/node/identity", cookie)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"forbidden"`) {
+		t.Fatalf("guest node proxy = %d %s", w.Code, w.Body.String())
+	}
+
+	// Mutations are rejected by the manager middleware.
+	w = withSession(router, http.MethodPost, "http://polarstar/api/v1/nodes", cookie)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("guest POST /api/v1/nodes = %d %s", w.Code, w.Body.String())
+	}
+
+	// An interactive console is not part of the read-only view, and asking for
+	// it must not sign the guest out of the dashboard.
+	if w = withSession(router, http.MethodGet, "http://polarstar/ui/console", cookie); w.Code != http.StatusForbidden {
+		t.Fatalf("guest GET /ui/console = %d %s", w.Code, w.Body.String())
+	}
+	if w = withSession(router, http.MethodGet, "http://polarstar/api/v1/nodes", cookie); w.Code != http.StatusOK {
+		t.Fatalf("guest session was lost after /ui/console: %d %s", w.Code, w.Body.String())
+	}
+}

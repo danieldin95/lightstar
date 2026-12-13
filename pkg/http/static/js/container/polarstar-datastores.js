@@ -36,7 +36,8 @@ export class DataStores extends PolarStarPage {
     }
 
     columnCount() {
-        return 8;
+        // select + node, name, type, state, capacity, available, used
+        return this.writer ? 8 : 7;
     }
 
     fetch(done, fail) {
@@ -101,15 +102,15 @@ export class DataStores extends PolarStarPage {
     renderRows(items) {
         $(this.id("#table-body")).html(this.compile(`
             {{if (items.length === 0)}}
-            <tr id="empty-row"><td colspan="8" class="text-center text-muted">
+            <tr id="empty-row"><td colspan="${this.columnCount()}" class="text-center text-muted">
                 <i class="bi bi-hdd-stack" aria-hidden="true"></i>
                 {{'no cluster datastores' | i}}
             </td></tr>
             {{/if}}
             {{each items v}}
             <tr class="js-row" data-search="{{v.search}}" data-node="{{v.node}}" data-name="{{v.name}}">
-                <td class="cell-select"><input class="js-select" type="checkbox"
-                        aria-label="{{'select row' | i}}"></td>
+                ${this.writer ? `<td class="cell-select"><input class="js-select" type="checkbox"
+                        aria-label="{{'select row' | i}}"></td>` : ""}
                 <td class="cell-node-name text-nowrap">
                     <span class="node-name">{{v.node}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
@@ -130,7 +131,7 @@ export class DataStores extends PolarStarPage {
             </tr>
             {{/each}}
             <tr id="filter-empty" class="d-none">
-                <td colspan="8" class="text-center text-muted">{{'no matching entries' | i}}</td>
+                <td colspan="${this.columnCount()}" class="text-center text-muted">{{'no matching entries' | i}}</td>
             </tr>`, {items: items}));
     }
 }

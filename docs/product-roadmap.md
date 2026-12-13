@@ -92,7 +92,7 @@
 | 网络 | NAT / 隔离 / Linux bridge、DHCP、bridge/VLAN/VXLAN/STP、SR-IOV VF | `pkg/network`、`pkg/http/api` |
 | 存储 | 目录/NFS 数据存储、上传/下载/ISO、**qcow2 backing（克隆雏形）** | `pkg/storage`、`pkg/http/api/instance.go` |
 | 认证 | session cookie **与 HTTP Basic Auth 均支持**；admin/guest 角色 + 实例指派 | `pkg/http/api/utils.go` |
-| 多节点 | PolarStar 中心化管理面：节点注册表、聚合读、service token（监听 10011，`/api/v1/nodes`、`/api/v1/cluster`） | `cmd/polarstar`、`pkg/http/cluster_server.go`，设计见[多节点管理](multi-node-management.md) |
+| 多节点 | PolarStar 中心化管理面 **P1 已交付（2026-12-13）**：节点注册表（service token / legacy_basic、按节点 TLS insecure）、聚合读（缓存 + `stale` + `timeoutMs`/`partial` 契约、environments）、facts 契约、节点模型与 drain/maintenance/quarantine 状态、通用写代理与 requestId 审计、`cluster:r/rw` 用户 scope（监听 10011，`/api/v1/nodes`、`/api/v1/cluster`）；P2/P3（放置、身份委托、HA）未开始 | `cmd/polarstar`、`pkg/http/cluster_server.go`、`pkg/http/api/cluster.go`、`pkg/http/api/node_facts.go`，设计见[多节点管理](multi-node-management.md) |
 | 可观测 | 宿主机 CPU/NIC 24h 采样、实例 CPU time、完整审计 + CSV | `pkg/metrics`、`pkg/service/history.go` |
 | 控制台 | noVNC Web 控制台（`/ui/console`、`/ui/lite`）+ ws 图形代理 + 审计 | `pkg/http/ext.go` |
 | 自启恢复 | autostart + 宿主机 `boot_id` 断点续跑 | `pkg/autostart` |
@@ -162,12 +162,12 @@
 | M10 多租户 | 项目/命名空间、配额、新角色、SSO | Phase 2 |
 | M11 生态 | OpenAPI、Python/Go SDK、pytest 插件、Terraform、Ansible、GH Action | Phase 2 |
 | M12 快照增强 | live/内存快照、自动打点、快照链清理 | Phase 2 |
-| M13 测试编排 | Sandbox API（网络 + N 台 VM + 等待就绪，一次调用） | Phase 2 |
+| M13 测试编排 | Sandbox API（网络 + N 台 VM + 等待就绪，一次调用）；多节点路径见[多节点自动化与拓扑环境](automation-multi-node.md)：Phase A 单成员集群环境 → Phase B 单节点多 VM → Phase C 跨节点 VXLAN 拓扑 | Phase 2 |
 | M14 工作站 | GPU/PCI/vGPU、nested、USB/音频/共享文件夹、定时/空闲策略、备份导出、迁移 | Phase 3 |
 | M15 项目引导 | 项目（git）来源建模、凭据注入、clone/setup 引导、SSH 接入信息（ssh 命令/known_hosts/WebSSH） | Phase 1 |
 | M16 凭据存储 | Secret 资源：服务端自动生成 deploy key 的加密存储、引用与清理（不落日志、不可回读） | Phase 1 |
 
-> 实现进度（v0.12）：M1–M6 与 M15/M16 已完成，环境事实层（诊断/日志索引/漂移/证据包/事件水位）已完成；M7 的 forensics 已落地，TTL/janitor、M8 指标与 M9–M14 未开始。详见 §5.10。
+> 实现进度（v0.12）：M1–M6 与 M15/M16 已完成，环境事实层（诊断/日志索引/漂移/证据包/事件水位）已完成；M7 的 forensics 已落地，TTL/janitor、M8 指标与 M9–M14 未开始。M13 的集群环境编排改由 PolarStar 承载（见[多节点自动化与拓扑环境](automation-multi-node.md)：Phase A 单成员集群环境已于 2026-12-13 实现，Phase C 跨节点拓扑未开始）。详见 §5.10。
 
 ---
 
@@ -446,7 +446,7 @@ IP        string            // 最近一次已知 IP（缓存）
 3. **SSH 接入信息产品化**：不只返回状态，返回可直接粘贴的 ssh 命令 + `~/.ssh/config` 片段 + `known_hosts` 行 + WebSSH 链接。
 4. **对外地址配置**：新增 `LIGHTSTAR_PUBLIC_HOST`；未配置时只返回 WebSSH 链接与 `127.0.0.1` 端口，避免误暴露。
 5. **创建前预检**：在宿主机用 `git ls-remote` 验证项目 URL/凭据，失败立即 422，不启动 VM；临时凭据通过 `GIT_SSH_COMMAND` 传入，不落盘、不落日志。
-6. **Environment 是 Phase 2 Sandbox 的单机前置**：Phase 1 只做单 VM 项目环境；Phase 2 的 `sandbox` 复用同一模型扩展多 VM 拓扑。
+6. **Environment 是 Phase 2 Sandbox 的单机前置**：Phase 1 只做单 VM 项目环境；Phase 2 的 `sandbox` 复用同一模型扩展多 VM 拓扑；多节点实现路径与阶段 A–D 见[多节点自动化与拓扑环境](automation-multi-node.md)（Phase A 单成员集群环境，Phase C 跨节点 VXLAN）。
 
 #### 5.9.4 新增能力与 API
 
@@ -676,7 +676,7 @@ curl -N -H "Authorization: Bearer $LIGHTSTAR_TOKEN" https://lightstar/api/v1/eve
 - **多租户**：项目/命名空间、配额（vCPU/内存/磁盘/实例数/端口映射数/快照数）、角色扩展（operator/developer/viewer）、LDAP/OIDC。
 - **网络**：静态 IP/DHCP 保留、内置 DNS 名、每测试隔离网络自动创建（网段/端口段池）、VLAN 网络模式。
 - **快照增强**：live/内存快照（`--live --memspec`）、测试前自动打点、快照链合并与清理。
-- **测试编排（Changelog 级新能力）**：`POST /api/v1/sandbox`——一次调用创建"网络 + N 台 VM + 等待全部 ready"，返回拓扑与 IP 列表；`DELETE` 整体回收。这是相对通用 IaaS 的差异化点。
+- **测试编排（Changelog 级新能力）**：`POST /api/v1/sandbox`——一次调用创建「网络 + N 台 VM + 等待全部 ready」，返回拓扑与 IP 列表；`DELETE` 整体回收。这是相对通用 IaaS 的差异化点。多节点场景由 PolarStar 承担：`POST /api/v1/cluster/environments` + `ct-` 任务 + 拓扑段，见[多节点自动化与拓扑环境](automation-multi-node.md)（Phase A 单成员 → Phase C 跨节点 VXLAN）。
 - **生态**：OpenAPI 3 + Go/Python SDK、pytest 插件（fixture 自动建删）、Terraform provider（instance/template/network/volume/snapshot）、Ansible collection、GitHub Actions action。
 
 ### Phase 3：开发工作站体验（约 4–6 周）

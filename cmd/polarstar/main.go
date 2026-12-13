@@ -13,6 +13,7 @@ import (
 	"github.com/danieldin95/lightstar/pkg/http/api"
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/service"
+	"github.com/danieldin95/lightstar/pkg/task"
 )
 
 func env(key, def string) string {
@@ -40,6 +41,9 @@ func main() {
 		libstar.Error("load configuration: %v", err)
 		os.Exit(1)
 	}
+	// Cluster task records (ct-) survive a manager restart so the UI can show
+	// interrupted operations instead of losing them.
+	task.Init(*conf+"/tasks.json", 1000)
 	// A standalone PolarStar has no local hypervisor: only registered remote
 	// nodes are aggregated.
 	api.SetLocalNodeEnabled(false)

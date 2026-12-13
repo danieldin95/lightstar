@@ -264,16 +264,28 @@ func (h *Server) History(user schema.User, r *http.Request, status int, body str
 		if user.Token != "" {
 			auditUser = "token:" + user.Token
 		}
+		// The manager correlates proxy writes with the node's audit trail by
+		// request id; generate one when the caller did not supply it.
+		requestID := strings.TrimSpace(r.Header.Get(auditRequestIDHeader))
+		if requestID == "" {
+			requestID = libstar.GenUUID()
+		}
+		node := auditNodePath(r.URL.Path)
+		if node == "" {
+			node = strings.TrimSpace(r.URL.Query().Get("node"))
+		}
 		his := &schema.History{
-			User:   auditUser,
-			Date:   time.Now().Format(time.RFC3339),
-			Method: method,
-			Url:    path,
-			Client: r.RemoteAddr,
-			Result: auditResult(result),
-			Status: status,
-			Action: action,
-			Target: target,
+			User:      auditUser,
+			Date:      time.Now().Format(time.RFC3339),
+			Method:    method,
+			Url:       path,
+			Client:    r.RemoteAddr,
+			Result:    auditResult(result),
+			Status:    status,
+			Action:    action,
+			Target:    target,
+			Node:      node,
+			RequestId: requestID,
 		}
 		service.SERVICE.History.Add(his)
 	}
@@ -308,7 +320,15 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 			// guest path policy.
 			tokenV1 := user.Token != "" && strings.HasPrefix(r.URL.Path, "/api/v1/")
 			tokenMeta := tokenMetadataRead(user, r)
-			if user.Type == "admin" || tokenV1 || tokenMeta || public || service.SERVICE.Permission.Has(r) {
+			// The manager listener has its own authorization model: every
+			// authenticated account, including a guest, may read the cluster
+			// surface, while the cluster handlers reject guest mutations. The
+			// node's guest permission file belongs to the node dashboard and is
+			// not applied here.
+			clusterRead := h.clusterOnly &&
+				(r.Method == http.MethodGet || r.Method == http.MethodHead)
+			legacyGuest := !h.clusterOnly && service.SERVICE.Permission.Has(r)
+			if user.Type == "admin" || clusterRead || tokenV1 || tokenMeta || public || legacyGuest {
 				api.UpdateCookie(w, r, user)
 				if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
 					// A write can change what any cached GET should return.

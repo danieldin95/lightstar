@@ -34,6 +34,11 @@ func (h *Server) LoadClusterRouter() {
 	ClusterUI{}.Router(router)
 	ClusterWS{}.Router(router)
 	api.Cluster{}.Router(router)
+	// The manager owns its own user/token store; expose the same admin-facing
+	// user and token surfaces as the node dashboard so PolarStar can manage its
+	// own accounts and mint cluster:r/cluster:rw tokens on 10011.
+	api.User{}.Router(router)
+	api.Token{Manager: true}.Router(router)
 	router.HandleFunc("/api/health", api.Health{}.Liveness).Methods("GET")
 }
 
@@ -57,10 +62,19 @@ func (ClusterUI) Router(router *mux.Router) {
 // Console serves the shared noVNC page. The guest's VNC stream connects back
 // to /api/v1/nodes/<node>/proxy/ext/ws/graphics; the page's path query selects
 // that proxy so the browser never has to reach the node listener.
+//
+// The console is an interactive channel, not a read-only view: it stays
+// administrator-only. An authenticated non-administrator gets a plain 403
+// instead of a login redirect, because rendering the login page would clear the
+// session and silently sign the user out.
 func (ClusterUI) Console(w http.ResponseWriter, r *http.Request) {
 	user, ok := api.GetUser(r)
-	if !ok || user.Type != "admin" {
+	if !ok {
 		http.Redirect(w, r, "/ui/login", http.StatusFound)
+		return
+	}
+	if user.Type != "admin" {
+		http.Error(w, "PolarStar console requires an administrator account", http.StatusForbidden)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")
@@ -74,10 +88,13 @@ func (ClusterUI) Root(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/ui", http.StatusTemporaryRedirect)
 }
 
+// Index renders the PolarStar shell for every signed-in account. Guests get the
+// same shell but the dashboard hides the write controls and the Users page;
+// the cluster API enforces the same split, so the page is never the only guard.
 func (ClusterUI) Index(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	user, ok := api.GetUser(r)
-	if !ok || user.Type != "admin" {
+	if !ok {
 		http.Redirect(w, r, "/ui/login", http.StatusFound)
 		return
 	}

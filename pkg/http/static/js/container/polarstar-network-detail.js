@@ -152,7 +152,7 @@ export class NetworkDetail extends PolarStarPage {
     get detailTemplate() {
         return `
         <div class="row card-body-hdl">
-            <div class="col-auto mr-auto" id="net-actions">
+            ${this.writer ? `<div class="col-auto mr-auto" id="net-actions">
                 <button data-action="start" type="button" class="btn btn-outline-dark btn-sm"
                         {{if !canStart}}disabled{{/if}}>
                     <i class="bi bi-play-fill" aria-hidden="true"></i>{{'start' | i}}
@@ -164,7 +164,7 @@ export class NetworkDetail extends PolarStarPage {
                 <button data-action="delete" type="button" class="btn btn-outline-danger btn-sm">
                     <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
                 </button>
-            </div>
+            </div>` : ""}
             <div class="col-auto text-muted">
                 <i class="bi bi-hdd-rack" aria-hidden="true"></i>
                 {{'node' | i}} <span class="node-name">{{node}}</span>

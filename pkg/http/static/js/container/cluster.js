@@ -1,6 +1,5 @@
 import {Container} from "./container.js";
-import {Role} from "../lib/role.js";
-import {Location} from "../lib/location.js";
+import {Permission} from "../lib/permission.js";
 import {I18N} from "../lib/i18n.js";
 import {Alert} from "../lib/alert.js";
 import {ClusterApi} from "../api/clusterapi.js";
@@ -8,14 +7,42 @@ import {formatClock, formatShortTime} from "../lib/time.js";
 
 // Node states are coloured with the same semantic classes the instance tables
 // use (see .st-* in main.css), so the cluster view matches the rest of the
-// dashboard without adding new styles.
+// dashboard without adding new styles. The lifecycle states reuse the existing
+// paused/crashed classes because they share the same "writes are blocked"
+// meaning.
 const NODE_STATE_CLASS = {
     ready: "st-running",
     degraded: "st-paused",
     unreachable: "st-crashed",
     legacy: "st-shutdown",
     disabled: "st-inactive",
+    draining: "st-paused",
+    maintenance: "st-blocked",
+    quarantined: "st-crashed",
     unknown: "st-unknown",
+};
+
+// Manager-side lifecycle actions confirm before they run; power-style actions
+// (disable/enable) keep their one-click behaviour.
+const NODE_LIFECYCLE_ACTIONS = {
+    drain: "drain node",
+    undrain: "undrain node",
+    "maintenance-enter": "enter maintenance",
+    "maintenance-exit": "exit maintenance",
+    quarantine: "quarantine node",
+    release: "release node",
+};
+
+// Success toast per manager action; the lifecycle words stay in the i18n files.
+const NODE_ACTION_DONE = {
+    drain: "node drained",
+    undrain: "node undrained",
+    "maintenance-enter": "node maintenance entered",
+    "maintenance-exit": "node maintenance exited",
+    quarantine: "node quarantined",
+    release: "node released",
+    disable: "node disabled",
+    enable: "node enabled",
 };
 
 // The Cluster page is the node registry and health view. Guest details live on
@@ -26,11 +53,10 @@ export class Cluster extends Container {
     // }
     constructor(props) {
         super(props);
-        // Routes already redirect guests; guard directly too.
-        if (!Role.isAdmin()) {
-            Location.set("/");
-            return;
-        }
+        // Guests and cluster:r tokens browse the node registry read-only: the
+        // server allows their GET/HEAD requests, so the page renders the same
+        // data without any write entry (add, edit, token, lifecycle, remove).
+        this.writer = Permission.canWriteCluster();
         this.current = "#index";
         this.api = new ClusterApi({silent: true});
         this.nodes = [];
@@ -45,6 +71,12 @@ export class Cluster extends Container {
         this.loading();
     }
 
+    // The actions column only exists for a cluster writer; a read-only shell
+    // renders the same registry without the per-node action menu.
+    columnCount() {
+        return this.writer ? 8 : 7;
+    }
+
     loading() {
         this.title(I18N.i("cluster"));
 
@@ -53,6 +85,9 @@ export class Cluster extends Container {
         $(this.id("#add-node-submit")).off("click").on("click", () => this.submitAddNode());
         $(this.id("#edit-node-submit")).off("click").on("click", () => this.submitEditNode());
         $(this.id("#remove-node-submit")).off("click").on("click", () => this.submitRemoveNode());
+        $(this.id("#node-confirm-submit")).off("click").on("click", () => this.submitNodeConfirm());
+        $(this.id("#add-node-auth")).off("change").on("change", () => this.toggleAuthFields("add"));
+        $(this.id("#edit-node-auth")).off("change").on("change", () => this.toggleAuthFields("edit"));
         $(this.id("#node-body"))
             .off("click.polarstar", "[data-action]")
             .on("click.polarstar", "[data-action]", (e) => {
@@ -63,17 +98,35 @@ export class Cluster extends Container {
         this.refresh();
     }
 
+    // Service-token nodes show the token field; legacy Basic nodes show the
+    // username/password pair instead. The same helper drives both modals.
+    toggleAuthFields(prefix) {
+        const legacy = String($(this.id(`#${prefix}-node-auth`)).val() || "") === "legacy_basic";
+        $(this.id(`#${prefix}-node-token-group`)).toggleClass("d-none", legacy);
+        $(this.id(`#${prefix}-node-username-group`)).toggleClass("d-none", !legacy);
+        $(this.id(`#${prefix}-node-password-group`)).toggleClass("d-none", !legacy);
+    }
+
     openAddNode() {
         $(this.id("#add-node-error")).addClass("d-none").text("");
-        $(this.id("#add-node-name, #add-node-url, #add-node-token")).val("");
+        $(this.id("#add-node-name, #add-node-url, #add-node-token, #add-node-username, #add-node-password, #add-node-labels"))
+            .val("");
+        $(this.id("#add-node-auth")).val("service_token");
+        $(this.id("#add-node-insecure")).prop("checked", false);
         $(this.id("#add-node-submit")).prop("disabled", false);
+        this.toggleAuthFields("add");
         $(this.id("#add-node-modal")).modal("show");
     }
 
     submitAddNode() {
         const name = String($(this.id("#add-node-name")).val() || "").trim();
         const url = String($(this.id("#add-node-url")).val() || "").trim();
+        const authType = String($(this.id("#add-node-auth")).val() || "service_token");
         const token = String($(this.id("#add-node-token")).val() || "").trim();
+        const username = String($(this.id("#add-node-username")).val() || "").trim();
+        const password = String($(this.id("#add-node-password")).val() || "");
+        const insecure = $(this.id("#add-node-insecure")).prop("checked") === true;
+        const parsed = this.parseNodeLabels($(this.id("#add-node-labels")).val());
         const fail = (message) => {
             $(this.id("#add-node-error")).text(message).removeClass("d-none");
             $(this.id("#add-node-submit")).prop("disabled", false);
@@ -86,12 +139,33 @@ export class Cluster extends Container {
             fail(I18N.i("node address"));
             return;
         }
-        if (!token) {
-            fail(I18N.i("api token"));
+        if (parsed.error) {
+            fail(parsed.error);
             return;
         }
+        const body = {name: name, url: url, authType: authType};
+        if (authType === "legacy_basic") {
+            if (!username || !password) {
+                fail(I18N.i("legacy credentials required"));
+                return;
+            }
+            body.username = username;
+            body.password = password;
+        } else {
+            if (!token) {
+                fail(I18N.i("api token"));
+                return;
+            }
+            body.token = token;
+        }
+        if (insecure) {
+            body.insecure = true;
+        }
+        if (Object.keys(parsed.labels).length > 0) {
+            body.labels = parsed.labels;
+        }
         $(this.id("#add-node-submit")).prop("disabled", true);
-        this.api.addNode({name: name, url: url, token: token}, () => {
+        this.api.addNode(body, () => {
             $(this.id("#add-node-modal")).modal("hide");
             Alert.success("tasks", I18N.i("node created"));
             document.dispatchEvent(new Event("polarstar:stats"));
@@ -111,7 +185,7 @@ export class Cluster extends Container {
         this.updatedAt = "";
         $(this.id("#cluster-updated")).text("").removeAttr("title");
         $(this.id("#node-body")).html(
-            `<tr><td colspan="7" class="text-center text-muted">${I18N.i("loading nodes")}</td></tr>`);
+            `<tr><td colspan="${this.columnCount()}" class="text-center text-muted">${I18N.i("loading nodes")}</td></tr>`);
 
         this.api.nodes((resp) => {
             if (seq !== this.seq) {
@@ -128,7 +202,7 @@ export class Cluster extends Container {
             this.nodes = [];
             this.nodesLoaded = false;
             this.updateSummary();
-            this.renderTableError("#node-body", 7, I18N.i("failed to load cluster nodes"), err);
+            this.renderTableError("#node-body", this.columnCount(), I18N.i("failed to load cluster nodes"), err);
         });
 
         // Health only supplies the freshness timestamp; per-node state is
@@ -154,14 +228,26 @@ export class Cluster extends Container {
             const stats = node.instances || {};
             const name = node.name ? String(node.name) : "";
             const url = node.url ? String(node.url) : "";
-            const state = String(status.state || "unknown").toLowerCase();
+            const local = name === "localhost" || url === "";
+            const legacy = node.legacy === true || node.authType === "legacy_basic";
+            const authType = legacy ? "legacy_basic" : "service_token";
+            // The manager may keep the probe state in status.state and carry
+            // the lifecycle flags separately; the lifecycle flag wins.
+            let state = String(status.state || "unknown").toLowerCase();
+            if (status.quarantined === true) {
+                state = "quarantined";
+            } else if (status.maintenance === true) {
+                state = "maintenance";
+            } else if (status.drain === true) {
+                state = "draining";
+            }
             const key = `node state ${state}`;
             const label = I18N.i(key);
             const lastSeen = status.lastSeenAt ? formatShortTime(status.lastSeenAt) : "";
             return {
                 name,
                 url,
-                local: name === "localhost" || url === "",
+                local,
                 state,
                 stateClass: NODE_STATE_CLASS[state] || NODE_STATE_CLASS.unknown,
                 // Keep unknown future states readable instead of showing the key.
@@ -169,6 +255,17 @@ export class Cluster extends Container {
                 stateMessage: status.message ? String(status.message) : "",
                 nodeId: node.nodeId ? String(node.nodeId) : "",
                 disabled: node.disabled === true,
+                legacy,
+                authType,
+                authLabel: local ? "—" : (legacy ? I18N.i("auth legacy basic") : I18N.i("auth service token")),
+                insecure: node.insecure === true,
+                // legacy Basic user name is readable; the password never is.
+                username: node.username ? String(node.username) : "",
+                drain: status.drain === true,
+                maintenance: status.maintenance === true,
+                quarantined: status.quarantined === true,
+                role: node.role ? String(node.role) : "",
+                tenant: node.tenant ? String(node.tenant) : "",
                 labels: node.labels || {},
                 labelsText: Object.entries(node.labels || {}).sort().map(([k, v]) => `${k}=${v}`).join("\n"),
                 version: version.version ? String(version.version) : "",
@@ -184,7 +281,7 @@ export class Cluster extends Container {
     renderNodes() {
         if (this.nodes.length === 0) {
             $(this.id("#node-body")).html(this.compile(`
-                <tr><td colspan="7" class="text-center text-muted">
+                <tr><td colspan="${this.columnCount()}" class="text-center text-muted">
                     <i class="bi bi-hdd-rack" aria-hidden="true"></i>
                     {{'no cluster nodes' | i}}
                 </td></tr>`));
@@ -197,6 +294,10 @@ export class Cluster extends Container {
                     <span class="node-name">{{v.name}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                     {{if v.url}}<span class="node-url" title="{{v.url}}">{{v.url}}</span>{{/if}}
+                </td>
+                <td>
+                    <span title="{{v.authLabel}}">{{v.authLabel}}</span>
+                    {{if v.insecure}}<span class="node-role-badge ml-2" title="{{'insecure hint' | i}}">{{'insecure' | i}}</span>{{/if}}
                 </td>
                 <td class="res-code" title="{{v.nodeId}}">{{v.nodeId || '—'}}</td>
                 <td>
@@ -213,6 +314,7 @@ export class Cluster extends Container {
                 <td>
                     <span title="{{v.lastSeenRaw}}">{{v.lastSeen}}</span>
                 </td>
+                {{if writer}}
                 <td class="text-nowrap">
                     <div class="table-row-actions">
                         <button type="button" class="btn btn-outline-dark btn-sm table-row-more"
@@ -224,6 +326,35 @@ export class Cluster extends Container {
                             <button type="button" class="dropdown-item" data-action="edit">
                                 <i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}
                             </button>
+                            <button type="button" class="dropdown-item" data-action="token">
+                                <i class="bi bi-key" aria-hidden="true"></i>{{'token permissions' | i}}
+                            </button>
+                            <div class="dropdown-divider"></div>
+                            <button type="button" class="dropdown-item" data-action="drain"
+                                    {{if v.drain || v.maintenance || v.quarantined}}disabled{{/if}}>
+                                <i class="bi bi-box-arrow-down" aria-hidden="true"></i>{{'drain' | i}}
+                            </button>
+                            <button type="button" class="dropdown-item" data-action="undrain"
+                                    {{if !v.drain}}disabled{{/if}}>
+                                <i class="bi bi-box-arrow-up" aria-hidden="true"></i>{{'undrain' | i}}
+                            </button>
+                            <button type="button" class="dropdown-item" data-action="maintenance-enter"
+                                    {{if v.maintenance}}disabled{{/if}}>
+                                <i class="bi bi-tools" aria-hidden="true"></i>{{'enter maintenance' | i}}
+                            </button>
+                            <button type="button" class="dropdown-item" data-action="maintenance-exit"
+                                    {{if !v.maintenance}}disabled{{/if}}>
+                                <i class="bi bi-check2-circle" aria-hidden="true"></i>{{'exit maintenance' | i}}
+                            </button>
+                            <button type="button" class="dropdown-item" data-action="quarantine"
+                                    {{if v.quarantined}}disabled{{/if}}>
+                                <i class="bi bi-shield-exclamation" aria-hidden="true"></i>{{'quarantine' | i}}
+                            </button>
+                            <button type="button" class="dropdown-item" data-action="release"
+                                    {{if !v.quarantined}}disabled{{/if}}>
+                                <i class="bi bi-shield-check" aria-hidden="true"></i>{{'release' | i}}
+                            </button>
+                            <div class="dropdown-divider"></div>
                             <button type="button" class="dropdown-item" data-action="disable"
                                     {{if v.disabled}}disabled{{/if}}>
                                 <i class="bi bi-pause-circle" aria-hidden="true"></i>{{'disable' | i}}
@@ -239,8 +370,9 @@ export class Cluster extends Container {
                         </div>
                     </div>
                 </td>
+                {{/if}}
             </tr>
-            {{/each}}`, {items: this.nodes}));
+            {{/each}}`, {items: this.nodes, writer: this.writer}));
     }
 
     renderUpdated() {
@@ -295,13 +427,20 @@ export class Cluster extends Container {
     }
 
     onNodeAction(button) {
+        if (!this.writer) {
+            return;
+        }
         const name = String(button.closest("tr").attr("data-name") || "");
         if (!name || button.prop("disabled") || button.hasClass("disabled")) {
             return;
         }
-        switch (String(button.attr("data-action") || "")) {
+        const action = String(button.attr("data-action") || "");
+        switch (action) {
         case "edit":
             this.openEditNode(name);
+            break;
+        case "token":
+            this.openNodeToken(name);
             break;
         case "remove":
             this.openRemoveNode(name);
@@ -309,17 +448,74 @@ export class Cluster extends Container {
         case "disable":
         case "enable":
             button.prop("disabled", true);
-            this.runNodeAction(name, String(button.attr("data-action")));
+            this.runNodeAction(name, action);
+            break;
+        case "drain":
+        case "undrain":
+        case "maintenance-enter":
+        case "maintenance-exit":
+        case "quarantine":
+        case "release":
+            this.openNodeConfirm(name, action);
             break;
         }
     }
 
+    // Lifecycle changes are manager-side state; ask first and show the same
+    // one-line prompt for every action.
+    openNodeConfirm(name, action) {
+        if (!NODE_LIFECYCLE_ACTIONS[action]) {
+            return;
+        }
+        this.confirmNodeName = name;
+        this.confirmNodeAction = action;
+        $(this.id("#node-confirm-prompt")).text(I18N.i(NODE_LIFECYCLE_ACTIONS[action]));
+        $(this.id("#node-confirm-name")).text(name);
+        $(this.id("#node-confirm-hint")).text(I18N.i("node lifecycle hint"));
+        $(this.id("#node-confirm-submit")).prop("disabled", false);
+        $(this.id("#node-confirm-modal")).modal("show");
+    }
+
+    submitNodeConfirm() {
+        const name = this.confirmNodeName;
+        const action = this.confirmNodeAction;
+        if (!name || !action) {
+            return;
+        }
+        $(this.id("#node-confirm-submit")).prop("disabled", true);
+        $(this.id("#node-confirm-modal")).modal("hide");
+        this.runNodeAction(name, action);
+    }
+
+    nodeActionRequest(name, action) {
+        switch (action) {
+        case "drain":
+            return (done, fail) => this.api.drainNode(name, done, fail);
+        case "undrain":
+            return (done, fail) => this.api.undrainNode(name, done, fail);
+        case "maintenance-enter":
+            return (done, fail) => this.api.maintenanceNode(name, true, done, fail);
+        case "maintenance-exit":
+            return (done, fail) => this.api.maintenanceNode(name, false, done, fail);
+        case "quarantine":
+            return (done, fail) => this.api.quarantineNode(name, done, fail);
+        case "release":
+            return (done, fail) => this.api.releaseNode(name, done, fail);
+        case "disable":
+            return (done, fail) => this.api.disableNode(name, done, fail);
+        case "enable":
+            return (done, fail) => this.api.enableNode(name, done, fail);
+        }
+        return null;
+    }
+
     runNodeAction(name, action) {
-        const request = action === "disable"
-            ? (done, fail) => this.api.disableNode(name, done, fail)
-            : (done, fail) => this.api.enableNode(name, done, fail);
+        const request = this.nodeActionRequest(name, action);
+        if (!request) {
+            return;
+        }
         request(() => {
-            Alert.success("tasks", I18N.i(action === "disable" ? "node disabled" : "node enabled"));
+            Alert.success("tasks", I18N.i(NODE_ACTION_DONE[action] || "node updated"));
             document.dispatchEvent(new Event("polarstar:stats"));
             this.refresh();
         }, (err) => {
@@ -336,9 +532,16 @@ export class Cluster extends Container {
         this.editNodeName = name;
         $(this.id("#edit-node-error")).addClass("d-none").text("");
         $(this.id("#edit-node-url")).val(node.url || "");
+        $(this.id("#edit-node-auth")).val(node.authType || "service_token");
         $(this.id("#edit-node-token")).val("");
+        $(this.id("#edit-node-username")).val(node.username || "");
+        $(this.id("#edit-node-password")).val("");
+        $(this.id("#edit-node-insecure")).prop("checked", node.insecure === true);
         $(this.id("#edit-node-labels")).val(node.labelsText || "");
+        $(this.id("#edit-node-role")).val(node.role || "");
+        $(this.id("#edit-node-tenant")).val(node.tenant || "");
         $(this.id("#edit-node-submit")).prop("disabled", false);
+        this.toggleAuthFields("edit");
         $(this.id("#edit-node-modal")).modal("show");
     }
 
@@ -359,10 +562,22 @@ export class Cluster extends Container {
         return {labels};
     }
 
+    sortedPairs(object) {
+        return Object.entries(object || {}).sort(([a], [b]) => a.localeCompare(b));
+    }
+
     submitEditNode() {
         const name = this.editNodeName;
+        const node = this.nodeByName(name) || {};
         const url = String($(this.id("#edit-node-url")).val() || "").trim();
+        const authType = String($(this.id("#edit-node-auth")).val() || "service_token");
+        const legacy = authType === "legacy_basic";
         const token = String($(this.id("#edit-node-token")).val() || "").trim();
+        const username = String($(this.id("#edit-node-username")).val() || "").trim();
+        const password = String($(this.id("#edit-node-password")).val() || "");
+        const insecure = $(this.id("#edit-node-insecure")).prop("checked") === true;
+        const role = String($(this.id("#edit-node-role")).val() || "").trim();
+        const tenant = String($(this.id("#edit-node-tenant")).val() || "").trim();
         const parsed = this.parseNodeLabels($(this.id("#edit-node-labels")).val());
         const fail = (message) => {
             $(this.id("#edit-node-error")).text(message).removeClass("d-none");
@@ -376,9 +591,51 @@ export class Cluster extends Container {
             fail(parsed.error);
             return;
         }
-        const body = {url: url, labels: parsed.labels};
+        const body = {};
+        if (url !== (node.url || "")) {
+            body.url = url;
+        }
+        if (authType !== (node.authType || "service_token")) {
+            body.authType = authType;
+        }
+        // Switching from a service token to legacy Basic needs credentials;
+        // once the node is legacy, the stored password can be kept.
+        if (legacy && !node.legacy && (!username || !password)) {
+            fail(I18N.i("legacy credentials required"));
+            return;
+        }
+        if (!legacy && node.legacy && !token) {
+            fail(I18N.i("api token"));
+            return;
+        }
         if (token) {
             body.token = token;
+        }
+        if (username && username !== (node.username || "")) {
+            body.username = username;
+        }
+        if (password) {
+            body.password = password;
+        }
+        // insecure is tri-state in the API: absent keeps it, so send the
+        // explicit checked value only when the checkbox actually changed.
+        if (insecure !== (node.insecure === true)) {
+            body.insecure = insecure;
+        }
+        if (role && role !== (node.role || "")) {
+            body.role = role;
+        }
+        if (tenant && tenant !== (node.tenant || "")) {
+            body.tenant = tenant;
+        }
+        const currentLabels = JSON.stringify(this.sortedPairs(node.labels));
+        const nextLabels = JSON.stringify(this.sortedPairs(parsed.labels));
+        if (currentLabels !== nextLabels) {
+            body.labels = parsed.labels;
+        }
+        if (Object.keys(body).length === 0) {
+            fail(I18N.i("no changes to save"));
+            return;
         }
         $(this.id("#edit-node-submit")).prop("disabled", true);
         this.api.updateNode(name, body, () => {
@@ -398,6 +655,7 @@ export class Cluster extends Container {
         }
         this.removeNodeName = name;
         $(this.id("#remove-node-name")).text(name);
+        $(this.id("#remove-node-force")).prop("checked", false);
         $(this.id("#remove-node-submit")).prop("disabled", false);
         $(this.id("#remove-node-modal")).modal("show");
     }
@@ -405,7 +663,8 @@ export class Cluster extends Container {
     submitRemoveNode() {
         const name = this.removeNodeName;
         $(this.id("#remove-node-submit")).prop("disabled", true);
-        this.api.deleteNode(name, () => {
+        const force = $(this.id("#remove-node-force")).prop("checked") === true;
+        this.api.deleteNode(name, force, () => {
             $(this.id("#remove-node-modal")).modal("hide");
             Alert.success("tasks", I18N.i("node removed"));
             document.dispatchEvent(new Event("polarstar:stats"));
@@ -414,6 +673,50 @@ export class Cluster extends Container {
             Alert.danger("tasks", ClusterApi.reason(err));
             $(this.id("#remove-node-submit")).prop("disabled", false);
         });
+    }
+
+    // The manager calls this node with its service token; a missing scope is
+    // what surfaces as node_auth or capability_missing in aggregated reads, so
+    // show the token's own view of its permissions.
+    openNodeToken(name) {
+        $(this.id("#node-token-name")).text(name);
+        $(this.id("#node-token-token-name")).text("—");
+        $(this.id("#node-token-user")).text("—");
+        $(this.id("#node-token-expires")).text("—");
+        $(this.id("#node-token-groups")).empty();
+        $(this.id("#node-token-scopes")).empty();
+        $(this.id("#node-token-error")).addClass("d-none").text("");
+        $(this.id("#node-token-body")).addClass("d-none");
+        $(this.id("#node-token-loading")).removeClass("d-none");
+        $(this.id("#node-token-modal")).modal("show");
+        this.api.nodeToken(name, (resp) => {
+            resp = resp || {};
+            $(this.id("#node-token-token-name")).text(String(resp.name || "—"));
+            $(this.id("#node-token-user")).text(String(resp.user || "—"));
+            $(this.id("#node-token-expires")).text(String(resp.expires || "—"));
+            this.renderTokenBadges("#node-token-groups", resp.groups, "badge-info");
+            this.renderTokenBadges("#node-token-scopes", resp.scopes, "badge-secondary");
+            $(this.id("#node-token-loading")).addClass("d-none");
+            $(this.id("#node-token-body")).removeClass("d-none");
+        }, (err) => {
+            $(this.id("#node-token-loading")).addClass("d-none");
+            $(this.id("#node-token-error")).removeClass("d-none").text(ClusterApi.reason(err));
+        });
+    }
+
+    // Permission lists are rendered as text: the node's answer is data, not
+    // markup.
+    renderTokenBadges(selector, values, tone) {
+        const target = $(this.id(selector));
+        target.empty();
+        const list = Array.isArray(values) ? values : [];
+        if (list.length === 0) {
+            target.append($("<span>").addClass("text-muted").text("—"));
+            return;
+        }
+        for (const value of list) {
+            target.append($("<span>").addClass(`badge ${tone} mr-1`).text(String(value)));
+        }
     }
 
     template(v) {
@@ -436,29 +739,30 @@ export class Cluster extends Container {
                     </div>
                     <div class="col-auto list-toolbar-right">
                         <span id="cluster-updated" class="text-muted mr-2"></span>
-                        <button id="add-node" type="button" class="btn btn-outline-info btn-sm mr-2">
+                        ${this.writer ? `<button id="add-node" type="button" class="btn btn-outline-info btn-sm mr-2">
                             <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'add' | i}} {{'node' | i}}
-                        </button>
+                        </button>` : ""}
                         <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
                             <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
                         </button>
                     </div>
                 </div>
                 <div class="card-body-tbl">
-                    <table class="table table-striped">
+                        <table class="table table-striped">
                         <thead>
                         <tr>
                             <th>{{'node name' | i}}</th>
+                            <th>{{'auth type' | i}}</th>
                             <th>{{'node id' | i}}</th>
                             <th>{{'status' | i}}</th>
                             <th>{{'version' | i}}</th>
                             <th>{{'instances' | i}}</th>
                             <th>{{'last seen' | i}}</th>
-                            <th>{{'actions' | i}}</th>
+                            ${this.writer ? `<th>{{'actions' | i}}</th>` : ""}
                         </tr>
                         </thead>
                         <tbody id="node-body">
-                        <tr><td colspan="7" class="text-center text-muted">{{'loading nodes' | i}}</td></tr>
+                        <tr><td colspan="${this.columnCount()}" class="text-center text-muted">{{'loading nodes' | i}}</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -487,9 +791,36 @@ export class Cluster extends Container {
                             <small class="form-text text-muted">{{'node address' | i}}</small>
                         </div>
                         <div class="form-group">
+                            <label for="add-node-auth">{{'auth type' | i}}</label>
+                            <select id="add-node-auth" class="form-control">
+                                <option value="service_token">{{'auth service token' | i}}</option>
+                                <option value="legacy_basic">{{'auth legacy basic' | i}}</option>
+                            </select>
+                            <small class="form-text text-muted">{{'auth type hint' | i}}</small>
+                        </div>
+                        <div id="add-node-token-group" class="form-group">
                             <label for="add-node-token">{{'api token' | i}}</label>
                             <input id="add-node-token" type="password" class="form-control"
                                    autocomplete="new-password" placeholder="lst_...">
+                        </div>
+                        <div id="add-node-username-group" class="form-group d-none">
+                            <label for="add-node-username">{{'username' | i}}</label>
+                            <input id="add-node-username" type="text" class="form-control" autocomplete="off">
+                        </div>
+                        <div id="add-node-password-group" class="form-group d-none">
+                            <label for="add-node-password">{{'password' | i}}</label>
+                            <input id="add-node-password" type="password" class="form-control"
+                                   autocomplete="new-password">
+                        </div>
+                        <div class="form-group d-flex align-items-center">
+                            <input id="add-node-insecure" type="checkbox" class="mr-2">
+                            <label for="add-node-insecure" class="mb-0">{{'insecure' | i}}</label>
+                            <small class="form-text text-muted ml-2 mb-0">{{'insecure hint' | i}}</small>
+                        </div>
+                        <div class="form-group">
+                            <label for="add-node-labels">{{'labels' | i}}</label>
+                            <textarea id="add-node-labels" class="form-control" rows="2"
+                                      placeholder="site=lab"></textarea>
                         </div>
                     </div>
                     <div class="modal-footer">
@@ -516,10 +847,42 @@ export class Cluster extends Container {
                                    placeholder="https://10.0.0.11:10010">
                         </div>
                         <div class="form-group">
+                            <label for="edit-node-auth">{{'auth type' | i}}</label>
+                            <select id="edit-node-auth" class="form-control">
+                                <option value="service_token">{{'auth service token' | i}}</option>
+                                <option value="legacy_basic">{{'auth legacy basic' | i}}</option>
+                            </select>
+                        </div>
+                        <div id="edit-node-token-group" class="form-group">
                             <label for="edit-node-token">{{'api token' | i}}</label>
                             <input id="edit-node-token" type="password" class="form-control"
                                    autocomplete="new-password" placeholder="lst_...">
                             <small class="form-text text-muted">{{'leave blank to keep token' | i}}</small>
+                        </div>
+                        <div id="edit-node-username-group" class="form-group d-none">
+                            <label for="edit-node-username">{{'username' | i}}</label>
+                            <input id="edit-node-username" type="text" class="form-control" autocomplete="off">
+                        </div>
+                        <div id="edit-node-password-group" class="form-group d-none">
+                            <label for="edit-node-password">{{'password' | i}}</label>
+                            <input id="edit-node-password" type="password" class="form-control"
+                                   autocomplete="new-password">
+                            <small class="form-text text-muted">{{'leave blank to keep password' | i}}</small>
+                        </div>
+                        <div class="form-group d-flex align-items-center">
+                            <input id="edit-node-insecure" type="checkbox" class="mr-2">
+                            <label for="edit-node-insecure" class="mb-0">{{'insecure' | i}}</label>
+                            <small class="form-text text-muted ml-2 mb-0">{{'insecure hint' | i}}</small>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group col">
+                                <label for="edit-node-role">{{'role' | i}}</label>
+                                <input id="edit-node-role" type="text" class="form-control" autocomplete="off">
+                            </div>
+                            <div class="form-group col">
+                                <label for="edit-node-tenant">{{'tenant' | i}}</label>
+                                <input id="edit-node-tenant" type="text" class="form-control" autocomplete="off">
+                            </div>
                         </div>
                         <div class="form-group">
                             <label for="edit-node-labels">{{'labels' | i}}</label>
@@ -548,10 +911,73 @@ export class Cluster extends Container {
                             {{'remove node' | i}} <span class="font-weight-bold" id="remove-node-name"></span>?
                         </p>
                         <p class="text-center text-muted small mb-0">{{'remove node warning' | i}}</p>
+                        <div class="form-check text-left mt-3">
+                            <input class="form-check-input" type="checkbox" id="remove-node-force">
+                            <label class="form-check-label small" for="remove-node-force">{{'force unregister' | i}}</label>
+                        </div>
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">{{'cancel' | i}}</button>
                         <button id="remove-node-submit" type="button" class="btn btn-danger btn-sm">{{'remove' | i}}</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="node-token-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered" role="document">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title">{{'token permissions' | i}}</h5>
+                        <button type="button" class="close" data-dismiss="modal" aria-label="{{'close' | i}}">
+                            <span aria-hidden="true">&times;</span>
+                        </button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="text-muted small">{{'token permissions hint' | i}}</p>
+                        <dl id="node-token-body" class="row mb-0 d-none">
+                            <dt class="col-sm-4">{{'node' | i}}</dt>
+                            <dd class="col-sm-8" id="node-token-name">—</dd>
+                            <dt class="col-sm-4">{{'token name' | i}}</dt>
+                            <dd class="col-sm-8 res-code" id="node-token-token-name">—</dd>
+                            <dt class="col-sm-4">{{'token owner' | i}}</dt>
+                            <dd class="col-sm-8" id="node-token-user">—</dd>
+                            <dt class="col-sm-4">{{'token expires' | i}}</dt>
+                            <dd class="col-sm-8" id="node-token-expires">—</dd>
+                            <dt class="col-sm-4">{{'token groups' | i}}</dt>
+                            <dd class="col-sm-8" id="node-token-groups">—</dd>
+                            <dt class="col-sm-4 mb-0">{{'token scopes' | i}}</dt>
+                            <dd class="col-sm-8 mb-0" id="node-token-scopes">—</dd>
+                        </dl>
+                        <div id="node-token-loading" class="text-center text-muted small d-none">
+                            {{'loading' | i}}
+                        </div>
+                        <div id="node-token-error" class="alert alert-danger d-none py-2 mb-0" role="alert"></div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">{{'close' | i}}</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="node-confirm-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered" role="document">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title text-danger">{{'confirm node action' | i}}</h5>
+                        <button type="button" class="close" data-dismiss="modal" aria-label="{{'close' | i}}">
+                            <span aria-hidden="true">&times;</span>
+                        </button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="text-center font-weight-normal">
+                            <span id="node-confirm-prompt"></span>
+                            <span class="font-weight-bold" id="node-confirm-name"></span>?
+                        </p>
+                        <p class="text-center text-muted small mb-0" id="node-confirm-hint"></p>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">{{'cancel' | i}}</button>
+                        <button id="node-confirm-submit" type="button" class="btn btn-danger btn-sm">{{'confirm' | i}}</button>
                     </div>
                 </div>
             </div>

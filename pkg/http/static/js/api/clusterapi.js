@@ -26,20 +26,26 @@ export class ClusterApi extends V1Api {
         this.getJSON("/nodes", done, fail);
     }
 
-    // Registers a node. The node service token is write-only from the
-    // dashboard's point of view: it is sealed in nodes.json by the manager.
+    // Registers a node. The body follows schema.ClusterNode:
+    // {name, url, authType: "service_token"|"legacy_basic", token?,
+    //  username?, password?, insecure?, labels?}. The service token and the
+    // legacy Basic password are write-only: they are sealed in nodes.json by
+    // the manager and never echoed back. Legacy nodes are read-only.
     addNode(body, done, fail) {
         this.postJSON("/nodes", body, done, fail);
     }
 
-    // Edit a node: URL/token rotation and labels. An empty token keeps the
-    // stored credential, and the name is immutable.
+    // Edit a node. Only the fields present in body change; an empty token or
+    // password keeps the stored credential and the name is immutable.
+    // Accepted: {url?, token?, labels?, insecure?:bool, authType?,
+    //            username?, password?, role?, tenant?, capacity?}.
+    // insecure=false is sent explicitly to turn TLS verification back on.
     updateNode(name, body, done, fail) {
         this.request("PATCH", `/nodes/${segment(name)}`, body, done, fail);
     }
 
-    deleteNode(name, done, fail) {
-        this.deleteJSON(`/nodes/${segment(name)}`, done, fail);
+    deleteNode(name, force, done, fail) {
+        this.deleteJSON(`/nodes/${segment(name)}${force ? "?force=true" : ""}`, done, fail);
     }
 
     // Disable parks a node (no probes, excluded from aggregates) while keeping
@@ -52,16 +58,50 @@ export class ClusterApi extends V1Api {
         this.postJSON(`/nodes/${segment(name)}/enable`, {}, done, fail);
     }
 
+    // Manager-side lifecycle actions. Reads keep working while draining;
+    // maintenance and quarantine reject resource writes. All are idempotent.
+    drainNode(name, done, fail) {
+        this.postJSON(`/nodes/${segment(name)}/drain`, {}, done, fail);
+    }
+
+    undrainNode(name, done, fail) {
+        this.postJSON(`/nodes/${segment(name)}/undrain`, {}, done, fail);
+    }
+
+    // enterMaintenance and exitMaintenance share one endpoint with an explicit
+    // enabled flag so the body is unambiguous.
+    maintenanceNode(name, enabled, done, fail) {
+        this.postJSON(`/nodes/${segment(name)}/maintenance`, {enabled: enabled === true}, done, fail);
+    }
+
+    quarantineNode(name, done, fail) {
+        this.postJSON(`/nodes/${segment(name)}/quarantine`, {}, done, fail);
+    }
+
+    releaseNode(name, done, fail) {
+        this.postJSON(`/nodes/${segment(name)}/release`, {}, done, fail);
+    }
+
+    // The permission set of the service token the manager uses for one node.
+    // The node answers /api/v1/token/self with that token, so the result never
+    // carries the secret and is exactly what the node sees when it authorises
+    // the manager's federation calls.
+    nodeToken(name, done, fail) {
+        this.getJSON(`/nodes/${segment(name)}/token`, done, fail);
+    }
+
     // Instances across every reachable node. The manager caps limit at 1000;
     // the MVP table renders a single page, so ask for the maximum up front.
     instances(done, fail) {
         this.getJSON("/cluster/instances?limit=1000", done, fail);
     }
 
-    // One guest, resolved on the node that owns it. Names and uuids are
-    // node-scoped, so the owning node is mandatory.
+    // One guest. The manager resolves the UUID across nodes when node is
+    // omitted; pass the node to pin the lookup or to resolve a node-scoped
+    // name. The ?node= query is only appended when a node is known.
     instance(node, uuid, done, fail) {
-        this.getJSON(`/cluster/instances/${segment(uuid)}?node=${segment(node)}`, done, fail);
+        const query = node ? `?node=${segment(node)}` : "";
+        this.getJSON(`/cluster/instances/${segment(uuid)}${query}`, done, fail);
     }
 
     // Read-only guest detail tabs: snapshots, the newest usage sample and the
@@ -88,6 +128,15 @@ export class ClusterApi extends V1Api {
     // Removes an inactive guest; an active guest is rejected with 409.
     deleteInstance(uuid, node, done, fail) {
         this.deleteJSON(`/cluster/instances/${segment(uuid)}?node=${segment(node)}`, done, fail);
+    }
+
+    // Updates the owner recorded in the guest's node-side automation metadata.
+    // The owner is what guest-scoped access control uses; an empty value clears
+    // it. The manager performs the node lifecycle checks and forwards to the
+    // node's PUT /api/v1/instance/{id}/owner.
+    setInstanceOwner(uuid, node, owner, done, fail) {
+        this.putJSON(`/cluster/instances/${segment(uuid)}/owner?node=${segment(node)}`,
+            {owner: String(owner || "").trim()}, done, fail);
     }
 
     // Virtual networks across every reachable node.
@@ -131,8 +180,20 @@ export class ClusterApi extends V1Api {
         this.getJSON(`/cluster/datastores/${segment(name)}?node=${segment(node)}`, done, fail);
     }
 
-    datastoreVolumes(node, name, done, fail) {
-        this.getJSON(`/cluster/datastores/${segment(name)}/volumes?node=${segment(node)}`, done, fail);
+    // directory selects one nested directory inside a directory datastore;
+    // omit it (or pass a function as the third argument) for the root listing.
+    datastoreVolumes(node, name, directory, done, fail) {
+        if (typeof directory === "function") {
+            fail = done;
+            done = directory;
+            directory = "";
+        }
+        const params = new URLSearchParams();
+        params.set("node", String(node));
+        if (directory) {
+            params.set("directory", String(directory));
+        }
+        this.getJSON(`/cluster/datastores/${segment(name)}/volumes?${params.toString()}`, done, fail);
     }
 
     datastoreStats(node, name, done, fail) {
@@ -146,21 +207,131 @@ export class ClusterApi extends V1Api {
     }
 
     // One volume of one datastore, routed to the node that owns the pool.
-    deleteVolume(name, volume, node, done, fail) {
+    deleteVolume(name, volume, node, directory, done, fail) {
+        if (typeof directory === "function") {
+            fail = done;
+            done = directory;
+            directory = "";
+        }
+        const params = new URLSearchParams();
+        params.set("node", String(node));
+        if (directory) {
+            params.set("directory", String(directory));
+        }
         this.deleteJSON(
-            `/cluster/datastores/${segment(name)}/volumes/${segment(volume)}?node=${segment(node)}`,
+            `/cluster/datastores/${segment(name)}/volumes/${segment(volume)}?${params.toString()}`,
             done, fail);
     }
 
-    // Template catalog aggregated across nodes; the create dialog filters the
-    // items by the selected node.
-    templates(done, fail) {
-        this.getJSON("/cluster/templates", done, fail);
+    // Template catalog aggregated across nodes.
+    templates(options, done, fail) {
+        if (typeof options === "function") {
+            fail = done;
+            done = options;
+            options = {};
+        }
+        this.getJSON("/cluster/templates" + this.limitQuery(options), done, fail);
     }
 
     // Image catalog aggregated across nodes.
-    images(done, fail) {
-        this.getJSON("/cluster/images", done, fail);
+    images(options, done, fail) {
+        if (typeof options === "function") {
+            fail = done;
+            done = options;
+            options = {};
+        }
+        this.getJSON("/cluster/images" + this.limitQuery(options), done, fail);
+    }
+
+    // Deploy keys aggregated across nodes.
+    secrets(options, done, fail) {
+        if (typeof options === "function") {
+            fail = done;
+            done = options;
+            options = {};
+        }
+        this.getJSON("/cluster/secrets" + this.limitQuery(options), done, fail);
+    }
+
+    // Node-local background tasks aggregated across nodes.
+    nodeTasks(options, done, fail) {
+        if (typeof options === "function") {
+            fail = done;
+            done = options;
+            options = {};
+        }
+        this.getJSON("/cluster/node-tasks" + this.limitQuery(options), done, fail);
+    }
+
+    limitQuery(options) {
+        const limit = Number(options && options.limit);
+        return limit > 0 ? `?limit=${Math.trunc(limit)}` : "";
+    }
+
+    // Automation environments aggregated across nodes. options is optional:
+    // {node?, limit?, offset?}; node is the manager's ?node= alias for the
+    // node filter. The envelope carries the same metadata/errors as the other
+    // cluster lists (partial/stale/node results).
+    environments(options, done, fail) {
+        if (typeof options === "function") {
+            fail = done;
+            done = options;
+            options = {};
+        }
+        options = options || {};
+        const params = new URLSearchParams();
+        if (options.node) {
+            params.set("node", String(options.node));
+        }
+        if (Number(options.limit) > 0) {
+            params.set("limit", String(Math.trunc(Number(options.limit))));
+        }
+        if (Number(options.offset) > 0) {
+            params.set("offset", String(Math.trunc(Number(options.offset))));
+        }
+        const query = params.toString();
+        this.getJSON(`/cluster/environments${query ? "?" + query : ""}`, done, fail);
+    }
+
+    // Creates a manager-owned cluster environment. The body follows
+    // schema.Environment plus an optional node:
+    // {name, node?, template?, image?, clone?, project:{url, ref?, path?,
+    //  postCreate?, auth?:{type:"ssh_deploy_key", secretRef?}}, sshKeys?,
+    //  resources?:{cpu, mem, disk}}. When node is omitted the manager places
+    // the environment on a ready node that has the template. The call returns
+    // 202 {taskId, name, state:"pending"}; the guest itself is created by the
+    // cluster task, so the page follows it by task id instead of the response.
+    createEnvironment(body, done, fail) {
+        this.postJSON("/cluster/environments", body, done, fail);
+    }
+
+    // One managed environment: the list item shape plus managed, state,
+    // taskId and members. A node-local environment, if any, is not resolved
+    // here; the aggregated list keeps those rows.
+    environment(name, done, fail) {
+        this.getJSON(`/cluster/environments/${segment(name)}`, done, fail);
+    }
+
+    // Removes the environment and its members. The manager rejects a delete
+    // with 409 while the environment is still being created.
+    deleteEnvironment(name, done, fail) {
+        this.deleteJSON(`/cluster/environments/${segment(name)}`, done, fail);
+    }
+
+    // Copies an environment definition to a new name; the copy is a 202 task.
+    cloneEnvironment(name, newName, done, fail) {
+        this.postJSON(`/cluster/environments/${segment(name)}/clone`,
+            {name: newName}, done, fail);
+    }
+
+    // Cluster tasks (ct- prefix) aggregate the member stages of an environment
+    // create/clone/delete operation.
+    tasks(done, fail) {
+        this.getJSON("/cluster/tasks", done, fail);
+    }
+
+    task(id, done, fail) {
+        this.getJSON(`/cluster/tasks/${segment(id)}`, done, fail);
     }
 
     // Creates a guest on the selected node. The body follows schema.Instance:

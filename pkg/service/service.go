@@ -18,6 +18,7 @@ type Service struct {
 	Secrets      *Secrets
 	Environments *Environments
 	Cluster      *Cluster
+	ClusterEnvs  *ClusterEnvironments
 	Path         string
 	Done         chan bool
 	Ticker       *time.Ticker
@@ -58,6 +59,9 @@ var SERVICE = Service{
 	},
 	Cluster: &Cluster{
 		Nodes: make(map[string]*schema.ClusterNode, 8),
+	},
+	ClusterEnvs: &ClusterEnvironments{
+		Items: make(map[string]*schema.ClusterEnvironmentRecord, 8),
 	},
 	Done:   make(chan bool),
 	Ticker: time.NewTicker(2 * time.Second),
@@ -126,6 +130,12 @@ func (s *Service) Load(path string) error {
 	if err := s.Cluster.Load(path + "/cluster"); err != nil {
 		libstar.Error("Service.Load.Cluster %s", err)
 	}
+	if s.ClusterEnvs == nil {
+		s.ClusterEnvs = &ClusterEnvironments{}
+	}
+	if err := s.ClusterEnvs.Load(path + "/cluster/environments.json"); err != nil {
+		libstar.Error("Service.Load.ClusterEnvs %s", err)
+	}
 	return nil
 }
 
@@ -169,6 +179,9 @@ func (s *Service) Flush() {
 	}
 	if s.Environments != nil {
 		_ = s.Environments.Save()
+	}
+	if s.ClusterEnvs != nil {
+		_ = s.ClusterEnvs.Save()
 	}
 }
 

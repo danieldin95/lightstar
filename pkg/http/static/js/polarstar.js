@@ -1,13 +1,16 @@
 // PolarStar dashboard entry: a standalone shell that renders the cluster
-// overview and the guest/network/datastore management pages. It shares the
-// static assets with the node dashboard but not its navigation or page graph.
-// The section lives in the hash (#/cluster, #/guests, #/networks,
-// #/datastores) so a reload keeps it and a link can point at a page. Guests
+// overview and the guest/network/datastore/environment management pages. It
+// shares the static assets with the node dashboard but not its navigation or
+// page graph. The section lives in the hash (#/cluster, #/guests, #/networks,
+// #/datastores, #/environments) so a reload keeps it and a link can point at a
+// page. Guests
 // also have a detail view at #/guests/<node>/<uuid>; the sidebar is rendered by
 // polarstar.html, this module only marks the active entry and translates its
 // label.
 import {I18N} from "./lib/i18n.js";
 import {Template} from "./lib/template.js";
+import {Permission} from "./lib/permission.js";
+import {Role} from "./lib/role.js";
 import {Container} from "./container/container.js";
 import {Cluster} from "./container/cluster.js";
 import {Guests} from "./container/polarstar-guests.js";
@@ -16,6 +19,9 @@ import {NetworkDetail} from "./container/polarstar-network-detail.js";
 import {DataStoreDetail} from "./container/polarstar-datastore-detail.js";
 import {Networks} from "./container/polarstar-networks.js";
 import {DataStores} from "./container/polarstar-datastores.js";
+import {Environments, EnvironmentDetail} from "./container/polarstar-environments.js";
+import {Catalog} from "./container/polarstar-catalog.js";
+import {Users} from "./container/users.js";
 import {initPolarStarMenu, restorePolarStarMenu} from "./widget/polarstar-menu.js";
 import {bindRowActionMenus} from "./widget/common/rowactions.js";
 
@@ -24,6 +30,9 @@ const PAGES = {
     guests: Guests,
     networks: Networks,
     datastores: DataStores,
+    environments: Environments,
+    catalog: Catalog,
+    users: Users,
 };
 
 const DEFAULT_PAGE = "cluster";
@@ -35,6 +44,9 @@ const TAB_LABELS = {
     guests: "guests",
     networks: "tab networks",
     datastores: "tab datastores",
+    environments: "environments",
+    catalog: "catalog",
+    users: "users",
 };
 
 // #/guests and #/guests?x=1 both name the guests list; #/guests/<node>/<uuid>
@@ -49,15 +61,23 @@ function parseRoute() {
 
 // resolveRoute maps a parsed hash to a page constructor key and its props.
 // Each management list has one detail route: guests/<node>/<uuid>,
-// networks/<node>/<name> and datastores/<node>/<name>.
+// networks/<node>/<name>, datastores/<node>/<name> and
+// environments/<name> (the manager records an environment by name).
 function resolveRoute(route) {
-    const page = route && PAGES[route.page] ? route.page : "";
+    // Users and access tokens are manager-local accounts (/api/user and
+    // /api/v1/token stay administrator-only), so a guest shell has no Users
+    // page even when the hash was typed by hand.
+    const page = route && PAGES[route.page] && (route.page !== "users" || Role.isAdmin())
+        ? route.page : "";
     if (!page) {
         return null;
     }
     const parts = route.parts || [];
     if (parts.length === 0) {
         return {page, view: "list", parts: []};
+    }
+    if (parts.length === 1 && parts[0] && page === "environments") {
+        return {page, view: "environment-detail", parts};
     }
     if (parts.length === 2 && parts[0] && parts[1]) {
         if (page === "guests") {
@@ -71,6 +91,28 @@ function resolveRoute(route) {
         }
     }
     return null;
+}
+
+// applyReadOnlyShell marks the document and the rail when the signed-in
+// identity may read the cluster but not write it (a guest password session or a
+// cluster:r token). The pages themselves hide every write entry; this only adds
+// the visible read-only marker and the CSS fallback for the selection column.
+function applyReadOnlyShell() {
+    const readOnly = !Permission.canWriteCluster();
+    document.documentElement.classList.toggle("polarstar-readonly", readOnly);
+    if (!readOnly) {
+        return;
+    }
+    const foot = $(".polarstar-side-foot");
+    if (foot.length === 0 || $("#polarstar-readonly").length > 0) {
+        return;
+    }
+    const chip = $("<span>", {id: "polarstar-readonly", "class": "polarstar-readonly-chip"})
+        .attr("title", I18N.i("read only hint"))
+        .attr("aria-label", I18N.i("read only hint"))
+        .append($("<i>", {"class": "bi bi-lock-fill", "aria-hidden": "true"}))
+        .append($("<span>").text(I18N.i("read only")));
+    foot.prepend(chip);
 }
 
 export class PolarStarRouter {
@@ -88,14 +130,33 @@ export class PolarStarRouter {
     // matching navigation entry. The previous page is destroyed first so late
     // API callbacks cannot write into the table that replaced it.
     activate(route) {
+        // Automation was renamed to Catalog. Keep old links working; the hash
+        // query (tab/node) is preserved.
+        if (route && route.page === "automation") {
+            const raw = window.location.hash.includes("?")
+                ? window.location.hash.slice(window.location.hash.indexOf("?"))
+                : "";
+            const params = new URLSearchParams(raw.replace(/^\?/, ""));
+            // The short-lived Automation > Environments URL goes back to the
+            // restored standalone Environments page; other old links map to
+            // the renamed Catalog page.
+            const next = params.get("tab") === "environments"
+                ? "#/environments"
+                : "#/catalog" + raw;
+            window.history.replaceState(null, "", next);
+            route = parseRoute();
+        }
         let resolved = resolveRoute(route);
         if (!resolved) {
             window.history.replaceState(null, "", `#/${DEFAULT_PAGE}`);
             resolved = resolveRoute({page: DEFAULT_PAGE, parts: []});
         }
+        // The users page switches between "users" and "access tokens" via the
+        // hash query; include it in the identity so a tab change re-creates
+        // the page instead of being treated as the same list view.
         const key = resolved.view === "list"
-            ? resolved.page
-            : `${resolved.page}/${resolved.parts[0]}/${resolved.parts[1]}`;
+            ? (resolved.page === "users" ? `users:${window.location.hash}` : resolved.page)
+            : `${resolved.page}/${resolved.parts.join("/")}`;
         if (key === this.shown) {
             return;
         }
@@ -123,6 +184,11 @@ export class PolarStarRouter {
                 parent: this.parent,
                 node: resolved.parts[0],
                 name: resolved.parts[1],
+            });
+        } else if (resolved.view === "environment-detail") {
+            this.page = new EnvironmentDetail({
+                parent: this.parent,
+                name: resolved.parts[0],
             });
         } else {
             this.page = new PAGES[resolved.page]({parent: this.parent});
@@ -162,6 +228,7 @@ $(function () {
 
         restorePolarStarMenu();
         initPolarStarMenu();
+        applyReadOnlyShell();
         bindRowActionMenus();
         new PolarStarRouter({parent: "#container"}).start();
     });

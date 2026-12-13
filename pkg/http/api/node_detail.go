@@ -95,7 +95,7 @@ func (Node) DatastoreVolumes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "name")
-	list, err := localDatastoreVolumes(name)
+	list, err := localDatastoreVolumesAt(name, r.URL.Query().Get("directory"))
 	if err != nil {
 		ErrorJson(w, http.StatusNotFound, "datastore_not_found", err.Error())
 		return
@@ -237,12 +237,25 @@ func localInstanceSSH(id string) (sshInfo, error) {
 }
 
 func localDatastoreVolumes(name string) (schema.Volumes, error) {
+	return localDatastoreVolumesAt(name, "")
+}
+
+// localDatastoreVolumesAt lists the root or one directory inside a datastore.
+// The relative directory is validated by storage.DirectoryPath, so a manager or
+// operator can browse nested directories without escaping the pool.
+func localDatastoreVolumesAt(name, directory string) (schema.Volumes, error) {
 	list := schema.Volumes{Items: make([]schema.Volume, 0, 32)}
-	if _, err := storage.LookupPoolByUUIDOrName(name); err != nil {
+	pool, err := storage.LookupPoolByUUIDOrName(name)
+	if err != nil {
 		return list, err
 	}
-	pool := &storage.Pool{Name: name}
-	infos, err := pool.List()
+	defer pool.Free()
+	var infos map[string]storage.VolumeInfo
+	if directory = strings.TrimSpace(directory); directory != "" {
+		infos, err = pool.ListDirectory(directory)
+	} else {
+		infos, err = pool.List()
+	}
 	if err != nil {
 		return list, err
 	}

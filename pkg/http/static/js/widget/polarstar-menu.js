@@ -1,8 +1,11 @@
 // The PolarStar rail keeps its own collapsed state and aggregates one counter
-// per section. Counts come from the same manager list endpoints the pages use,
+// per section (cluster, guests, networks, datastores, environments, automation,
+// users). Counts come from the same manager list endpoints the pages use,
 // so a menu badge never introduces a new backend surface.
 import {ClusterApi} from "../api/clusterapi.js";
+import {UsersApi} from "../api/usersapi.js";
 import {I18N} from "../lib/i18n.js";
+import {Role} from "../lib/role.js";
 
 const COLLAPSED_KEY = "polarstar.nav-collapsed";
 const STATS_INTERVAL = 30000;
@@ -94,7 +97,7 @@ function countText(value) {
     return value > 99 ? "99+" : String(value);
 }
 
-// refreshPolarStarStats loads the four section counters in parallel. A newer
+// refreshPolarStarStats loads the section counters in parallel. A newer
 // refresh invalidates older callbacks so the badges never regress to an
 // older sample while a slower request is still in flight.
 export function refreshPolarStarStats() {
@@ -158,4 +161,66 @@ export function refreshPolarStarStats() {
             unavailable("datastores");
         }
     });
+
+    api.environments((resp) => {
+        if (seq !== statsSeq) {
+            return;
+        }
+        const total = totalOf(resp);
+        setStat("environments", countText(total),
+            `${total} ${I18N.i("environments")}`);
+    }, () => {
+        if (seq === statsSeq) {
+            unavailable("environments");
+        }
+    });
+
+    // Catalog status is the aggregated catalog size (templates + images)
+    // across nodes; deploy keys/tasks live behind the node proxy.
+    let catalogs = {done: 0, total: 0};
+    const bumpCatalog = (resp) => {
+        catalogs.done++;
+        catalogs.total += totalOf(resp);
+        if (catalogs.done === 2 && seq === statsSeq) {
+            setStat("catalog", countText(catalogs.total),
+                `${catalogs.total} ${I18N.i("guest templates")} + ${I18N.i("registered images")}`);
+        }
+    };
+    api.templates((resp) => {
+        if (seq === statsSeq) {
+            bumpCatalog(resp);
+        }
+    }, () => {
+        if (seq === statsSeq) {
+            unavailable("catalog");
+        }
+    });
+    api.images((resp) => {
+        if (seq === statsSeq) {
+            bumpCatalog(resp);
+        }
+    }, () => {
+        if (seq === statsSeq) {
+            unavailable("catalog");
+        }
+    });
+
+    // Users are manager-local, not an aggregated node list; the Users page and
+    // the UsersApi already use /api/user. That endpoint stays administrator-only
+    // (PolarStar admits read-only guests), so a non-admin shell must not probe
+    // it: the Users tab is not rendered and the badge would only collect a 403.
+    if (Role.isAdmin()) {
+        new UsersApi({silent: true}).list((result) => {
+            if (seq !== statsSeq) {
+                return;
+            }
+            const resp = result && result.resp;
+            const total = totalOf(resp);
+            setStat("users", countText(total), `${total} ${I18N.i("users")}`);
+        }, () => {
+            if (seq === statsSeq) {
+                unavailable("users");
+            }
+        });
+    }
 }

@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +26,7 @@ type Node struct{}
 
 var nodeStartedAt = time.Now().Format(time.RFC3339)
 
-var nodeCapabilities = []string{"identity", "facts", "instances", "networks", "datastores", "actions"}
+var nodeCapabilities = []string{"identity", "facts", "instances", "networks", "datastores", "environments", "automation", "actions"}
 
 // SetNodeStartedAt lets the process record its real start time once at boot.
 func SetNodeStartedAt(value string) {
@@ -61,8 +60,12 @@ func (Node) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/node/datastores/{name}/volumes/{volume}", Node{}.DatastoreVolumeDelete).Methods("DELETE")
 	router.HandleFunc("/api/v1/node/templates", Node{}.Templates).Methods("GET")
 	router.HandleFunc("/api/v1/node/images", Node{}.Images).Methods("GET")
+	router.HandleFunc("/api/v1/node/environments", Node{}.Environments).Methods("GET")
 	router.HandleFunc("/api/v1/node/instances", Node{}.CreateInstance).Methods("POST")
 	router.HandleFunc("/api/v1/node/networks", Node{}.CreateNetwork).Methods("POST")
+	// Cluster-managed automation environments live under their own prefix so
+	// they cannot be confused with the read-only /node/environments view.
+	NodeAutomation{}.Router(router)
 }
 
 // nodeScopeAllowed accepts an administrator session or a service token that
@@ -99,7 +102,8 @@ func (Node) Facts(w http.ResponseWriter, r *http.Request) {
 	if !nodeScopeAllowed(w, r, service.ScopeNodeFactsR) {
 		return
 	}
-	ResponseJson(w, collectLocalFacts())
+	q := parseNodeFactsQuery(r)
+	ResponseJson(w, collectLocalFactsWithOptions(q.include, q.fresh))
 }
 
 func (Node) Instances(w http.ResponseWriter, r *http.Request) {
@@ -126,13 +130,9 @@ func localNodeIdentity() schema.NodeIdentity {
 // Local collections are expensive (one virsh round-trip per guest), and one
 // cluster page load asks for facts, instances and health at once. A short TTL
 // cache keeps those concurrent requests from multiplying virsh calls while
-// staying fresh enough for a read-only view.
-var localFactsCache struct {
-	sync.Mutex
-	at    time.Time
-	facts schema.NodeFacts
-	ok    bool
-}
+// staying fresh enough for a read-only view. Base facts live longer than the
+// instance cache; optional facts blocks are never cached.
+var localFactsCache nodeFactsCache
 
 var localInstancesCache struct {
 	sync.Mutex
@@ -169,24 +169,21 @@ func collectLocalInstancesUncached() schema.ListInstance {
 	return list
 }
 
-// collectLocalFacts gathers the node facts a manager needs for placement views.
+// collectLocalFacts gathers the cached base facts for callers that do not need
+// the optional catalog/network/secrets blocks (the health and local-node views).
 func collectLocalFacts() schema.NodeFacts {
-	localFactsCache.Lock()
-	defer localFactsCache.Unlock()
-	if localFactsCache.ok && time.Since(localFactsCache.at) < 3*time.Second {
-		return localFactsCache.facts
-	}
-	facts := collectLocalFactsUncached()
-	localFactsCache.facts = facts
-	localFactsCache.at = time.Now()
-	localFactsCache.ok = true
-	return facts
+	return collectLocalFactsWithOptions("", false)
 }
 
 func collectLocalFactsUncached() schema.NodeFacts {
 	hyper := compute.NewHyper()
 	instances := collectLocalInstances()
 	stats := instanceStats(instances.Items)
+	cpuModel, cpuThreads := collectCPUInfo()
+	load1, load5 := readLoadAverage(procLoadAvgPath)
+	totalMiB := hyper.MemTotal / (1024 * 1024)
+	freeMiB := hyper.MemFree / (1024 * 1024)
+	availableMiB := collectAvailableMemoryMiB(freeMiB)
 	facts := schema.NodeFacts{
 		Node:         schema.LocalNodeName,
 		NodeID:       service.SERVICE.Cluster.NodeID(),
@@ -195,14 +192,19 @@ func collectLocalFactsUncached() schema.NodeFacts {
 		Version:      schema.NewVersion(),
 		Capabilities: nodeCapabilities,
 		CPU: schema.NodeCPU{
+			Model:       cpuModel,
 			Sockets:     1,
 			Cores:       int(hyper.CpuNum),
-			Load1:       readLoad1(),
+			Threads:     cpuThreads,
+			Load1:       load1,
+			Load5:       load5,
 			UtilPercent: 0,
 		},
 		Memory: schema.NodeMemory{
-			TotalMiB: hyper.MemTotal / (1024 * 1024),
-			FreeMiB:  hyper.MemFree / (1024 * 1024),
+			TotalMiB:     totalMiB,
+			FreeMiB:      freeMiB,
+			AvailableMiB: availableMiB,
+			UsedPercent:  memoryUsedPercent(totalMiB, availableMiB),
 		},
 		Storage:   localStorageFacts(),
 		Instances: stats,
@@ -229,7 +231,9 @@ func instanceStats(items []schema.Instance) schema.NodeInstanceStats {
 	return stats
 }
 
-// localStorageFacts summarises the datastores visible to this node.
+// localStorageFacts summarises the datastores visible to this node. Pool detail
+// is best effort: a datastore whose pool-info fails still reports its capacity
+// with an empty path/state instead of dropping out of the list.
 func localStorageFacts() []schema.NodeStorage {
 	pools, err := storage.ListPools()
 	if err != nil {
@@ -239,30 +243,19 @@ func localStorageFacts() []schema.NodeStorage {
 	out := make([]schema.NodeStorage, 0, len(pools))
 	for _, pool := range pools {
 		store := storage.NewDataStore(pool)
-		out = append(out, schema.NodeStorage{
+		item := schema.NodeStorage{
 			Name:     store.Name,
+			Path:     pool.Path,
 			TotalGiB: store.Capacity / gib,
 			FreeGiB:  store.Available / gib,
-		})
+		}
+		if info, err := pool.GetInfo(); err == nil {
+			item.PoolState = storage.PoolState2Str(info.State)
+		}
+		out = append(out, item)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
-}
-
-func readLoad1() float64 {
-	data, err := os.ReadFile("/proc/loadavg")
-	if err != nil {
-		return 0
-	}
-	fields := strings.Fields(string(data))
-	if len(fields) == 0 {
-		return 0
-	}
-	value, err := strconv.ParseFloat(fields[0], 64)
-	if err != nil {
-		return 0
-	}
-	return value
 }
 
 func readBootID() string {
@@ -448,7 +441,13 @@ func (Node) DatastoreVolumeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	store, _ := GetArg(r, "name")
 	volume, _ := GetArg(r, "volume")
-	status, err := localVolumeDelete(store, volume)
+	var status int
+	var err error
+	if directory := r.URL.Query().Get("directory"); directory != "" {
+		status, err = localDirectoryVolumeDelete(store, directory, volume)
+	} else {
+		status, err = localVolumeDelete(store, volume)
+	}
 	if err != nil {
 		code := "volume_delete_failed"
 		switch status {
@@ -482,6 +481,21 @@ func (Node) Images(w http.ResponseWriter, r *http.Request) {
 	ResponseJson(w, localCatalogImages())
 }
 
+// Environments publishes the node's automation environments for the manager's
+// aggregated view. The project URL and public SSH keys are metadata already
+// visible to the node administrator; the service token only needs read scope.
+func (Node) Environments(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeFactsR) {
+		return
+	}
+	list := schema.ListEnvironment{Items: make([]schema.Environment, 0, 8)}
+	if service.SERVICE.Environments != nil {
+		list.Items = service.SERVICE.Environments.List("")
+	}
+	list.Total = len(list.Items)
+	ResponseJson(w, list)
+}
+
 // CreateInstance creates a guest for a cluster manager.
 func (Node) CreateInstance(w http.ResponseWriter, r *http.Request) {
 	if !nodeScopeAllowed(w, r, service.ScopeNodeInstancesRW) {
@@ -493,7 +507,15 @@ func (Node) CreateInstance(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
 		return
 	}
-	inst, status, err := localCreateInstance(&conf, user.Name)
+	owner := strings.TrimSpace(conf.Owner)
+	if owner != "" && !guestOwnerAdmin(user) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role or admin scope required to set owner")
+		return
+	}
+	if owner == "" {
+		owner = user.Name
+	}
+	inst, status, err := localCreateInstance(&conf, owner)
 	if err != nil {
 		if status == 0 {
 			status = http.StatusInternalServerError

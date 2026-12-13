@@ -1,5 +1,7 @@
 package schema
 
+import "github.com/danieldin95/lightstar/pkg/task"
+
 // Node states reported by the cluster manager. A node is a complete LightStar
 // instance that keeps its own libvirt and JSON state; the manager only reads
 // facts and routes single-node operations.
@@ -9,30 +11,69 @@ const (
 	NodeStateUnreachable = "unreachable"
 	NodeStateLegacy      = "legacy"
 	NodeStateDisabled    = "disabled"
+	NodeStatePending     = "pending"
+	NodeStateJoining     = "joining"
+	NodeStateDraining    = "draining"
+	NodeStateMaintenance = "maintenance"
+	NodeStateQuarantined = "quarantined"
+	NodeStateRemoved     = "removed"
 	NodeStateUnknown     = "unknown"
 
 	// LocalNodeName identifies the node that hosts the manager itself.
 	LocalNodeName = "localhost"
+
+	// NodeAuthServiceToken is the default credential: a node-scoped service
+	// token sent as a Bearer token.
+	NodeAuthServiceToken = "service_token"
+	// NodeAuthLegacyBasic is the read-only onboarding of a 2.0.1 node with a
+	// node administrator's Basic credentials.
+	NodeAuthLegacyBasic = "legacy_basic"
 )
 
-// NodeStatus is the manager's probe view of one node. It is derived state and
-// is not persisted with the registry.
+// NodeStatus is the manager's probe view of one node. The lifecycle flags are
+// persisted in the registry; the probe state is derived and not persisted.
 type NodeStatus struct {
 	State               string `json:"state"`
 	LastSeenAt          string `json:"lastSeenAt,omitempty"`
 	ConsecutiveFailures int    `json:"consecutiveFailures,omitempty"`
 	Message             string `json:"message,omitempty"`
+	Drain               bool   `json:"drain,omitempty"`
+	Maintenance         bool   `json:"maintenance,omitempty"`
+	Quarantined         bool   `json:"quarantined,omitempty"`
+}
+
+// NodeCapacity is the advisory capacity a node advertises to the manager.
+type NodeCapacity struct {
+	CPU     int    `json:"cpu,omitempty"`
+	MemMiB  uint64 `json:"memMiB,omitempty"`
+	DiskGiB uint64 `json:"diskGiB,omitempty"`
 }
 
 // ClusterNode is a registered remote node. Token is write-only: the registry
 // encrypts it at rest and every response blanks it.
 type ClusterNode struct {
-	Name         string             `json:"name"`
-	URL          string             `json:"url"`
-	NodeID       string             `json:"nodeId,omitempty"`
-	TokenID      string             `json:"tokenId,omitempty"`
-	Token        string             `json:"token,omitempty"`
-	Labels       map[string]string  `json:"labels,omitempty"`
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	NodeID  string `json:"nodeId,omitempty"`
+	TokenID string `json:"tokenId,omitempty"`
+	// AuthType selects the credential the manager sends: service_token
+	// (default, Bearer) or legacy_basic (2.0.1 nodes, read-only).
+	AuthType string `json:"authType,omitempty"`
+	// Token is write-only for service_token nodes.
+	Token string `json:"token,omitempty"`
+	// Username and Password are write-only for legacy_basic nodes.
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+	// Insecure disables TLS verification for this node only (lab/self-signed).
+	Insecure bool              `json:"insecure,omitempty"`
+	Legacy   bool              `json:"legacy,omitempty"`
+	Role     string            `json:"role,omitempty"`
+	Tenant   string            `json:"tenant,omitempty"`
+	Labels   map[string]string `json:"labels,omitempty"`
+
+	Capacity NodeCapacity `json:"capacity,omitempty"`
+	Reserved NodeCapacity `json:"reserved,omitempty"`
+
 	Disabled     bool               `json:"disabled,omitempty"`
 	Status       NodeStatus         `json:"status"`
 	Version      Version            `json:"version,omitempty"`
@@ -50,23 +91,30 @@ type ListNode struct {
 
 // NodeCPU is the CPU summary a node publishes.
 type NodeCPU struct {
+	Model       string  `json:"model,omitempty"`
 	Sockets     int     `json:"sockets"`
 	Cores       int     `json:"cores"`
+	Threads     int     `json:"threads,omitempty"`
 	Load1       float64 `json:"load1"`
+	Load5       float64 `json:"load5,omitempty"`
 	UtilPercent float64 `json:"utilPercent"`
 }
 
 // NodeMemory is the memory summary in MiB.
 type NodeMemory struct {
-	TotalMiB uint64 `json:"totalMiB"`
-	FreeMiB  uint64 `json:"freeMiB"`
+	TotalMiB     uint64  `json:"totalMiB"`
+	FreeMiB      uint64  `json:"freeMiB"`
+	AvailableMiB uint64  `json:"availableMiB,omitempty"`
+	UsedPercent  float64 `json:"usedPercent,omitempty"`
 }
 
 // NodeStorage is one datastore summary.
 type NodeStorage struct {
-	Name     string `json:"name"`
-	TotalGiB uint64 `json:"totalGiB"`
-	FreeGiB  uint64 `json:"freeGiB"`
+	Name      string `json:"name"`
+	Path      string `json:"path,omitempty"`
+	TotalGiB  uint64 `json:"totalGiB"`
+	FreeGiB   uint64 `json:"freeGiB"`
+	PoolState string `json:"poolState,omitempty"`
 }
 
 // NodeInstanceStats is the instance counter published in node facts.
@@ -96,14 +144,48 @@ type NodeFacts struct {
 	NodeID       string            `json:"nodeId,omitempty"`
 	Schema       string            `json:"schema"`
 	CollectedAt  string            `json:"collectedAt"`
+	FetchedAt    string            `json:"fetchedAt,omitempty"` // manager-side fetch time
+	AgeMs        int64             `json:"ageMs,omitempty"`     // manager-side cache age
+	Transport    string            `json:"transport,omitempty"` // local | http
 	Version      Version           `json:"version"`
 	Capabilities []string          `json:"capabilities"`
 	CPU          NodeCPU           `json:"cpu"`
 	Memory       NodeMemory        `json:"memory"`
 	Storage      []NodeStorage     `json:"storage,omitempty"`
+	Network      *NodeNetwork      `json:"network,omitempty"`
 	Instances    NodeInstanceStats `json:"instances"`
 	Status       NodeStatus        `json:"status"`
 	Labels       map[string]string `json:"labels,omitempty"`
+	Catalog      *NodeCatalog      `json:"catalog,omitempty"`
+	Secrets      []string          `json:"secrets,omitempty"` // names only
+}
+
+// NodeNetwork is the optional network block of node facts.
+type NodeNetwork struct {
+	Nics    []NodeNic    `json:"nics,omitempty"`
+	Bridges []NodeBridge `json:"bridges,omitempty"`
+}
+
+type NodeNic struct {
+	Name      string `json:"name"`
+	MAC       string `json:"mac,omitempty"`
+	MTU       int    `json:"mtu,omitempty"`
+	LinkUp    bool   `json:"linkUp"`
+	Driver    string `json:"driver,omitempty"`
+	SpeedMbps int    `json:"speedMbps,omitempty"`
+}
+
+type NodeBridge struct {
+	Name    string `json:"name"`
+	Network string `json:"network,omitempty"`
+	Type    string `json:"type,omitempty"`
+	Active  int    `json:"active,omitempty"`
+}
+
+// NodeCatalog is the optional image/template name block of node facts.
+type NodeCatalog struct {
+	Images    []string `json:"images,omitempty"`
+	Templates []string `json:"templates,omitempty"`
 }
 
 // ClusterInstance is one instance in the aggregated cluster view. The embedded
@@ -122,6 +204,11 @@ type ClusterNodeResult struct {
 	Items         int    `json:"items"`
 	Error         string `json:"error,omitempty"`
 	LastSuccessAt string `json:"lastSuccessAt,omitempty"`
+	// Cache metadata for one node's contribution. Cached is false when the
+	// manager had to fetch from the node during this request.
+	Cached     bool   `json:"cached,omitempty"`
+	Stale      bool   `json:"stale,omitempty"`
+	CapturedAt string `json:"capturedAt,omitempty"`
 }
 
 // ClusterMeta extends the list metadata with the partial/stale contract.
@@ -130,6 +217,8 @@ type ClusterMeta struct {
 	Partial     bool                `json:"partial"`
 	Stale       bool                `json:"stale"`
 	GeneratedAt string              `json:"generatedAt"`
+	Cache       string              `json:"cache,omitempty"`      // hit | miss | mixed
+	StaleNodes  []string            `json:"staleNodes,omitempty"` // nodes served from an over-age cache
 	Nodes       []ClusterNodeResult `json:"nodes"`
 }
 
@@ -193,6 +282,26 @@ type ClusterNetworkCreate struct {
 	Network
 }
 
+// ClusterEnvironment is one automation environment in the aggregated view.
+// Managed items are owned by the manager (Phase A cluster environments);
+// unmanaged items are node-local Automation environments.
+type ClusterEnvironment struct {
+	Node string `json:"node"`
+	Environment
+	Managed bool                       `json:"managed,omitempty"`
+	State   string                     `json:"state,omitempty"`
+	TaskID  string                     `json:"taskId,omitempty"`
+	Error   string                     `json:"error,omitempty"`
+	Members []ClusterEnvironmentMember `json:"members,omitempty"`
+}
+
+// ListClusterEnvironment is the aggregated environment list response.
+type ListClusterEnvironment struct {
+	Items    []ClusterEnvironment `json:"items"`
+	Metadata ClusterMeta          `json:"metadata"`
+	Errors   []ClusterError       `json:"errors,omitempty"`
+}
+
 // ClusterTemplate is one template in the aggregated catalog view.
 type ClusterTemplate struct {
 	Node string `json:"node"`
@@ -217,4 +326,30 @@ type ListClusterImage struct {
 	Items    []ClusterImage `json:"items"`
 	Metadata ClusterMeta    `json:"metadata"`
 	Errors   []ClusterError `json:"errors,omitempty"`
+}
+
+// ClusterSecret is one deploy key in the aggregated catalog view.
+type ClusterSecret struct {
+	Node string `json:"node"`
+	Secret
+}
+
+// ListClusterSecret is the aggregated deploy-key list response.
+type ListClusterSecret struct {
+	Items    []ClusterSecret `json:"items"`
+	Metadata ClusterMeta     `json:"metadata"`
+	Errors   []ClusterError  `json:"errors,omitempty"`
+}
+
+// ClusterNodeTask is one node-local background task in the aggregated view.
+type ClusterNodeTask struct {
+	Node string `json:"node"`
+	task.Task
+}
+
+// ListClusterNodeTask is the aggregated node-task list response.
+type ListClusterNodeTask struct {
+	Items    []ClusterNodeTask `json:"items"`
+	Metadata ClusterMeta       `json:"metadata"`
+	Errors   []ClusterError    `json:"errors,omitempty"`
 }

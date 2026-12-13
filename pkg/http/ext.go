@@ -113,15 +113,16 @@ func (w WsGraphics) GetTarget(r *http.Request) string {
 func (w WsGraphics) audit(req *http.Request, result string, status int) {
 	user, _ := api.GetUser(req)
 	service.SERVICE.History.Add(&schema.History{
-		User:   user.Name,
-		Date:   time.Now().Format(time.RFC3339),
-		Method: req.Method,
-		Url:    req.URL.Path,
-		Client: req.RemoteAddr,
-		Result: auditResult(result),
-		Status: status,
-		Action: "console.open",
-		Target: api.GetQueryOne(req, "id"),
+		User:      user.Name,
+		Date:      time.Now().Format(time.RFC3339),
+		Method:    req.Method,
+		Url:       req.URL.Path,
+		Client:    req.RemoteAddr,
+		Result:    auditResult(result),
+		Status:    status,
+		Action:    "console.open",
+		Target:    api.GetQueryOne(req, "id"),
+		RequestId: auditRequestID(req),
 	})
 }
 

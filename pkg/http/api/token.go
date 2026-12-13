@@ -11,13 +11,18 @@ import (
 )
 
 // Token manages API tokens used by automation.
-type Token struct{}
+// Token manages API tokens. Manager marks the PolarStar listener, where only
+// cluster scopes are valid; the node listener keeps node/instance scopes and
+// rejects manager-only cluster scopes.
+type Token struct {
+	Manager bool
+}
 
-func (Token) Router(router *mux.Router) {
-	router.HandleFunc("/api/v1/token", Token{}.Post).Methods("POST")
-	router.HandleFunc("/api/v1/token", Token{}.List).Methods("GET")
-	router.HandleFunc("/api/v1/token/self", Token{}.Self).Methods("GET")
-	router.HandleFunc("/api/v1/token/{id}", Token{}.Delete).Methods("DELETE")
+func (t Token) Router(router *mux.Router) {
+	router.HandleFunc("/api/v1/token", t.Post).Methods("POST")
+	router.HandleFunc("/api/v1/token", t.List).Methods("GET")
+	router.HandleFunc("/api/v1/token/self", t.Self).Methods("GET")
+	router.HandleFunc("/api/v1/token/{id}", t.Delete).Methods("DELETE")
 }
 
 type tokenRequest struct {
@@ -112,7 +117,7 @@ func writeTokenList(w http.ResponseWriter, items []schema.ListToken) {
 }
 
 // Post creates a token. The plaintext value is returned exactly once.
-func (Token) Post(w http.ResponseWriter, r *http.Request) {
+func (t Token) Post(w http.ResponseWriter, r *http.Request) {
 	user, ok := GetUser(r)
 	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
@@ -126,6 +131,12 @@ func (Token) Post(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	scopes, err := service.NormalizeScopesForRole(body.Scopes, t.Manager)
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_token", err.Error())
+		return
+	}
+	body.Scopes = scopes
 	owner := user.Name
 	if requested := strings.TrimSpace(body.User); requested != "" {
 		if _, exists := service.SERVICE.Users.Get(requested); !exists {
@@ -139,7 +150,7 @@ func (Token) Post(w http.ResponseWriter, r *http.Request) {
 
 // List returns token metadata. Administrators see every token, other users
 // only their own. An optional ?user= filter narrows the result to one owner.
-func (Token) List(w http.ResponseWriter, r *http.Request) {
+func (t Token) List(w http.ResponseWriter, r *http.Request) {
 	user, ok := GetUser(r)
 	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
@@ -159,7 +170,7 @@ func (Token) List(w http.ResponseWriter, r *http.Request) {
 // Self describes the calling API token: name, owner, scopes and expiry. It is
 // the only token endpoint a non-admin token can read, so a CI job can check
 // what it is allowed to do without an administrator round trip.
-func (Token) Self(w http.ResponseWriter, r *http.Request) {
+func (t Token) Self(w http.ResponseWriter, r *http.Request) {
 	user, ok := GetUser(r)
 	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
@@ -179,8 +190,15 @@ func (Token) Self(w http.ResponseWriter, r *http.Request) {
 		Groups: append([]string{}, user.Groups...),
 	}
 	if service.SERVICE.Tokens != nil {
+		// Match the authenticated token by id first: names are not unique (a
+		// rotated service token can share its predecessor's name), and matching
+		// by name alone would report the old scopes of the wrong token.
 		for _, item := range service.SERVICE.Tokens.List(user.Name) {
-			if item.Name == user.Token {
+			if user.TokenId != "" && item.Id == user.TokenId {
+				token = item
+				break
+			}
+			if user.TokenId == "" && item.Name == user.Token {
 				token = item
 				break
 			}
@@ -193,7 +211,7 @@ func (Token) Self(w http.ResponseWriter, r *http.Request) {
 }
 
 // Delete revokes a token by id.
-func (Token) Delete(w http.ResponseWriter, r *http.Request) {
+func (t Token) Delete(w http.ResponseWriter, r *http.Request) {
 	user, ok := GetUser(r)
 	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")

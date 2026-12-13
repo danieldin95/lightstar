@@ -134,6 +134,18 @@ docker compose -f docker/docker-compose.yml \
 
 Register each node once with `startctl cluster node add`, using a service token
 created with `--scope node-service`; a node works without a manager too.
+Self-signed lab nodes can be registered with `--insecure` (per node), and 2.0.1
+nodes without the federation API can be added read-only with
+`--auth legacy_basic --username … --password …`.
+Accounts with the `guest` role in PolarStar's own user store can sign in as
+**read-only observers**: they see the unified view but no write, user/token,
+proxy or console action can be shown or performed.
+
+Cluster automation (environment/topology orchestration across nodes) is built on
+the same control plane; see the
+[multi-node automation design](docs/automation-multi-node.md) for its scope and
+phases (Phase A: single-member cluster environments; cross-node VXLAN topology
+is Phase C).
 
 ### Upgrade
 
