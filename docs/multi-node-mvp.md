@@ -498,19 +498,58 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 验证：250 `https://100.100.5.250:10010/api/health` 200（`version=2.0.2`、`commit=c5259dcd-local`）；启动日志 `Cluster.Load local node id nid-8a8d96999f29e131` 与 `cluster/node-id` 一致（nodeId 未变）；254 node/manager 同为 `...-130913`，启动日志输出 `nid-2403b84f9fbe4891`，manager `cluster probe node-250 recovered`，10010/10011 health 200；升级后无 degraded/unreachable 探测日志。
 - 备份与回滚：250 `/root/lightstar-upgrade-20261213-124448/`（102718 基线）与 `/root/lightstar-upgrade-20261213-130913/`（compose 备份、container-before/after、`DEPLOY`）；254 `/root/polarstar-deploy/20261213-130913/`。250 回滚：恢复 `docker-compose.autotest.yml.bak`（指回 `...-102718`）后 `docker compose -f docker-compose.yml -f docker-compose.autotest.yml up -d --force-recreate lightstar`。
 
-### 11.11 2026-12-13 第四批升级记录（Catalog 跨节点同步 + guest console/SSH 归并）
+### 11.12 2026-12-13 第四批升级记录（Catalog 跨节点同步）
 
-- 镜像：`lightstar:2.0.2-polarstar-20261213-130913`（同时打 `lightstar:2.0.2`，版本 `2.0.2`，commit `c5259dcd-local`）；node-254（node+manager）已升级，`node-250` 未升级。
+- 镜像与节点：`lightstar:2.0.2-polarstar-20261213-130913`（同时打 `lightstar:2.0.2`，版本 `2.0.2`，commit `c5259dcd-local`）。254（node+manager）由本批升级；250 由并行部署升级到同一 tag（见 §11.11），因此 250/254 均具备本批新增端点。
 - 新功能：**Catalog 跨节点同步**（`POST /api/v1/cluster/catalog/sync`，202 + `ct-` 任务）。manager 读取源节点 automation API，把 deploy key / image / template 复制到目标节点：
   - 只补目标节点缺失的同名资源，重复执行返回 skipped，不覆盖/不删除；
   - 固定顺序 `secrets → images → templates`；image 走字节流（源节点 `GET /api/v1/node/images/{name}/data` → 目标节点 `POST /api/v1/image/upload`），deploy key 通过 `GET /api/v1/secret/{name}/private-key` 与 `POST /api/v1/secret/import`（均需 `secret:rw`）保留同一密钥对；
-  - 目标 datastore 可选：留空时优先同名 datastore，否则第一个可用；目标节点处于 disabled/quarantine/maintenance/legacy_basic 时直接拒绝；
-  - UI：Catalog 页头 writer-only Sync 按钮，弹窗选择 source/target/资源/datastore，轮询任务显示进度、逐项结果（created/skipped/failed）与汇总；guest 不显示。
-- E2E 实测（254 上额外起了一台临时第二节点 `node-b`：同镜像、host 网络、端口 10012、独立 conf 与独立 `/lightstar`，注册到 PolarStar 后测试；测试结束已删除）：
-  - `node-254 → node-b` 同步 node-254 当时的全部 catalog（3 个 deploy key、2 个 image、3 个 template）：任务 `done`、progress 100，items 全部 `created`；
-  - 校验：deploy key 的 `publicKey`/`fingerprint` 完全一致，**私钥 PEM 逐字节一致**；`jammy`（691 MB qcow2）与测试 raw 镜像的 `sha256/size/format` 一致；模板的 image/cpu/mem/interfaces 一致；
-  - 第二次同步：`created=0 / skipped=8 / failed=0`（幂等）；
-  - 校验错误：`datastore=nope` → 422 `invalid_datastore`；source==target → 409 `source_equals_target`；
-  - 清理：临时 node-b 注销并删除容器/目录；node-254 上的 `sync-e2e*` 资源全部删除（image purge 同时删文件）；临时 manager 管理员账号删除（`admin`/`daniel` hash 未变）；真实 admin 会话保留。
-- 版本要求/兼容：**同步需要源与目标节点都升级到本版本**（新节点端点 `node/images/{name}/data`、`secret/{name}/private-key`、`secret/import`）；`node-250` 仍是旧版：254→250 的 image/template 可能成功（旧节点已有 upload/template 接口），deploy key 会因缺 `secret/import` 失败；250→254 全部失败。正式使用前请先升级全部参与同步的节点并轮换/确认 service token 含 `node:catalog:r`、`secret:rw`、`image:rw`、`template:rw`。
-- 备份/回滚：`/root/polarstar-deploy/20261213-130913/`（含升级前 compose/env/nodes/auth/session/owners 与容器、镜像 inspect）；回滚到 `...-20261213-124448`（guest console/SSH 版本）或 `...-103937`。
+  - 目标 datastore 可选：留空时优先同名 datastore，否则第一个可用；目标节点处于 disabled/quarantine/maintenance/legacy_basic 时直接拒绝；`datastore=不存在的名字` → 422 `invalid_datastore`；
+  - UI：Catalog 页头 writer-only Sync 按钮，弹窗选择 source/target/资源/datastore，轮询任务显示进度、逐项结果（created/skipped/failed）与汇总；guest 不显示、不请求。
+- 真实跨节点 E2E（250/254，均 `...-130913`）：
+  - `node-254 → node-250`（names 过滤 secrets/images/templates）：任务 `done`、progress 100，items 三条均 `created`；目标 250 上 deploy key 的 `fingerprint` 与源一致、**私钥 PEM 逐字节一致**；image 的 `sha256/size/format` 与源一致；template 的 image/cpu/mem 一致；
+  - 反向 `node-250 → node-254`：在 250 新建 deploy key 后同步到 254，`created`，两侧 fingerprint 一致；
+  - 幂等/错误路径：另一组全量同步（临时第二节点）第二次执行 `created=0 / skipped=8 / failed=0`；`source==target` → 409 `source_equals_target`；
+  - 验证用的 `sync-real*`/`sync-rev*` 资源已在 250/254 全部删除（image purge 同时删文件），临时 manager 管理员账号删除，`admin`/`daniel` 的 hash 未变，未创建 token；两容器 healthy、probe `node-250/node-254 recovered`。
+- 版本要求：同步需要源与目标节点都运行含本批端点的版本；任一旧节点会在逐项结果中返回 `capability_missing`（image/template 在旧节点可能部分可用，deploy key 需要 `secret/import`）。
+- 备份/回滚：254 `/root/polarstar-deploy/20261213-130913/`；250 备份见 §11.11（`/root/lightstar-upgrade-20261213-130913/`）。回滚到 `...-20261213-124448`（guest console/SSH 版本）或 `...-103937`，按既有 compose 步骤 force-recreate。
+
+### 11.13 2026-12-13 第四批补充：Catalog 行 Actions（下载/删除）
+
+- 镜像：`lightstar:2.0.2-polarstar-20261213-135119`（同时打 `lightstar:2.0.2`）；只升级了 254（node+manager）。250 仍是 `...-130913`：本轮只改 manager Dashboard 的静态前端，250 作为纯节点无需跟随（其节点 Dashboard 不加载 Catalog 页面）。
+- 功能：PolarStar Catalog 的 templates/images/deploy keys 三个 tab 增加 **Actions** 列（writer 才渲染，guest 无列无菜单）：
+  - images：Download（经 manager 代理流式下载 `node/images/{name}/data` 原文件）、Delete；
+  - deploy keys：Download public key（`secret/{name}/public-key`，附件名 `{name}.pub`）、Delete；
+  - templates：Delete；
+  - Delete 先普通删除；遇到节点返回 409 `in_use`/`protected` 时在同一弹窗二次确认 “Force remove”，确认后带 `?force=true` 重试；成功刷新当前 tab 与侧栏统计，其他错误在弹窗内显示服务端 `error.message`；
+  - 顺带修复 Bootstrap modal 在 hide 过渡期间忽略 `show()` 的竞态（连续快速点击不同行的 Delete 时第二个确认框不弹）。
+- 后端未改动：全部走 manager 既有节点通用代理（admin/cluster token 可写，guest 403）与节点既有 catalog/secret 接口。
+- 实测：
+  - headless Chrome 浏览器套件 `tests/dashboard-polarstar.mjs` 131 项全 PASS（含三 tab actions、下载 href、无 force→force 两次 DELETE 的路径/query、成功后重新拉列表、guest 无 Actions 且不发 `/proxy/` 请求），连跑 3 次 browserErrors=0；
+  - live 254：manager 提供的静态文件包含 actions 代码与 i18n 键；用临时管理员经代理创建 deploy key → 下载公钥（200 attachment）→ 删除（200）；对受保护模板 `2n` 删除返回 409 `in_use`（与 UI 的强制删除分支一致）；临时账号已清理，`admin`/`daniel` 未动。
+- 已知边界：image 的强制删除沿用节点语义（只带 `force`，不带 `purge`），datastore 文件保留；如产品要求“删记录+删文件”，需再加 purge（节点接口支持）。
+- 备份/回滚：`/root/polarstar-deploy/20261213-135119/`（升级前 compose/env/nodes/auth/session/owners 与容器、镜像 inspect）；回滚到 `...-130913`。
+
+### 11.14 2026-12-13 第四批补充：Catalog 详情与新建（image/template/deploy key）
+
+- 镜像：`lightstar:2.0.2-polarstar-20261213-141319`（同时打 `lightstar:2.0.2`）；升级 254（node+manager）。250 仍为 `...-130913`（纯节点，无需跟随）。
+- 功能（PolarStar Catalog，writer 才显示新建入口；guest 只读可查看详情）：
+  - **Detail**：templates/images/secrets 行资源名可点击，打开只读详情弹窗（image：datastore/file/format/size/sha256/osFamily/defaultUser/createdAt；template：version/image/osFamily/defaultUser/cpu/mem/minDisk/protected/interfaces/createdAt；deploy key：type/fingerprint/publicKey/createdAt）。writer 在详情内可直接 Download/Delete（复用行 Actions 的下载与 force 删除流程），guest 无这些按钮。
+  - **Add image**：选择节点 → datastore（只列 running）→ 两种模式：上传本地文件（multipart 到节点 `image/upload`）或登记节点 datastore 已有文件（JSON `image`）；成功刷新 images tab。
+  - **Add template**：选择节点与镜像（镜像下拉来自该节点），name/version/image/osFamily/defaultUser/cpu/mem/minDisk/bridge → 节点 `template` 创建（interfaces 默认 virbr0/virtio），空镜像列表时禁用并提示。
+  - **Add deploy key**：选择节点 → 生成 deploy key 或导入公钥；成功后展示 publicKey+fingerprint，可 Copy/Download（Blob），关闭刷新 secrets tab。
+  - 既有行 Actions（下载/删除/force）与跨节点 Sync 保持不变。
+- 后端：无新 API，全部走 manager 节点通用代理；仅调整代理客户端选择——`POST /api/v1/image`、`/api/v1/image/upload`、`/api/v1/image/download` 改用无 response-header 超时的 long client，避免大镜像上传/登记被原 60s 头超时截断（`cluster_proxy.go: proxyLongWrite`）。
+- 实测：
+  - 浏览器套件 154 项全 PASS（含三 tab Add、upload/register 两种模式 payload、template JSON+interfaces、deploy key 生成/导入与结果 Copy、详情字段、guest 无 Add/无下载删除），连跑 4 次 `browserErrors=0`；
+  - live 254：manager 静态文件含新增 UI 与 i18n；经代理 GET datastore 列表（datastore@01 running）与节点镜像列表（jammy）；Add template 201；Add deploy key 201 + 公钥下载 200；Add image 上传 1MiB multipart 201（sha256 一致）、登记已有文件 201；对应 force delete/purge 清理成功、datastore 文件删除；临时管理员已清理，`admin`/`daniel` 未动。
+- 已知边界：上传无进度条（大文件期间弹窗按钮禁用）；详情数据来自打开时的列表快照，强一致需再取单资源；图片行 Actions 的强制删除仍不带 `purge`（详情/新增流程的测试清理用的是 API purge）。
+- 备份/回滚：`/root/polarstar-deploy/20261213-141319/`；回滚到 `...-135119`。
+
+### 11.15 2026-12-13 第四批补充：Catalog 子导航与表格左对齐
+
+- 镜像：`lightstar:2.0.2-polarstar-20261213-142529`（同时打 `lightstar:2.0.2`）；升级 254（node+manager）。250 不变（纯节点，不加载 manager 的 Catalog 页面）。
+- 问题：Catalog 的 tab 子导航放在 `.card-body` 内，而通用 `.devices-subnav` 自带 `padding: 0 1rem`（用于它直接挂在卡片下时的 gutter），导致 tab 条比下方 `.card-body-tbl` 表格向右偏 16px（1440 宽实测：tab 左缘 267 / 表格左缘 251）。
+- 修复：在 `main.css` 增加仅作用于 Catalog 的规则 `#catalog-page-card .devices-subnav { padding-left: 0; padding-right: 0; }`；修复后 tab 左缘 251 与表格左缘 251 对齐，其他页面（Automation/Users 等仍直接挂在卡片下）不受影响。
+- 验证：本地 headless Chrome 用 `getBoundingClientRect` 对修复前后取数（267→251），截图核对 tab 条、表格边框左缘一致；`tests/dashboard-polarstar.mjs` 154 项全 PASS（无回归）。254 部署后容器 healthy、10010/10011 health 200、probe node-250/node-254 recovered，容器内静态 CSS 已包含该规则。
+- 备份/回滚：`/root/polarstar-deploy/20261213-142529/`；回滚到 `...-141319`。

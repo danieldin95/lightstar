@@ -4782,6 +4782,13 @@ select {
     border-bottom: 1px solid #232323;
 }
 
+/* Catalog nests its subnav inside the card body, which already provides the
+   page gutter; drop the subnav gutter so the tabs line up with the table. */
+#catalog-page-card .devices-subnav {
+    padding-left: 0;
+    padding-right: 0;
+}
+
 .devices-tab {
     display: inline-flex;
     align-items: center;

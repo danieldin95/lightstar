@@ -57,7 +57,7 @@ const datastores = [
     {node: "node-b", name: "store-b", type: "dir", state: "running", capacity: 2000, available: 1500, allocation: 500},
 ];
 const environments = [
-    {node: "node-a", name: "env-1", owner: "alice", template: "ubuntu-24.04",
+    {node: "node-a", name: "env-1", managed: true, owner: "alice", template: "ubuntu-24.04",
         project: {url: "https://github.com/acme/repo", ref: "main"}, instance: "g-1", instanceName: "db-1",
         createdAt: "2026-12-13T10:00:00+08:00"},
     {node: "node-b", name: "env-2", owner: "bob", template: "rocky-9",
@@ -165,7 +165,8 @@ const server = createServer(async (req, res) => {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
     await new Promise((done) => req.on("end", done));
-    requests.push({method: req.method, path: pathname + url.search, body, role});
+    requests.push({method: req.method, path: pathname + url.search, body, role,
+        contentType: req.headers["content-type"] || ""});
     // Users, access tokens and the audit trail stay administrator-only; a
     // read-only guest must never probe them (the UI hides the pages and the
     // audit badge).
@@ -187,6 +188,67 @@ const server = createServer(async (req, res) => {
         }
         reply(res, {taskId: "ct-sync-1", source: payload.source, target: payload.target,
             state: "pending"}, 202);
+        return;
+    }
+    // Catalog create dialogs post through the manager's node proxy. The bodies
+    // are asserted from the recorded request log.
+    if (req.method === "POST" && pathname.startsWith("/api/v1/nodes/") &&
+        pathname.includes("/proxy/api/v1/")) {
+        if (pathname.endsWith("/proxy/api/v1/image/upload")) {
+            reply(res, {name: "tiny", datastore: "datastore@01", file: "tiny.img",
+                format: "qcow2", size: 4, sha256: "tiny-sum"}, 201);
+            return;
+        }
+        if (pathname.endsWith("/proxy/api/v1/image")) {
+            reply(res, {name: "registered", datastore: "datastore@01",
+                file: "images/base.qcow2", format: "qcow2", size: 8}, 201);
+            return;
+        }
+        if (pathname.endsWith("/proxy/api/v1/template")) {
+            reply(res, {name: "tpl-new", version: "v1", image: "ubuntu"}, 201);
+            return;
+        }
+        if (pathname.endsWith("/proxy/api/v1/secret")) {
+            const payload = JSON.parse(body || "{}");
+            if (payload.type === "ssh_public_key") {
+                reply(res, {name: payload.name, type: "ssh_public_key",
+                    publicKey: payload.publicKey, fingerprint: "SHA256:imported"}, 201);
+            } else {
+                reply(res, {name: payload.name, type: "ssh_deploy_key",
+                    publicKey: "ssh-ed25519 AAAAGENERATED new-key", fingerprint: "SHA256:generated"}, 201);
+            }
+            return;
+        }
+    }
+    // Catalog row actions delete through the manager's node proxy. A protected
+    // template and an in-use image are refused until the dialog retries with
+    // ?force=true, exactly like the node catalog API.
+    if (req.method === "DELETE" && pathname.startsWith("/api/v1/nodes/") &&
+        pathname.includes("/proxy/api/v1/")) {
+        const forced = url.searchParams.get("force") === "true";
+        if (!forced && pathname.endsWith("/proxy/api/v1/template/rocky-9")) {
+            reply(res, {error: {code: "protected", message: "template is protected; pass force=true"}}, 409);
+            return;
+        }
+        if (!forced && pathname.endsWith("/proxy/api/v1/image/ubuntu")) {
+            reply(res, {error: {code: "in_use", message: "image is used by template ubuntu-24.04"}}, 409);
+            return;
+        }
+        reply(res, {message: "deleted"});
+        return;
+    }
+    // Cluster environments: the create dialog posts the definition and the
+    // manager answers 202 with the ct- task that builds the member guest. The
+    // detail page follows that task; a delete while it is still running is
+    // refused with 409 until the task finishes.
+    if (req.method === "POST" && pathname === "/api/v1/cluster/environments") {
+        const payload = JSON.parse(body || "{}");
+        reply(res, {taskId: "ct-env-1", name: payload.name, state: "pending"}, 202);
+        return;
+    }
+    if (req.method === "DELETE" && pathname === "/api/v1/cluster/environments/env-busy") {
+        reply(res, {error: {code: "environment_busy",
+            message: "environment is being created"}}, 409);
         return;
     }
     if (req.method !== "GET") {
@@ -279,6 +341,10 @@ const server = createServer(async (req, res) => {
     case "/api/v1/cluster/instances/g-1/usage":
         reply(res, {items: [{cpu: 12.5, memUsed: 524288, memTotal: 1048576}]});
         return;
+    case "/api/v1/cluster/instances/g-1/ssh":
+    case "/api/v1/cluster/instances/g-9/ssh":
+        reply(res, {host: "192.168.122.10", port: 22, user: "root"});
+        return;
     case "/api/v1/cluster/networks/net-a":
         reply(res, {node: "node-a", name: "net-a", state: "active", bridge: "virbr0",
             mode: "nat", type: "nat", address: "192.168.122.1", prefix: "24",
@@ -306,6 +372,16 @@ const server = createServer(async (req, res) => {
             project: {url: "https://github.com/acme/repo", ref: "main", path: "/srv/app"},
             members: [{name: "db-1", node: "node-a", template: "ubuntu-24.04",
                 clone: "linked", state: "shutoff", instance: "g-1", instanceName: "db-1"}]});
+        return;
+    case "/api/v1/cluster/environments/env-busy":
+        reply(res, {managed: true, name: "env-busy", node: "node-a", owner: "alice",
+            template: "ubuntu-24.04", state: "creating", taskId: "t-busy", clone: "linked",
+            createdAt: "2026-12-13T12:00:00+08:00",
+            project: {url: "https://github.com/acme/busy"},
+            members: []});
+        return;
+    case "/api/v1/cluster/tasks/t-busy":
+        reply(res, {id: "t-busy", state: "running", stage: "guest", progress: 40});
         return;
     case "/api/v1/cluster/tasks/t-1":
         reply(res, {id: "t-1", state: "done", progress: 100});
@@ -347,22 +423,54 @@ const server = createServer(async (req, res) => {
     case "/api/v1/cluster/templates":
         reply(res, {items: [
             {node: "node-a", name: "ubuntu-24.04", image: "ubuntu", version: "v1",
-                defaultCpu: 2, defaultMem: 2048, protected: false},
+                defaultCpu: 2, defaultMem: 2048, protected: false,
+                osFamily: "ubuntu", defaultUser: "ubuntu", minDisk: "10GiB",
+                createdAt: "2026-12-13T10:00:00+08:00",
+                interfaces: [{source: "virbr0", model: "virtio"}]},
             {node: "node-b", name: "rocky-9", image: "rocky", version: "v1",
-                defaultCpu: 4, defaultMem: 4096, protected: true},
+                defaultCpu: 4, defaultMem: 4096, protected: true,
+                osFamily: "rocky", defaultUser: "root", createdAt: "2026-12-13T11:00:00+08:00",
+                interfaces: [{source: "virbr1", model: "virtio"}]},
         ]});
         return;
     case "/api/v1/cluster/images":
         reply(res, {items: [
             {node: "node-a", name: "ubuntu", datastore: "datastore@01", file: "ubuntu.img",
-                format: "qcow2", size: 104857600},
+                format: "qcow2", size: 104857600, sha256: "abc123", osFamily: "ubuntu",
+                defaultUser: "ubuntu", createdAt: "2026-12-13T10:00:00+08:00"},
         ]});
         return;
     case "/api/v1/cluster/secrets":
         reply(res, {items: [
             {node: "node-a", name: "ci-key", type: "ssh_deploy_key",
-                fingerprint: "SHA256:abc", createdAt: "2026-12-13T10:00:00+08:00"},
+                fingerprint: "SHA256:abc", createdAt: "2026-12-13T10:00:00+08:00",
+                publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA ci-key"},
         ]});
+        return;
+    case "/api/v1/nodes/node-a/proxy/api/datastore":
+        reply(res, {items: [
+            {name: "datastore@01", state: "running"},
+            {name: "stopped@01", state: "stopped"},
+        ]});
+        return;
+    case "/api/v1/nodes/node-b/proxy/api/datastore":
+        reply(res, {items: [{name: "store-b", state: "active"}]});
+        return;
+    case "/api/v1/nodes/node-a/proxy/api/v1/image":
+        reply(res, {items: [{name: "ubuntu"}, {name: "rocky"}]});
+        return;
+    case "/api/v1/nodes/node-b/proxy/api/v1/image":
+        reply(res, {items: []});
+        return;
+    case "/api/v1/nodes/node-a/proxy/api/v1/node/images/ubuntu/data":
+        res.writeHead(200, {"Content-Type": "application/octet-stream",
+            "Content-Disposition": 'attachment; filename="ubuntu.img"'});
+        res.end("image-bytes");
+        return;
+    case "/api/v1/nodes/node-a/proxy/api/v1/secret/ci-key/public-key":
+        res.writeHead(200, {"Content-Type": "application/octet-stream",
+            "Content-Disposition": 'attachment; filename="ci-key.pub"'});
+        res.end("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA test\n");
         return;
     case "/api/v1/cluster/node-tasks":
         reply(res, {items: [
@@ -665,6 +773,443 @@ try {
         $('#polarstar-tabs .polarstar-tab[data-tab=environments]').hasClass('active')`);
     console.log("PASS environments page renders safely and links to guest detail");
 
+    // ---- guests: create dialog, row actions and detail (administrator) ----
+    // The guests page has two write surfaces: the create dialog (a node-scoped
+    // instance definition) and the per-row menu (power, ownership, deletion).
+    // The detail page repeats the actions and adds the read-only device tabs.
+    await evaluate("location.hash = '#/guests'");
+    await waitFor("$('#table-body .js-row').length === 3 && $('#create').length === 1");
+    await check("the guests toolbar offers the create dialog", `
+        $('#create').text().includes('Create guest') && $('#create-modal').length === 1`);
+    await click("#create");
+    await waitFor("$('#create-modal').hasClass('show') && " +
+        "$('#create-guest-node option').length === 2 && " +
+        "$('#create-guest-template').val() === 'ubuntu-24.04'");
+    await check("the create dialog loads the ready nodes and their templates", `
+        $('#create-guest-node option').map((i, el) => el.value).get().join(',') === 'node-a,node-b' &&
+        $('#create-guest-node').val() === 'node-a' &&
+        $('#create-guest-template').val() === 'ubuntu-24.04' &&
+        $('#create-guest-cpu').val() === '2' &&
+        $('#create-guest-memory').val() === '2048' &&
+        $('#create-guest-start').prop('checked') === true &&
+        $('#create-modal [name=finish-btn]').prop('disabled') === false`);
+    await evaluate("$('#create-guest-node').val('node-b').trigger('change')");
+    await waitFor("$('#create-guest-template').val() === 'rocky-9' && " +
+        "$('#create-guest-cpu').val() === '4' && $('#create-guest-memory').val() === '4096'");
+    await check("switching the node reloads that node's template and defaults", `
+        $('#create-guest-template option').length === 1`);
+    await evaluate(`$('#create-guest-name').val('web-2');
+        $('#create-guest-owner').val('alice');
+        $('#create-guest-cpu').val('4');
+        $('#create-guest-memory').val('4096');
+        $('#create-guest-start').prop('checked', true)`);
+    {
+        const listBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/cluster/instances");
+        await click("#create-modal [name=finish-btn]");
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/instances"), "guest create");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/instances");
+        assert.deepEqual(JSON.parse(post.body), {
+            node: "node-b", name: "web-2", template: "rocky-9", start: "true",
+            owner: "alice", maxCpu: 4, maxMem: 4096 * 1024,
+        });
+        await waitRequests((items) => count(items, "GET", "/api/v1/cluster/instances") > listBefore,
+            "guest list reload after create");
+    }
+    await waitFor("$('#create-modal').hasClass('show') === false");
+    await waitFor(`${toastText}.includes('Guest created')`);
+    console.log("PASS create guest posts the selected node, template, owner and KiB memory");
+
+    // The row menu hides the actions that do not apply to the row state; power
+    // and owner actions go through the cluster API, not the node proxy.
+    await waitFor("$('#table-body .js-row').length === 3");
+    await click("#table-body tr:first-child .table-row-more");
+    await waitFor("$('#table-body tr:first-child .table-row-menu').hasClass('show')");
+    await check("the row menu follows the guest state", `
+        $('#table-body tr:first-child [data-action=start]').prop('disabled') === false &&
+        $('#table-body tr:first-child [data-action=shutdown]').prop('disabled') === true &&
+        $('#table-body tr:first-child [data-action=reset]').prop('disabled') === true &&
+        $('#table-body tr:first-child [data-action=owner]').prop('disabled') === false &&
+        $('#table-body tr:first-child [data-action=destroy]').prop('disabled') === true &&
+        $('#table-body tr:first-child [data-action=delete]').prop('disabled') === false`);
+    await click("#table-body tr:first-child [data-action=start]");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/instances/g-1/action"), "guest start");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/instances/g-1/action");
+        assert.deepEqual(JSON.parse(post.body), {node: "node-a", action: "start"});
+    }
+    await waitFor(`${toastText}.includes('Action completed')`);
+    console.log("PASS the guest row menu sends the power action of the row");
+
+    await waitFor("$('#table-body .js-row').length === 3");
+    await click("#table-body tr:first-child .table-row-more");
+    await waitFor("$('#table-body tr:first-child .table-row-menu').hasClass('show')");
+    await click("#table-body tr:first-child [data-action=owner]");
+    // Wait out the fade so the dialog is not still opening when Save is
+    // clicked: Bootstrap 4 ignores hide() during the show transition.
+    await waitFor("$('#owner-modal').hasClass('show') && $('#owner-users option').length === 2 && " +
+        "!$('#owner-modal').data('bs.modal')._isTransitioning");
+    await check("the owner dialog offers the manager accounts", `
+        $('#owner-guest-name').text() === 'db-1' &&
+        $('#owner-guest-node').text().includes('node-a') &&
+        $('#owner-input').val() === 'admin' &&
+        $('#owner-users option').map((i, el) => el.value).get().join(',') === 'admin,bob'`);
+    await evaluate("$('#owner-input').val('bob')");
+    await click("#owner-save");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+            item.path === "/api/v1/cluster/instances/g-1/owner?node=node-a"), "guest owner");
+        const put = tally.find((item) => item.method === "PUT" &&
+            item.path === "/api/v1/cluster/instances/g-1/owner?node=node-a");
+        assert.deepEqual(JSON.parse(put.body), {owner: "bob"});
+    }
+    await waitFor("$('#owner-modal').hasClass('show') === false");
+    await waitFor(`${toastText}.includes('Owner updated')`);
+    console.log("PASS the owner dialog updates the cluster owner");
+
+    // The detail page renders the manager's instance record: usage meters from
+    // the sampler, disks and interfaces from libvirt and the live snapshots.
+    await evaluate("location.hash = '#/guests/node-a/g-1'");
+    await waitFor("$('#guest-title').text() === 'db-1' && $('#guest-cpu-usage').text() === '12.5%'");
+    await check("guest detail shows the instance facts and usage meters", `
+        $('#guest-subtitle').text() === 'database' &&
+        $('#guest-cpu-usage').text() === '12.5%' &&
+        $('#guest-mem-usage').text() === '0.50 GiB / 1.00 GiB' &&
+        ($('#guest-cpu-meter').attr('style') || '').includes('12.5%') &&
+        $('#guest-body').text().includes('x86_64') &&
+        $('#guest-body').text().includes('admin')`);
+    await click("#guest-disks-tab");
+    await waitFor("$('#guest-disks').hasClass('show')");
+    await check("guest detail lists the disks", `
+        $('#guest-disks').text().includes('db-1.img') &&
+        $('#guest-disks').text().includes('virtio') &&
+        $('#guest-disks').text().includes('1.00GiB') &&
+        $('#guest-disks').text().includes('512.00MiB')`);
+    await click("#guest-interfaces-tab");
+    await waitFor("$('#guest-interfaces').hasClass('show')");
+    await check("guest detail lists the interfaces", `
+        $('#guest-interfaces').text().includes('52:54:00:00:00:01') &&
+        $('#guest-interfaces').text().includes('192.168.122.10') &&
+        $('#guest-interfaces').text().includes('net-a')`);
+    await click("#guest-snapshots-tab");
+    await waitFor("$('#guest-snapshot-body').text().includes('clean')");
+    await check("guest detail lists the snapshots", `
+        $('#guest-snapshot-body').text().includes('clean') &&
+        $('#guest-snapshot-body').text().includes('Current')`);
+    await click("#guest-overview-tab");
+    await check("guest detail offers the lifecycle actions of the guest", `
+        $('#guest-actions [data-action=start]').prop('disabled') === false &&
+        $('#guest-actions [data-action=shutdown]').prop('disabled') === true &&
+        $('#guest-actions [data-action=delete]').prop('disabled') === false &&
+        $('#guest-actions [data-action=console]').prop('disabled') === true`);
+    {
+        const actionBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "POST", "/api/v1/cluster/instances/g-1/action");
+        await click("#guest-actions [data-action=start]");
+        await waitRequests((items) => count(items, "POST",
+            "/api/v1/cluster/instances/g-1/action") > actionBefore, "detail guest start");
+    }
+    await waitFor(`${toastText}.includes('Action completed')`);
+    console.log("PASS guest detail renders the facts, device tabs and lifecycle actions");
+
+    // A running guest with graphics gets the console and SSH entries; both open
+    // the manager's shared pages with the proxied WebSocket path.
+    await evaluate("window.__opened = []; window.open = (url) => { " +
+        "window.__opened.push(String(url)); return null; }");
+    await evaluate("location.hash = '#/guests/node-a/g-9'");
+    await waitFor("$('#guest-title').text() === 'owned-1' && " +
+        "$('#guest-actions [data-action=console]').length === 1");
+    await check("a running guest exposes the console and SSH entry", `
+        $('#guest-actions [data-action=console]').prop('disabled') === false &&
+        $('#guest-actions [data-action=ssh]').length === 1 &&
+        $('#guest-actions [data-action=start]').length === 1`);
+    await click("#guest-actions [data-action=console]");
+    await waitFor("window.__opened.length === 1");
+    {
+        const opened = new URL("http://mock" + await evaluate("window.__opened[0]"));
+        assert.equal(opened.pathname, "/ui/console");
+        assert.equal(opened.searchParams.get("node"), "node-a");
+        assert.equal(opened.searchParams.get("id"), "g-9");
+        assert.equal(opened.searchParams.get("type"), "vnc");
+        assert.equal(opened.searchParams.get("path"),
+            "api/v1/nodes/node-a/proxy/ext/ws/graphics");
+        assert.equal(opened.searchParams.get("password"), "secret");
+        assert.equal(opened.searchParams.get("title"), "owned-1");
+    }
+    await click("#guest-actions [data-action=ssh]");
+    await waitRequests((items) => items.some((item) =>
+        item.path === "/api/v1/cluster/instances/g-9/ssh?node=node-a"), "guest ssh bundle");
+    await waitFor("window.__opened.length === 2");
+    {
+        const opened = new URL("http://mock" + await evaluate("window.__opened[1]"));
+        assert.equal(opened.pathname, "/static/sshy/index.html");
+        assert.equal(opened.searchParams.get("target"), "192.168.122.10:22");
+        assert.equal(opened.searchParams.get("node"), "node-a");
+        assert.equal(opened.searchParams.get("user"), "root");
+    }
+    console.log("PASS guest detail opens the console and SSH pages through the manager");
+
+    // ---- networks: create dialog, row actions and detail (administrator) --
+    // NAT and bridge are the two create modes; the dialog disables the address
+    // fields in bridge mode and only sends the fields the mode uses.
+    await evaluate("location.hash = '#/networks'");
+    await waitFor("$('#table-body .js-row').length === 2 && $('#create').length === 1");
+    await click("#create");
+    await waitFor("$('#create-modal').hasClass('show') && " +
+        "$('#create-net-node option').length === 2 && " +
+        "$('#create-modal [name=finish-btn]').prop('disabled') === false");
+    await check("the network create dialog defaults to NAT on the first node", `
+        $('#create-net-node').val() === 'node-a' &&
+        $('#create-net-mode').val() === 'nat' &&
+        $('#create-net-prefix').val() === '24' &&
+        $('#create-net-address').prop('disabled') === false &&
+        $('#create-net-bridges option').map((i, el) => el.value).get().join(',') === 'virbr0'`);
+    await evaluate(`$('#create-net-name').val('net-new');
+        $('#create-net-address').val('10.10.0.1');
+        $('#create-net-prefix').val('24');
+        $('#create-net-range-start').val('10.10.0.10');
+        $('#create-net-range-end').val('10.10.0.20')`);
+    await click("#create-modal [name=finish-btn]");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/networks"), "network create");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/networks");
+        assert.deepEqual(JSON.parse(post.body), {
+            node: "node-a", name: "net-new", mode: "nat", bridge: "",
+            address: "10.10.0.1", prefix: "24",
+            range: [{start: "10.10.0.10", end: "10.10.0.20"}],
+        });
+    }
+    await waitFor("$('#create-modal').hasClass('show') === false");
+    await waitFor(`${toastText}.includes('Network created')`);
+    console.log("PASS create network posts the NAT address, prefix and DHCP range");
+
+    await waitFor("$('#table-body .js-row').length === 2");
+    await click("#create");
+    await waitFor("$('#create-modal').hasClass('show') && " +
+        "$('#create-net-node option').length === 2");
+    await evaluate("$('#create-net-mode').val('bridge').trigger('change')");
+    await check("bridge mode disables the address fields and requires the bridge", `
+        $('#create-net-address').prop('disabled') === true &&
+        $('#create-net-prefix').prop('disabled') === true &&
+        $('#create-net-range-start').prop('disabled') === true &&
+        $('#create-net-range-end').prop('disabled') === true &&
+        $('#create-net-bridge').attr('required') === 'required'`);
+    await evaluate(`$('#create-net-name').val('net-br');
+        $('#create-net-bridge').val('virbr0')`);
+    await click("#create-modal [name=finish-btn]");
+    {
+        const tally = await waitRequests((items) => items.filter((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/networks").length >= 2, "bridge network create");
+        const post = tally.filter((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/networks").pop();
+        assert.deepEqual(JSON.parse(post.body), {
+            node: "node-a", name: "net-br", mode: "bridge", bridge: "virbr0",
+        });
+    }
+    await waitFor("$('#create-modal').hasClass('show') === false");
+    console.log("PASS create network in bridge mode sends only the bridge");
+
+    await waitFor("$('#table-body .js-row').length === 2");
+    await click("#table-body tr:nth-child(2) .table-row-more");
+    await waitFor("$('#table-body tr:nth-child(2) .table-row-menu').hasClass('show')");
+    await check("the network row menu follows the state", `
+        $('#table-body tr:nth-child(2) [data-action=start]').prop('disabled') === false &&
+        $('#table-body tr:nth-child(2) [data-action=stop]').prop('disabled') === true &&
+        $('#table-body tr:nth-child(2) [data-action=delete]').prop('disabled') === false`);
+    await click("#table-body tr:nth-child(2) [data-action=start]");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/networks/net-b/action"), "network row start");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/networks/net-b/action");
+        assert.deepEqual(JSON.parse(post.body), {node: "node-b", action: "start"});
+    }
+    await waitFor(`${toastText}.includes('Action completed')`);
+    console.log("PASS the network row menu sends the action of the row");
+
+    // Network detail groups the configuration, live ports, DHCP leases and the
+    // traffic trend; start/stop/delete fan out to the owning node.
+    await evaluate("location.hash = '#/networks/node-a/net-a'");
+    await waitFor("$('#net-title').text() === 'net-a' && " +
+        "$('#net-port-body').text().includes('db-1')");
+    await check("network detail renders the configuration and live counters", `
+        $('#net-subtitle').text() === 'virbr0 · nat' &&
+        $('#net-state').attr('data-state') === 'active' &&
+        $('#net-body').text().includes('192.168.122.1/24') &&
+        $('[data-net-ports]').text() === '1' &&
+        $('[data-net-leases]').text() === '1' &&
+        $('[data-net-rx]').text() === '1.00 KiB/s' &&
+        $('[data-net-tx]').text() === '2.00 KiB/s' &&
+        $('[data-net-spark-plot] .line-spark-empty').length === 1`);
+    await click("#net-ports-tab");
+    await waitFor("$('#net-ports').hasClass('show')");
+    await check("network detail lists the ports", `
+        $('#net-port-body').text().includes('vnet0') &&
+        $('#net-port-body').text().includes('52:54:00:00:00:01') &&
+        $('#net-port-body').text().includes('192.168.122.10')`);
+    await click("#net-leases-tab");
+    await waitFor("$('#net-leases').hasClass('show')");
+    await check("network detail lists the DHCP leases", `
+        $('#net-lease-body').text().includes('192.168.122.10') &&
+        $('#net-lease-body').text().includes('db-1') &&
+        $('#net-lease-body').text().includes('IPv4')`);
+    await check("network detail offers the actions of the active network", `
+        $('#net-actions [data-action=start]').prop('disabled') === true &&
+        $('#net-actions [data-action=stop]').prop('disabled') === false &&
+        $('#net-actions [data-action=delete]').length === 1`);
+    await click("#net-actions [data-action=stop]");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/networks/net-a/action"), "network detail stop");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/networks/net-a/action");
+        assert.deepEqual(JSON.parse(post.body), {node: "node-a", action: "stop"});
+    }
+    await waitFor(`${toastText}.includes('Action completed')`);
+    await click("#net-actions [data-action=delete]");
+    await waitFor("$('#confirm-modal').hasClass('show')");
+    await check("the network detail delete asks first", `
+        $('#confirm-modal').text().includes('Confirm delete network') &&
+        $('#confirm-modal').text().includes('net-a')`);
+    await click("#confirm-modal [name=finish-btn]");
+    await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
+        item.path === "/api/v1/cluster/networks/net-a?node=node-a"), "network detail delete");
+    await waitFor(`${toastText}.includes('Action completed')`);
+    console.log("PASS network detail renders ports, leases, stats and fans the actions out");
+
+    // ---- datastores: detail overview (administrator) ----------------------
+    // The manager has no datastore create: the page stays a read-only view of
+    // the node pools, with capacity facts and the usage trend.
+    await evaluate("location.hash = '#/datastores'");
+    await waitFor("$('#table-body .js-row').length === 2");
+    await check("the datastores page has no create entry", `
+        $('#create').length === 0 && $('#batch-bar').length === 1`);
+    await evaluate("location.hash = '#/datastores/node-a/store-a'");
+    await waitFor("$('#ds-title').text() === 'store-a' && " +
+        "$('#ds-body').text().includes('Usage trend')");
+    await check("datastore detail shows capacity, usage and the trend placeholder", `
+        $('#ds-subtitle').text() === 'dir · node-a' &&
+        $('#ds-state').attr('data-state') === 'running' &&
+        $('#ds-overview').text().includes('1000.00B') &&
+        $('#ds-overview').text().includes('600.00B') &&
+        $('#ds-overview').text().includes('400.00B') &&
+        $('#ds-overview').text().includes('60.0%') &&
+        $('[data-ds-spark-plot] .line-spark-empty').length === 1`);
+    {
+        const statsBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/cluster/datastores/store-a/stats");
+        await click("#refresh");
+        await waitRequests((items) => count(items, "GET",
+            "/api/v1/cluster/datastores/store-a/stats") > statsBefore, "datastore detail refresh");
+    }
+    console.log("PASS datastore detail renders the pool facts and refreshes them");
+
+    // ---- environments: create dialog, task detail and delete -------------
+    // A managed environment is an asynchronous ct- task: the create dialog
+    // posts the definition and the detail page follows the task while it
+    // builds the member guest.
+    await evaluate("location.hash = '#/environments'");
+    await waitFor("$('#table-body .js-row').length === 2 && $('#create').length === 1");
+    await check("managed environments link to their detail page", `
+        $('#create').text().includes('Create environment') &&
+        $('#table-body .js-row').eq(0).find('a[href="#/environments/env-1"]').length === 1 &&
+        $('#table-body .js-row').eq(1).find('a[href^="#/environments/"]').length === 0`);
+    await click("#create");
+    await waitFor("$('#create-modal').hasClass('show') && " +
+        "$('#create-env-node option').length === 3 && " +
+        "$('#create-env-template option').length === 2");
+    await check("the environment create dialog offers auto placement and the templates", `
+        $('#create-env-node option').first().val() === '' &&
+        $('#create-env-node option').first().text().includes('Auto-select node') &&
+        $('#create-env-node option').map((i, el) => el.value).get().join(',') === ',node-a,node-b' &&
+        $('#create-env-template option').map((i, el) => el.value).get().join(',') === 'rocky-9,ubuntu-24.04' &&
+        $('#create-env-template option').first().text().includes('node-b') &&
+        $('#create-env-clone').val() === 'linked'`);
+    await evaluate("$('#create-env-node').val('node-a').trigger('change')");
+    await waitFor("$('#create-env-template option').length === 1 && " +
+        "$('#create-env-template').val() === 'ubuntu-24.04'");
+    await check("choosing a node narrows the template list to that node", `
+        $('#create-env-template option').first().val() === 'ubuntu-24.04'`);
+    await evaluate(`$('#create-env-name').val('env-new');
+        $('#create-env-clone').val('full');
+        $('#create-env-project').val('git@github.com:acme/new.git');
+        $('#create-env-ref').val('main');
+        $('#create-env-path').val('/home/ubuntu/app');
+        $('#create-env-secret').val('ci-key');
+        $('#create-env-post').val('make setup');
+        $('#create-env-ssh').val('ssh-ed25519 AAAAONE\\nssh-rsa AAAATWO')`);
+    {
+        const listBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/cluster/environments");
+        await click("#create-modal [name=finish-btn]");
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/environments"), "environment create");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/environments");
+        assert.deepEqual(JSON.parse(post.body), {
+            name: "env-new", node: "node-a", template: "ubuntu-24.04", clone: "full",
+            project: {url: "git@github.com:acme/new.git", ref: "main", path: "/home/ubuntu/app",
+                postCreate: "make setup",
+                auth: {type: "ssh_deploy_key", secretRef: "ci-key"}},
+            sshKeys: ["ssh-ed25519 AAAAONE", "ssh-rsa AAAATWO"],
+        });
+        await waitRequests((items) => count(items, "GET", "/api/v1/cluster/environments") > listBefore,
+            "environment list reload after create");
+    }
+    await waitFor("$('#create-modal').hasClass('show') === false");
+    await waitFor(`${toastText}.includes('Environment creation queued') && ` +
+        `${toastText}.includes('ct-env-1')`);
+    console.log("PASS create environment posts the definition and reports its task");
+
+    await evaluate("location.hash = '#/environments/env-1'");
+    await waitFor("$('#env-title').text() === 'env-1' && " +
+        "$('#env-task-state').text().includes('Completed')");
+    await check("environment detail renders the task, project and members", `
+        $('#env-subtitle').text() === 'alice · node-a' &&
+        $('#env-state').attr('data-state') === 'ready' &&
+        $('#env-task-state').text() === 'Completed (100%)' &&
+        $('#env-body').text().includes('https://github.com/acme/repo') &&
+        $('#env-body').text().includes('/srv/app') &&
+        $('#env-body').text().includes('db-1') &&
+        $('#env-actions [data-action=delete]').length === 1`);
+    await click("#env-actions [data-action=delete]");
+    await waitFor("$('#confirm-modal').hasClass('show')");
+    await check("the environment delete asks first", `
+        $('#confirm-modal').text().includes('Confirm delete environment') &&
+        $('#confirm-modal').text().includes('env-1')`);
+    await click("#confirm-modal [name=finish-btn]");
+    await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
+        item.path === "/api/v1/cluster/environments/env-1"), "environment delete");
+    await waitFor("location.hash === '#/environments' && $('#table-body .js-row').length === 2");
+    await waitFor(`${toastText}.includes('Environment deleted')`);
+    console.log("PASS environment detail follows the task and returns to the list after delete");
+
+    await evaluate("location.hash = '#/environments/env-busy'");
+    await waitFor("$('#env-title').text() === 'env-busy' && " +
+        "$('#env-task-state').text().includes('Running')");
+    await check("a creating environment shows its running task", `
+        $('#env-state').attr('data-state') === 'creating' &&
+        $('#env-task-state').text() === 'Running · guest (40%)' &&
+        $('#env-error').hasClass('d-none')`);
+    await click("#env-actions [data-action=delete]");
+    await waitFor("$('#confirm-modal').hasClass('show')");
+    await click("#confirm-modal [name=finish-btn]");
+    await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
+        item.path === "/api/v1/cluster/environments/env-busy"), "busy environment delete");
+    await waitFor("$('#env-error').hasClass('d-none') === false && " +
+        "$('#env-error').text().includes('environment is being created')");
+    await check("a delete while creating stays on the page and explains the wait", `
+        location.hash === '#/environments/env-busy' &&
+        $('#env-error').text().includes('still being created') &&
+        $('#env-actions [data-action=delete]').length === 1`);
+    console.log("PASS a delete while the create task runs is refused in the page");
+
     // Automation is renamed Catalog; old links redirect and the first tab is
     // guest templates. Catalog is an aggregate view with a Node column and no
     // node filter.
@@ -779,6 +1324,392 @@ try {
     await click("#catalog-sync-close");
     await waitFor("$('#catalog-sync-modal').hasClass('show') === false");
     console.log("PASS catalog sync surfaces the server validation error in the dialog");
+
+    // ---- catalog row actions (administrator) -----------------------------
+    // Deploy keys, images and templates can be downloaded or removed one row
+    // at a time through the manager's node proxy. Deletes that the node refuses
+    // (protected template, in-use image) require a second, forced confirmation.
+    await waitFor("$('#catalog-head th').last().text() === 'Actions'");
+    await check("deploy key rows offer download and delete", `
+        $('#catalog-head th').last().text() === 'Actions' &&
+        $('#catalog-body tr').first().find('.table-row-more').length === 1`);
+    await click("#catalog-body tr:first-child .table-row-more");
+    await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
+    await check("deploy key menu offers download and delete", `
+        $('#catalog-body tr:first-child [data-action=download-public-key]').length === 1 &&
+        $('#catalog-body tr:first-child [data-action=download]').length === 0 &&
+        $('#catalog-body tr:first-child [data-action=delete]').length === 1 &&
+        $('#catalog-body tr:first-child [data-action=download-public-key]').text().includes('Download public key')`);
+    await check("deploy key download points at the node public-key route", `
+        $('#catalog-body tr:first-child [data-action=download-public-key]').attr('href') ===
+            '/api/v1/nodes/node-a/proxy/api/v1/secret/ci-key/public-key' &&
+        $('#catalog-body tr:first-child [data-action=download-public-key]').attr('download') === 'ci-key.pub'`);
+    {
+        const key = await evaluate(`fetch('/api/v1/nodes/node-a/proxy/api/v1/secret/ci-key/public-key')
+            .then((r) => r.text())`);
+        assert.ok(String(key).includes("ssh-ed25519"), "public-key route must stream the key: " + key);
+    }
+    {
+        const secretsBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/cluster/secrets");
+        await click("#catalog-body tr:first-child [data-action=delete]");
+        await waitFor("$('#catalog-remove-modal').hasClass('show')");
+        await check("delete dialog names the deploy key", `
+            $('#catalog-remove-title').text() === 'Remove' &&
+            $('#catalog-remove-name').text() === 'ci-key' &&
+            $('#catalog-remove-prompt').text().includes('Are you sure you want to remove')`);
+        await click("#catalog-remove-submit");
+        await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/secret/ci-key"),
+            "deploy key delete without force");
+        await waitFor("$('#catalog-remove-modal').hasClass('show') === false");
+        await waitRequests((items) => count(items, "GET", "/api/v1/cluster/secrets") > secretsBefore,
+            "catalog secret reload after delete");
+    }
+    console.log("PASS deploy key delete goes through the node proxy and reloads the tab");
+
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=templates]').click()");
+    await waitFor("$('#catalog-body').text().includes('rocky-9') && $('#catalog-head th').last().text() === 'Actions'");
+    await click("#catalog-body tr:nth-child(2) .table-row-more");
+    await waitFor("$('#catalog-body tr:nth-child(2) .table-row-menu').hasClass('show')");
+    await check("template menu offers delete only", `
+        $('#catalog-body tr:nth-child(2)').text().includes('rocky-9') &&
+        $('#catalog-body tr:nth-child(2) [data-action=delete]').length === 1 &&
+        $('#catalog-body tr:nth-child(2) [data-action=download]').length === 0 &&
+        $('#catalog-body tr:nth-child(2) [data-action=download-public-key]').length === 0`);
+    await click("#catalog-body tr:nth-child(2) [data-action=delete]");
+    await waitFor("$('#catalog-remove-modal').hasClass('show')");
+    await click("#catalog-remove-submit");
+    await waitFor("$('#catalog-remove-title').text() === 'Force remove' && " +
+        "$('#catalog-remove-submit').prop('disabled') === false");
+    await check("a protected template needs a second confirmation", `
+        $('#catalog-remove-modal').hasClass('show') &&
+        $('#catalog-remove-title').text() === 'Force remove' &&
+        $('#catalog-remove-submit').text() === 'Force remove' &&
+        $('#catalog-remove-hint').text().includes('protected') &&
+        $('#catalog-remove-error').hasClass('d-none')`);
+    await click("#catalog-remove-submit");
+    {
+        const tally = await waitRequests((items) => items.filter((item) => item.method === "DELETE" &&
+            item.path.includes("/proxy/api/v1/template/rocky-9")).length === 2,
+            "forced template delete");
+        const hits = tally.filter((item) => item.method === "DELETE" &&
+            item.path.includes("/proxy/api/v1/template/rocky-9"));
+        assert.equal(hits[0].path, "/api/v1/nodes/node-b/proxy/api/v1/template/rocky-9",
+            "the first delete must not force");
+        assert.equal(hits[1].path, "/api/v1/nodes/node-b/proxy/api/v1/template/rocky-9?force=true",
+            "the retry after the second confirmation must force");
+    }
+    await waitFor("$('#catalog-remove-modal').hasClass('show') === false");
+    console.log("PASS protected template delete retries with force after the second confirmation");
+
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=images]').click()");
+    await waitFor("$('#catalog-body').text().includes('ubuntu.img') && $('#catalog-head th').last().text() === 'Actions'");
+    await click("#catalog-body tr:first-child .table-row-more");
+    await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
+    await check("image menu offers download and delete", `
+        $('#catalog-body tr:first-child [data-action=download]').length === 1 &&
+        $('#catalog-body tr:first-child [data-action=delete]').length === 1 &&
+        $('#catalog-body tr:first-child [data-action=download-public-key]').length === 0`);
+    await check("image download points at the node image data route", `
+        $('#catalog-body tr:first-child [data-action=download]').attr('href') ===
+            '/api/v1/nodes/node-a/proxy/api/v1/node/images/ubuntu/data' &&
+        $('#catalog-body tr:first-child [data-action=download]').attr('download') === 'ubuntu'`);
+    {
+        const image = await evaluate(`fetch('/api/v1/nodes/node-a/proxy/api/v1/node/images/ubuntu/data')
+            .then((r) => r.text())`);
+        assert.equal(String(image), "image-bytes", "image data route must stream the file");
+    }
+    await click("#catalog-body tr:first-child [data-action=delete]");
+    await waitFor("$('#catalog-remove-modal').hasClass('show')");
+    await click("#catalog-remove-submit");
+    await waitFor("$('#catalog-remove-title').text() === 'Force remove' && " +
+        "$('#catalog-remove-submit').prop('disabled') === false");
+    await check("an in-use image needs the force confirmation", `
+        $('#catalog-remove-modal').hasClass('show') &&
+        $('#catalog-remove-hint').text().includes('used by template') &&
+        $('#catalog-remove-submit').text() === 'Force remove'`);
+    await click("#catalog-remove-submit");
+    {
+        const tally = await waitRequests((items) => items.filter((item) => item.method === "DELETE" &&
+            item.path.includes("/proxy/api/v1/image/ubuntu")).length === 2,
+            "forced image delete");
+        const hits = tally.filter((item) => item.method === "DELETE" &&
+            item.path.includes("/proxy/api/v1/image/ubuntu"));
+        assert.equal(hits[0].path, "/api/v1/nodes/node-a/proxy/api/v1/image/ubuntu",
+            "the first delete must not force");
+        assert.equal(hits[1].path, "/api/v1/nodes/node-a/proxy/api/v1/image/ubuntu?force=true",
+            "the retry after the second confirmation must force");
+    }
+    await waitFor("$('#catalog-remove-modal').hasClass('show') === false");
+    console.log("PASS in-use image delete retries with force after the second confirmation");
+
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=tasks]').click()");
+    await waitFor("$('#catalog-body').text().includes('environment.create')");
+    await check("the background tasks tab stays read-only", `
+        $('#catalog-head th').last().text() !== 'Actions' &&
+        $('#catalog-body .table-row-more').length === 0`);
+    console.log("PASS catalog tasks tab has no row actions");
+
+    // ---- catalog create + detail dialogs (administrator) -----------------
+    // The background-tasks tab has no create action; each resource tab shows
+    // its own Add button.
+    await check("the background tasks tab has no Add button", `
+        $('#catalog-add-button').length === 0`);
+
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=templates]').click()");
+    await waitFor("$('#catalog-body').text().includes('ubuntu-24.04')");
+    await check("templates tab shows Add template", `
+        $('#catalog-add-button').length === 1 &&
+        $('#catalog-add-button').text().includes('Add template')`);
+    await click("#catalog-add-button");
+    await waitFor("$('#catalog-add-template-modal').hasClass('show') && " +
+        "$('#catalog-add-template-node option').length === 2 && " +
+        "$('#catalog-add-template-image option').length === 2");
+    await check("Add template dialog loads nodes, images and defaults", `
+        $('#catalog-add-template-node').val() === 'node-a' &&
+        $('#catalog-add-template-image option').map((i, el) => el.value).get().join(',') === 'ubuntu,rocky' &&
+        $('#catalog-add-template-version').val() === 'v1' &&
+        $('#catalog-add-template-user').val() === 'root' &&
+        $('#catalog-add-template-cpu').val() === '2' &&
+        $('#catalog-add-template-mem').val() === '2048' &&
+        $('#catalog-add-template-bridge').val() === 'virbr0' &&
+        $('#catalog-add-template-submit').prop('disabled') === false`);
+    // The image dropdown is node-local: a node without images cannot be used
+    // as a template target until an image is registered there.
+    await evaluate("$('#catalog-add-template-node').val('node-b').trigger('change')");
+    await waitFor("$('#catalog-add-template-image').text().includes('Add an image to this node first')");
+    await check("template image list follows the selected node", `
+        $('#catalog-add-template-image').text().includes('Add an image to this node first') &&
+        $('#catalog-add-template-submit').prop('disabled') === true`);
+    await evaluate("$('#catalog-add-template-node').val('node-a').trigger('change')");
+    await waitFor("$('#catalog-add-template-image option').length === 2 && " +
+        "$('#catalog-add-template-image').val() === 'ubuntu'");
+    await evaluate(`$('#catalog-add-template-name').val('tpl-new');
+        $('#catalog-add-template-os').val('linux');
+        $('#catalog-add-template-mindisk').val('10GiB')`);
+    await click("#catalog-add-template-submit");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/template"), "template create");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/template");
+        assert.deepEqual(JSON.parse(post.body), {
+            name: "tpl-new", version: "v1", image: "ubuntu", osFamily: "linux",
+            defaultUser: "root", defaultCpu: 2, defaultMem: 2048, minDisk: "10GiB",
+            interfaces: [{source: "virbr0", model: "virtio"}],
+        });
+    }
+    await waitFor("$('#catalog-add-template-modal').hasClass('show') === false");
+    await waitFor(`${toastText}.includes('Template created')`);
+    console.log("PASS add template posts the node-local template payload");
+
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=images]').click()");
+    await waitFor("$('#catalog-body').text().includes('ubuntu.img')");
+    await check("images tab shows Add image", `
+        $('#catalog-add-button').length === 1 &&
+        $('#catalog-add-button').text().includes('Add image')`);
+    await click("#catalog-add-button");
+    await waitFor("$('#catalog-add-image-modal').hasClass('show') && " +
+        "$('#catalog-add-image-node option').length === 2 && " +
+        "$('#catalog-add-image-datastore option').first().val() === 'datastore@01'");
+    await check("Add image dialog loads only running datastores", `
+        $('#catalog-add-image-datastore option').map((i, el) => el.value).get().join(',') === 'datastore@01' &&
+        $('#catalog-add-image-upload-pane').hasClass('d-none') === false &&
+        $('#catalog-add-image-register-pane').hasClass('d-none') === true &&
+        $('#catalog-add-image-submit').prop('disabled') === false`);
+    // The datastore dropdown is node-local; node-b exposes one active pool, so
+    // the upload target follows the node selection.
+    await evaluate("$('#catalog-add-image-node').val('node-b').trigger('change')");
+    await waitFor("$('#catalog-add-image-datastore').val() === 'store-b'");
+    await check("image datastore list follows the selected node", `
+        $('#catalog-add-image-datastore option').map((i, el) => el.value).get().join(',') === 'store-b' &&
+        $('#catalog-add-image-submit').prop('disabled') === false`);
+    await evaluate("$('#catalog-add-image-node').val('node-a').trigger('change')");
+    await waitFor("$('#catalog-add-image-datastore option').map((i, el) => el.value).get().join(',') === " +
+        "'datastore@01'");
+    await evaluate(`(() => {
+        const input = $('#catalog-add-image-file')[0];
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(["tiny"], "tiny.img", {type: "application/octet-stream"}));
+        input.files = transfer.files;
+        $('#catalog-add-image-name').val('tiny');
+        $('#catalog-add-image-os').val('linux');
+        $('#catalog-add-image-user').val('root');
+        return input.files.length === 1;
+    })()`);
+    await click("#catalog-add-image-submit");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path.includes("/proxy/api/v1/image/upload")), "image upload");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path.includes("/proxy/api/v1/image/upload"));
+        const parsed = new URL("http://mock" + post.path);
+        assert.equal(parsed.pathname, "/api/v1/nodes/node-a/proxy/api/v1/image/upload");
+        assert.equal(parsed.searchParams.get("name"), "tiny");
+        assert.equal(parsed.searchParams.get("datastore"), "datastore@01");
+        assert.equal(parsed.searchParams.get("file"), "tiny.img");
+        assert.equal(parsed.searchParams.get("osFamily"), "linux");
+        assert.equal(parsed.searchParams.get("defaultUser"), "root");
+        assert.match(post.contentType, /multipart\/form-data; boundary=/, "multipart content type");
+        assert.ok(post.body.includes('name="file"'), "multipart file part missing");
+        assert.ok(post.body.includes('filename="tiny.img"'), "multipart file name missing");
+    }
+    await waitFor("$('#catalog-add-image-modal').hasClass('show') === false");
+    await waitFor(`${toastText}.includes('Image created')`);
+    console.log("PASS add image uploads multipart with the node/datastore query");
+
+    await click("#catalog-add-button");
+    await waitFor("$('#catalog-add-image-modal').hasClass('show') && " +
+        "$('#catalog-add-image-datastore option').first().val() === 'datastore@01'");
+    await evaluate("$('#catalog-add-image-register-mode').prop('checked', true).trigger('change')");
+    await check("register mode swaps the file input for a datastore path", `
+        $('#catalog-add-image-upload-pane').hasClass('d-none') &&
+        $('#catalog-add-image-register-pane').hasClass('d-none') === false`);
+    await evaluate(`$('#catalog-add-image-name').val('registered');
+        $('#catalog-add-image-path').val('images/base.qcow2');
+        $('#catalog-add-image-os').val('linux')`);
+    await click("#catalog-add-image-submit");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/image"), "image register");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/image");
+        assert.deepEqual(JSON.parse(post.body), {
+            datastore: "datastore@01", file: "images/base.qcow2",
+            name: "registered", osFamily: "linux",
+        });
+    }
+    await waitFor("$('#catalog-add-image-modal').hasClass('show') === false");
+    console.log("PASS add image registers an existing datastore file with JSON");
+
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=secrets]').click()");
+    await waitFor("$('#catalog-body').text().includes('ci-key')");
+    await check("deploy keys tab shows Add deploy key", `
+        $('#catalog-add-button').length === 1 &&
+        $('#catalog-add-button').text().includes('Add deploy key')`);
+    await click("#catalog-add-button");
+    await waitFor("$('#catalog-add-secret-modal').hasClass('show') && " +
+        "$('#catalog-add-secret-node option').length === 2");
+    await check("Add deploy key dialog defaults to generating a key", `
+        $('#catalog-add-secret-generate-mode').prop('checked') === true &&
+        $('#catalog-add-secret-import-pane').hasClass('d-none') &&
+        $('#catalog-add-secret-submit').prop('disabled') === false`);
+    await evaluate("$('#catalog-add-secret-name').val('gen-key')");
+    await click("#catalog-add-secret-submit");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/secret"), "deploy key generate");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/secret");
+        assert.deepEqual(JSON.parse(post.body), {name: "gen-key", type: "ssh_deploy_key"});
+    }
+    await waitFor("$('#catalog-add-secret-result').hasClass('d-none') === false && " +
+        "$('#catalog-add-secret-result-public').text().includes('AAAAGENERATED')");
+    await check("generated deploy key shows the public key and fingerprint", `
+        $('#catalog-add-secret-result-public').text().includes('ssh-ed25519 AAAAGENERATED') &&
+        $('#catalog-add-secret-result-fingerprint').text() === 'SHA256:generated' &&
+        $('#catalog-add-secret-submit').hasClass('d-none') &&
+        $('#catalog-add-secret-copy').length === 1 &&
+        $('#catalog-add-secret-download').length === 1`);
+    await evaluate(`(() => {
+        window.__keyCopied = null;
+        const clipboard = {writeText: (text) => { window.__keyCopied = String(text); return Promise.resolve(); }};
+        try {
+            Object.defineProperty(navigator, 'clipboard', {value: clipboard, configurable: true});
+        } catch (e) {
+            navigator.clipboard.writeText = clipboard.writeText;
+        }
+        return true;
+    })()`);
+    await click("#catalog-add-secret-copy");
+    await waitFor("window.__keyCopied !== null && window.__keyCopied.includes('AAAAGENERATED')");
+    await waitFor(`${toastText}.includes('Public key copied')`);
+    {
+        const secretsBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/cluster/secrets");
+        await click("#catalog-add-secret-cancel");
+        await waitFor("$('#catalog-add-secret-modal').hasClass('show') === false");
+        await waitRequests((items) => count(items, "GET", "/api/v1/cluster/secrets") > secretsBefore,
+            "secrets reload after create");
+    }
+    console.log("PASS generated deploy key result can be copied and refreshes the tab");
+
+    await click("#catalog-add-button");
+    await waitFor("$('#catalog-add-secret-modal').hasClass('show') && " +
+        "$('#catalog-add-secret-node option').length === 2");
+    await evaluate("$('#catalog-add-secret-import-mode').prop('checked', true).trigger('change')");
+    await check("import mode reveals the public key box", `
+        $('#catalog-add-secret-import-pane').hasClass('d-none') === false`);
+    await evaluate(`$('#catalog-add-secret-name').val('imp-key');
+        $('#catalog-add-secret-public').val('ssh-ed25519 AAAAIMPORT imp-key')`);
+    await click("#catalog-add-secret-submit");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/secret"), "deploy key import");
+        const post = tally.filter((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/secret").pop();
+        assert.deepEqual(JSON.parse(post.body), {name: "imp-key", type: "ssh_public_key",
+            publicKey: "ssh-ed25519 AAAAIMPORT imp-key"});
+    }
+    await waitFor("$('#catalog-add-secret-result-public').text().includes('AAAAIMPORT')");
+    await check("imported deploy key shows the imported public key", `
+        $('#catalog-add-secret-result-fingerprint').text() === 'SHA256:imported'`);
+    await click("#catalog-add-secret-cancel");
+    await waitFor("$('#catalog-add-secret-modal').hasClass('show') === false");
+    console.log("PASS deploy key import posts the public key");
+
+    // ---- catalog read-only detail ----------------------------------------
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=templates]').click()");
+    await waitFor("$('#catalog-body').text().includes('ubuntu-24.04')");
+    await click("#catalog-body tr:nth-child(1) .js-catalog-detail");
+    await waitFor("$('#catalog-detail-modal').hasClass('show')");
+    await check("template detail renders the definition and interfaces", `
+        $('#catalog-detail-title').text() === 'Template details' &&
+        $('#catalog-detail-body').text().includes('ubuntu-24.04') &&
+        $('#catalog-detail-body').text().includes('virbr0') &&
+        $('#catalog-detail-body').text().includes('10GiB') &&
+        $('#catalog-detail-body').text().includes('ubuntu') &&
+        $('#catalog-detail-actions [data-detail-action=delete]').length === 1 &&
+        $('#catalog-detail-actions [data-detail-action=download]').length === 0`);
+    await click("#catalog-detail-close");
+    await waitFor("$('#catalog-detail-modal').hasClass('show') === false");
+
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=images]').click()");
+    await waitFor("$('#catalog-body').text().includes('ubuntu.img')");
+    await click("#catalog-body tr:first-child .js-catalog-detail");
+    await waitFor("$('#catalog-detail-modal').hasClass('show')");
+    await check("image detail renders metadata with download and delete", `
+        $('#catalog-detail-title').text() === 'Image details' &&
+        $('#catalog-detail-body').text().includes('abc123') &&
+        $('#catalog-detail-body').text().includes('100.0 MiB') &&
+        $('#catalog-detail-body').text().includes('qcow2') &&
+        $('#catalog-detail-actions [data-detail-action=download]').attr('href') ===
+            '/api/v1/nodes/node-a/proxy/api/v1/node/images/ubuntu/data' &&
+        $('#catalog-detail-actions [data-detail-action=delete]').length === 1`);
+    await click("#catalog-detail-actions [data-detail-action=delete]");
+    await waitFor("$('#catalog-remove-modal').hasClass('show') && " +
+        "$('#catalog-detail-modal').hasClass('show') === false");
+    await check("detail delete opens the remove confirmation", `
+        $('#catalog-remove-name').text() === 'ubuntu' &&
+        $('#catalog-remove-title').text() === 'Remove'`);
+    await click("#catalog-remove-cancel");
+    await waitFor("$('#catalog-remove-modal').hasClass('show') === false");
+
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=secrets]').click()");
+    await waitFor("$('#catalog-body').text().includes('ci-key')");
+    await click("#catalog-body tr:first-child .js-catalog-detail");
+    await waitFor("$('#catalog-detail-modal').hasClass('show')");
+    await check("deploy key detail renders the key and fingerprint", `
+        $('#catalog-detail-title').text() === 'Deploy key details' &&
+        $('#catalog-detail-body').text().includes('SHA256:abc') &&
+        $('#catalog-detail-body').text().includes('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA ci-key') &&
+        $('#catalog-detail-actions [data-detail-action=download-public-key]').attr('href') ===
+            '/api/v1/nodes/node-a/proxy/api/v1/secret/ci-key/public-key' &&
+        $('#catalog-detail-actions [data-detail-action=delete]').length === 1`);
+    await click("#catalog-detail-close");
+    await waitFor("$('#catalog-detail-modal').hasClass('show') === false");
+    console.log("PASS catalog detail dialog renders every resource type");
 
     // PolarStar user management: the manager shell shows its own users and
     // access tokens, and the manager-only cluster presets are available in the
@@ -1205,8 +2136,39 @@ try {
         $('#catalog-body').text().includes('node-a') &&
         $('#catalog-refresh').length === 1 &&
         $('#catalog-sync').length === 0 &&
-        $('#catalog-sync-modal').length === 0`);
-    console.log("PASS guest catalog remains a read-only aggregate");
+        $('#catalog-sync-modal').length === 0 &&
+        $('#catalog-remove-modal').length === 0 &&
+        $('#catalog-add-button').length === 0 &&
+        $('#catalog-add-image-modal').length === 0 &&
+        $('#catalog-add-template-modal').length === 0 &&
+        $('#catalog-add-secret-modal').length === 0`);
+    // Row actions are cluster writes: none of the three resource tabs may
+    // render the Actions column, the more menu or the row identity attributes.
+    for (const tab of ["templates", "images", "secrets"]) {
+        await evaluate(`$('#catalog-tabs .devices-tab[data-tab=${tab}]').click()`);
+        await waitFor(`$('#catalog-tabs .devices-tab[data-tab=${tab}]').hasClass('is-active') && ` +
+            `$('#catalog-body tr').length > 0`);
+        await check(`guest ${tab} catalog has no row actions`, `
+            $('#catalog-head th').last().text() !== 'Actions' &&
+            $('#catalog-body .table-row-more').length === 0 &&
+            $('#catalog-body .table-row-menu').length === 0 &&
+            $('#catalog-body [data-action]').length === 0`);
+    }
+    // A guest still gets the read-only detail from the resource name.
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=images]').click()");
+    await waitFor("$('#catalog-tabs .devices-tab[data-tab=images]').hasClass('is-active') && " +
+        "$('#catalog-body').text().includes('ubuntu.img')");
+    await check("guest catalog offers the detail link", `
+        $('#catalog-body .js-catalog-detail').length > 0`);
+    await click("#catalog-body tr:first-child .js-catalog-detail");
+    await waitFor("$('#catalog-detail-modal').hasClass('show')");
+    await check("guest opens the read-only image detail without actions", `
+        $('#catalog-detail-title').text() === 'Image details' &&
+        $('#catalog-detail-body').text().includes('ubuntu.img') &&
+        $('#catalog-detail-actions').children().length === 0`);
+    await click("#catalog-detail-close");
+    await waitFor("$('#catalog-detail-modal').hasClass('show') === false");
+    console.log("PASS guest catalog remains a read-only aggregate with detail");
 
     // A hand-typed #/users is not a valid page for a guest shell: the router
     // falls back to the cluster view instead of instantiating the users page.
@@ -1232,7 +2194,8 @@ try {
             (item.path.startsWith("/api/user") || item.path.startsWith("/api/v1/token") ||
                 item.path.startsWith("/api/audit") ||
                 item.path.startsWith("/api/v1/cluster/catalog/sync") ||
-                item.path.startsWith("/api/v1/cluster/tasks/ct-sync-1")));
+                item.path.startsWith("/api/v1/cluster/tasks/ct-sync-1") ||
+                item.path.includes("/proxy/")));
         assert.equal(forbidden.length, 0,
             "guest shell must not call admin-only endpoints: " + JSON.stringify(forbidden));
         assert.ok(audit.some((item) => item.role === "guest" &&

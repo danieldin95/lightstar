@@ -116,6 +116,16 @@ func (Cluster) Proxy(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusBadGateway, "node_unavailable", err.Error())
 		return
 	}
+	if proxyLongWrite(r.Method, target) {
+		// Image upload/registration reads the whole disk image before the node
+		// sends response headers; the normal 60s header deadline would cut a
+		// legitimate transfer.
+		client, err = clusterHTTPClientLongFor(node)
+		if err != nil {
+			ErrorJson(w, http.StatusBadGateway, "node_unavailable", err.Error())
+			return
+		}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		probe := asProbeError(classifyNetError(err))
@@ -240,4 +250,17 @@ func streamResponseBody(w http.ResponseWriter, body io.Reader) {
 			return
 		}
 	}
+}
+
+// proxyLongWrite reports whether one proxied catalog write can block on a large
+// body before the node answers.
+func proxyLongWrite(method, target string) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	switch target {
+	case "/api/v1/image", "/api/v1/image/upload", "/api/v1/image/download":
+		return true
+	}
+	return false
 }
