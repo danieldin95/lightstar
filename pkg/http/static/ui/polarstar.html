@@ -416,6 +416,32 @@
                 padding-bottom: 0;
             }
         }
+        /* Bulk row selection: the bar appears once a row is selected and
+           carries the current page's batch actions. */
+        .polarstar-batch {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            margin: 0 0 10px;
+            padding: 8px 10px;
+            border: 1px solid rgba(56, 189, 248, .35);
+            border-radius: 8px;
+            background: rgba(56, 189, 248, .09);
+        }
+        .polarstar-batch-count {
+            min-width: 24px;
+            font-size: 13px;
+            font-weight: 600;
+            text-align: right;
+        }
+        .polarstar-page .cell-select {
+            width: 28px;
+            text-align: center;
+        }
+        .polarstar-page .cell-select input {
+            cursor: pointer;
+        }
     </style>
 </head>
 <body class="polarstar">

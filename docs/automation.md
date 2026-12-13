@@ -309,7 +309,7 @@ API/CLI 稳定，Dashboard 用实际能力名称展示：
 | `instance-write` | `instance:rw` | 客户机实例 · 读写 |
 | `catalog-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
 | `catalog-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
-| `node-service` | `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r`、`node:catalog:r` | 节点服务 · 集群管理面 |
+| `node-service` | `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r` | 节点服务 · 集群管理面 |
 
 权限组可以和细粒度 scope 混用、会自动去重，顺序按组的定义展开；未知名称仍然报错。
 旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受，

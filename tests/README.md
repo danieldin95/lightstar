@@ -243,6 +243,28 @@ cloning replaced by test shims. It verifies multiline order, Windows line ending
 shared variables, quoting and working directory, stop-on-failure behavior and
 temporary deploy-key cleanup after failures.
 
+### PolarStar dashboard bulk actions
+
+`tests/dashboard-polarstar.mjs` loads the standalone PolarStar shell with a mock
+manager API and checks that the Guest, Network and Datastore tables select rows
+on the current page, gate destructive batches behind the confirmation dialog,
+fan a batch out to one request per owning node, and summarise partial failures.
+It needs Node.js 22+ and Chrome/Chromium:
+
+```bash
+make test-polarstar
+LIGHTSTAR_TEST_CHROME=/path/to/chromium node tests/dashboard-polarstar.mjs
+LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-polarstar
+```
+
+| PolarStar case | Expected result |
+| --- | --- |
+| Selection scope | The batch bar stays hidden until a row is selected; select-all covers the visible page and clears again; a partial selection marks the header indeterminate; filtering, paging and refreshing drop the selection |
+| Guests | Power on/shutdown/reset only target rows in the matching state; force off and delete ask first; the batch sends one action per selected guest and shows the result summary |
+| Networks and datastores | Start/stop follow the state; delete asks first and is forwarded per owning node; the datastore batch lists every selected pool |
+| Volumes | The datastore detail volume tab has its own select-all and batch bar; delete asks first, forwards one request per volume with the owning node, and a referenced volume fails without blocking the rest |
+| Partial failure | Successful items still apply, the table refreshes, and the toast reports the succeeded/failed counts with the first error message |
+
 ### Not implemented yet
 
 The `gaps` module probes these designed features and always reports them as

@@ -14,7 +14,7 @@ const GROUP_SCOPE_MAP = {
         "node:identity:r", "node:facts:r",
         "node:instances:r", "node:instances:rw",
         "node:networks:r", "node:networks:rw",
-        "node:datastores:r", "node:catalog:r",
+        "node:datastores:r", "node:datastores:rw", "node:catalog:r",
     ],
 };
 

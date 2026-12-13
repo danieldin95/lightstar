@@ -139,6 +139,19 @@ export class ClusterApi extends V1Api {
         this.getJSON(`/cluster/datastores/${segment(name)}/stats?node=${segment(node)}`, done, fail);
     }
 
+    // Removal is routed by the manager to the node that owns the pool; the
+    // node enforces the datastore write scope on its service token.
+    deleteDatastore(name, node, done, fail) {
+        this.deleteJSON(`/cluster/datastores/${segment(name)}?node=${segment(node)}`, done, fail);
+    }
+
+    // One volume of one datastore, routed to the node that owns the pool.
+    deleteVolume(name, volume, node, done, fail) {
+        this.deleteJSON(
+            `/cluster/datastores/${segment(name)}/volumes/${segment(volume)}?node=${segment(node)}`,
+            done, fail);
+    }
+
     // Template catalog aggregated across nodes; the create dialog filters the
     // items by the selected node.
     templates(done, fail) {

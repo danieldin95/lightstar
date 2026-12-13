@@ -203,6 +203,26 @@ Deploy Key 传递、预检/建机失败、成功结果与归属、输入校验�
 验证多行顺序、Windows 换行、变量共享、引号与项目目录、失败即停止，以及临时
 Deploy Key 在失败后仍会被清理。
 
+### PolarStar 批量操作
+
+`tests/dashboard-polarstar.mjs` 用模拟管理面 API 加载独立的 PolarStar 页面，检查
+Guests / Networks / Datastores 三张表：全选与行勾选只覆盖当前页、危险操作先确认、
+批量动作按节点逐个下发、部分失败有汇总。需要 Node.js 22+ 和 Chrome/Chromium：
+
+```bash
+make test-polarstar
+LIGHTSTAR_TEST_CHROME=/path/to/chromium node tests/dashboard-polarstar.mjs
+LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-polarstar
+```
+
+| PolarStar 用例 | 预期结果 |
+| --- | --- |
+| 勾选范围 | 未勾选时批量栏隐藏；全选只覆盖当前页并可清空；部分勾选时表头显示 indeterminate；筛选、翻页、刷新都会清空勾选 |
+| Guests | 开机/关机/重置只作用于状态匹配的行；强制关闭与删除先弹确认；批量按勾选逐个下发并显示结果汇总 |
+| Networks 与 Datastores | 启停跟随状态；删除先确认并按所属节点下发；数据存储批量删除会列出选中的存储池 |
+| Volumes | 数据存储详情页的卷列表有独立的全选与批量栏；删除先确认，按所属节点逐个下发；被引用的卷失败不影响其余卷 |
+| 部分失败 | 成功的项照常生效，表格刷新，提示中给出成功/失败数量与首个错误信息 |
+
 ### 尚未实现能力
 
 `gaps` 模块探测以下设计能力并始终记为 SKIP，使覆盖缺口在报告中明确可见：

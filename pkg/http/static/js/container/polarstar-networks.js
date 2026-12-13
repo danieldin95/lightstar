@@ -247,7 +247,7 @@ export class Networks extends PolarStarPage {
     }
 
     headers() {
-        return `
+        return `${this.selectHeader()}
                             <th>{{'node' | i}}</th>
                             <th>{{'name' | i}}</th>
                             <th>{{'state' | i}}</th>
@@ -258,7 +258,7 @@ export class Networks extends PolarStarPage {
     }
 
     columnCount() {
-        return 7;
+        return 8;
     }
 
     fetch(done, fail) {
@@ -303,7 +303,7 @@ export class Networks extends PolarStarPage {
     renderRows(items) {
         $(this.id("#table-body")).html(this.compile(`
             {{if (items.length === 0)}}
-            <tr id="empty-row"><td colspan="7" class="text-center text-muted">
+            <tr id="empty-row"><td colspan="8" class="text-center text-muted">
                 <i class="bi bi-diagram-3" aria-hidden="true"></i>
                 {{'no cluster networks' | i}}
             </td></tr>
@@ -311,6 +311,8 @@ export class Networks extends PolarStarPage {
             {{each items v}}
             <tr class="js-row" data-search="{{v.search}}" data-name="{{v.name}}"
                 data-node="{{v.node}}" data-state="{{v.state}}">
+                <td class="cell-select"><input class="js-select" type="checkbox"
+                        aria-label="{{'select row' | i}}"></td>
                 <td class="cell-node-name text-nowrap">
                     <span class="node-name">{{v.node}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
@@ -346,8 +348,32 @@ export class Networks extends PolarStarPage {
             </tr>
             {{/each}}
             <tr id="filter-empty" class="d-none">
-                <td colspan="7" class="text-center text-muted">{{'no matching entries' | i}}</td>
+                <td colspan="8" class="text-center text-muted">{{'no matching entries' | i}}</td>
             </tr>`, {items: items}));
+    }
+
+    batchDefinitions() {
+        return [
+            {
+                action: "start", label: "start", icon: "bi-play-fill",
+                filter: (item) => item.state !== "active",
+                run: (item, done, fail) => this.api.networkAction(item.name, item.node, "start", done, fail),
+            },
+            {
+                action: "stop", label: "stop", icon: "bi-stop-fill",
+                filter: (item) => item.state === "active",
+                run: (item, done, fail) => this.api.networkAction(item.name, item.node, "stop", done, fail),
+            },
+            {
+                action: "delete", label: "delete", icon: "bi-trash", danger: true,
+                confirm: {
+                    title: "confirm delete network",
+                    prompt: "are you sure you want to remove",
+                    hint: "delete network warning",
+                },
+                run: (item, done, fail) => this.api.deleteNetwork(item.name, item.node, done, fail),
+            },
+        ];
     }
 
     onAction(button) {

@@ -39,7 +39,7 @@ env:
 	gofmt -w -s ./pkg ./cmd
 
 ## light star
-.PHONY: lightstar startctl image test test-python test-e2e test-automation test-dashboard test-webssh test-time test-chart scenario test-all
+.PHONY: lightstar startctl image test test-python test-e2e test-automation test-dashboard test-polarstar test-webssh test-time test-chart scenario test-all
 
 lightstar: env
 	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/lightstar ./cmd/lightstar
@@ -111,6 +111,9 @@ test-python: ## Python SDK tests (standard library only, see python/README.md)
 
 test-dashboard: ## Dashboard browser checks (Node.js 22+ and Chrome/Chromium)
 	node tests/dashboard-tasks.mjs
+
+test-polarstar: ## PolarStar dashboard bulk-action checks (Node.js 22+ and Chrome/Chromium)
+	node tests/dashboard-polarstar.mjs
 
 test-webssh: ## WebSSH key login parser/signature checks (Node.js 20+)
 	node tests/sshy-auth.mjs

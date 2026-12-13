@@ -605,7 +605,7 @@ sequenceDiagram
 | `node:grants:rw` | 应用 manager 签名的授权快照 | 版本号必须单调 |
 | `node:proxy:r` | 只读代理节点 API（P1 过渡） | P2 起由断言与节点终审收敛 |
 
-当前 MVP 已实现的节点联邦 scope 为 `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r`、`node:catalog:r`；创建节点 service token 时可用权限组 `node-service` 一次授予全部（`startctl token create <name> --scope node-service --expires 720h`）。
+当前 MVP 已实现的节点联邦 scope 为 `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`；创建节点 service token 时可用权限组 `node-service` 一次授予全部（`startctl token create <name> --scope node-service --expires 720h`）。存储池与存储卷删除使用其中的 `node:datastores:rw`（`DELETE /api/v1/node/datastores/{name}`、`DELETE /api/v1/node/datastores/{name}/volumes/{volume}`），目前只由集群页的批量删除调用。该 scope 是新增的：升级前签发的节点 service token 需要重新签发（`startctl token create <name> --scope node-service --expires 720h`）并更新管理面登记后才能批量删除数据存储；guest/network 的批量操作沿用 token 已有的 `node:instances:rw`/`node:networks:rw`，无需轮换。
 
 每节点独立 token，只在该节点有效，泄露不横向扩散；管理面侧用现有 `secret.key` 机制加密保存。节点审计记录 `token:<name>`，`GET /api/v1/token/self` 可自检（既有能力）。
 
@@ -876,6 +876,8 @@ data: {"id":"ce-1043","seq":1043,"type":"instance.ready","time":"...",
 | GET | `/api/v1/cluster/instances/{uuid}` | manager | UUID 跨节点解析 | 重复 → 409 |
 | GET | `/api/v1/cluster/instances/by-name/{name}` | manager | 按名称（需 `?node=`） | 缺失 → 409 |
 | GET | `/api/v1/cluster/networks`、`/datastores` | manager | 聚合网络/存储 | 仅元数据 |
+| DELETE | `/api/v1/cluster/datastores/{name}` | manager | 删除存储池 | `?node=` 必填；转发到所属节点，节点校验 `node:datastores:rw` |
+| DELETE | `/api/v1/cluster/datastores/{name}/volumes/{volume}` | manager | 删除存储卷 | `?node=` 必填；转发到所属节点；被客户机引用时 409 |
 | GET | `/api/v1/cluster/images`、`/templates` | manager | 聚合镜像/模板 | 仅元数据 |
 | GET | `/api/v1/cluster/environments` | manager | 聚合环境 | 仅元数据 |
 | GET | `/api/v1/cluster/tasks`、`/tasks/{id}` | manager | 集群任务 | `t-`/`ct-` 引用 `node:id` |

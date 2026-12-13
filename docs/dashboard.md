@@ -162,7 +162,7 @@ CLI; the dialog and badges show the capability name:
 | `instance-write` | `instance:rw` | Guest instances · read/write |
 | `catalog-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
 | `catalog-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
-| `node-service` | `node:identity:r`, `node:facts:r`, `node:instances:r/rw`, `node:networks:r/rw`, `node:datastores:r`, `node:catalog:r` | Node service · cluster manager |
+| `node-service` | `node:identity:r`, `node:facts:r`, `node:instances:r/rw`, `node:networks:r/rw`, `node:datastores:r/rw`, `node:catalog:r` | Node service · cluster manager |
 
 The create dialog offers one checkbox per group, defaults to `instance-write`, and
 shows the fine scopes each preset grants; the token list and detail dialog show

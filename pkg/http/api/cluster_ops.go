@@ -171,6 +171,25 @@ func localNetworkDelete(name string) error {
 	return localNetworkAction(name, "remove")
 }
 
+// localDatastoreDelete removes one datastore from this node. The pool alias or
+// UUID is resolved first so a manager can address a pool exactly like the node
+// dashboard does; the same change lock serialises it with the local datastore
+// API. Directory pools lose their files here, so only the datastore write scope
+// reaches this helper.
+func localDatastoreDelete(name string) (int, error) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
+	pool, err := storage.LookupPoolByUUIDOrName(name)
+	if err != nil {
+		return http.StatusNotFound, err
+	}
+	defer pool.Free()
+	if err := pool.Remove(); err != nil {
+		return http.StatusInternalServerError, err
+	}
+	return 0, nil
+}
+
 // localDatastoreList returns the datastores of this node.
 func localDatastoreList() (schema.ListDataStore, error) {
 	list := schema.ListDataStore{Items: make([]schema.DataStore, 0, 16)}

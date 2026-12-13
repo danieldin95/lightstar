@@ -1,4 +1,5 @@
 import {I18N} from "../lib/i18n.js";
+import {Alert} from "../lib/alert.js";
 import {ClusterApi} from "../api/clusterapi.js";
 import {sparkline} from "../lib/linechart.js";
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
@@ -28,6 +29,10 @@ export class DataStoreDetail extends PolarStarPage {
         this.api = new ClusterApi({silent: true});
         this.store = null;
         this.stats = null;
+        // Only the volumes of the current list are selectable; every reload
+        // clears the selection.
+        this.volumeSelection = new Map();
+        this.volumeBusy = false;
         this.render();
         this.loading();
     }
@@ -35,6 +40,22 @@ export class DataStoreDetail extends PolarStarPage {
     loading() {
         this.title(I18N.i("datastore details"));
         $(this.id("#refresh")).off("click").on("click", () => this.refresh());
+        // The store body (tabs, volume table, batch bar) is re-rendered on
+        // every refresh, so the handlers are delegated from the stable body
+        // container instead of bound to the elements themselves.
+        $(this.id("#ds-body"))
+            .off("change.polarstar", "#ds-volume-all")
+            .on("change.polarstar", "#ds-volume-all", (e) => {
+                this.volumeSelectAll($(e.currentTarget).prop("checked"));
+            })
+            .off("change.polarstar", ".js-volume-select")
+            .on("change.polarstar", ".js-volume-select", (e) => {
+                this.volumeToggle($(e.currentTarget));
+            })
+            .off("click.polarstar", "#ds-volume-delete")
+            .on("click.polarstar", "#ds-volume-delete", () => this.deleteSelectedVolumes())
+            .off("click.polarstar", "#ds-volume-clear")
+            .on("click.polarstar", "#ds-volume-clear", () => this.volumeClear());
         this.refresh();
     }
 
@@ -199,10 +220,22 @@ export class DataStoreDetail extends PolarStarPage {
                     </div>
                 </div>
                 <div class="tab-pane fade" id="ds-volumes" role="tabpanel">
+                    <div id="ds-volume-batch" class="polarstar-batch d-none" role="region"
+                         aria-label="{{'batch actions' | i}}">
+                        <span id="ds-volume-count" class="polarstar-batch-count">0</span>
+                        <button id="ds-volume-delete" type="button" class="btn btn-outline-danger btn-sm" disabled>
+                            <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
+                        </button>
+                        <button id="ds-volume-clear" type="button" class="btn btn-link btn-sm">
+                            {{'clear selection' | i}}
+                        </button>
+                    </div>
                     <div class="card-body-tbl">
                         <table class="table table-striped">
                             <thead>
                             <tr>
+                                <th class="cell-select"><input id="ds-volume-all" type="checkbox"
+                                        aria-label="{{'select all rows' | i}}"></th>
                                 <th>{{'name' | i}}</th>
                                 <th>{{'type' | i}}</th>
                                 <th>{{'capacity' | i}}</th>
@@ -210,7 +243,7 @@ export class DataStoreDetail extends PolarStarPage {
                             </tr>
                             </thead>
                             <tbody id="ds-volume-body">
-                            <tr><td colspan="4" class="text-center text-muted">{{'loading' | i}}</td></tr>
+                            <tr><td colspan="5" class="text-center text-muted">{{'loading' | i}}</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -245,19 +278,134 @@ export class DataStoreDetail extends PolarStarPage {
             const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
             $(this.id("#ds-volume-body")).html(this.compile(`
                 {{if (items.length === 0)}}
-                <tr><td colspan="4" class="text-center text-muted">{{'no volumes' | i}}</td></tr>
+                <tr><td colspan="5" class="text-center text-muted">{{'no volumes' | i}}</td></tr>
                 {{/if}}
                 {{each items vol}}
-                <tr>
+                <tr data-volume="{{vol.name}}" data-type="{{vol.type}}">
+                    <td class="cell-select"><input class="js-volume-select" type="checkbox"
+                            aria-label="{{'select row' | i}}"></td>
                     <td class="text-truncate" title="{{vol.name}}">{{vol.name}}</td>
                     <td>{{vol.type || '—'}}</td>
                     <td>{{if vol.capacity}}{{vol.capacity | prettyByte}}{{else}}—{{/if}}</td>
                     <td>{{if vol.allocation}}{{vol.allocation | prettyByte}}{{else}}—{{/if}}</td>
                 </tr>
                 {{/each}}`, {items: items}));
+            this.volumeClear();
         }, () => {
             $(this.id("#ds-volume-body")).html(
-                `<tr><td colspan="4" class="text-center text-muted">${I18N.i("no volumes")}</td></tr>`);
+                `<tr><td colspan="5" class="text-center text-muted">${I18N.i("no volumes")}</td></tr>`);
+            this.volumeClear();
         });
+    }
+
+    // ---- volume bulk selection ------------------------------------------
+    volumeKey(row) {
+        return String(row.attr("data-volume") || "");
+    }
+
+    volumeToggle(input) {
+        const row = input.closest("tr");
+        const name = this.volumeKey(row);
+        if (name === "") {
+            return;
+        }
+        if (input.prop("checked")) {
+            this.volumeSelection.set(name, {name, type: String(row.attr("data-type") || "")});
+        } else {
+            this.volumeSelection.delete(name);
+        }
+        this.volumeUpdateBar();
+    }
+
+    volumeSelectAll(checked) {
+        $(this.id("#ds-volume-body")).find(".js-volume-select").each((_, element) => {
+            const input = $(element);
+            const row = input.closest("tr");
+            const name = this.volumeKey(row);
+            input.prop("checked", !!checked);
+            if (checked && name !== "") {
+                this.volumeSelection.set(name, {name, type: String(row.attr("data-type") || "")});
+            } else {
+                this.volumeSelection.delete(name);
+            }
+        });
+        this.volumeUpdateBar();
+    }
+
+    volumeClear() {
+        this.volumeSelection.clear();
+        $(this.id("#ds-volume-all")).prop({checked: false, indeterminate: false});
+        $(this.id("#ds-volume-body")).find(".js-volume-select").prop("checked", false);
+        this.volumeUpdateBar();
+    }
+
+    volumeUpdateBar() {
+        const count = this.volumeSelection.size;
+        $(this.id("#ds-volume-batch")).toggleClass("d-none", count === 0);
+        $(this.id("#ds-volume-count")).text(
+            I18N.i("selected count").replace("{count}", String(count)));
+        $(this.id("#ds-volume-delete")).prop("disabled", this.volumeBusy || count === 0);
+        const boxes = $(this.id("#ds-volume-body")).find(".js-volume-select");
+        const checked = boxes.filter(":checked");
+        const all = $(this.id("#ds-volume-all"));
+        if (all.length > 0) {
+            all.prop({
+                checked: boxes.length > 0 && checked.length === boxes.length,
+                indeterminate: checked.length > 0 && checked.length < boxes.length,
+            });
+        }
+    }
+
+    deleteSelectedVolumes() {
+        const items = Array.from(this.volumeSelection.values());
+        if (items.length === 0 || this.volumeBusy) {
+            return;
+        }
+        this.confirm({
+            title: "confirm delete volume",
+            prompt: "are you sure you want to delete",
+            name: this.batchName(items),
+            hint: "delete volume warning",
+        }, () => this.runDeleteVolumes(items));
+    }
+
+    // Sequential like the list pages: one request per volume, then a summary.
+    runDeleteVolumes(items) {
+        this.volumeBusy = true;
+        this.volumeUpdateBar();
+        let ok = 0;
+        let failed = 0;
+        let firstError = "";
+        const next = (index) => {
+            if (!this.alive) {
+                return;
+            }
+            if (index >= items.length) {
+                this.volumeBusy = false;
+                const message = I18N.i("batch result")
+                    .replace("{ok}", String(ok))
+                    .replace("{failed}", String(failed));
+                if (failed === 0) {
+                    Alert.success(this.api.tasks, message);
+                } else {
+                    Alert.warn(this.api.tasks, `${message}${firstError ? `: ${firstError}` : ""}`);
+                }
+                this.loadVolumes();
+                this.loadStats();
+                return;
+            }
+            const item = items[index];
+            this.api.deleteVolume(this.name, item.name, this.node, () => {
+                ok += 1;
+                next(index + 1);
+            }, (err) => {
+                failed += 1;
+                if (!firstError) {
+                    firstError = this.reason(err || {});
+                }
+                next(index + 1);
+            });
+        };
+        next(0);
     }
 }

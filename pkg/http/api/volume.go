@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,83 +91,100 @@ func (v Volume) Put(w http.ResponseWriter, r *http.Request) {
 }
 
 func (v Volume) Delete(w http.ResponseWriter, r *http.Request) {
+	uuid, _ := GetArg(r, "id")
+	name, _ := GetArg(r, "name")
+	var status int
+	var err error
+	if directory := r.URL.Query().Get("directory"); directory != "" {
+		status, err = localDirectoryVolumeDelete(uuid, directory, name)
+	} else {
+		status, err = localVolumeDelete(uuid, name)
+	}
+	if err != nil {
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	ResponseMsg(w, 0, "")
+}
+
+// localVolumeDelete removes one volume of a datastore on this node. The store is
+// resolved by alias or UUID; directory pools delete regular files and directory
+// volumes, and an image that a guest still references is rejected. The same
+// change lock serialises it with the local datastore API.
+func localVolumeDelete(store, name string) (int, error) {
 	storageChanges.Lock()
 	defer storageChanges.Unlock()
-	uuid, _ := GetArg(r, "id")
-	pool, err := storage.LookupPoolByUUIDOrName(uuid)
+	pool, err := storage.LookupPoolByUUIDOrName(store)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
+		return http.StatusNotFound, err
 	}
 	defer pool.Free()
-	name, _ := GetArg(r, "name")
-	if directory := r.URL.Query().Get("directory"); directory != "" {
-		if !storage.ValidFileName(name) {
-			http.Error(w, "invalid volume name", http.StatusBadRequest)
-			return
-		}
-		dir, err := pool.DirectoryPath(directory)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		path := filepath.Join(dir, name)
-		info, err := os.Lstat(path)
-		if err != nil {
-			http.Error(w, "volume not found", http.StatusNotFound)
-			return
-		}
-		if info.IsDir() {
-			if err := removeDirectoryVolume(path); err != nil {
-				http.Error(w, err.Error(), http.StatusConflict)
-				return
-			}
-			ResponseMsg(w, 0, "")
-			return
-		}
-		if !info.Mode().IsRegular() {
-			http.Error(w, "volume not found", http.StatusNotFound)
-			return
-		}
-		if err := ensureUnusedImage(path, "", ""); err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		if err := os.Remove(path); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		ResponseMsg(w, 0, "")
-		return
-	}
 	vol, err := pool.LookupStorageVolByName(name)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
+		return http.StatusNotFound, err
 	}
 	defer vol.Free()
 	if pool.IsDirectory() {
 		path, err := vol.GetPath()
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+			return http.StatusInternalServerError, err
 		}
 		if vol.IsDirectory() {
 			if err := removeDirectoryVolume(path); err != nil {
-				http.Error(w, err.Error(), http.StatusConflict)
-				return
+				return http.StatusConflict, err
 			}
-			ResponseMsg(w, 0, "")
-			return
+			return 0, nil
 		}
 		if err := ensureUnusedImage(path, "", ""); err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
+			return http.StatusConflict, err
 		}
 	}
 	if err := vol.Delete(0); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return http.StatusInternalServerError, err
 	}
-	ResponseMsg(w, 0, "")
+	return 0, nil
+}
+
+// localDirectoryVolumeDelete removes one entry inside a directory pool. The
+// relative directory comes from the file browser, so the name is validated
+// before it is joined to the pool path.
+func localDirectoryVolumeDelete(store, directory, name string) (int, error) {
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
+	pool, err := storage.LookupPoolByUUIDOrName(store)
+	if err != nil {
+		return http.StatusNotFound, err
+	}
+	defer pool.Free()
+	if !storage.ValidFileName(name) {
+		return http.StatusBadRequest, fmt.Errorf("invalid volume name")
+	}
+	dir, err := pool.DirectoryPath(directory)
+	if err != nil {
+		return http.StatusBadRequest, err
+	}
+	path := filepath.Join(dir, name)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return http.StatusNotFound, fmt.Errorf("volume not found")
+	}
+	if info.IsDir() {
+		if err := removeDirectoryVolume(path); err != nil {
+			return http.StatusConflict, err
+		}
+		return 0, nil
+	}
+	if !info.Mode().IsRegular() {
+		return http.StatusNotFound, fmt.Errorf("volume not found")
+	}
+	if err := ensureUnusedImage(path, "", ""); err != nil {
+		return http.StatusConflict, err
+	}
+	if err := os.Remove(path); err != nil {
+		return http.StatusInternalServerError, err
+	}
+	return 0, nil
 }

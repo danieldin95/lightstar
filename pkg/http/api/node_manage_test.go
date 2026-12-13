@@ -10,6 +10,7 @@ import (
 
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
 )
 
 // nodeScopeToken creates an API token with exactly the given node scopes.
@@ -214,6 +215,82 @@ func TestNodeDatastoresEndpoint(t *testing.T) {
 	if w.Code != http.StatusInternalServerError ||
 		decodeError(t, w.Body.String()).Error.Code != "datastore_list_failed" {
 		t.Fatalf("datastore list = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestNodeDatastoreDelete(t *testing.T) {
+	password := v1Fixture(t)
+	router := federationRouter()
+	target := "http://lightstar/api/v1/node/datastores/missing-pool-9f3a"
+
+	// Without libvirt the pool cannot be resolved; the handler still reports a
+	// clean failure instead of a panic or a silent success.
+	w := serveAPI(router, basicRequest("DELETE", target, "admin", password, ""))
+	code := decodeError(t, w.Body.String()).Error.Code
+	if w.Code != http.StatusNotFound && w.Code != http.StatusInternalServerError {
+		t.Fatalf("datastore delete = %d %s", w.Code, w.Body.String())
+	}
+	if code != "datastore_not_found" && code != "datastore_delete_failed" {
+		t.Fatalf("datastore delete code = %q", code)
+	}
+
+	// Reading a datastore does not authorise its removal.
+	readToken := nodeScopeToken(t, password, "node-datastores-r", service.ScopeNodeDatastoresR)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, bearerRequest(http.MethodDelete, target, readToken))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("read-only delete = %d %s", w.Code, w.Body.String())
+	}
+	envelope := decodeError(t, w.Body.String())
+	if envelope.Error.Code != "forbidden" ||
+		!strings.Contains(envelope.Error.Message, service.ScopeNodeDatastoresRW) {
+		t.Fatalf("read-only delete error = %+v", envelope.Error)
+	}
+
+	// The write scope reaches the handler (and then fails on the missing pool).
+	rwToken := nodeScopeToken(t, password, "node-datastores-rw", service.ScopeNodeDatastoresRW)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, bearerRequest(http.MethodDelete, target, rwToken))
+	if w.Code == http.StatusForbidden {
+		t.Fatalf("write-scope delete rejected: %s", w.Body.String())
+	}
+}
+
+func TestNodeDatastoreVolumeDelete(t *testing.T) {
+	password := v1Fixture(t)
+	router := federationRouter()
+	target := "http://lightstar/api/v1/node/datastores/missing-pool-9f3a/volumes/vol-1"
+
+	// Without libvirt the pool cannot be resolved; the handler reports a clean
+	// failure instead of a panic or a silent success.
+	w := serveAPI(router, basicRequest("DELETE", target, "admin", password, ""))
+	code := decodeError(t, w.Body.String()).Error.Code
+	if w.Code != http.StatusNotFound && w.Code != http.StatusInternalServerError {
+		t.Fatalf("volume delete = %d %s", w.Code, w.Body.String())
+	}
+	if code != "volume_not_found" && code != "volume_delete_failed" {
+		t.Fatalf("volume delete code = %q", code)
+	}
+
+	// Reading datastores does not authorise removing their volumes.
+	readToken := nodeScopeToken(t, password, "node-datastores-r", service.ScopeNodeDatastoresR)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, bearerRequest(http.MethodDelete, target, readToken))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("read-only volume delete = %d %s", w.Code, w.Body.String())
+	}
+	envelope := decodeError(t, w.Body.String())
+	if envelope.Error.Code != "forbidden" ||
+		!strings.Contains(envelope.Error.Message, service.ScopeNodeDatastoresRW) {
+		t.Fatalf("read-only volume delete error = %+v", envelope.Error)
+	}
+
+	// The write scope reaches the handler (and then fails on the missing pool).
+	rwToken := nodeScopeToken(t, password, "node-datastores-rw", service.ScopeNodeDatastoresRW)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, bearerRequest(http.MethodDelete, target, rwToken))
+	if w.Code == http.StatusForbidden {
+		t.Fatalf("write-scope volume delete rejected: %s", w.Body.String())
 	}
 }
 

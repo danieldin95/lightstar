@@ -591,6 +591,103 @@ func TestClusterNetworkDeleteForwarding(t *testing.T) {
 	}
 }
 
+func TestClusterDatastoreDeleteForwarding(t *testing.T) {
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	router := federationRouter()
+	server, captured := fakeFederationNode(t, map[string]http.HandlerFunc{
+		"DELETE /api/v1/node/datastores/datastore@01": jsonReply(map[string]interface{}{"code": 0, "message": "success"}),
+	})
+	injectNode(t, cluster, schema.ClusterNode{Name: "node-a", URL: server.URL, Token: "lst_node_a"})
+	call := func(target string) *httptest.ResponseRecorder {
+		return serveAPI(router, basicRequest("DELETE", "http://lightstar"+target, "admin", password, ""))
+	}
+
+	w := call("/api/v1/cluster/datastores/datastore@01?node=node-a")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "success") {
+		t.Fatalf("datastore delete = %d %s", w.Code, w.Body.String())
+	}
+	request := nextCapturedRequest(t, captured)
+	if request.Method != http.MethodDelete || request.Path != "/api/v1/node/datastores/datastore@01" || request.Body != "" {
+		t.Fatalf("forwarded request = %s %s %q", request.Method, request.Path, request.Body)
+	}
+
+	w = call("/api/v1/cluster/datastores/datastore@01")
+	if w.Code != http.StatusBadRequest || decodeError(t, w.Body.String()).Error.Code != "ambiguous_node" {
+		t.Fatalf("missing node = %d %s", w.Code, w.Body.String())
+	}
+	expectNoCapturedRequest(t, captured)
+	w = call("/api/v1/cluster/datastores/datastore@01?node=missing")
+	if w.Code != http.StatusNotFound || decodeError(t, w.Body.String()).Error.Code != "node_not_found" {
+		t.Fatalf("unknown node = %d %s", w.Code, w.Body.String())
+	}
+
+	injectNode(t, cluster, schema.ClusterNode{Name: "node-dead", URL: deadNodeURL(t), Token: "tok"})
+	w = call("/api/v1/cluster/datastores/datastore@01?node=node-dead")
+	if w.Code != http.StatusServiceUnavailable || decodeError(t, w.Body.String()).Error.Code != "node_unavailable" {
+		t.Fatalf("unreachable delete = %d %s", w.Code, w.Body.String())
+	}
+
+	// The local branch has no libvirt here, so the pool lookup fails.
+	w = call("/api/v1/cluster/datastores/datastore@01?node=localhost")
+	code := decodeError(t, w.Body.String()).Error.Code
+	if w.Code != http.StatusNotFound && w.Code != http.StatusInternalServerError {
+		t.Fatalf("local delete = %d %s", w.Code, w.Body.String())
+	}
+	if code != "datastore_not_found" && code != "datastore_delete_failed" {
+		t.Fatalf("local delete code = %q", code)
+	}
+}
+
+func TestClusterDatastoreVolumeDeleteForwarding(t *testing.T) {
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	router := federationRouter()
+	server, captured := fakeFederationNode(t, map[string]http.HandlerFunc{
+		"DELETE /api/v1/node/datastores/datastore@01/volumes/vol-1": jsonReply(map[string]interface{}{"code": 0, "message": "success"}),
+	})
+	injectNode(t, cluster, schema.ClusterNode{Name: "node-a", URL: server.URL, Token: "lst_node_a"})
+	call := func(target string) *httptest.ResponseRecorder {
+		return serveAPI(router, basicRequest("DELETE", "http://lightstar"+target, "admin", password, ""))
+	}
+
+	w := call("/api/v1/cluster/datastores/datastore@01/volumes/vol-1?node=node-a")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "success") {
+		t.Fatalf("volume delete = %d %s", w.Code, w.Body.String())
+	}
+	request := nextCapturedRequest(t, captured)
+	if request.Method != http.MethodDelete ||
+		request.Path != "/api/v1/node/datastores/datastore@01/volumes/vol-1" || request.Body != "" {
+		t.Fatalf("forwarded request = %s %s %q", request.Method, request.Path, request.Body)
+	}
+
+	w = call("/api/v1/cluster/datastores/datastore@01/volumes/vol-1")
+	if w.Code != http.StatusBadRequest || decodeError(t, w.Body.String()).Error.Code != "ambiguous_node" {
+		t.Fatalf("missing node = %d %s", w.Code, w.Body.String())
+	}
+	expectNoCapturedRequest(t, captured)
+	w = call("/api/v1/cluster/datastores/datastore@01/volumes/vol-1?node=missing")
+	if w.Code != http.StatusNotFound || decodeError(t, w.Body.String()).Error.Code != "node_not_found" {
+		t.Fatalf("unknown node = %d %s", w.Code, w.Body.String())
+	}
+
+	injectNode(t, cluster, schema.ClusterNode{Name: "node-dead", URL: deadNodeURL(t), Token: "tok"})
+	w = call("/api/v1/cluster/datastores/datastore@01/volumes/vol-1?node=node-dead")
+	if w.Code != http.StatusServiceUnavailable || decodeError(t, w.Body.String()).Error.Code != "node_unavailable" {
+		t.Fatalf("unreachable delete = %d %s", w.Code, w.Body.String())
+	}
+
+	// The local branch has no libvirt here, so the pool lookup fails.
+	w = call("/api/v1/cluster/datastores/datastore@01/volumes/vol-1?node=localhost")
+	code := decodeError(t, w.Body.String()).Error.Code
+	if w.Code != http.StatusNotFound && w.Code != http.StatusInternalServerError {
+		t.Fatalf("local delete = %d %s", w.Code, w.Body.String())
+	}
+	if code != "volume_not_found" && code != "volume_delete_failed" {
+		t.Fatalf("local delete code = %q", code)
+	}
+}
+
 func TestClusterDatastoresAggregation(t *testing.T) {
 	password := v1Fixture(t)
 	cluster := clusterApiFixture(t)

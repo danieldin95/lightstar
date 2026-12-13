@@ -147,6 +147,8 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/cluster/datastores/{name}", Cluster{}.Datastore).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/datastores/{name}/volumes", Cluster{}.DatastoreVolumes).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/datastores/{name}/stats", Cluster{}.DatastoreStats).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/datastores/{name}/volumes/{volume}", Cluster{}.DeleteDatastoreVolume).Methods("DELETE")
+	router.HandleFunc("/api/v1/cluster/datastores/{name}", Cluster{}.DeleteDatastore).Methods("DELETE")
 	router.HandleFunc("/api/v1/cluster/templates", Cluster{}.Templates).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/images", Cluster{}.Images).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/instances", Cluster{}.CreateInstance).Methods("POST")
@@ -1073,6 +1075,80 @@ func (Cluster) DeleteNetwork(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		path := "/api/v1/node/networks/" + url.PathEscape(name)
+		if err := nodeRequestJSON(node, http.MethodDelete, path, nil, nil); err != nil {
+			writeClusterOpError(w, err)
+			return
+		}
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+// DeleteDatastore removes one datastore through the node that owns it. Like the
+// guest and network deletes, the manager only forwards the operation with the
+// stored service token; the node enforces the datastore write scope.
+func (Cluster) DeleteDatastore(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	node, ok := clusterTargetNode(w, r, "")
+	if !ok {
+		return
+	}
+	if node.Name == schema.LocalNodeName {
+		status, err := localDatastoreDelete(name)
+		if err != nil {
+			code := "datastore_delete_failed"
+			if status == http.StatusNotFound {
+				code = "datastore_not_found"
+			}
+			if status == 0 {
+				status = http.StatusInternalServerError
+			}
+			ErrorJson(w, status, code, err.Error())
+			return
+		}
+	} else {
+		path := "/api/v1/node/datastores/" + url.PathEscape(name)
+		if err := nodeRequestJSON(node, http.MethodDelete, path, nil, nil); err != nil {
+			writeClusterOpError(w, err)
+			return
+		}
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+// DeleteDatastoreVolume removes one volume through the node that owns the
+// datastore. The node enforces the datastore write scope on the service token.
+func (Cluster) DeleteDatastoreVolume(w http.ResponseWriter, r *http.Request) {
+	if !clusterAdminAllowed(w, r) {
+		return
+	}
+	store, _ := GetArg(r, "name")
+	volume, _ := GetArg(r, "volume")
+	node, ok := clusterTargetNode(w, r, "")
+	if !ok {
+		return
+	}
+	if node.Name == schema.LocalNodeName {
+		status, err := localVolumeDelete(store, volume)
+		if err != nil {
+			code := "volume_delete_failed"
+			switch status {
+			case http.StatusNotFound:
+				code = "volume_not_found"
+			case http.StatusConflict:
+				code = "volume_in_use"
+			}
+			if status == 0 {
+				status = http.StatusInternalServerError
+			}
+			ErrorJson(w, status, code, err.Error())
+			return
+		}
+	} else {
+		path := "/api/v1/node/datastores/" + url.PathEscape(store) +
+			"/volumes/" + url.PathEscape(volume)
 		if err := nodeRequestJSON(node, http.MethodDelete, path, nil, nil); err != nil {
 			writeClusterOpError(w, err)
 			return

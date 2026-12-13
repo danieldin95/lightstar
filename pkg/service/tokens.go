@@ -30,15 +30,17 @@ const (
 	ScopeSecretRW   = "secret:rw"
 
 	// Node scopes gate the node-side federation surface that a cluster manager
-	// calls. They are deliberately narrow: facts and instance reads only.
-	ScopeNodeIdentityR   = "node:identity:r"
-	ScopeNodeFactsR      = "node:facts:r"
-	ScopeNodeInstancesR  = "node:instances:r"
-	ScopeNodeInstancesRW = "node:instances:rw"
-	ScopeNodeNetworksR   = "node:networks:r"
-	ScopeNodeNetworksRW  = "node:networks:rw"
-	ScopeNodeDatastoresR = "node:datastores:r"
-	ScopeNodeCatalogR    = "node:catalog:r"
+	// calls. They are deliberately narrow and split by resource and direction,
+	// so a read-only service token cannot mutate a node.
+	ScopeNodeIdentityR    = "node:identity:r"
+	ScopeNodeFactsR       = "node:facts:r"
+	ScopeNodeInstancesR   = "node:instances:r"
+	ScopeNodeInstancesRW  = "node:instances:rw"
+	ScopeNodeNetworksR    = "node:networks:r"
+	ScopeNodeNetworksRW   = "node:networks:rw"
+	ScopeNodeDatastoresR  = "node:datastores:r"
+	ScopeNodeDatastoresRW = "node:datastores:rw"
+	ScopeNodeCatalogR     = "node:catalog:r"
 )
 
 // TokenPlainPrefix marks API tokens so a leaked value is easy to recognise.
@@ -47,23 +49,24 @@ const TokenPlainPrefix = "lst_"
 var tokenNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 var tokenScopes = map[string]struct{}{
-	ScopeAdmin:           {},
-	ScopeInstanceRW:      {},
-	ScopeInstanceR:       {},
-	ScopeTemplateR:       {},
-	ScopeTemplateRW:      {},
-	ScopeImageR:          {},
-	ScopeImageRW:         {},
-	ScopeSecretR:         {},
-	ScopeSecretRW:        {},
-	ScopeNodeIdentityR:   {},
-	ScopeNodeFactsR:      {},
-	ScopeNodeInstancesR:  {},
-	ScopeNodeInstancesRW: {},
-	ScopeNodeNetworksR:   {},
-	ScopeNodeNetworksRW:  {},
-	ScopeNodeDatastoresR: {},
-	ScopeNodeCatalogR:    {},
+	ScopeAdmin:            {},
+	ScopeInstanceRW:       {},
+	ScopeInstanceR:        {},
+	ScopeTemplateR:        {},
+	ScopeTemplateRW:       {},
+	ScopeImageR:           {},
+	ScopeImageRW:          {},
+	ScopeSecretR:          {},
+	ScopeSecretRW:         {},
+	ScopeNodeIdentityR:    {},
+	ScopeNodeFactsR:       {},
+	ScopeNodeInstancesR:   {},
+	ScopeNodeInstancesRW:  {},
+	ScopeNodeNetworksR:    {},
+	ScopeNodeNetworksRW:   {},
+	ScopeNodeDatastoresR:  {},
+	ScopeNodeDatastoresRW: {},
+	ScopeNodeCatalogR:     {},
 }
 
 // Token permission groups are coarse presets. A token always stores the
@@ -76,10 +79,10 @@ const (
 	GroupCatalogWrite  = "catalog-write"
 
 	// GroupNodeService is the node-side federation surface a cluster manager
-	// needs: identity/facts and datastore/catalog reads, plus instance and
-	// network management. It exists for `startctl token create --scope
-	// node-service` and the Dashboard preset, which otherwise require
-	// enumerating eight fine-grained scopes by hand.
+	// needs: identity/facts and catalog reads, datastore reads and removal,
+	// plus instance and network management. It exists for `startctl token
+	// create --scope node-service` and the Dashboard preset, which otherwise
+	// require enumerating nine fine-grained scopes by hand.
 	GroupNodeService = "node-service"
 )
 
@@ -109,6 +112,7 @@ var scopeGroups = map[string][]string{
 		ScopeNodeNetworksR,
 		ScopeNodeNetworksRW,
 		ScopeNodeDatastoresR,
+		ScopeNodeDatastoresRW,
 		ScopeNodeCatalogR,
 	},
 }

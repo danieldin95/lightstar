@@ -18,8 +18,11 @@ import (
 	"github.com/gorilla/mux"
 )
 
-// Node exposes the read-only federation surface of a node. These endpoints are
-// what a cluster manager (PolarStar) calls; they never mutate node state.
+// Node exposes the federation surface of a node. These endpoints are what a
+// cluster manager (PolarStar) calls: reads feed the aggregated dashboards, and
+// the few writes mirror the operations the manager dashboard exposes (guest
+// power/delete, network lifecycle, datastore removal). Every handler is gated
+// by a node scope, so a read-only service token cannot mutate the node.
 type Node struct{}
 
 var nodeStartedAt = time.Now().Format(time.RFC3339)
@@ -54,6 +57,8 @@ func (Node) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/node/datastores/{name}", Node{}.Datastore).Methods("GET")
 	router.HandleFunc("/api/v1/node/datastores/{name}/volumes", Node{}.DatastoreVolumes).Methods("GET")
 	router.HandleFunc("/api/v1/node/datastores/{name}/stats", Node{}.DatastoreStats).Methods("GET")
+	router.HandleFunc("/api/v1/node/datastores/{name}", Node{}.DatastoreDelete).Methods("DELETE")
+	router.HandleFunc("/api/v1/node/datastores/{name}/volumes/{volume}", Node{}.DatastoreVolumeDelete).Methods("DELETE")
 	router.HandleFunc("/api/v1/node/templates", Node{}.Templates).Methods("GET")
 	router.HandleFunc("/api/v1/node/images", Node{}.Images).Methods("GET")
 	router.HandleFunc("/api/v1/node/instances", Node{}.CreateInstance).Methods("POST")
@@ -411,6 +416,54 @@ func (Node) Datastores(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ResponseJson(w, list)
+}
+
+// DatastoreDelete removes one datastore from this node. The name is the pool
+// alias (datastore@01) or the pool UUID, matching the read endpoints.
+func (Node) DatastoreDelete(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeDatastoresRW) {
+		return
+	}
+	name, _ := GetArg(r, "name")
+	status, err := localDatastoreDelete(name)
+	if err != nil {
+		code := "datastore_delete_failed"
+		if status == http.StatusNotFound {
+			code = "datastore_not_found"
+		}
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		ErrorJson(w, status, code, err.Error())
+		return
+	}
+	ResponseMsg(w, 0, "success")
+}
+
+// DatastoreVolumeDelete removes one volume from a datastore on this node. The
+// store may be an alias or a UUID, and the volume keeps its pool name.
+func (Node) DatastoreVolumeDelete(w http.ResponseWriter, r *http.Request) {
+	if !nodeScopeAllowed(w, r, service.ScopeNodeDatastoresRW) {
+		return
+	}
+	store, _ := GetArg(r, "name")
+	volume, _ := GetArg(r, "volume")
+	status, err := localVolumeDelete(store, volume)
+	if err != nil {
+		code := "volume_delete_failed"
+		switch status {
+		case http.StatusNotFound:
+			code = "volume_not_found"
+		case http.StatusConflict:
+			code = "volume_in_use"
+		}
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		ErrorJson(w, status, code, err.Error())
+		return
+	}
+	ResponseMsg(w, 0, "success")
 }
 
 // Templates returns the node's template catalog to a cluster manager.

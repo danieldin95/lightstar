@@ -1,7 +1,8 @@
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 
-// Storage pools aggregated across nodes. Read-only: the page only reports
-// capacity and allocation, no operation is routed from here.
+// Storage pools aggregated across nodes. The overview reports capacity and
+// allocation; the only write routed from here is bulk removal, which the
+// manager forwards to the node that owns the pool.
 export class DataStores extends PolarStarPage {
     // {
     //    parent: "#container",
@@ -24,7 +25,7 @@ export class DataStores extends PolarStarPage {
     }
 
     headers() {
-        return `
+        return `${this.selectHeader()}
                             <th>{{'node' | i}}</th>
                             <th>{{'name' | i}}</th>
                             <th>{{'type' | i}}</th>
@@ -35,7 +36,7 @@ export class DataStores extends PolarStarPage {
     }
 
     columnCount() {
-        return 7;
+        return 8;
     }
 
     fetch(done, fail) {
@@ -83,16 +84,32 @@ export class DataStores extends PolarStarPage {
         });
     }
 
+    batchDefinitions() {
+        return [
+            {
+                action: "delete", label: "delete", icon: "bi-trash", danger: true,
+                confirm: {
+                    title: "confirm delete datastore",
+                    prompt: "are you sure you want to delete",
+                    hint: "delete datastore warning",
+                },
+                run: (item, done, fail) => this.api.deleteDatastore(item.name, item.node, done, fail),
+            },
+        ];
+    }
+
     renderRows(items) {
         $(this.id("#table-body")).html(this.compile(`
             {{if (items.length === 0)}}
-            <tr id="empty-row"><td colspan="7" class="text-center text-muted">
+            <tr id="empty-row"><td colspan="8" class="text-center text-muted">
                 <i class="bi bi-hdd-stack" aria-hidden="true"></i>
                 {{'no cluster datastores' | i}}
             </td></tr>
             {{/if}}
             {{each items v}}
             <tr class="js-row" data-search="{{v.search}}" data-node="{{v.node}}" data-name="{{v.name}}">
+                <td class="cell-select"><input class="js-select" type="checkbox"
+                        aria-label="{{'select row' | i}}"></td>
                 <td class="cell-node-name text-nowrap">
                     <span class="node-name">{{v.node}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
@@ -113,7 +130,7 @@ export class DataStores extends PolarStarPage {
             </tr>
             {{/each}}
             <tr id="filter-empty" class="d-none">
-                <td colspan="7" class="text-center text-muted">{{'no matching entries' | i}}</td>
+                <td colspan="8" class="text-center text-muted">{{'no matching entries' | i}}</td>
             </tr>`, {items: items}));
     }
 }

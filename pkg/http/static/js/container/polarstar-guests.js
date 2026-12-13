@@ -79,6 +79,11 @@ export class PolarStarPage extends Container {
         // Tab switches destroy the page; late callbacks must not touch the
         // DOM of the page that replaced it.
         this.alive = true;
+        // Only rows of the current page are selectable: every re-render clears
+        // the selection so a bulk action never reaches a row the operator can
+        // no longer see.
+        this.selection = new Map();
+        this.batchBusy = false;
     }
 
     loading() {
@@ -103,6 +108,24 @@ export class PolarStarPage extends Container {
                 e.preventDefault();
                 this.onAction($(e.currentTarget));
             });
+
+        // Row selection and the batch bar share one delegated binding so a
+        // table re-render never stacks duplicate listeners.
+        $(this.id("#table-body"))
+            .off("change.polarstar", ".js-select")
+            .on("change.polarstar", ".js-select", (e) => {
+                this.toggleSelection($(e.currentTarget));
+            });
+        $(this.id("#on-all")).off("change.polarstar").on("change.polarstar", (e) => {
+            this.selectPage($(e.currentTarget).prop("checked"));
+        });
+        $(this.id("#batch-bar"))
+            .off("click.polarstar", "[data-batch-action]")
+            .on("click.polarstar", "[data-batch-action]", (e) => {
+                e.preventDefault();
+                this.startBatch(String($(e.currentTarget).attr("data-batch-action") || ""));
+            });
+        $(this.id("#batch-clear")).off("click.polarstar").on("click.polarstar", () => this.clearSelection());
 
         this.refresh();
     }
@@ -459,6 +482,7 @@ export class PolarStarPage extends Container {
         const start = (this.page - 1) * this.pageSize;
         const end = Math.min(start + this.pageSize, total);
         const pageItems = filtered.slice(start, end);
+        this.clearSelection();
         if (total === 0) {
             $(this.id("#table-body")).html(
                 `<tr><td colspan="${this.columnCount()}" class="text-center text-muted">` +
@@ -485,6 +509,192 @@ export class PolarStarPage extends Container {
 
     hidePager() {
         $(this.id("#pager")).addClass("d-none");
+    }
+
+    // ---- row selection and batch actions --------------------------------
+    selectHeader() {
+        return `<th class="cell-select"><input id="on-all" type="checkbox"
+                       aria-label="{{'select all rows' | i}}"></th>`;
+    }
+
+    // Pages list their bulk actions here: run(item, done, fail) executes one,
+    // filter(item) keeps only the rows the action applies to, and confirm
+    // carries the dialog keys for destructive actions.
+    batchDefinitions() {
+        return [];
+    }
+
+    batchDefinition(action) {
+        return (this.batchDefinitions() || []).find((def) => def.action === action) || null;
+    }
+
+    batchButtonsHTML() {
+        return (this.batchDefinitions() || []).map((def) => {
+            const tone = def.danger ? "btn-outline-danger" : "btn-outline-dark";
+            return `<button type="button" class="btn ${tone} btn-sm" data-batch-action="${def.action}" disabled>
+                        <i class="bi ${def.icon}" aria-hidden="true"></i>${I18N.i(def.label)}
+                    </button>`;
+        }).join("");
+    }
+
+    rowKey(row) {
+        const id = row.attr("data-uuid") || row.attr("data-name") || "";
+        return `${row.attr("data-node") || ""}\u0000${id}`;
+    }
+
+    rowValue(row) {
+        return {
+            node: String(row.attr("data-node") || ""),
+            uuid: String(row.attr("data-uuid") || ""),
+            name: String(row.attr("data-name") || ""),
+            state: String(row.attr("data-state") || ""),
+        };
+    }
+
+    toggleSelection(input) {
+        const row = input.closest("tr");
+        const key = this.rowKey(row);
+        if (input.prop("checked")) {
+            this.selection.set(key, this.rowValue(row));
+        } else {
+            this.selection.delete(key);
+        }
+        this.updateBatchBar();
+    }
+
+    selectPage(checked) {
+        $(this.id("#table-body")).find(".js-select").each((_, element) => {
+            const input = $(element);
+            const row = input.closest("tr");
+            const key = this.rowKey(row);
+            input.prop("checked", !!checked);
+            if (checked) {
+                this.selection.set(key, this.rowValue(row));
+            } else {
+                this.selection.delete(key);
+            }
+        });
+        this.updateBatchBar();
+    }
+
+    clearSelection() {
+        this.selection.clear();
+        $(this.id("#on-all")).prop({checked: false, indeterminate: false});
+        $(this.id("#table-body")).find(".js-select").prop("checked", false);
+        this.updateBatchBar();
+    }
+
+    eligibleBatchItems(def) {
+        const items = Array.from(this.selection.values());
+        if (!def || typeof def.filter !== "function") {
+            return {items, skipped: 0};
+        }
+        const eligible = items.filter((item) => def.filter(item));
+        return {items: eligible, skipped: items.length - eligible.length};
+    }
+
+    updateBatchBar() {
+        const count = this.selection.size;
+        $(this.id("#batch-bar")).toggleClass("d-none", count === 0);
+        $(this.id("#batch-count")).text(
+            I18N.i("selected count").replace("{count}", String(count)));
+        $(this.id("#batch-buttons")).find("[data-batch-action]").each((_, element) => {
+            const button = $(element);
+            const def = this.batchDefinition(String(button.attr("data-batch-action") || ""));
+            const eligible = this.eligibleBatchItems(def).items.length;
+            button.prop("disabled", this.batchBusy || count === 0 || eligible === 0);
+        });
+        const boxes = $(this.id("#table-body")).find(".js-select");
+        const checked = boxes.filter(":checked");
+        const all = $(this.id("#on-all"));
+        if (all.length > 0) {
+            all.prop({
+                checked: boxes.length > 0 && checked.length === boxes.length,
+                indeterminate: checked.length > 0 && checked.length < boxes.length,
+            });
+        }
+    }
+
+    // A batch asks once, then runs sequentially: a slow node should not be
+    // asked for the same operation ten times at once. Both outcomes refresh
+    // the table, because a partially applied batch must show the real state.
+    startBatch(action) {
+        const def = this.batchDefinition(action);
+        if (!def || this.batchBusy || this.selection.size === 0) {
+            return;
+        }
+        const {items, skipped} = this.eligibleBatchItems(def);
+        if (items.length === 0) {
+            Alert.warn(this.api.tasks, I18N.i("no eligible rows selected"));
+            return;
+        }
+        const run = () => this.runBatch(def, items, skipped);
+        if (def.confirm) {
+            this.confirm({
+                title: def.confirm.title,
+                prompt: def.confirm.prompt,
+                name: this.batchName(items),
+                hint: def.confirm.hint,
+            }, run);
+            return;
+        }
+        run();
+    }
+
+    // The dialog shows the count and the first names, so the operator can
+    // recognise the target without a wall of text.
+    batchName(items) {
+        const labels = items.map((item) => item.name || item.uuid || "—");
+        const shown = labels.slice(0, 3).join(", ");
+        const rest = labels.length > 3 ? ` +${labels.length - 3}` : "";
+        return `${items.length} × ${shown}${rest}`;
+    }
+
+    runBatch(def, items, skipped) {
+        this.batchBusy = true;
+        this.updateBatchBar();
+        let ok = 0;
+        let failed = 0;
+        let firstError = "";
+        const next = (index) => {
+            if (!this.alive) {
+                return;
+            }
+            if (index >= items.length) {
+                this.batchBusy = false;
+                let message = I18N.i("batch result")
+                    .replace("{ok}", String(ok))
+                    .replace("{failed}", String(failed));
+                if (skipped > 0) {
+                    message += ` · ${I18N.i("batch skipped").replace("{count}", String(skipped))}`;
+                }
+                if (failed === 0) {
+                    Alert.success(this.api.tasks, message);
+                } else {
+                    Alert.warn(this.api.tasks, `${message}${firstError ? `: ${firstError}` : ""}`);
+                }
+                if (ok > 0) {
+                    document.dispatchEvent(new Event("polarstar:stats"));
+                }
+                // The next render clears it too, but the fetch may take a
+                // moment: drop the selection now so a stale row cannot be
+                // acted on twice.
+                this.clearSelection();
+                this.refresh();
+                return;
+            }
+            def.run(items[index], () => {
+                ok += 1;
+                next(index + 1);
+            }, (err) => {
+                failed += 1;
+                if (!firstError) {
+                    firstError = this.reason(err || {});
+                }
+                next(index + 1);
+            });
+        };
+        next(0);
     }
 
     template() {
@@ -519,6 +729,16 @@ export class PolarStarPage extends Container {
                             <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
                         </button>
                     </div>
+                </div>
+                <div id="batch-bar" class="polarstar-batch d-none" role="region"
+                     aria-label="{{'batch actions' | i}}">
+                    <span id="batch-count" class="polarstar-batch-count">0</span>
+                    <span id="batch-buttons" class="btn-group btn-group-sm">
+                        ${this.batchButtonsHTML()}
+                    </span>
+                    <button id="batch-clear" type="button" class="btn btn-link btn-sm">
+                        {{'clear selection' | i}}
+                    </button>
                 </div>
                 <div class="card-body-tbl">
                     <table class="table table-striped">
@@ -809,7 +1029,7 @@ export class Guests extends PolarStarPage {
     }
 
     headers() {
-        return `
+        return `${this.selectHeader()}
                             <th>{{'node' | i}}</th>
                             <th>{{'name' | i}}</th>
                             <th>{{'state' | i}}</th>
@@ -820,7 +1040,7 @@ export class Guests extends PolarStarPage {
     }
 
     columnCount() {
-        return 7;
+        return 8;
     }
 
     fetch(done, fail) {
@@ -864,7 +1084,7 @@ export class Guests extends PolarStarPage {
     renderRows(items) {
         $(this.id("#table-body")).html(this.compile(`
             {{if (items.length === 0)}}
-            <tr id="empty-row"><td colspan="7" class="text-center text-muted">
+            <tr id="empty-row"><td colspan="8" class="text-center text-muted">
                 <i class="bi bi-window" aria-hidden="true"></i>
                 {{'no cluster guests' | i}}
             </td></tr>
@@ -872,6 +1092,8 @@ export class Guests extends PolarStarPage {
             {{each items v}}
             <tr class="js-row" data-search="{{v.search}}" data-uuid="{{v.uuid}}"
                 data-node="{{v.node}}" data-name="{{v.name}}" data-state="{{v.state}}">
+                <td class="cell-select"><input class="js-select" type="checkbox"
+                        aria-label="{{'select row' | i}}"></td>
                 <td class="cell-node-name text-nowrap">
                     <span class="node-name">{{v.node}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
@@ -918,8 +1140,48 @@ export class Guests extends PolarStarPage {
             </tr>
             {{/each}}
             <tr id="filter-empty" class="d-none">
-                <td colspan="7" class="text-center text-muted">{{'no matching entries' | i}}</td>
+                <td colspan="8" class="text-center text-muted">{{'no matching entries' | i}}</td>
             </tr>`, {items: items}));
+    }
+
+    batchDefinitions() {
+        return [
+            {
+                action: "start", label: "power on", icon: "bi-play-fill",
+                filter: (item) => item.state === "shutoff",
+                run: (item, done, fail) => this.api.instanceAction(item.uuid, item.node, "start", done, fail),
+            },
+            {
+                action: "shutdown", label: "shutdown guest", icon: "bi-stop-fill",
+                filter: (item) => item.state === "running",
+                run: (item, done, fail) => this.api.instanceAction(item.uuid, item.node, "shutdown", done, fail),
+            },
+            {
+                action: "reset", label: "reset", icon: "bi-arrow-counterclockwise",
+                filter: (item) => item.state === "running",
+                run: (item, done, fail) => this.api.instanceAction(item.uuid, item.node, "reset", done, fail),
+            },
+            {
+                action: "destroy", label: "force off", icon: "bi-x-octagon", danger: true,
+                filter: (item) => item.state === "running" || item.state === "paused",
+                confirm: {
+                    title: "confirm force off",
+                    prompt: "are you sure you want to force off",
+                    hint: "force off guest warning",
+                },
+                run: (item, done, fail) => this.api.instanceAction(item.uuid, item.node, "destroy", done, fail),
+            },
+            {
+                action: "delete", label: "delete", icon: "bi-trash", danger: true,
+                filter: (item) => item.state === "shutoff",
+                confirm: {
+                    title: "confirm delete guest",
+                    prompt: "are you sure you want to delete",
+                    hint: "delete guest warning",
+                },
+                run: (item, done, fail) => this.api.deleteInstance(item.uuid, item.node, done, fail),
+            },
+        ];
     }
 
     onAction(button) {

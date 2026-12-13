@@ -220,7 +220,8 @@ func TestNormalizeScopes(t *testing.T) {
 		{"group catalog-write", []string{GroupCatalogWrite}, []string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, false},
 		{"group node-service", []string{GroupNodeService}, []string{
 			ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
-			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeCatalogR,
+			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeDatastoresRW,
+			ScopeNodeCatalogR,
 		}, false},
 		{"mixed groups and fine scopes", []string{GroupInstanceRead, ScopeInstanceR, GroupCatalogRead},
 			[]string{ScopeInstanceR, ScopeTemplateR, ScopeImageR, ScopeSecretR}, false},
@@ -291,7 +292,8 @@ func TestScopeGroupDefinitions(t *testing.T) {
 		GroupCatalogWrite:  {ScopeTemplateRW, ScopeImageRW, ScopeSecretRW},
 		GroupNodeService: {
 			ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
-			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeCatalogR,
+			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeDatastoresRW,
+			ScopeNodeCatalogR,
 		},
 	}
 	for _, group := range want {
@@ -340,7 +342,8 @@ func TestScopeGroupDefinitions(t *testing.T) {
 		{"catalog-write", []string{ScopeTemplateRW, ScopeImageRW, ScopeSecretRW}, []string{GroupCatalogWrite}},
 		{"node-service", []string{
 			ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
-			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeCatalogR,
+			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeDatastoresRW,
+			ScopeNodeCatalogR,
 		}, []string{GroupNodeService}},
 		{"canonical order", []string{ScopeInstanceRW, ScopeInstanceR}, []string{GroupInstanceRead, GroupInstanceWrite}},
 		{"incomplete catalog-read", []string{ScopeTemplateR, ScopeImageR}, nil},
@@ -350,7 +353,8 @@ func TestScopeGroupDefinitions(t *testing.T) {
 			ScopeInstanceR, ScopeInstanceRW, ScopeTemplateR, ScopeImageR, ScopeSecretR,
 			ScopeTemplateRW, ScopeImageRW, ScopeSecretRW,
 			ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
-			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeCatalogR,
+			ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeDatastoresRW,
+			ScopeNodeCatalogR,
 		}, []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService}},
 	}
 	for _, c := range cases {
@@ -407,7 +411,8 @@ func TestTokenCreateWithPermissionGroups(t *testing.T) {
 	}
 	wantNodeScopes := []string{
 		ScopeNodeIdentityR, ScopeNodeFactsR, ScopeNodeInstancesR, ScopeNodeInstancesRW,
-		ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeCatalogR,
+		ScopeNodeNetworksR, ScopeNodeNetworksRW, ScopeNodeDatastoresR, ScopeNodeDatastoresRW,
+		ScopeNodeCatalogR,
 	}
 	assertStrings(t, "node-service scopes", node.Scopes, wantNodeScopes)
 	reloaded := &Tokens{}
