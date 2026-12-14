@@ -691,3 +691,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署（只动管理面）：`docker tag lightstar:2.0.2-polarstar-20261214-064058 lightstar:2.0.2`，`docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`；节点 254/250 未动。
 - 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`f839f87b`，`/ui/login` 200；线上 `polarstar-guest-detail.js` sha256 `c066fd2e5229…`；manager 日志 `cluster probe node-250/node-254 recovered`（06:41:57/58）；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过，断言单元格文本为 `datastore@01:/db-1.img`、链接文本为 `datastore@01`、后缀为 `:/db-1.img`。
 - 备份/回滚：`/root/polarstar-deploy/20261214-064058/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-062746 lightstar:2.0.2`，再 force-recreate `polarstar`。
+
+### 11.26 2026-12-14 升级记录：254 管理面 → `...-20261214-064758`（console 页品牌）
+
+- 主机：254 的**管理面容器**（10011）；节点 254/250 未动。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-064758`（id `0b3dd4093677`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `11c53837`）。上一管理面 `...-064058`（id `44f9b5284eca`）保留回滚。
+- 内容：PolarStar 打开的 noVNC console 共用 `ui/console.html`，原来固定写 `Console - LightStar` 且没有 favicon。模板新增 `.PolarStar` 标志：管理面渲染 `Console - PolarStar` + `polarstar-favicon.svg`，节点继续使用 `Console - LightStar` + `favicon.svg`；`ui.Console` 显式传 false，`ClusterUI.Console` 传 true。
+- 构建/部署：`git archive HEAD`（`11c53837`）到 `/root/lightstar-build-20261214-064758/`，`Dockerfile.deploy` + `--build-arg COMMIT=11c53837`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
+- 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`11c53837`，`/ui/login` 200；镜像内 `console.html` 同时含 PolarStar/LightStar 分支；`GOCACHE=$PWD/.gocache go test -mod=vendor -run 'TestClusterGuestReadOnlyDashboard|TestNodeConsoleKeepsLightStarBrand' ./pkg/http` 通过；`cluster probe node-250/node-254 recovered`（06:48:57）。
+- 备份/回滚：`/root/polarstar-deploy/20261214-064758/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-064058 lightstar:2.0.2`，再 force-recreate `polarstar`。
