@@ -744,7 +744,7 @@ var deleteInstance = func(dom *compute.Domain) (int, error) {
 	for _, disk := range xml.Devices.Disks {
 		if ownedDisk(xml.Name, disk) {
 			if err := ensureUnusedImage(disk.Source.File, xml.UUID, ""); err != nil {
-				return http.StatusConflict, err
+				return imageGuardStatus(err), err
 			}
 			owned = append(owned, disk.Source.File)
 		}

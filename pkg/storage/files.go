@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,8 +30,14 @@ func inspectImage(path string, format string) (ImageInfo, error) {
 	if format != "" {
 		args = append(args, "-f", format)
 	}
-	data, err := qemuImg("qemu-img", append(args, path)...).Output()
+	cmd := qemuImg("qemu-img", append(args, path)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	data, err := cmd.Output()
 	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return ImageInfo{}, fmt.Errorf("inspect image %q: %w: %s", path, err, msg)
+		}
 		return ImageInfo{}, fmt.Errorf("inspect image %q: %w", path, err)
 	}
 	var info ImageInfo

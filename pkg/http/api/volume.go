@@ -134,12 +134,12 @@ func localVolumeDelete(store, name string) (int, error) {
 		}
 		if vol.IsDirectory() {
 			if err := removeDirectoryVolume(path); err != nil {
-				return http.StatusConflict, err
+				return imageGuardStatus(err), err
 			}
 			return 0, nil
 		}
 		if err := ensureUnusedImage(path, "", ""); err != nil {
-			return http.StatusConflict, err
+			return imageGuardStatus(err), err
 		}
 	}
 	if err := vol.Delete(0); err != nil {
@@ -173,7 +173,7 @@ func localDirectoryVolumeDelete(store, directory, name string) (int, error) {
 	}
 	if info.IsDir() {
 		if err := removeDirectoryVolume(path); err != nil {
-			return http.StatusConflict, err
+			return imageGuardStatus(err), err
 		}
 		return 0, nil
 	}
@@ -181,7 +181,7 @@ func localDirectoryVolumeDelete(store, directory, name string) (int, error) {
 		return http.StatusNotFound, fmt.Errorf("volume not found")
 	}
 	if err := ensureUnusedImage(path, "", ""); err != nil {
-		return http.StatusConflict, err
+		return imageGuardStatus(err), err
 	}
 	if err := os.Remove(path); err != nil {
 		return http.StatusInternalServerError, err

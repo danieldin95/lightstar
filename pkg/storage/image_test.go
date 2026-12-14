@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -44,6 +45,18 @@ func TestDetectImageFormat(t *testing.T) {
 	}
 	if _, err := DetectImageFormat(dir); err == nil {
 		t.Fatal("directory accepted as image")
+	}
+}
+
+func TestInspectImageIncludesStderr(t *testing.T) {
+	old := qemuImg
+	defer func() { qemuImg = old }()
+	qemuImg = func(name string, args ...string) *exec.Cmd {
+		return exec.Command("sh", "-c", "echo 'Could not open backing file' >&2; exit 1")
+	}
+	_, err := InspectImage("/tmp/missing.qcow2", "qcow2")
+	if err == nil || !strings.Contains(err.Error(), "Could not open backing file") {
+		t.Fatalf("InspectImage error = %v, want qemu-img stderr", err)
 	}
 }
 

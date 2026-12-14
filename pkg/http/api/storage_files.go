@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,20 @@ import (
 
 // Serialize changes to guest attachments and datastore files within the daemon.
 var storageChanges sync.Mutex
+
+// errImageInUse marks removals rejected because a guest, a snapshot or an image
+// backing chain still references the file. Callers map it to a conflict; other
+// failures (libvirt, qemu-img) are server errors rather than a busy guest.
+var errImageInUse = errors.New("image is in use")
+
+// imageGuardStatus maps an ensureUnused* failure to the HTTP status: a
+// reference conflict is 409, while an inspection or libvirt failure is 500.
+func imageGuardStatus(err error) int {
+	if errors.Is(err, errImageInUse) {
+		return http.StatusConflict
+	}
+	return http.StatusInternalServerError
+}
 
 func datastoreForGuest(id string) (*storage.Pool, error) {
 	if id == "" {
@@ -163,7 +178,7 @@ func ensureUnusedTree(dir string) error {
 		}
 		for _, disk := range xml.Devices.Disks {
 			if disk.Source.File != "" && pathWithin(disk.Source.File, dir) {
-				return fmt.Errorf("volume is attached to guest %q", xml.Name)
+				return fmt.Errorf("%w: attached to guest %q", errImageInUse, xml.Name)
 			}
 		}
 	}
@@ -238,7 +253,7 @@ func ensureUnusedImage(path, ignoreGuest, ignoreDevice string) error {
 			}
 			for _, disk := range append(xml.Domain.Devices.Disks, xml.Disks...) {
 				if disk.Source.File != "" && sameImage(disk.Source.File, path) {
-					return fmt.Errorf("volume is referenced by snapshot %q", snapshot.Name)
+					return fmt.Errorf("%w: referenced by snapshot %q", errImageInUse, snapshot.Name)
 				}
 			}
 		}
@@ -260,9 +275,18 @@ func checkGuestImages(dom *compute.Domain, live bool, path, ignoreGuest, ignoreD
 			continue
 		}
 		if sameImage(source, path) {
-			return fmt.Errorf("volume is attached to guest %q", xml.Name)
+			return fmt.Errorf("%w: attached to guest %q", errImageInUse, xml.Name)
 		}
 		format := disk.Driver.Type
+		// A guest whose own disk is already gone cannot keep a backing
+		// reference that this removal would lose. Skip qemu-img for it so one
+		// stale domain (for example an old guest directory removed from the
+		// datastore browser) does not block removing every other guest.
+		if format == "qcow2" || format == "qcow" || format == "vmdk" {
+			if _, statErr := os.Stat(source); errors.Is(statErr, os.ErrNotExist) {
+				continue
+			}
+		}
 		seen := make(map[string]bool)
 		for format == "qcow2" || format == "qcow" || format == "vmdk" {
 			if seen[source] {
@@ -277,7 +301,7 @@ func checkGuestImages(dom *compute.Domain, live bool, path, ignoreGuest, ignoreD
 				break
 			}
 			if sameImage(info.Backing, path) {
-				return fmt.Errorf("volume backs a disk of guest %q", xml.Name)
+				return fmt.Errorf("%w: backs a disk of guest %q", errImageInUse, xml.Name)
 			}
 			source, format = info.Backing, info.BackingFormat
 		}

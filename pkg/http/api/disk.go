@@ -217,7 +217,7 @@ func (disk Disk) Delete(w http.ResponseWriter, r *http.Request) {
 		owned := ownedDisk(xml.Name, *d)
 		if owned {
 			if err := ensureUnusedImage(d.Source.File, uuid, dev); err != nil {
-				http.Error(w, err.Error(), http.StatusConflict)
+				http.Error(w, err.Error(), imageGuardStatus(err))
 				return
 			}
 		}
@@ -233,7 +233,7 @@ func (disk Disk) Delete(w http.ResponseWriter, r *http.Request) {
 			// Live device detach may finish asynchronously. Verify the disk is
 			// no longer attached before unlinking its image.
 			if err := ensureUnusedImage(d.Source.File, "", ""); err != nil {
-				http.Error(w, err.Error(), http.StatusConflict)
+				http.Error(w, err.Error(), imageGuardStatus(err))
 				return
 			}
 			if err := deleteImage(d.Source.File); err != nil {

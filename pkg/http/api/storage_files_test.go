@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,11 +9,13 @@ import (
 	"testing"
 )
 
-// fakeHyperWithSnapshots installs a virsh stand-in that describes three
+// fakeHyperWithSnapshots installs a virsh stand-in that describes four
 // guests. "guest" and "other" own one disk each and captured it in an internal
 // snapshot, as bundle capture does. "archived" lost the disk it captured, so
-// only its snapshot still references the image. The snapshot XML mirrors what
-// libvirt emits: the captured domain XML carries the disk source.
+// only its snapshot still references the image. "broken" points at a qcow2
+// disk that no longer exists, like a guest whose directory was removed from
+// the datastore browser. The snapshot XML mirrors what libvirt emits: the
+// captured domain XML carries the disk source.
 func fakeHyperWithSnapshots(t *testing.T) (root string) {
 	t.Helper()
 	root = t.TempDir()
@@ -20,12 +23,13 @@ func fakeHyperWithSnapshots(t *testing.T) (root string) {
 if [ "$1" = "--connect" ]; then shift 2; fi
 case "$1" in
 uri) echo 'qemu:///system' ;;
-list) printf 'guest\nother\narchived\n' ;;
+list) printf 'guest\nother\narchived\nbroken\n' ;;
 domuuid)
   case "$2" in
   guest) echo guest-uuid ;;
   other) echo other-uuid ;;
   archived) echo archived-uuid ;;
+  broken) echo broken-uuid ;;
   *) exit 1 ;;
   esac
   ;;
@@ -35,6 +39,7 @@ dumpxml)
   guest) echo '<domain><name>guest</name><uuid>guest-uuid</uuid><devices><disk type="file" device="disk"><driver type="raw"/><source file="%[1]s/guest/vda"/><target dev="vda"/></disk></devices></domain>' ;;
   other) echo '<domain><name>other</name><uuid>other-uuid</uuid><devices><disk type="file" device="disk"><driver type="raw"/><source file="%[1]s/other/vda"/><target dev="vda"/></disk></devices></domain>' ;;
   archived) echo '<domain><name>archived</name><uuid>archived-uuid</uuid><devices></devices></domain>' ;;
+  broken) echo '<domain><name>broken</name><uuid>broken-uuid</uuid><devices><disk type="file" device="disk"><driver type="qcow2"/><source file="%[1]s/broken/missing.img"/><target dev="vda"/></disk></devices></domain>' ;;
   *) exit 1 ;;
   esac
   ;;
@@ -43,6 +48,7 @@ snapshot-list)
   guest) echo 'lightstar-bnd-abc' ;;
   other) echo 'snap-other' ;;
   archived) echo 'snap-archived' ;;
+  broken) ;;
   *) exit 1 ;;
   esac
   ;;
@@ -128,5 +134,18 @@ func TestEnsureUnusedImageSnapshotReferences(t *testing.T) {
 					c.path, c.ignoreGuest, c.ignoreDevice, err, c.want)
 			}
 		})
+	}
+}
+
+// A guest whose disk is already gone must not make qemu-img fail and block
+// removing unrelated guests, but a real attachment is still a conflict.
+func TestEnsureUnusedImageReportsInUseOnlyForReferences(t *testing.T) {
+	root := fakeHyperWithSnapshots(t)
+	if err := ensureUnusedImage(filepath.Join(root, "free.img"), "broken-uuid", ""); err != nil {
+		t.Fatalf("missing disk of another guest blocked removal: %v", err)
+	}
+	err := ensureUnusedImage(filepath.Join(root, "guest", "vda"), "other-uuid", "")
+	if !errors.Is(err, errImageInUse) {
+		t.Fatalf("attached image error = %v, want errImageInUse", err)
 	}
 }
