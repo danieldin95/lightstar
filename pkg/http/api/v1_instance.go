@@ -35,6 +35,12 @@ func (InstanceV1) Router(router *mux.Router) {
 	// controller drives: start/stop/suspend/resume (plus reset and force-stop).
 	router.HandleFunc("/api/v1/instance/{id}", InstanceV1{}.Get).Methods("GET")
 	router.HandleFunc("/api/v1/instance/{id}/action", InstanceV1{}.Action).Methods("POST")
+	// Reclaim: one sweep, one guest, or the guests matching a label set. The
+	// batch delete is a dry run unless confirm=true.
+	router.HandleFunc("/api/v1/instance/gc", InstanceV1{}.GC).Methods("POST")
+	router.HandleFunc("/api/v1/instance/{id}/renew", InstanceV1{}.Renew).Methods("POST")
+	router.HandleFunc("/api/v1/instance/{id}", InstanceV1{}.Delete).Methods("DELETE")
+	router.HandleFunc("/api/v1/instance", InstanceV1{}.Reclaim).Methods("DELETE")
 }
 
 // automationUser is the audit identity for tokens.
@@ -71,20 +77,25 @@ func loadInstanceMeta(inst *schema.Instance) {
 	}
 }
 
-// saveInstanceMeta persists labels, ownership and lifecycle for a new guest.
-func saveInstanceMeta(inst *schema.Instance, owner string, labels map[string]string, lifecycle string) {
+// saveInstanceMeta persists labels, ownership, lifecycle and expiry for a new
+// guest.
+func saveInstanceMeta(inst *schema.Instance, owner string, labels map[string]string, lifecycle, expiresAt string) error {
 	if service.SERVICE.Meta == nil || inst == nil {
-		return
+		return nil
 	}
-	_ = service.SERVICE.Meta.Set(service.InstanceMeta{
+	if err := service.SERVICE.Meta.Set(service.InstanceMeta{
 		Name:      inst.Name,
 		Labels:    labels,
 		Owner:     owner,
 		Lifecycle: lifecycle,
-	})
+		ExpiresAt: expiresAt,
+	}); err != nil {
+		return err
+	}
 	if meta, ok := service.SERVICE.Meta.Get(inst.Name); ok {
 		meta.Apply(inst)
 	}
+	return nil
 }
 
 func publishInstanceEvent(typ, user string, inst schema.Instance) {
@@ -252,6 +263,12 @@ func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conf.Lifecycle = lifecycle
+	expiresAt, err := schema.ResolveExpiry(time.Now(), conf.TTL, conf.ExpiresAt)
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_ttl", err.Error())
+		return
+	}
+	conf.ExpiresAt = expiresAt
 	if conf.Template != "" {
 		if status, code, err := applyTemplate(conf); err != nil {
 			ErrorJson(w, status, code, err.Error())
@@ -330,7 +347,15 @@ func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	defer dom.Free()
 	inst := compute.NewInstance(*dom)
-	saveInstanceMeta(&inst, owner, conf.Labels, conf.Lifecycle)
+	if err := saveInstanceMeta(&inst, owner, conf.Labels, conf.Lifecycle, conf.ExpiresAt); err != nil {
+		// The guest exists but cannot be tracked: remove it rather than leave
+		// an untracked machine behind.
+		if _, reclaimErr := reclaimGuest(inst.Name, true); reclaimErr != nil {
+			libstar.Warn("instance.create %s: rollback: %v", inst.Name, reclaimErr)
+		}
+		ErrorJson(w, http.StatusInternalServerError, "metadata_error", err.Error())
+		return
+	}
 	publishInstanceEvent("instance.created", auditUser, inst)
 	payload := writeJSON(w, http.StatusCreated, inst)
 	if idemKey != "" && payload != nil {
@@ -387,7 +412,16 @@ func runInstanceCreate(id, auditUser, owner string, conf *schema.Instance) {
 	}
 	defer dom.Free()
 	inst := compute.NewInstance(*dom)
-	saveInstanceMeta(&inst, owner, conf.Labels, conf.Lifecycle)
+	if err := saveInstanceMeta(&inst, owner, conf.Labels, conf.Lifecycle, conf.ExpiresAt); err != nil {
+		if _, reclaimErr := reclaimGuest(inst.Name, true); reclaimErr != nil {
+			libstar.Warn("instance.create %s: rollback: %v", inst.Name, reclaimErr)
+		}
+		task.Update(id, func(item *task.Task) {
+			item.State, item.Stage = task.StateFailed, "metadata"
+			item.ErrorCode, item.Error = "metadata_error", err.Error()
+		})
+		return
+	}
 	publishInstanceEvent("instance.created", auditUser, inst)
 	task.Update(id, func(item *task.Task) {
 		item.State, item.Stage, item.Progress = task.StateDone, "created", 100
@@ -401,6 +435,11 @@ type batchRequest struct {
 	Template   schema.Instance   `json:"template"`
 	Labels     map[string]string `json:"labels"`
 	Start      bool              `json:"start"`
+	// PartialOk keeps the guests already created when a later one fails. The
+	// default rolls them back so a failed batch leaves nothing behind; Keep
+	// rolls back nothing at all, which keeps the scene for a post-mortem.
+	PartialOk bool `json:"partialOk"`
+	Keep      bool `json:"keep"`
 }
 
 // Batch creates count guests from one template in the background.
@@ -453,6 +492,36 @@ func (InstanceV1) Batch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// batchShouldRollback reports whether a failed batch must remove the guests it
+// already created. partialOk and keep are explicit opt-outs.
+func batchShouldRollback(req batchRequest) bool {
+	return !req.PartialOk && !req.Keep
+}
+
+// rollbackBatchGuests removes the guests a failed batch already created, using
+// the same reclaim path as the janitor so disks, metadata and the environment
+// records go with them. It reports how many were reclaimed.
+func rollbackBatchGuests(names []string) (int, error) {
+	rolledBack := 0
+	var firstErr error
+	for _, name := range names {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		removed, err := reclaimGuest(name, true)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if removed {
+			rolledBack++
+		}
+	}
+	return rolledBack, firstErr
+}
+
 // Resolve catalogue templates before starting the task, so invalid input does
 // not create a background task or silently fall back to an empty guest.
 func prepareBatchTemplate(req *batchRequest) (int, string, error) {
@@ -461,6 +530,11 @@ func prepareBatchTemplate(req *batchRequest) (int, string, error) {
 		return http.StatusUnprocessableEntity, "invalid_lifecycle", err
 	}
 	req.Template.Lifecycle = lifecycle
+	expiresAt, err := schema.ResolveExpiry(time.Now(), req.Template.TTL, req.Template.ExpiresAt)
+	if err != nil {
+		return http.StatusUnprocessableEntity, "invalid_ttl", err
+	}
+	req.Template.ExpiresAt = expiresAt
 	req.Template.Labels = make(map[string]string, len(req.Labels)+1)
 	for key, value := range req.Labels {
 		req.Template.Labels[key] = value
@@ -501,6 +575,16 @@ func runBatch(id, auditUser, owner string, req batchRequest, names []string) {
 		dom, _, status, err := createInstance(&conf)
 		if err != nil {
 			msg := fmt.Sprintf("create %s: %s", name, err.Error())
+			if batchShouldRollback(req) {
+				// Compensation: a failed batch must not leave the guests it
+				// already created behind. Keep/partialOk opt out explicitly.
+				created, _ := task.Get(id)
+				if rolledBack, rollbackErr := rollbackBatchGuests(created.Items); rollbackErr != nil {
+					msg += fmt.Sprintf("; rollback failed: %v", rollbackErr)
+				} else if rolledBack > 0 {
+					msg += fmt.Sprintf("; rolled back %d guest(s)", rolledBack)
+				}
+			}
 			task.Update(id, func(t *task.Task) {
 				t.State = task.StateFailed
 				t.Error = msg
@@ -514,7 +598,17 @@ func runBatch(id, auditUser, owner string, req batchRequest, names []string) {
 		}
 		inst := compute.NewInstance(*dom)
 		dom.Free()
-		saveInstanceMeta(&inst, owner, req.Labels, req.Template.Lifecycle)
+		if err := saveInstanceMeta(&inst, owner, req.Labels, req.Template.Lifecycle, req.Template.ExpiresAt); err != nil {
+			if _, reclaimErr := reclaimGuest(inst.Name, true); reclaimErr != nil {
+				libstar.Warn("instance.batch %s: rollback: %v", inst.Name, reclaimErr)
+			}
+			task.Update(id, func(t *task.Task) {
+				t.State = task.StateFailed
+				t.Error = fmt.Sprintf("track %s: %v", inst.Name, err)
+				t.Progress = i * 100 / len(names)
+			})
+			return
+		}
 		publishInstanceEvent("instance.created", auditUser, inst)
 		task.Update(id, func(t *task.Task) {
 			t.Items = append(t.Items, inst.Name)

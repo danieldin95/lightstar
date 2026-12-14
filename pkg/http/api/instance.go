@@ -495,8 +495,12 @@ func CanAccessInstance(user *schema.User, uuid, name string) bool {
 	return ok && meta.Owner == user.Name
 }
 
+// listGuestDomains is a variable so tests can list a fixed set of guests
+// without a hypervisor.
+var listGuestDomains = compute.ListDomains
+
 func (ins Instance) GetByUser(user *schema.User, list *schema.ListInstance) {
-	domains, err := compute.ListDomains()
+	domains, err := listGuestDomains()
 	if err != nil {
 		return
 	}

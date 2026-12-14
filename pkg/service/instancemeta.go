@@ -23,6 +23,9 @@ type InstanceMeta struct {
 	// Lifecycle is schema.LifecycleEphemeral or LifecyclePersistent. Older
 	// records leave it empty, which reads as the default ephemeral guest.
 	Lifecycle string `json:"lifecycle,omitempty"`
+	// ExpiresAt is the RFC3339 instant the janitor may reclaim the guest; an
+	// empty value never expires.
+	ExpiresAt string `json:"expiresAt,omitempty"`
 }
 
 func (m InstanceMeta) Clone() InstanceMeta {
@@ -156,4 +159,5 @@ func (m InstanceMeta) Apply(inst *schema.Instance) {
 	if inst.Lifecycle == "" {
 		inst.Lifecycle = schema.LifecycleEphemeral
 	}
+	inst.ExpiresAt = m.ExpiresAt
 }

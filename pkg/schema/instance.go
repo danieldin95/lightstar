@@ -87,10 +87,17 @@ type Instance struct {
 	// Lifecycle is LifecycleEphemeral (default) or LifecyclePersistent; see
 	// NormalizeLifecycle. It is not part of the domain XML.
 	Lifecycle string `json:"lifecycle,omitempty"`
+	// ExpiresAt is the RFC3339 instant the janitor may reclaim the guest. An
+	// empty value never expires; the create request may set it directly or
+	// through TTL.
+	ExpiresAt string `json:"expiresAt,omitempty"`
 
 	// Creation hints used by the v1 API; they are not desired state.
 	Template string `json:"template,omitempty"`
 	Clone    string `json:"clone,omitempty"` // linked | full
+	// TTL is a creation hint ("30m"); it is resolved into ExpiresAt at create
+	// time and only ExpiresAt is persisted.
+	TTL string `json:"ttl,omitempty"`
 	// CloudInit is consumed at creation time to build the seed ISO.
 	CloudInit *CloudInit `json:"cloudInit,omitempty"`
 }

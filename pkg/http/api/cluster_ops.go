@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/libstar"
@@ -274,6 +275,11 @@ func localCreateInstance(conf *schema.Instance, owner string) (schema.Instance, 
 		return schema.Instance{}, http.StatusUnprocessableEntity, err
 	}
 	conf.Lifecycle = lifecycle
+	expiresAt, err := schema.ResolveExpiry(time.Now(), conf.TTL, conf.ExpiresAt)
+	if err != nil {
+		return schema.Instance{}, http.StatusUnprocessableEntity, err
+	}
+	conf.ExpiresAt = expiresAt
 	if conf.Template != "" {
 		if status, code, err := applyTemplate(conf); err != nil {
 			return schema.Instance{}, status, fmt.Errorf("%s: %w", code, err)
@@ -291,7 +297,12 @@ func localCreateInstance(conf *schema.Instance, owner string) (schema.Instance, 
 	}
 	defer dom.Free()
 	inst := compute.NewInstance(*dom)
-	saveInstanceMeta(&inst, owner, conf.Labels, conf.Lifecycle)
+	if err := saveInstanceMeta(&inst, owner, conf.Labels, conf.Lifecycle, conf.ExpiresAt); err != nil {
+		if _, reclaimErr := reclaimGuest(inst.Name, true); reclaimErr != nil {
+			libstar.Warn("cluster create %s: rollback: %v", inst.Name, reclaimErr)
+		}
+		return schema.Instance{}, http.StatusInternalServerError, err
+	}
 	publishInstanceEvent("instance.created", owner, inst)
 	return inst, http.StatusCreated, nil
 }

@@ -35,6 +35,8 @@ type StarConfig struct {
 	ClusterInsecure bool          `json:"cluster.insecure"`
 	ClusterProbe    time.Duration `json:"cluster.probe"`
 	ClusterListen   string        `json:"cluster.listen"`
+	// Janitor is the sweep interval for expired guests; zero disables it.
+	Janitor time.Duration `json:"janitor"`
 }
 
 var cfg = StarConfig{
@@ -47,6 +49,7 @@ var cfg = StarConfig{
 	Verbose:       2,
 	ClusterProbe:  30 * time.Second,
 	ClusterListen: "0.0.0.0:10011",
+	Janitor:       30 * time.Second,
 }
 
 func pprof(file string) {
@@ -85,6 +88,7 @@ func main() {
 	flag.BoolVar(&cfg.ClusterInsecure, "cluster:insecure", false, "skip TLS verification for remote nodes (lab only).")
 	flag.DurationVar(&cfg.ClusterProbe, "cluster:probe", cfg.ClusterProbe, "interval between node probes.")
 	flag.StringVar(&cfg.ClusterListen, "cluster:listen", env("LIGHTSTAR_CLUSTER_LISTEN", cfg.ClusterListen), "the address the PolarStar dashboard listens on, empty disables it.")
+	flag.DurationVar(&cfg.Janitor, "janitor", cfg.Janitor, "interval between expiry sweeps for guests with a TTL; 0 disables the janitor.")
 	flag.Parse()
 
 	libstar.PreNotify()
@@ -125,6 +129,8 @@ func main() {
 		os.Exit(1)
 	}
 	_, _ = network.SetHyper(cfg.Hyper)
+	// Reclaim guests whose TTL passed; a zero interval keeps it off.
+	api.StartInstanceJanitor(cfg.Janitor)
 	api.SetClusterTLS(cfg.ClusterCA, cfg.ClusterInsecure)
 	api.SetClusterProbeInterval(cfg.ClusterProbe)
 	// Configure cert and auth.
