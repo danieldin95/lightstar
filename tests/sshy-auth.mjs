@@ -316,10 +316,15 @@ expectCode("missing session id", () => K.buildUserAuthRequest({username: "u", se
         page.indexOf("combinedJS.comb.js") < page.indexOf("ls-sshkey.js") &&
         page.indexOf("ls-sshkey.js") < page.indexOf("ls-authkey.js"));
     ok("index.html defers scripts", (page.match(/defer/g) || []).length >= 4);
+    ok("index.html brands PolarStar when node is set",
+        page.includes("PolarStar WebSSH") && page.includes("polarstar-favicon.svg") &&
+        page.includes("/static/images/favicon.svg"));
     const keyModule = await load(join(staticDir, "js/ls-sshkey.js"));
     ok("key module exposes the parser", /parsePrivateKey/.test(keyModule) && /buildUserAuthRequest/.test(keyModule));
     const ui = await load(join(staticDir, "js/ls-authkey.js"));
     ok("login card offers both methods", /data-method="password"/.test(ui) && /data-method="key"/.test(ui));
+    ok("login card uses the PolarStar brand for manager consoles",
+        ui.includes("PolarStar WebSSH") && ui.includes('get("node")'));
 }
 
 console.log(failures === 0 ? `PASS ${checks} checks` : `${failures} of ${checks} checks failed`);

@@ -21,7 +21,16 @@
 			? "/api/v1/nodes/" + encodeURIComponent(node) + "/proxy/ext/ws/proxy/"
 			: "/ext/ws/proxy/";
 		var wsproxyURL = proto + "://" + host + ":" + port + proxyBase + target
-		document.title = "SSHy - " + target
+		// The node dashboard opens this page without node=; a manager console
+		// carries it and gets the PolarStar tab brand. SSHy overwrites the
+		// title once the terminal starts, so the favicon and login card are the
+		// durable brand cues.
+		document.title = (node ? "PolarStar WebSSH - " : "SSHy - ") + target;
+		var brandIcon = document.createElement("link");
+		brandIcon.rel = "icon";
+		brandIcon.type = "image/svg+xml";
+		brandIcon.href = node ? "/static/images/polarstar-favicon.svg" : "/static/images/favicon.svg";
+		document.head.appendChild(brandIcon);
 	</script>
 	<link rel="stylesheet" href="/static/sshy/css/xterm.css"/>
 	<link rel="stylesheet" href="/static/sshy/css/ls-login.css"/>

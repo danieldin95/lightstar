@@ -116,6 +116,11 @@
     var locale = (navigator.language || navigator.userLanguage || "en").toLowerCase()
         .indexOf("zh") === 0 ? "zh" : "en";
     var T = LANGUAGES[locale];
+    // The manager opens this page with node=<name>; show the manager brand
+    // there and keep the LightStar brand for the node dashboard.
+    if (new URLSearchParams(window.location.search).get("node")) {
+        T.title = "PolarStar WebSSH";
+    }
 
     function text(template, values) {
         var out = template;
