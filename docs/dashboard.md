@@ -570,9 +570,9 @@ password / access-token switch. A `cluster:r` token opens the read-only shell;
 administrators and `cluster:rw` tokens get the write entries. A node token is
 not accepted by the manager API.
 
-Pages are hash routes: `#/cluster`, `#/guests`, `#/networks`, `#/datastores`,
-`#/environments`, `#/catalog`, plus the administrator-only `#/audit` and
-`#/users`. Detail views carry the owning node and the resource: `#/guests/<node>/<uuid>`, `#/networks/<node>/<name>`,
+Pages are hash routes: `#/dashboard` (the default), `#/cluster`, `#/guests`,
+`#/networks`, `#/datastores`, `#/environments`, `#/catalog`, plus the
+administrator-only `#/audit` and `#/users`. Detail views carry the owning node and the resource: `#/guests/<node>/<uuid>`, `#/networks/<node>/<name>`,
 `#/datastores/<node>/<name>` and `#/environments/<name>`. Old `#/automation`
 links redirect to `#/catalog`; the short-lived
 `#/automation?tab=environments` URL redirects to the standalone Environments
@@ -580,13 +580,14 @@ page.
 
 ### Navigation rail
 
-The left rail lists, in order, **Cluster**, **Guests**, **Networks**,
-**Datastores**, **Environments**, **Catalog** and — for administrators only —
-**Audit** and **Users**. Each entry carries one counter that refreshes every 30
-seconds, right after boot and again after a successful change: cluster shows
-ready nodes over the registered total (for example `3/4`), guests shows running
-over the aggregated total, networks shows active over the total, catalog shows
-the combined template and image counts, audit shows the number of audit records,
+The left rail lists, in order, **Dashboard**, **Cluster**, **Guests**,
+**Networks**, **Datastores**, **Environments**, **Catalog** and — for
+administrators only — **Audit** and **Users**. The Dashboard carries no counter.
+Every other entry carries one counter that refreshes every 30 seconds, right
+after boot and again after a successful change: cluster shows ready nodes over
+the registered total (for example `3/4`), guests shows running over the
+aggregated total, networks shows active over the total, catalog shows the
+combined template and image counts, audit shows the number of audit records,
 and datastores, environments and users show their counts. Counts above 99 render
 `99+` (the node ratio caps at `999+` for the total); the full value is in the
 tooltip. A failed load shows `—` instead of
@@ -600,6 +601,21 @@ unreachable node with its error code, and data served from the stale window adds
 **Data may be stale** after the timestamp; Catalog shows the same banner without
 its own timestamp. The Cluster page instead shows each node's own status and the
 health timestamp. Missing nodes are never silently presented as empty.
+
+### Dashboard page
+
+The Dashboard (`#/dashboard`, the default page) is the manager-wide monitoring
+snapshot. It reads the same aggregate lists as the management pages, so it adds
+no manager endpoint and works for read-only sessions. Eight KPI cards show ready
+nodes over the registered total, running guests over the aggregate, allocated
+vCPU and memory (with the running share), datastore allocation over capacity,
+active networks over the total, and the guest-template / registered-image
+counts; each card links to its management page. Below them, **Node health**
+lists each node's probe state, guest count, version and last-seen time,
+**Guest states** shows the state distribution, **Datastore usage** shows each
+datastore's allocation and capacity, and **Automation inventory** links the
+template, image, deploy-key and environment counts. The page refreshes every 30
+seconds and on demand; the last successful refresh time is shown in the header.
 
 ### Cluster page
 
@@ -810,7 +826,7 @@ remain available to a writer from the row menu (and the owning node's
 
 The **Audit** page (`#/audit`) is administrator-only, like **Users**, and the
 rail entry sits between Catalog and Users. A guest session — or a token owned
-by a guest account — does not see the entry and falls back to `#/cluster` if it
+by a guest account — does not see the entry and falls back to `#/dashboard` if it
 opens the hash (see [Read-only access](#read-only-access)). The page reads the
 manager's own audit trail: the writes the manager performs, including the
 records it attributes to the targeted cluster node, with one row per request.
