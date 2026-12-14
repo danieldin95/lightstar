@@ -719,3 +719,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署：254 `docker-compose.yml`、250 `docker-compose.autotest.yml` 的节点 image 指到新 tag，分别 `docker compose ... up -d --force-recreate lightstar`；`lightstar-libvirtd` 未动。
 - 验证：两节点 healthy，10010 `/api/health` 均返回 `2.0.2`/`55104742`；254 的 `dpdk-es9.01`、`ub24.2` 与 250 的 `ub01` 升级前后保持 `running`；管理面 10011 仍为 `9c6eab31`；`GOCACHE=$PWD/.gocache go test -mod=vendor -run TestFillInstanceDiskVolumes ./pkg/http/api` 通过。
 - 备份/回滚：254 `/root/lightstar-upgrade-20261214-065751/`、250 同路径（compose、容器/镜像 inspect、`virsh-before.txt`）；回滚把节点 image 指回 `...-20261214-061324` 后 force-recreate `lightstar`。
+
+### 11.29 2026-12-14 升级记录：254 管理面 → `...-20261214-070549`（PolarStar 监控仪表盘）
+
+- 主机：254 的**管理面容器**（10011）；节点 254/250 未动（仍为 `...-065751`/`55104742`）。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-070549`（id `936a71ae209a`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `c26bbea1`）。上一管理面 `...-065215`（id `9f215edebfc0`）保留回滚。
+- 内容：新增 `#/dashboard` 并设为默认页。8 个 KPI 卡片（就绪节点、运行客户机、已分配 vCPU/内存、数据存储分配率、活动网络、模板、镜像）＋节点健康表、客户机状态分布、各数据存储用量和自动化资产面板；数据全部来自现有聚合 API，无需新管理面接口，只读会话可见；30 秒自动刷新和手动刷新，页头显示最近刷新时间。导航栏把 Dashboard 放在第一项。
+- 构建/部署：`git archive HEAD`（`c26bbea1`）到 `/root/lightstar-build-20261214-070549/`，`Dockerfile.deploy` + `--build-arg COMMIT=c26bbea1`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
+- 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`c26bbea1`，`/ui/login` 200；镜像内含 `polarstar-dashboard.js`、导航 `data-tab="dashboard"` 和新 i18n 键；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（新增 Dashboard 默认页/KPI/面板断言，guest 回落到只读 Dashboard）；`cluster probe node-250/node-254 recovered`（07:06:49）。
+- 备份/回滚：`/root/polarstar-deploy/20261214-070549/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-065215 lightstar:2.0.2`，再 force-recreate `polarstar`。
