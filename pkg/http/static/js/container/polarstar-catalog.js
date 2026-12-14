@@ -18,9 +18,26 @@ const escapeHtml = (value) => $("<div>").text(value == null ? "" : String(value)
 // Attribute values must also escape quotes; escapeHtml only covers text nodes.
 const escapeAttr = (value) => escapeHtml(value).replace(/"/g, "&quot;");
 
-// The three catalog tables that act on one row. The manager reaches each
-// resource through its node proxy, which addresses the node-local singular
-// name; the background tasks feed stays read-only even for a writer.
+// Unique non-empty values in their original order; used to fold the selected
+// rows into one copy request per source node.
+const uniqueValues = (values) => {
+    const seen = new Set();
+    const result = [];
+    for (const value of values || []) {
+        const text = String(value == null ? "" : value);
+        if (text === "" || seen.has(text)) {
+            continue;
+        }
+        seen.add(text);
+        result.push(text);
+    }
+    return result;
+};
+
+// The three catalog tables with a per-row action menu. The manager reaches
+// each resource through its node proxy, which addresses the node-local
+// singular name; the tasks feed has no row menu but can delete finished
+// records through a batch.
 const CATALOG_ACTIONS = {
     templates: "template",
     images: "image",
@@ -92,13 +109,20 @@ export class Catalog extends Container {
         this.seq = 0;
         this.alive = true;
         this.onHash = () => this.syncRoute();
-        // Catalog distribute dialog state: the row being copied, the node
-        // list, the followed task id and its poll timer. distributeStarted
+        // The selection feeds the batch bar. Rows are keyed by owning node and
+        // resource name (task id on the tasks tab), so a reload, a tab switch
+        // or a filter change can never act on a row that is no longer listed.
+        this.selection = new Map();
+        this.batchBusy = false;
+        // Catalog distribute dialog state: the rows being copied, the node
+        // list, the followed tasks and their poll timers. distributeStarted
         // marks that a task was submitted so the close handler refreshes the
         // table and the rail counters.
         this.distributeTarget = null;
         this.distributeNodes = [];
-        this.distributeTaskId = "";
+        this.distributeTaskIds = [];
+        this.distributeTaskItems = [];
+        this.distributeJob = 0;
         this.distributeTimer = 0;
         this.distributeStarted = false;
         // Row actions (distribute / download / delete) are cluster writes:
@@ -141,6 +165,9 @@ export class Catalog extends Container {
         $(this.id("#catalog-refresh")).off("click").on("click", () => this.load());
         $(this.id("#catalog-filter")).off("input").on("input", (e) => {
             this.needle = String($(e.currentTarget).val() || "").trim().toLowerCase();
+            // A filtered-out row must not stay in a batch: clear the selection
+            // with the visible set, like the other PolarStar lists.
+            this.clearSelection();
             this.renderTable();
         });
         // Resource detail is read-only and open to every signed-in viewer. The
@@ -178,6 +205,27 @@ export class Catalog extends Container {
             this.bindAddImage();
             this.bindAddTemplate();
             this.bindAddSecret();
+            // Selection and the batch bar are delegated from the stable page
+            // card: the table head and body are replaced on every load.
+            $(this.id("#catalog-page-card"))
+                .off("change.polarstar", "#catalog-select-all")
+                .on("change.polarstar", "#catalog-select-all", (e) => {
+                    this.selectPage($(e.currentTarget).prop("checked"));
+                })
+                .off("change.polarstar", ".js-select")
+                .on("change.polarstar", ".js-select", (e) => {
+                    this.toggleSelect($(e.currentTarget));
+                })
+                .off("click.polarstar", "#catalog-batch-buttons [data-batch-action]")
+                .on("click.polarstar", "#catalog-batch-buttons [data-batch-action]", (e) => {
+                    e.preventDefault();
+                    this.startBatch(String($(e.currentTarget).attr("data-batch-action") || ""));
+                })
+                .off("click.polarstar", "#catalog-batch-clear")
+                .on("click.polarstar", "#catalog-batch-clear", (e) => {
+                    e.preventDefault();
+                    this.clearSelection();
+                });
             $(this.id("#catalog-distribute-submit")).off("click.polarstar").on("click.polarstar", () => this.submitDistribute());
             $(this.id("#catalog-distribute-close")).off("click.polarstar").on("click.polarstar", () => this.closeDistribute());
             $(this.id("#catalog-distribute-modal"))
@@ -220,6 +268,7 @@ export class Catalog extends Container {
         }
         this.tab = tab;
         this.needle = "";
+        this.selection.clear();
         const filter = $(this.id("#catalog-filter"));
         if (filter.length) {
             filter.val("");
@@ -232,6 +281,9 @@ export class Catalog extends Container {
         this.items = [];
         this.errors = [];
         this.partial = false;
+        // A reload changes the rows under the selection; never carry a batch
+        // across it.
+        this.clearSelection();
         this.renderTabs();
         this.renderTable(I18N.i("loading"));
         const done = (resp) => {
@@ -272,35 +324,50 @@ export class Catalog extends Container {
     }
 
     // ---- catalog distribute ----------------------------------------------
-    // Distribute copies one row (the deploy key, image or template that was
-    // clicked) from the node that owns it to one other node. The manager
-    // starts a cluster task and the dialog follows it every second, showing
-    // the stage, the item list and the per-status summary until the task ends.
+    // Distribute copies the selected rows (deploy keys, images or templates)
+    // from the nodes that own them to one other node. A selection may span
+    // source nodes, so the manager gets one cluster task per source and the
+    // dialog follows them in turn, accumulating the item list and the final
+    // created/skipped/failed summary.
 
-    // openDistribute takes the row identity of the resource to copy; the
-    // row's node is the source and every other registered node is a target.
     openDistribute(node, name) {
-        if (!this.writer || !node || !name || !CATALOG_DISTRIBUTE[this.tab]) {
-            return;
-        }
         const item = this.detailItemFor(node, name);
         if (!item) {
             return;
         }
-        this.distributeTarget = {tab: this.tab, item: item};
+        this.openDistributeItems([item]);
+    }
+
+    openDistributeBatch(items) {
+        this.openDistributeItems(items);
+    }
+
+    // openDistributeItems is also the reopen entry point: Bootstrap queues a
+    // show behind a running hide transition, so the state is rebuilt first.
+    openDistributeItems(items) {
+        if (!this.writer || !CATALOG_DISTRIBUTE[this.tab]) {
+            return;
+        }
+        const list = (Array.isArray(items) ? items : []).filter((item) => item && item.node && item.name);
+        if (list.length === 0) {
+            return;
+        }
+        this.distributeTarget = {tab: this.tab, items: list};
         this.distributeStarted = false;
-        this.distributeTaskId = "";
+        this.distributeTaskIds = [];
+        this.distributeTaskItems = [];
+        this.distributeJob += 1;
         this.distributeNodes = [];
         this.stopDistributePolling();
         this.distributeError("");
         $(this.id("#catalog-distribute-title")).text(I18N.i(CATALOG_DISTRIBUTE[this.tab]));
-        $(this.id("#catalog-distribute-item")).html(this.distributeItemHTML(item));
+        $(this.id("#catalog-distribute-item")).html(this.distributeItemHTML(list));
         $(this.id("#catalog-distribute-datastore-group")).toggleClass("d-none", this.tab === "secrets");
         $(this.id("#catalog-distribute-form")).removeClass("d-none");
         $(this.id("#catalog-distribute-progress")).addClass("d-none");
         $(this.id("#catalog-distribute-summary")).addClass("d-none").removeClass("alert-success alert-warning").text("");
         $(this.id("#catalog-distribute-items")).empty();
-        $(this.id("#catalog-distribute-task")).text("—");
+        $(this.id("#catalog-distribute-task")).text("—").removeAttr("title");
         $(this.id("#catalog-distribute-bar")).css("width", "0%").attr("aria-valuenow", "0")
             .removeClass("bg-danger").addClass("bg-info");
         $(this.id("#catalog-distribute-stage")).text("—");
@@ -310,39 +377,49 @@ export class Catalog extends Container {
         $(this.id("#catalog-distribute-close")).prop("disabled", false);
         $(this.id("#catalog-distribute-target")).empty()
             .append(new Option(I18N.i("loading nodes"), ""));
-        this.showCatalogModal(this.id("#catalog-distribute-modal"), () => this.openDistribute(node, name));
+        this.showCatalogModal(this.id("#catalog-distribute-modal"), () => this.openDistributeItems(list));
         this.loadDistributeNodes();
     }
 
-    // The source is fixed to the row's node, so the dialog only summarises the
-    // item; a guest template additionally names the image it carries over.
-    distributeItemHTML(item) {
+    // The source nodes are fixed to the selected rows, so the dialog only
+    // summarises them; a guest template additionally names the images it
+    // carries over.
+    distributeItemHTML(items) {
         const tab = this.distributeTarget ? this.distributeTarget.tab : this.tab;
         const label = tab === "templates" ? "template"
             : tab === "images" ? "image" : "deploy key";
-        const rows = [
-            [I18N.i(label), String(item.name || "")],
-            [I18N.i("source node"), String(item.node || "")],
+        const sources = uniqueValues(items.map((item) => item.node));
+        const names = items.map((item) => item.name);
+        const rows = items.length === 1 ? [
+            [I18N.i(label), String(names[0] || "")],
+            [I18N.i("source node"), String(sources[0] || "")],
+        ] : [
+            [I18N.i(label), `${items.length} × ${names.slice(0, 3).join(", ")}${names.length > 3 ? " …" : ""}`],
+            [I18N.i("source node"), sources.join(", ")],
         ];
         const html = rows.map(([key, value]) => `<dt class="col-sm-4">${escapeHtml(key)}</dt>
             <dd class="col-sm-8" style="word-break:break-all">${escapeHtml(value)}</dd>`).join("");
-        const image = tab === "templates" ? String(item.image || "").trim() : "";
-        if (!image) {
+        const images = tab === "templates"
+            ? uniqueValues(items.map((item) => String(item.image || "").trim()).filter(Boolean)) : [];
+        if (images.length === 0) {
             return `<dl class="row small mb-0">${html}</dl>`;
         }
-        const hint = I18N.i("distribute template dependency")
-            .replace("{name}", String(item.name || ""))
-            .replace("{image}", image);
+        const hint = items.length === 1
+            ? I18N.i("distribute template dependency")
+                .replace("{name}", String(items[0].name || ""))
+                .replace("{image}", images[0])
+            : I18N.i("distribute template batch dependency")
+                .replace("{count}", String(images.length));
         return `<dl class="row small mb-1">${html}
             <dt class="col-sm-4">${escapeHtml(I18N.i("image"))}</dt>
-            <dd class="col-sm-8" style="word-break:break-all">${escapeHtml(image)}</dd></dl>
+            <dd class="col-sm-8" style="word-break:break-all">${escapeHtml(images.join(", "))}</dd></dl>
         <p class="text-muted small mb-0">${escapeHtml(hint)}</p>`;
     }
 
-    // The target list comes from the manager's node registry and excludes the
-    // node that owns the item.
+    // The target list comes from the manager's node registry and excludes
+    // every node that owns one of the selected rows.
     loadDistributeNodes() {
-        const source = this.distributeTarget ? String(this.distributeTarget.item.node || "") : "";
+        const sources = this.distributeTarget ? this.distributeTarget.items.map((item) => item.node) : [];
         this.api.nodes((resp) => {
             if (!this.alive || !this.distributeTarget) {
                 return;
@@ -353,13 +430,13 @@ export class Catalog extends Container {
                     name: String(node.name),
                     state: node.status && node.status.state ? String(node.status.state) : "",
                 }));
-            this.fillDistributeTargets(source, "");
+            this.fillDistributeTargets(sources, "");
         }, (err) => {
             if (!this.alive || !this.distributeTarget) {
                 return;
             }
             this.distributeNodes = [];
-            this.fillDistributeTargets(source, "");
+            this.fillDistributeTargets(sources, "");
             this.distributeError(ClusterApi.reason(err || {}));
         });
     }
@@ -368,10 +445,11 @@ export class Catalog extends Container {
         return node.state ? `${node.name} · ${node.state}` : node.name;
     }
 
-    fillDistributeTargets(sourceName, preferred) {
+    fillDistributeTargets(sourceNames, preferred) {
         const target = $(this.id("#catalog-distribute-target"));
         target.empty();
-        const others = this.distributeNodes.filter((node) => node.name !== sourceName);
+        const sources = uniqueValues(Array.isArray(sourceNames) ? sourceNames : [sourceNames]);
+        const others = this.distributeNodes.filter((node) => sources.indexOf(node.name) < 0);
         for (const node of others) {
             target.append(new Option(this.distributeNodeLabel(node), node.name));
         }
@@ -402,23 +480,23 @@ export class Catalog extends Container {
         box.removeClass("d-none").text(String(message));
     }
 
-    // distributeRequestBody selects exactly the clicked row: the manager copies only
-    // the resources whose names are listed, and a template also lists its
-    // image so the target can create the template. The datastore only applies
-    // when image bytes are copied.
-    distributeRequestBody(item, target) {
+    // distributeRequestBody selects exactly the rows of one source node: the
+    // manager copies only the names listed, and a template also lists the
+    // images so the target can create it. The datastore only applies when
+    // image bytes are copied.
+    distributeRequestBody(items, target) {
         const tab = this.distributeTarget ? this.distributeTarget.tab : "";
-        const name = String(item.name || "");
         const names = {};
         const resources = [];
-        const image = tab === "templates" ? String(item.image || "").trim() : "";
-        if (image) {
+        const images = tab === "templates"
+            ? uniqueValues(items.map((item) => String(item.image || "").trim()).filter(Boolean)) : [];
+        if (images.length) {
             resources.push("images");
-            names.images = [image];
+            names.images = images;
         }
         resources.push(tab);
-        names[tab] = [name];
-        const body = {source: String(item.node || ""), target: target, resources: resources, names: names};
+        names[tab] = uniqueValues(items.map((item) => String(item.name || "")));
+        const body = {source: String(items[0].node || ""), target: target, resources: resources, names: names};
         if (tab === "images" || tab === "templates") {
             const datastore = String($(this.id("#catalog-distribute-datastore")).val() || "").trim();
             if (datastore) {
@@ -428,51 +506,116 @@ export class Catalog extends Container {
         return body;
     }
 
+    // A selection may mix source nodes; the manager copy endpoint takes one
+    // source per task, so the rows are grouped and copied one node at a time.
+    distributeGroups(items) {
+        const groups = new Map();
+        for (const item of items) {
+            const source = String(item.node || "");
+            if (!groups.has(source)) {
+                groups.set(source, []);
+            }
+            groups.get(source).push(item);
+        }
+        return Array.from(groups.entries()).map(([source, rows]) => ({source: source, items: rows}));
+    }
+
     submitDistribute() {
-        const item = this.distributeTarget ? this.distributeTarget.item : null;
-        if (!this.writer || !item) {
+        const target = this.distributeTarget;
+        if (!this.writer || !target || target.items.length === 0) {
             return;
         }
-        const source = String(item.node || "");
-        const target = String($(this.id("#catalog-distribute-target")).val() || "");
-        if (!source || !target || source === target) {
+        const sources = uniqueValues(target.items.map((item) => item.node));
+        const destination = String($(this.id("#catalog-distribute-target")).val() || "");
+        if (sources.length === 0 || !destination || sources.indexOf(destination) >= 0) {
             this.distributeError(I18N.i("distribute select target"));
             return;
         }
-        const body = this.distributeRequestBody(item, target);
+        const groups = this.distributeGroups(target.items);
         this.distributeError("");
+        this.distributeTaskIds = [];
+        this.distributeTaskItems = [];
+        this.distributeJob += 1;
+        this.stopDistributePolling();
         $(this.id("#catalog-distribute-form")).addClass("d-none");
         $(this.id("#catalog-distribute-progress")).removeClass("d-none");
         $(this.id("#catalog-distribute-stage")).text(I18N.i("distribute in progress"));
         $(this.id("#catalog-distribute-percent")).text("0%");
+        $(this.id("#catalog-distribute-bar")).css("width", "0%").attr("aria-valuenow", "0");
         $(this.id("#catalog-distribute-submit")).prop("disabled", true);
         $(this.id("#catalog-distribute-close")).prop("disabled", true);
         $(this.id("#catalog-distribute-items")).empty();
         $(this.id("#catalog-distribute-summary")).addClass("d-none").text("");
-        this.api.copyCatalog(body, (resp) => {
-            if (!this.alive) {
+        this.runDistributeGroups(groups, destination, this.distributeJob);
+    }
+
+    async runDistributeGroups(groups, target, job) {
+        const total = groups.length;
+        for (const [index, group] of groups.entries()) {
+            if (!this.distributeActive(job)) {
                 return;
             }
-            resp = resp || {};
-            const taskId = String(resp.taskId || "");
+            let taskId = "";
+            try {
+                const resp = await this.copyCatalog(this.distributeRequestBody(group.items, target));
+                taskId = String((resp && resp.taskId) || "");
+            } catch (err) {
+                if (!this.distributeActive(job)) {
+                    return;
+                }
+                // A single-row request fails before any task exists, so keep
+                // the form usable and the server message visible. A batch
+                // records the failure per row and carries on with the rest.
+                if (total === 1) {
+                    this.distributeFormError(this.distributeReason(err));
+                    return;
+                }
+                for (const item of group.items) {
+                    this.distributeTaskItems.push(
+                        `${this.distributeTabLabel()}/${item.name}: failed: ${this.distributeReason(err)}`);
+                }
+                continue;
+            }
             if (!taskId) {
-                this.distributeFormError(I18N.i("failed"));
-                return;
+                if (total === 1) {
+                    this.distributeFormError(I18N.i("failed"));
+                    return;
+                }
+                for (const item of group.items) {
+                    this.distributeTaskItems.push(
+                        `${this.distributeTabLabel()}/${item.name}: failed: ${I18N.i("failed")}`);
+                }
+                continue;
             }
             this.distributeStarted = true;
-            this.distributeTaskId = taskId;
-            $(this.id("#catalog-distribute-task")).text(taskId);
-            this.startDistributePolling(taskId);
-        }, (err) => {
-            if (!this.alive) {
+            this.distributeTaskIds.push(taskId);
+            $(this.id("#catalog-distribute-task")).text(this.distributeTaskIds.join(", "));
+            const task = await this.pollDistributeTask(taskId, job, index, total);
+            if (!task || !this.distributeActive(job)) {
                 return;
             }
-            this.distributeFormError(ClusterApi.reason(err || {}));
+            this.distributeTaskItems.push(...(Array.isArray(task.items) ? task.items : []));
+            // The poll's terminal render already advanced the overall bar for
+            // this group; only the accumulated item list changes here.
+            this.renderDistributeItems(this.distributeTaskItems);
+        }
+        if (!this.distributeActive(job)) {
+            return;
+        }
+        this.renderDistributeItems(this.distributeTaskItems);
+        this.renderDistributeSummary(this.distributeTaskItems, {state: "done"});
+        this.finishDistribute();
+    }
+
+    copyCatalog(body) {
+        return new Promise((resolve, reject) => {
+            this.api.copyCatalog(body, (resp) => resolve(resp || {}),
+                (err) => reject(err || {}));
         });
     }
 
-    // A request failure happens before a task exists: put the form back so the
-    // operator can fix the selection, and keep the server message visible.
+    // A rejected single-row request puts the form back so the operator can fix
+    // the selection, keeping the server message visible.
     distributeFormError(message) {
         $(this.id("#catalog-distribute-progress")).addClass("d-none");
         $(this.id("#catalog-distribute-form")).removeClass("d-none");
@@ -481,62 +624,82 @@ export class Catalog extends Container {
         this.distributeError(message);
     }
 
-    startDistributePolling(taskId) {
-        this.stopDistributePolling();
-        const tick = () => {
-            if (!this.alive || this.distributeTaskId !== taskId) {
-                return;
-            }
-            this.api.task(taskId, (task) => {
-                if (!this.alive || this.distributeTaskId !== taskId) {
+    distributeReason(err) {
+        return ClusterApi.reason(err || {});
+    }
+
+    distributeActive(job) {
+        return this.alive && this.distributeJob === job;
+    }
+
+    // One poll per second per task. The callback resolves with the terminal
+    // task (done/failed), so the group list can continue in order.
+    pollDistributeTask(taskId, job, index, total) {
+        return new Promise((resolve) => {
+            const tick = () => {
+                if (!this.distributeActive(job)) {
+                    resolve(null);
                     return;
                 }
-                task = task || {};
-                this.renderDistributeTask(task);
-                const state = String(task.state || "").toLowerCase();
-                if (state === "done" || state === "failed") {
+                this.api.task(taskId, (task) => {
+                    if (!this.distributeActive(job)) {
+                        resolve(null);
+                        return;
+                    }
+                    task = task || {};
+                    this.renderDistributeTask(task, index, total, this.distributeTaskItems);
+                    const state = String(task.state || "").toLowerCase();
+                    if (state === "done" || state === "failed") {
+                        this.stopDistributePolling();
+                        resolve(task);
+                        return;
+                    }
+                    this.distributeTimer = window.setTimeout(tick, 1000);
+                }, (err) => {
+                    if (!this.distributeActive(job)) {
+                        resolve(null);
+                        return;
+                    }
                     this.stopDistributePolling();
-                    this.finishDistribute();
-                }
-            }, (err) => {
-                if (!this.alive) {
-                    return;
-                }
-                this.stopDistributePolling();
-                this.distributeError(ClusterApi.reason(err || {}));
-                $(this.id("#catalog-distribute-submit")).prop("disabled", false);
-                $(this.id("#catalog-distribute-close")).prop("disabled", false);
-            });
-        };
-        this.distributeTimer = window.setInterval(tick, 1000);
-        tick();
+                    this.distributeError(this.distributeReason(err));
+                    resolve({state: "failed", items: []});
+                });
+            };
+            tick();
+        });
     }
 
     stopDistributePolling() {
         if (this.distributeTimer) {
-            window.clearInterval(this.distributeTimer);
+            window.clearTimeout(this.distributeTimer);
             this.distributeTimer = 0;
         }
     }
 
-    renderDistributeTask(task) {
+    // renderDistributeTask folds the current task into the whole selection:
+    // `finished` groups are complete, so overall progress is one part of the
+    // group count plus the running task's own percentage.
+    renderDistributeTask(task, finished, total, accumulated) {
         const state = String(task.state || "").toLowerCase();
-        const progress = Math.max(0, Math.min(100, Number(task.progress) || 0));
+        const terminal = state === "done" || state === "failed";
+        const taskProgress = Math.max(0, Math.min(100, Number(task.progress) || 0));
+        const overall = total > 0
+            ? Math.max(0, Math.min(100, ((finished + (terminal ? 1 : taskProgress / 100)) / total) * 100))
+            : 0;
+        const percent = Math.round(overall);
         $(this.id("#catalog-distribute-stage")).text(distributeStageLabel(task.stage, state));
-        $(this.id("#catalog-distribute-percent")).text(`${progress}%`);
+        $(this.id("#catalog-distribute-percent")).text(`${percent}%`);
         $(this.id("#catalog-distribute-bar"))
-            .css("width", `${progress}%`)
-            .attr("aria-valuenow", String(progress))
+            .css("width", `${percent}%`)
+            .attr("aria-valuenow", String(percent))
             .toggleClass("bg-danger", state === "failed")
             .toggleClass("bg-info", state !== "failed");
         if (task.target) {
             $(this.id("#catalog-distribute-task")).attr("title", String(task.target));
         }
-        const items = Array.isArray(task.items) ? task.items : [];
+        const items = (Array.isArray(accumulated) ? accumulated : [])
+            .concat(Array.isArray(task.items) ? task.items : []);
         this.renderDistributeItems(items);
-        if (state === "done" || state === "failed") {
-            this.renderDistributeSummary(items, task);
-        }
     }
 
     // Items are data, not markup: escape before injecting and colour the status
@@ -571,7 +734,7 @@ export class Catalog extends Container {
 
     renderDistributeSummary(items, task) {
         const counts = this.distributeCounts(items);
-        const state = String(task.state || "").toLowerCase();
+        const state = String((task && task.state) || "").toLowerCase();
         const text = I18N.i("distribute result")
             .replace("{created}", String(counts.created))
             .replace("{skipped}", String(counts.skipped))
@@ -581,7 +744,7 @@ export class Catalog extends Container {
         box.removeClass("d-none alert-success alert-warning")
             .addClass(bad ? "alert-warning" : "alert-success")
             .text(text);
-        if (bad && task.errorCode) {
+        if (bad && task && task.errorCode) {
             box.attr("title", String(task.errorCode));
         } else {
             box.removeAttr("title");
@@ -589,12 +752,21 @@ export class Catalog extends Container {
     }
 
     finishDistribute() {
-        this.distributeTaskId = "";
+        // A group whose request failed before a task existed never reported
+        // progress; the batch is still over, so the bar settles at 100%.
+        $(this.id("#catalog-distribute-bar")).css("width", "100%").attr("aria-valuenow", "100");
+        $(this.id("#catalog-distribute-percent")).text("100%");
         $(this.id("#catalog-distribute-submit")).addClass("d-none").prop("disabled", false);
         $(this.id("#catalog-distribute-close")).prop("disabled", false);
     }
 
+    distributeTabLabel() {
+        const tab = this.distributeTarget ? this.distributeTarget.tab : this.tab;
+        return tab === "templates" ? "templates" : tab === "images" ? "images" : "secrets";
+    }
+
     closeDistribute() {
+        this.distributeJob += 1;
         this.stopDistributePolling();
         hideModal($(this.id("#catalog-distribute-modal")));
     }
@@ -603,15 +775,393 @@ export class Catalog extends Container {
     // and, once a task was submitted, refreshes the aggregated table and the
     // rail counters so the new catalog state is visible everywhere.
     afterDistributeClosed() {
+        this.distributeJob += 1;
         this.stopDistributePolling();
         this.distributeTarget = null;
         if (!this.distributeStarted) {
             return;
         }
         this.distributeStarted = false;
-        this.distributeTaskId = "";
+        this.distributeTaskIds = [];
+        this.distributeTaskItems = [];
         document.dispatchEvent(new Event("polarstar:stats"));
         this.load();
+    }
+
+    // ---- catalog row selection and batch actions -------------------------
+    // A cluster writer can select any visible row; the batch bar then applies
+    // one action to the eligible selection. The tasks tab is selectable too,
+    // but only finished records can be deleted, matching the node task API.
+
+    selectable() {
+        return this.writer;
+    }
+
+    batchDefinitions() {
+        const distribute = {
+            action: "distribute", label: "distribute", icon: "bi-arrow-left-right",
+            filter: () => true,
+        };
+        const remove = {
+            action: "delete", label: "delete", icon: "bi-trash", danger: true,
+            filter: () => true,
+        };
+        switch (this.tab) {
+        case "templates":
+            return [distribute, remove];
+        case "images":
+            return [{
+                action: "download", label: "download", icon: "bi-download",
+                filter: () => true, refresh: false,
+                run: (item, done) => this.downloadLater(this.imageDownloadHref(item.node, item.name),
+                    `${item.name}.img`, done),
+            }, distribute, remove];
+        case "secrets":
+            return [{
+                action: "download", label: "download public key", icon: "bi-key",
+                filter: () => true, refresh: false,
+                run: (item, done) => this.downloadLater(this.secretPublicKeyHref(item.node, item.name),
+                    `${item.name}.pub`, done),
+            }, distribute, remove];
+        case "tasks":
+            return [{
+                action: "delete", label: "delete", icon: "bi-trash", danger: true,
+                filter: (item) => ["done", "failed"].includes(item.state),
+            }];
+        default:
+            return [];
+        }
+    }
+
+    batchDefinition(action) {
+        return this.batchDefinitions().find((def) => def.action === action) || null;
+    }
+
+    batchButtonsHTML() {
+        return this.batchDefinitions().map((def) => {
+            const tone = def.danger ? "btn-outline-danger" : "btn-outline-dark";
+            return `<button type="button" class="btn ${tone} btn-sm" data-batch-action="${def.action}" disabled>
+                        <i class="bi ${def.icon}" aria-hidden="true"></i>${I18N.i(def.label)}
+                    </button>`;
+        }).join("");
+    }
+
+    // The buttons follow the active tab, so the bar has to be re-rendered with
+    // the tabs while the table is being loaded.
+    renderBatchBar() {
+        const buttons = $(this.id("#catalog-batch-buttons"));
+        if (buttons.length === 0) {
+            return;
+        }
+        buttons.html(this.batchButtonsHTML());
+        this.updateBatchBar();
+    }
+
+    rowKey(row) {
+        const name = row.attr("data-name") || row.attr("data-id") || "";
+        return `${row.attr("data-node") || ""}\u0000${name}`;
+    }
+
+    rowValue(row) {
+        return {
+            node: String(row.attr("data-node") || ""),
+            name: String(row.attr("data-name") || ""),
+            id: String(row.attr("data-id") || ""),
+            state: String(row.attr("data-state") || ""),
+            image: String(row.attr("data-image") || ""),
+        };
+    }
+
+    toggleSelect(input) {
+        const row = input.closest("tr");
+        const key = this.rowKey(row);
+        if (input.prop("checked")) {
+            this.selection.set(key, this.rowValue(row));
+        } else {
+            this.selection.delete(key);
+        }
+        this.updateBatchBar();
+    }
+
+    selectPage(checked) {
+        $(this.id("#catalog-body")).find(".js-select").each((_, element) => {
+            const input = $(element);
+            if (input.prop("disabled")) {
+                return;
+            }
+            const row = input.closest("tr");
+            const key = this.rowKey(row);
+            input.prop("checked", !!checked);
+            if (checked) {
+                this.selection.set(key, this.rowValue(row));
+            } else {
+                this.selection.delete(key);
+            }
+        });
+        this.updateBatchBar();
+    }
+
+    clearSelection() {
+        this.selection.clear();
+        $(this.id("#catalog-select-all")).prop({checked: false, indeterminate: false});
+        $(this.id("#catalog-body")).find(".js-select").prop("checked", false);
+        this.updateBatchBar();
+    }
+
+    eligibleBatchItems(def) {
+        const items = Array.from(this.selection.values());
+        if (!def || typeof def.filter !== "function") {
+            return {items: items, skipped: 0};
+        }
+        const eligible = items.filter((item) => def.filter(item));
+        return {items: eligible, skipped: items.length - eligible.length};
+    }
+
+    updateBatchBar() {
+        const box = $(this.id("#catalog-batch-bar"));
+        if (box.length === 0) {
+            return;
+        }
+        const count = this.selection.size;
+        box.toggleClass("d-none", count === 0);
+        $(this.id("#catalog-batch-count")).text(
+            I18N.i("selected count").replace("{count}", String(count)));
+        $(this.id("#catalog-batch-buttons")).find("[data-batch-action]").each((_, element) => {
+            const button = $(element);
+            const def = this.batchDefinition(String(button.attr("data-batch-action") || ""));
+            const eligible = this.eligibleBatchItems(def).items.length;
+            button.prop("disabled", this.batchBusy || count === 0 || eligible === 0);
+        });
+        const boxes = $(this.id("#catalog-body")).find(".js-select:enabled");
+        const checked = boxes.filter(":checked");
+        const all = $(this.id("#catalog-select-all"));
+        if (all.length > 0) {
+            all.prop({
+                checked: boxes.length > 0 && checked.length === boxes.length,
+                indeterminate: checked.length > 0 && checked.length < boxes.length,
+            });
+        }
+    }
+
+    // The confirmation names the batch by count and the first few rows, so the
+    // operator can recognise the target without a wall of text.
+    batchName(items) {
+        const labels = items.map((item) => item.name || item.id || "—");
+        const shown = labels.slice(0, 3).join(", ");
+        const rest = labels.length > 3 ? ` +${labels.length - 3}` : "";
+        return `${labels.length} × ${shown}${rest}`;
+    }
+
+    startBatch(action) {
+        const def = this.batchDefinition(action);
+        if (!def || this.batchBusy || this.selection.size === 0) {
+            return;
+        }
+        const {items, skipped} = this.eligibleBatchItems(def);
+        if (items.length === 0) {
+            Alert.warn(this.api.tasks, I18N.i("no eligible rows selected"));
+            return;
+        }
+        // Distribute owns its dialog (one task per source node) and deletion
+        // asks once for the whole batch, so neither goes through runBatch.
+        if (action === "distribute") {
+            this.openDistributeBatch(items);
+            return;
+        }
+        if (action === "delete") {
+            this.openRemoveBatch(items);
+            return;
+        }
+        this.runBatch(def, items, skipped);
+    }
+
+    // A batch asks once, then runs sequentially: a slow node should not be
+    // asked for the same operation ten times at once.
+    runBatch(def, items, skipped) {
+        this.batchBusy = true;
+        this.updateBatchBar();
+        let ok = 0;
+        let failed = 0;
+        let firstError = "";
+        const next = (index) => {
+            if (!this.alive) {
+                return;
+            }
+            if (index >= items.length) {
+                this.batchBusy = false;
+                let message = I18N.i("batch result")
+                    .replace("{ok}", String(ok))
+                    .replace("{failed}", String(failed));
+                if (skipped > 0) {
+                    message += ` · ${I18N.i("batch skipped").replace("{count}", String(skipped))}`;
+                }
+                if (failed === 0) {
+                    Alert.success(this.api.tasks, message);
+                } else {
+                    Alert.warn(this.api.tasks, `${message}${firstError ? `: ${firstError}` : ""}`);
+                }
+                if (ok > 0 && this.tab !== "tasks" && def.refresh !== false) {
+                    document.dispatchEvent(new Event("polarstar:stats"));
+                }
+                this.clearSelection();
+                if (def.refresh === false) {
+                    this.updateBatchBar();
+                } else {
+                    this.load();
+                }
+                return;
+            }
+            def.run(items[index], () => {
+                ok += 1;
+                next(index + 1);
+            }, (err, reason) => {
+                failed += 1;
+                if (!firstError) {
+                    firstError = reason || ClusterApi.reason(err || {});
+                }
+                next(index + 1);
+            });
+        };
+        next(0);
+    }
+
+    // Multiple downloads are started one after another so the browser does not
+    // drop all but the first; the row-level anchors stay the direct path.
+    downloadLater(href, filename, done) {
+        window.setTimeout(() => {
+            if (!this.alive) {
+                return;
+            }
+            const anchor = $("<a>").attr("href", href).attr("download", filename)
+                .appendTo(document.body);
+            anchor[0].click();
+            anchor.remove();
+            done();
+        }, 250);
+    }
+
+    // ---- catalog batch removal -------------------------------------------
+    // Resource deletes first run without force; a 409 in_use/protected retries
+    // once after a single batch confirmation, exactly like a single row. Task
+    // deletes never force: the node API already refuses an active task.
+
+    openRemoveBatch(items) {
+        const resource = this.resourceName();
+        const kind = this.tab === "tasks" ? "task" : "resource";
+        if (!this.writer || items.length === 0 || (kind === "resource" && !resource)) {
+            return;
+        }
+        this.removeTarget = {
+            batch: true, kind: kind, resource: resource, force: false,
+            items: items.map((item) => ({
+                node: item.node, name: item.name, id: item.id, state: item.state,
+            })),
+        };
+        $(this.id("#catalog-remove-error")).addClass("d-none").text("");
+        $(this.id("#catalog-remove-title")).text(I18N.i("remove"));
+        $(this.id("#catalog-remove-prompt")).text(I18N.i("are you sure you want to remove"));
+        $(this.id("#catalog-remove-name")).text(this.batchName(items));
+        $(this.id("#catalog-remove-hint")).text(I18N.i(kind === "task" ? "task delete hint" : "catalog remove hint"));
+        $(this.id("#catalog-remove-submit"))
+            .removeClass("d-none").prop("disabled", false).text(I18N.i("remove"));
+        this.showCatalogModal(this.id("#catalog-remove-modal"), () => this.openRemoveBatch(items));
+    }
+
+    submitRemoveBatch(target) {
+        if (this.removeBusy) {
+            return;
+        }
+        this.removeBusy = true;
+        $(this.id("#catalog-remove-submit")).prop("disabled", true);
+        const conflicts = [];
+        let ok = 0;
+        let failed = 0;
+        let firstError = "";
+        const next = (index) => {
+            if (!this.alive) {
+                return;
+            }
+            if (index >= target.items.length) {
+                this.finishRemoveBatch(target, conflicts, ok, failed, firstError);
+                return;
+            }
+            const item = target.items[index];
+            const passed = () => {
+                ok += 1;
+                next(index + 1);
+            };
+            const failedItem = (err, reason) => {
+                const code = this.removeErrorCode(err);
+                if (target.kind === "resource" && !target.force &&
+                    Number(err && err.status) === 409 && (code === "in_use" || code === "protected")) {
+                    conflicts.push(item);
+                } else {
+                    failed += 1;
+                    if (!firstError) {
+                        firstError = `${item.name || item.id}: ${reason || I18N.i("failed")}`;
+                    }
+                }
+                next(index + 1);
+            };
+            if (target.kind === "task") {
+                this.deleteNodeTask(item, passed, failedItem);
+                return;
+            }
+            this.deleteCatalogResource({
+                node: item.node, name: item.name, resource: target.resource, force: target.force,
+            }, failedItem, passed);
+        };
+        next(0);
+    }
+
+    finishRemoveBatch(target, conflicts, ok, failed, firstError) {
+        this.removeBusy = false;
+        if (conflicts.length > 0 && !target.force) {
+            // Ask once more for every resource the node refused; the operator
+            // sees the same force wording as the single-row path.
+            this.removeTarget = {
+                batch: true, kind: target.kind, resource: target.resource, force: true,
+                items: conflicts,
+            };
+            $(this.id("#catalog-remove-error")).addClass("d-none").text("");
+            $(this.id("#catalog-remove-title")).text(I18N.i("force remove"));
+            $(this.id("#catalog-remove-prompt")).text(I18N.i("force remove prompt"));
+            $(this.id("#catalog-remove-name")).text(this.batchName(conflicts));
+            $(this.id("#catalog-remove-hint")).text(I18N.i("force remove hint"));
+            $(this.id("#catalog-remove-submit"))
+                .prop("disabled", false).text(I18N.i("force remove"));
+            return;
+        }
+        this.removeTarget = null;
+        hideModal($(this.id("#catalog-remove-modal")));
+        if (ok > 0 || failed > 0) {
+            let message = I18N.i("batch result")
+                .replace("{ok}", String(ok))
+                .replace("{failed}", String(failed));
+            if (failed === 0) {
+                Alert.success(this.api.tasks, message);
+            } else {
+                Alert.warn(this.api.tasks, `${message}${firstError ? `: ${firstError}` : ""}`);
+            }
+        }
+        if (ok > 0 && target.kind === "resource") {
+            document.dispatchEvent(new Event("polarstar:stats"));
+        }
+        this.clearSelection();
+        this.load();
+    }
+
+    deleteNodeTask(item, done, fail) {
+        const suffix = `/nodes/${encodeURIComponent(item.node)}/proxy/api/v1/task/${encodeURIComponent(item.id)}`;
+        this.api.request("DELETE", suffix, undefined, () => {
+            if (this.alive) {
+                done();
+            }
+        }, (err) => {
+            if (this.alive) {
+                fail(err || {}, ClusterApi.reason(err || {}));
+            }
+        });
     }
 
     // ---- catalog row actions ---------------------------------------------
@@ -751,6 +1301,10 @@ export class Catalog extends Container {
     submitRemove() {
         const target = this.removeTarget;
         if (!target || this.removeBusy) {
+            return;
+        }
+        if (target.batch) {
+            this.submitRemoveBatch(target);
             return;
         }
         this.removeBusy = true;
@@ -1538,6 +2092,7 @@ export class Catalog extends Container {
             tabs.append(link);
         }
         this.renderAddButton();
+        this.renderBatchBar();
     }
 
     // The header create button follows the active tab (templates / images /
@@ -1582,8 +2137,12 @@ export class Catalog extends Container {
 
     columns() {
         const columns = this.baseColumns();
-        // The three resource tables offer row actions to a cluster writer; the
-        // background tasks feed stays read-only for everyone.
+        // A writer can select rows on every tab, including the read-only task
+        // feed (finished records can be deleted in a batch); the three
+        // resource tables additionally render the per-row action menu.
+        if (this.selectable()) {
+            columns.unshift("select");
+        }
         if (this.actionable()) {
             columns.push("actions");
         }
@@ -1643,21 +2202,26 @@ export class Catalog extends Container {
         const body = $(this.id("#catalog-body"));
         const columns = this.columns();
         const head = $(this.id("#catalog-head"));
-        head.html(columns.map((column) => `<th>${escapeHtml(I18N.i(column))}</th>`).join(""));
+        head.html(columns.map((column) => column === "select"
+            ? `<th class="cell-select"><input id="catalog-select-all" type="checkbox"
+                    aria-label="${I18N.i("select all rows")}"></th>`
+            : `<th>${escapeHtml(I18N.i(column))}</th>`).join(""));
         const needle = this.needle;
         const rows = this.items.map((item) => ({item, cells: this.row(item)}))
             .filter(({cells}) => !needle || cells.some((value) => String(value || "").toLowerCase().includes(needle)));
         if (rows.length === 0) {
             body.html(`<tr><td colspan="${columns.length}" class="text-center text-muted py-4">
                 ${escapeHtml(emptyText || I18N.i("no data to display"))}</td></tr>`);
+            this.updateBatchBar();
             return;
         }
         body.html(rows.map(({item, cells}) => this.renderRow(item, cells)).join(""));
+        this.updateBatchBar();
     }
 
     // renderRow keeps the data cells shared. On a resource tab the name opens
-    // the read-only detail dialog (every viewer); the action menu cell and the
-    // row identity needed by it are added only for a writer.
+    // the read-only detail dialog (every viewer); the selection checkbox and
+    // the action menu cell are added only for a writer.
     renderRow(item, cells) {
         const detail = this.detailable();
         const cellsHtml = cells.map((value, index) => {
@@ -1671,17 +2235,36 @@ export class Catalog extends Container {
             }
             return `<td>${text}</td>`;
         }).join("");
-        const attrs = detail
-            ? ` data-node="${escapeAttr(item && item.node)}" data-name="${escapeAttr(item && item.name)}"` : "";
-        if (!this.actionable()) {
-            return `<tr${attrs}>${cellsHtml}</tr>`;
+        const identities = [];
+        if (this.selectable() || detail) {
+            identities.push(` data-node="${escapeAttr(item && item.node)}"`);
         }
-        return `<tr${attrs}>${cellsHtml}<td class="text-nowrap">${this.rowActionsHTML(item)}</td></tr>`;
+        if (this.selectable() && this.tab === "tasks") {
+            identities.push(` data-id="${escapeAttr(item && item.id)}" data-state="${escapeAttr(item && item.state)}"`);
+        } else if (detail || this.selectable()) {
+            identities.push(` data-name="${escapeAttr(item && item.name)}"`);
+        }
+        if (this.selectable() && this.tab === "templates") {
+            identities.push(` data-image="${escapeAttr(item && item.image)}"`);
+        }
+        const attrs = identities.join("");
+        if (!this.selectable()) {
+            return `<tr${attrs}>${cellsHtml}${this.actionable()
+                ? `<td class="text-nowrap">${this.rowActionsHTML(item)}</td>` : ""}</tr>`;
+        }
+        const terminal = this.tab !== "tasks" || ["done", "failed"].includes(String(item && item.state));
+        const select = `<td class="cell-select"><input type="checkbox" class="js-select"
+                aria-label="${escapeAttr(I18N.i("select row"))}"
+                ${terminal ? "" : "disabled"}></td>`;
+        const actions = this.actionable()
+            ? `<td class="text-nowrap">${this.rowActionsHTML(item)}</td>` : "";
+        return `<tr${attrs}>${select}${cellsHtml}${actions}</tr>`;
     }
 
     destroy() {
         this.alive = false;
         this.seq = 0;
+        this.distributeJob += 1;
         this.stopDistributePolling();
         window.removeEventListener("hashchange", this.onHash);
     }
@@ -1719,6 +2302,14 @@ export class Catalog extends Container {
                     </div>
                 </div>
                 <div id="catalog-banner" class="d-none"></div>
+                ${this.selectable() ? `<div id="catalog-batch-bar" class="polarstar-batch d-none" role="region"
+                     aria-label="{{'batch actions' | i}}">
+                    <span id="catalog-batch-count" class="polarstar-batch-count">0</span>
+                    <span id="catalog-batch-buttons" class="btn-group btn-group-sm"></span>
+                    <button id="catalog-batch-clear" type="button" class="btn btn-link btn-sm">
+                        {{'clear selection' | i}}
+                    </button>
+                </div>` : ""}
                 <div class="card-body-tbl">
                     <table class="table table-striped">
                         <thead><tr id="catalog-head"></tr></thead>

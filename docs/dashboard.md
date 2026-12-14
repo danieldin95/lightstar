@@ -768,12 +768,11 @@ creation task is still running.
 
 ### Catalog
 
-The Catalog page is the manager-wide, read-only view of each node's automation
-catalog, with four tabs: **Guest Templates**, **Image Library**, **Deploy Keys**
-and **Task Center**
-(`#/catalog?tab=templates|images|secrets|tasks`). Every row starts with the
-**Node** that owns it, so the aggregate needs no node filter; a search box
-filters the current tab and a refresh button reloads it.
+The Catalog page is the manager-wide view of each node's automation catalog,
+with four tabs: **Guest Templates**, **Image Library**, **Deploy Keys** and
+**Task Center** (`#/catalog?tab=templates|images|secrets|tasks`). Every row
+starts with the **Node** that owns it, so the aggregate needs no node filter; a
+search box filters the current tab and a refresh button reloads it.
 
 | Tab | Columns |
 | --- | --- |
@@ -782,9 +781,30 @@ filters the current tab and a refresh button reloads it.
 | Deploy Keys | node, name, type, fingerprint, created |
 | Task Center | node, ID, operation, target, state, progress, created |
 
-PolarStar only reads the catalog: creating, uploading and deleting templates,
-images and deploy keys stays on the owning node's **Automation Center** (or its
-API).
+A cluster writer (`cluster:rw` or an administrator) also gets a selection
+column, a per-page select-all and a batch bar:
+
+| Tab | Batch actions |
+| --- | --- |
+| Guest Templates | Distribute, Delete |
+| Image Library | Download, Distribute, Delete |
+| Deploy Keys | Download public key, Distribute, Delete |
+| Task Center | Delete (finished tasks only) |
+
+The selection is cleared by a filter change, a tab switch or a reload, so a
+batch never reaches a row that is no longer listed. **Distribute** copies every
+selected row to one target node; a selection may span source nodes, in which
+case the manager runs one cluster task per source and the dialog follows them
+in turn. A guest template also carries the images it references. **Delete**
+asks once for the whole batch and runs the deletes sequentially; a resource the
+node refuses with `in_use` or `protected` is retried after one **Force remove**
+confirmation. The task batch deletes only task records, keeps the guests they
+created, and leaves running tasks unselectable.
+
+A read-only session sees the same rows without the selection column, batch bar
+or per-row action menu. Creating, uploading and downloading individual files
+remain available to a writer from the row menu (and the owning node's
+**Automation Center**).
 
 ### Audit page
 

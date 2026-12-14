@@ -1056,6 +1056,7 @@
   "distribute template": "分发模板",
   "distribute deploy key": "分发部署密钥",
   "distribute template dependency": "模板 {name} 引用了镜像 {image}；目标节点缺少该镜像时会先复制镜像。",
+  "distribute template batch dependency": "所选模板引用了 {count} 个镜像；目标节点缺少这些镜像时会先复制。",
   "source node": "源节点",
   "target node": "目标节点",
   "target datastore": "目标数据存储",

@@ -1056,6 +1056,7 @@
   "distribute template": "Distribute template",
   "distribute deploy key": "Distribute deploy key",
   "distribute template dependency": "Guest template {name} references image {image}; the image is copied first when the target does not have it.",
+  "distribute template batch dependency": "The selected templates reference {count} image(s); each image is copied first when the target does not have it.",
   "source node": "Source node",
   "target node": "Target node",
   "target datastore": "Target datastore",

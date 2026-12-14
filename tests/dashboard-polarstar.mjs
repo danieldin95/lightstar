@@ -461,6 +461,11 @@ const server = createServer(async (req, res) => {
                 defaultCpu: 4, defaultMem: 4096, protected: true,
                 osFamily: "rocky", defaultUser: "root", createdAt: "2026-12-13T11:00:00+08:00",
                 interfaces: [{source: "virbr1", model: "virtio"}]},
+            {node: "node-a", name: "ubuntu-24.10", image: "ubuntu", version: "v1",
+                defaultCpu: 2, defaultMem: 2048, protected: false,
+                osFamily: "ubuntu", defaultUser: "ubuntu", minDisk: "10GiB",
+                createdAt: "2026-12-13T09:00:00+08:00",
+                interfaces: [{source: "virbr0", model: "virtio"}]},
         ]});
         return;
     case "/api/v1/cluster/images":
@@ -506,6 +511,11 @@ const server = createServer(async (req, res) => {
         reply(res, {items: [
             {node: "node-a", id: "t-1", op: "environment.create", target: "env-1",
                 state: "done", progress: 100, createdAt: "2026-12-13T10:00:00+08:00"},
+            {node: "node-a", id: "t-2", op: "image.download", target: "ubuntu",
+                state: "running", progress: 40, createdAt: "2026-12-13T10:10:00+08:00"},
+            {node: "node-b", id: "t-3", op: "instance.create", target: "web-1",
+                state: "failed", progress: 60, createdAt: "2026-12-13T10:20:00+08:00",
+                error: "clone failed"},
         ]});
         return;
     case "/api/audit/meta":
@@ -1254,16 +1264,17 @@ try {
     await click("#create");
     await waitFor("$('#create-modal').hasClass('show') && " +
         "$('#create-env-node option').length === 3 && " +
-        "$('#create-env-template option').length === 2");
+        "$('#create-env-template option').length === 3");
     await check("the environment create dialog offers auto placement and the templates", `
         $('#create-env-node option').first().val() === '' &&
         $('#create-env-node option').first().text().includes('Auto-select node') &&
         $('#create-env-node option').map((i, el) => el.value).get().join(',') === ',node-a,node-b' &&
-        $('#create-env-template option').map((i, el) => el.value).get().join(',') === 'rocky-9,ubuntu-24.04' &&
+        $('#create-env-template option').map((i, el) => el.value).get().join(',') ===
+            'rocky-9,ubuntu-24.04,ubuntu-24.10' &&
         $('#create-env-template option').first().text().includes('node-b') &&
         $('#create-env-clone').val() === 'linked'`);
     await evaluate("$('#create-env-node').val('node-a').trigger('change')");
-    await waitFor("$('#create-env-template option').length === 1 && " +
+    await waitFor("$('#create-env-template option').length === 2 && " +
         "$('#create-env-template').val() === 'ubuntu-24.04'");
     await check("choosing a node narrows the template list to that node", `
         $('#create-env-template option').first().val() === 'ubuntu-24.04'`);
@@ -1368,12 +1379,12 @@ try {
         $('#catalog-tabs .devices-tab[data-tab=environments]').length === 0`);
     await check("Catalog has no node selector and shows node per row", `
         $('#catalog-node').length === 0 &&
-        $('#catalog-head th').first().text().toLowerCase() === 'node' &&
-        $('#catalog-body tr').first().find('td').first().text().includes('node-a')`);
+        $('#catalog-head th').eq(1).text().toLowerCase() === 'node' &&
+        $('#catalog-body tr').first().find('td').eq(1).text().includes('node-a')`);
     await evaluate("$('#catalog-tabs .devices-tab[data-tab=secrets]').click()");
     await waitFor("$('#catalog-body tr').length === 1 && $('#catalog-body').text().includes('ci-key')");
     await check("Catalog deploy keys aggregate across nodes", `
-        $('#catalog-body tr').first().find('td').first().text().includes('node-a') &&
+        $('#catalog-body tr').first().find('td').eq(1).text().includes('node-a') &&
         $('#catalog-body').text().includes('ci-key')`);
     console.log("PASS Catalog aggregates resources with node columns");
 
@@ -1519,6 +1530,88 @@ try {
     await waitFor("$('#catalog-distribute-modal').hasClass('show') === false");
     console.log("PASS catalog distribute surfaces the server validation error in the dialog");
 
+    // ---- catalog batch selection (administrator) -------------------------
+    // The four catalog tabs select rows for a batch bar. A writer can select
+    // across node and resources; the batch asks once, then runs the action for
+    // each eligible row.
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=templates]').click()");
+    await waitFor("$('#catalog-tabs .devices-tab[data-tab=templates]').hasClass('is-active') && " +
+        "$('#catalog-body').text().includes('ubuntu-24.10')");
+    await check("catalog tables lead with a selection column and a hidden batch bar", `
+        $('#catalog-head th').eq(0).find('#catalog-select-all').length === 1 &&
+        $('#catalog-body .js-select').length === 3 &&
+        $('#catalog-batch-bar').hasClass('d-none') &&
+        $('#catalog-batch-count').text() === '0 selected'`);
+    await evaluate(`(() => {
+        $('#catalog-body .js-select').eq(0).prop('checked', true).trigger('change');
+        $('#catalog-body .js-select').eq(2).prop('checked', true).trigger('change');
+        return true;
+    })()`);
+    await waitFor("$('#catalog-batch-count').text() === '2 selected' && " +
+        "!$('#catalog-batch-bar').hasClass('d-none')");
+    await check("selecting rows enables the eligible batch actions", `
+        $('#catalog-batch-count').text() === '2 selected' &&
+        $('[data-batch-action=distribute]').prop('disabled') === false &&
+        $('[data-batch-action=delete]').prop('disabled') === false`);
+    await click("#catalog-batch-buttons [data-batch-action=distribute]");
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') && " +
+        "$('#catalog-distribute-target option').length === 1");
+    await check("a batch distribute names the selection and its shared source", `
+        $('#catalog-distribute-title').text() === 'Distribute template' &&
+        $('#catalog-distribute-item').text().includes('2 × ubuntu-24.04, ubuntu-24.10') &&
+        $('#catalog-distribute-item').text().includes('node-a') &&
+        $('#catalog-distribute-target').val() === 'node-b'`);
+    await click("#catalog-distribute-submit");
+    {
+        const wanted = (item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/catalog/copy" &&
+            item.body.includes('"templates":["ubuntu-24.04","ubuntu-24.10"]');
+        const tally = await waitRequests((items) => items.some(wanted), "batch template copy POST");
+        const payload = JSON.parse(tally.filter(wanted).pop().body);
+        assert.equal(payload.source, "node-a");
+        assert.equal(payload.target, "node-b");
+        assert.deepEqual(payload.resources, ["images", "templates"]);
+        assert.deepEqual(payload.names, {
+            images: ["ubuntu"], templates: ["ubuntu-24.04", "ubuntu-24.10"],
+        });
+    }
+    await waitFor("!$('#catalog-distribute-summary').hasClass('d-none') && " +
+        "$('#catalog-distribute-submit').hasClass('d-none')");
+    const templatesBeforeClose = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+        "GET", "/api/v1/cluster/templates");
+    await click("#catalog-distribute-close");
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') === false");
+    await waitRequests((tally) => count(tally, "GET", "/api/v1/cluster/templates") > templatesBeforeClose,
+        "catalog template reload after the batch distribute");
+    console.log("PASS a batch distribute posts every selected template once per source node");
+
+    await evaluate(`(() => {
+        $('#catalog-body .js-select').eq(0).prop('checked', true).trigger('change');
+        $('#catalog-body .js-select').eq(2).prop('checked', true).trigger('change');
+        return true;
+    })()`);
+    await waitFor("$('#catalog-batch-count').text() === '2 selected'");
+    await click("#catalog-batch-buttons [data-batch-action=delete]");
+    await waitFor("$('#catalog-remove-modal').hasClass('show')");
+    await check("a batch delete names the selection once", `
+        $('#catalog-remove-title').text() === 'Remove' &&
+        $('#catalog-remove-name').text() === '2 × ubuntu-24.04, ubuntu-24.10' &&
+        $('#catalog-remove-prompt').text().includes('Are you sure you want to remove')`);
+    await click("#catalog-remove-submit");
+    {
+        const tally = await waitRequests((items) => items.filter((item) => item.method === "DELETE" &&
+            item.path.includes("/proxy/api/v1/template/ubuntu-")).length === 2,
+            "batch template delete");
+        const hits = tally.filter((item) => item.method === "DELETE" &&
+            item.path.includes("/proxy/api/v1/template/ubuntu-"));
+        assert.equal(hits[0].path, "/api/v1/nodes/node-a/proxy/api/v1/template/ubuntu-24.04");
+        assert.equal(hits[1].path, "/api/v1/nodes/node-a/proxy/api/v1/template/ubuntu-24.10");
+    }
+    await waitFor("$('#catalog-remove-modal').hasClass('show') === false && " +
+        "$('#lightstar-toast').text().includes('2 succeeded, 0 failed')");
+    await waitFor("$('#catalog-batch-bar').hasClass('d-none')");
+    console.log("PASS a batch delete removes every selected row and clears the selection");
+
     // ---- catalog row actions (administrator) -----------------------------
     // Deploy keys, images and templates can be downloaded or removed one row
     // at a time through the manager's node proxy. Deletes that the node refuses
@@ -1645,11 +1738,38 @@ try {
     console.log("PASS in-use image delete retries with force after the second confirmation");
 
     await evaluate("$('#catalog-tabs .devices-tab[data-tab=tasks]').click()");
-    await waitFor("$('#catalog-body').text().includes('environment.create')");
-    await check("the background tasks tab stays read-only", `
+    await waitFor("$('#catalog-body').text().includes('environment.create') && " +
+        "$('#catalog-body').text().includes('image.download')");
+    await check("the background tasks tab stays row-action free but is selectable", `
         $('#catalog-head th').last().text() !== 'Actions' &&
-        $('#catalog-body .table-row-more').length === 0`);
-    console.log("PASS catalog tasks tab has no row actions");
+        $('#catalog-body .table-row-more').length === 0 &&
+        $('#catalog-head th').eq(0).find('#catalog-select-all').length === 1 &&
+        $('#catalog-body .js-select').length === 3 &&
+        $('#catalog-body .js-select:disabled').length === 1`);
+    await evaluate("$('#catalog-select-all').prop('checked', true).trigger('change')");
+    await waitFor("$('#catalog-batch-count').text() === '2 selected' && " +
+        "!$('#catalog-batch-bar').hasClass('d-none')");
+    await check("select-all skips a task that is still running", `
+        $('#catalog-body .js-select').eq(1).prop('disabled') &&
+        $('#catalog-body .js-select').eq(1).prop('checked') === false &&
+        $('[data-batch-action=delete]').prop('disabled') === false`);
+    await click("#catalog-batch-buttons [data-batch-action=delete]");
+    await waitFor("$('#catalog-remove-modal').hasClass('show')");
+    await check("a task batch delete keeps the records-only hint", `
+        $('#catalog-remove-name').text().includes('2 ×') &&
+        $('#catalog-remove-hint').text().includes('Only task records are deleted')`);
+    await click("#catalog-remove-submit");
+    {
+        const wanted = (item) => item.method === "DELETE" &&
+            (item.path === "/api/v1/nodes/node-a/proxy/api/v1/task/t-1" ||
+                item.path === "/api/v1/nodes/node-b/proxy/api/v1/task/t-3");
+        const tally = await waitRequests((items) => items.filter(wanted).length === 2,
+            "batch task delete");
+        assert.equal(tally.filter(wanted).length, 2);
+    }
+    await waitFor("$('#catalog-remove-modal').hasClass('show') === false && " +
+        "$('#lightstar-toast').text().includes('2 succeeded, 0 failed')");
+    console.log("PASS finished tasks can be deleted in a batch without touching running ones");
 
     // ---- catalog create + detail dialogs (administrator) -----------------
     // The background-tasks tab has no create action; each resource tab shows
@@ -2356,7 +2476,10 @@ try {
         $('#catalog-add-button').length === 0 &&
         $('#catalog-add-image-modal').length === 0 &&
         $('#catalog-add-template-modal').length === 0 &&
-        $('#catalog-add-secret-modal').length === 0`);
+        $('#catalog-add-secret-modal').length === 0 &&
+        $('#catalog-batch-bar').length === 0 &&
+        $('#catalog-body .js-select').length === 0 &&
+        $('#catalog-head #catalog-select-all').length === 0`);
     // Row actions are cluster writes: none of the three resource tabs may
     // render the Actions column, the more menu or the row identity attributes.
     for (const tab of ["templates", "images", "secrets"]) {
