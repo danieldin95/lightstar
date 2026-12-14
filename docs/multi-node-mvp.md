@@ -746,3 +746,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 构建/部署：`git archive HEAD`（`0929eaf8`）到 `/root/lightstar-build-20261214-083000/`，`Dockerfile.deploy` + `--build-arg COMMIT=0929eaf8`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
 - 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`0929eaf8`，`/ui/login` 200；镜像内 `cluster.js` 含 `node-batch-bar`/`batchDefinitions`/`node-select-all`；浏览器套件中节点批量用例通过（批量栏初始隐藏、按状态启用按钮、批量停用一次执行、批量移除两个节点）；`cluster probe node-250/node-254 recovered`（08:31:01）。
 - 备份/回滚：`/root/polarstar-deploy/20261214-083000/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-071331 lightstar:2.0.2`，再 force-recreate `polarstar`。
+
+### 11.32 2026-12-14 更新记录：254 节点对齐 `...-20261214-093738`
+
+- 背景：254 管理面已在 09:38 重建到 `...-20261214-093738`，节点容器仍是 08:58 的 `...-20261214-085658`；本次只把节点对齐到同一构建。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-093738`（id `b50e875f87ce`；版本 `2.0.2`，内嵌 commit `04aa4dea-dashboard-38471dcc`）。上一节点 `...-20261214-085658`（id `4aa88b356885`）保留回滚；管理面未重启。
+- 部署：`/opt/lightstar/docker-compose.yml` 的节点 image 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar`。
+- 验证：`lightstar` healthy，10010 `/api/health` 与管理面 10011 都返回 `04aa4dea-dashboard-38471dcc`；254 的 `dpdk-es9.01`、`ub24.2` 升级前后保持 `running`；manager 的 250/254 探测正常。
+- 备份/回滚：`/root/lightstar-upgrade-20261214-094535/`（compose、容器/镜像 inspect、`virsh-before.txt`）；回滚把节点 image 指回 `...-20261214-085658` 后 force-recreate `lightstar`。
