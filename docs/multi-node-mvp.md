@@ -579,3 +579,16 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
   - 未授权 `POST /api/v1/cluster/catalog/{copy,sync,nope}` 均返回 401——`/cluster/*` 前缀先鉴权再路由，因此这一步不能区分新旧路由；线上未做带管理员凭据的功能调用，逐条 payload/guest 隔离由本机 mock 的浏览器套件覆盖（203 项 PASS，`browserErrors=0`）。
 - 备份/回滚：`/root/polarstar-deploy/20261214-024415/`（升级前 `docker-compose.yml`(节点镜像 142529)、`docker-compose.polarstar.yml`、`env`、`auth.json`、`session.json`、`nodes.json`、`owners.json`、`containers-before.json`、`images-before.json`、`DEPLOY`）。回滚：恢复该目录 `docker-compose.yml`，`docker tag lightstar:2.0.2-polarstar-20261213-142529 lightstar:2.0.2`，再 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`。
 - 已知边界：旧路径 `/api/v1/cluster/catalog/sync` 不再提供，外部脚本需改到 `/catalog/copy`；`docker compose` 重启瞬间 10010/10011 各中断数秒（VM 不受影响）。
+
+### 11.18 2026-12-14 升级记录：254 → `...-20261214-034358`（卷日期/搜索 + 监控卡片）
+
+- 主机：254（`100.100.5.254`，节点 10010 + 管理面 10011）。250 仍是 `...-20261213-130913`，本批不跟随。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-034358`（id `2b47ea573912`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `0d56cd0e`，工作区干净且已推送到 `origin/master`）。上一镜像 `...-20261214-024415`（id `baefb452e7bf`）保留回滚。
+- 内容（§11.16 之后的三块改动，一条提交 `0d56cd0e`）：
+  - Catalog 分发：同步改为行内逐条 Distribute，接口 `/api/v1/cluster/catalog/copy`（任务 op `cluster.catalog.copy`），旧的 `/catalog/sync` 已删除；
+  - 存储卷：列表新增 **Modified at**（节点对卷路径 `stat` 取 mtime，RFC3339 输出、前端按浏览器时区显示），路径栏新增搜索（名称/类型/渲染日期/原始时间戳，过滤清空批量选择，进入目录重置过滤）；
+  - 监控：Usage trend / Traffic 变成与 Bridge 同款的可点击卡片（内嵌 sparkline），点击打开放大弹窗——完整坐标轴、hover 值、`1h/6h/24h` 切换；stats 接口接受 `?range=`（1h 30s 原始、6h 1min、24h 5min 聚合），datastore 采样保留期扩到 24h，非法 `range` 返回 422 `invalid_range`；manager 校验后透传给节点。顺带修掉 `.modal-lg` 把放大图表压到 400px 宽的问题（`modal.css` 为 `.gu-zoom-dialog` 放开到 `min(94vw,1160px)`，旧版 dashboard 的放大弹窗同时受益）。
+- 部署：rsync 到 `/root/lightstar-build-20261214-034358/`，`sed "/^# syntax=/d" docker/Dockerfile > Dockerfile.deploy` 构建（`--build-arg COMMIT=0d56cd0e`）；`docker tag ... lightstar:2.0.2`；compose 节点镜像指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`。配置未改动。
+- 验证：两容器 healthy；`10010`/`10011` `/api/health` 与 `/ui/login` 均 200；`cluster probe node-250/node-254 recovered`；镜像内静态含 `distribute`（150 处）、`widget/common/metriczoom.js`、i18n 的 `filter volumes`/`modified at`/`click to enlarge`/`time range`；`/usr/bin/polarstar` 含 `invalid_range` 与 `catalog/copy`，内嵌 `commit=0d56cd0e`。
+- 备份/回滚：`/root/polarstar-deploy/20261214-034358/`（升级前 compose/env/nodes/auth/session/owners、容器与镜像 inspect、`DEPLOY`）；回滚：恢复该目录 `docker-compose.yml`（节点镜像 024415），`docker tag lightstar:2.0.2-polarstar-20261214-024415 lightstar:2.0.2`，再 force-recreate 两容器。
+- 已知边界：节点 250 仍是旧版本，`?range=` 会被忽略并回 1h 数据（弹窗选 6h/24h 只拿到 1h 曲线，按钮状态与实际窗口不一致）；要让 250 的长周期真实生效需同步升级。线上仍未用管理员凭据做功能冒烟，交互由本机 mock 的 214 项浏览器断言覆盖。
