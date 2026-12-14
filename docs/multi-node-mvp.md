@@ -627,3 +627,17 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 验证：`polarstar` healthy（镜像 id `cd2101b45598`）；10011 `/api/health` 返回 `2.0.2`/`7098e580` 且 `/ui/login` 200；10010 `/api/health` 200；manager 日志 `cluster probe node-250/node-254 recovered`（05:58:14/15）；线上 `GET /static/js/container/polarstar-catalog.js` 的 sha256 与本机一致，并含 `catalog-batch-bar`。
 - 备份/回滚：`/root/polarstar-deploy/20261214-055704/`（升级前 `docker-compose.yml`、`docker-compose.polarstar.yml`、`env`、`auth.json`、`session.json`、`nodes.json`、`owners.json`、`environments.json`、`cluster.key`、容器与镜像 inspect）。回滚：`docker tag lightstar:2.0.2-polarstar-20261214-054239 lightstar:2.0.2`，再 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`。
 - 说明：节点仍为 `...-034358`；本次只改管理面静态资源，节点不加载 Catalog，无需跟随。线上未用管理员凭据做交互冒烟，批量交互由 `tests/dashboard-polarstar.mjs`（含新增批次用例）覆盖。
+
+### 11.22 2026-12-14 修复记录：Catalog 任务批量删除 403（254/250 节点 → `...-20261214-060205`）
+
+- 现象：Catalog → 任务中心批量删除 11 条已结束任务，全部失败，提示 `0 succeeded, 11 failed: t-376e9a430fd96aea: node rejected the service token`。
+- 根因：任务批量删除通过管理面节点代理 `DELETE /api/v1/nodes/{node}/proxy/api/v1/task/{id}`，代理换用节点的 service token；该 token 的 scope 是 `node:*` 联邦集合（含 `node:instances:rw`），而节点 `TaskDelete` 只接受节点本地 `instance:rw`，于是节点返回 403，代理统一折叠为 `node_auth`/“node rejected the service token”。11 条任务全部在 250（254 节点 `tasks.json` 为空），因此两台节点都需要更新。
+- 修复：提交 `af0b7b83`，`DELETE /api/v1/task/{id}` 同时接受 `instance:rw` 或 `node:instances:rw`；owner 检查保持不变。新增 token 用例覆盖两种 scope，并保留仅 `node:instances:r` 时 403。无需轮换现有 service token。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-060205`（254 id `6392d822977e`；250 经 `docker save | gzip -1 | ssh 250 'gunzip | docker load'`，本地 id `7e30a051cb4a`；版本 `2.0.2`，commit `af0b7b83`）。上一镜像 `...-034358`（254 id `2b47ea573912`，250 id `6fe340c46568`）保留回滚；管理面仍是 `...-055704`/`7098e580`，未重启。
+- 构建基线：`af0b7b83` 的父提交是 `0a30e402`（过期客户机回收/失败批次回滚），因此该镜像也包含 TTL/janitor 能力；升级前两端 `instances.json` 都没有 `expiresAt`，janitor 不会回收任何现有客户机。管理面仍停在 `7098e580`，不包含这批 TTL 代码。
+- 部署：
+  - 254：干净 `git archive HEAD`（`af0b7b83`）到 `/root/lightstar-build-20261214-060205/` 构建，`/opt/lightstar/docker-compose.yml` 的节点 image 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar`；
+  - 250：`/opt/lightstar/docker-compose.autotest.yml` 的 image 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.autotest.yml up -d --force-recreate lightstar`；`lightstar-libvirtd` 未动。
+- 验证：两节点容器 healthy；10010 `/api/health` 均返回 `2.0.2`/`af0b7b83`；254 的 `dpdk-es9.01`、`ub24.2` 与 250 的 `ub01` 在升级前后都保持 `running`；管理面 10011 `/api/health` 仍为 `7098e580`，254 → 250 的 HTTPS 健康检查 200；`GOCACHE=$PWD/.gocache go test -mod=vendor -run 'TestV1TaskDelete|TestTaskDelete' ./pkg/http/api` 通过。
+- 备份/回滚：254/250 各 `/root/lightstar-upgrade-20261214-060205/`（升级前 compose、容器/镜像 inspect、`virsh-before.txt`）。回滚：compose 的节点 image 指回 `...-20261214-034358`，再 `docker compose ... up -d --force-recreate lightstar`（旧镜像仍在两端本机）。
+- 待办：任务记录未删除，可在 Catalog 重试批量删除；管理面代理的错误信息仍会把 403 折叠为“node rejected the service token”，后续可考虑透出节点错误详情。
