@@ -672,3 +672,13 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
   - 250 节点 ID `nid-8a8d96999f29e131` 未变；两角色 janitor 均按默认 30s 启动（无到期项时不写日志）。
 - 备份/回滚：254 `/root/polarstar-deploy/20261214-061324/`（compose/env/conf、容器与镜像 inspect、`DEPLOY`），回滚 = 恢复该 `docker-compose.yml`（节点镜像 060727）并将 `lightstar:2.0.2` 指回 `...-060727` 后 force-recreate 两容器；250 `/root/lightstar-upgrade-20261214-061539/`（两份 compose、inspect、`DEPLOY`），回滚 = 恢复 `docker-compose.autotest.yml` 后 force-recreate `lightstar`。
 - 说明：构建时 254 上运行的 `...-060727` 来自当时的工作区快照，可能包含未提交代码；本次已把两端统一回 origin/master（`af7ed82e`）口径。Catalog 多源批量分发的未提交改动不在本镜像内，提交后再按同一流程升级即可。
+
+### 11.24 2026-12-14 升级记录：254 管理面 → `...-20261214-062746`（客户机来源链接）
+
+- 主机：254 的**管理面容器**（10011）；节点 254/250 保持 `...-20261214-061324`/`af7ed82e` 未动。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-062746`（id `41b31a621fff`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `7213ef87`）。上一管理面镜像 `...-20261214-061324`（id `9a6f6c0d30c8`）保留回滚。
+- 内容：PolarStar 客户机详情的 **Virtual disk → Source** 不再显示 `/lightstar/datastore/01/...` 全路径，改为 `datastore@NN` 并链接到 `#/datastores/<node>/<datastore>`；**Network interface → Source** 用节点的网络列表把 bridge/名称解析成网络名，链接到 `#/networks/<node>/<network>`。无法识别的 source（hostdev、外部 bridge、非 datastore 路径）保持纯文本；完整路径保留在单元格 title 中。
+- 构建：`git archive HEAD`（`7213ef87`）导出到 `/root/lightstar-build-20261214-062746/`，`Dockerfile.deploy` + `--build-arg COMMIT=7213ef87`；工作区里并行会话的未提交 Catalog 改动没有进入镜像。
+- 部署（只动管理面）：`docker tag lightstar:2.0.2-polarstar-20261214-062746 lightstar:2.0.2`，`docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`。
+- 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`7213ef87`，`/ui/login` 200；线上 `polarstar-guest-detail.js` sha256 `00b1199a067f…` 与提交内文件一致；manager 日志 `cluster probe node-250/node-254 recovered`（06:28:47/48）；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过，包含磁盘 `datastore@01` 链接与网络 `#/networks/node-a/net-a` 链接断言。
+- 备份/回滚：`/root/polarstar-deploy/20261214-062746/`（compose/env/conf、节点注册与 cluster.key、polarstar 容器与 `lightstar:2.0.2` 镜像 inspect）。回滚：`docker tag lightstar:2.0.2-polarstar-20261214-061324 lightstar:2.0.2`，再 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`。
