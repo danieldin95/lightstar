@@ -7,7 +7,7 @@
 #
 # Everything lives under ${POLARSTAR_ROOT} (/opt/polarstar by default):
 #
-#   docker build -f docker/Dockerfile -t lightstar:2.0.2 .
+#   docker build -f docker/Dockerfile -t lightstar:2.1.0 .
 #   docker compose -f docker/docker-compose.polarstar.yml up -d
 #
 # The image can be built on the node host and copied over, the manager only
@@ -25,7 +25,7 @@
 # registry, so every node has to be registered again.
 services:
   polarstar:
-    image: lightstar:2.0.2
+    image: lightstar:2.1.0
     # Build in place instead of copying the image from a node host; uncomment
     # to have `docker compose up` build the tag above.
     # build:
@@ -72,7 +72,7 @@ services:
 #     real password afterwards.
 #   - register each node once, from the manager or over the API:
 #
-#       docker exec polarstar startctl \
+#       docker exec polarstar starctl \
 #         --url https://127.0.0.1:10011 --user admin --password <pw> \
 #         cluster node add --name node-a --url https://10.0.0.11:10010 \
 #         --token lst_...

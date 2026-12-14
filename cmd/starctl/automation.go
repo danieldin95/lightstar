@@ -48,7 +48,7 @@ func (c *commands) health() int {
 
 func (c *commands) token(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, "usage: startctl token create|list|whoami|delete ...\n")
+		fmt.Fprint(os.Stderr, "usage: starctl token create|list|whoami|delete ...\n")
 		return 2
 	}
 	switch args[0] {
@@ -60,7 +60,7 @@ func (c *commands) token(args []string) int {
 		return c.tokenWhoami()
 	case "delete":
 		if len(args) != 2 {
-			fmt.Fprint(os.Stderr, "usage: startctl token delete <id>\n")
+			fmt.Fprint(os.Stderr, "usage: starctl token delete <id>\n")
 			return 2
 		}
 		raw, err := c.client.Delete("/api/v1/token/" + args[1])
@@ -106,7 +106,7 @@ func (c *commands) tokenCreate(args []string) int {
 		}
 	}
 	if name == "" {
-		fmt.Fprint(os.Stderr, "usage: startctl token create <name> [--scope <scope>|--group <group>] [--expires <duration>]\n")
+		fmt.Fprint(os.Stderr, "usage: starctl token create <name> [--scope <scope>|--group <group>] [--expires <duration>]\n")
 		return 2
 	}
 	raw, err := c.client.Post("/api/v1/token", map[string]interface{}{
@@ -223,13 +223,13 @@ func (c *commands) tokenWhoami() int {
 
 func (c *commands) task(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, "usage: startctl task show <id>|list|delete <id>\n")
+		fmt.Fprint(os.Stderr, "usage: starctl task show <id>|list|delete <id>\n")
 		return 2
 	}
 	switch args[0] {
 	case "delete":
 		if len(args) != 2 {
-			fmt.Fprint(os.Stderr, "usage: startctl task delete <id>\n")
+			fmt.Fprint(os.Stderr, "usage: starctl task delete <id>\n")
 			return 2
 		}
 		raw, err := c.client.Delete("/api/v1/task/" + url.PathEscape(args[1]))
@@ -244,7 +244,7 @@ func (c *commands) task(args []string) int {
 		return 0
 	case "show":
 		if len(args) != 2 {
-			fmt.Fprint(os.Stderr, "usage: startctl task show <id>\n")
+			fmt.Fprint(os.Stderr, "usage: starctl task show <id>\n")
 			return 2
 		}
 		raw, err := c.client.Get("/api/v1/task/" + args[1])

@@ -2,7 +2,7 @@
 
 > 语言：本文档仅有简体中文版本。
 > 状态：**P1 主体已实现（2026-12-13）**——多节点管理 MVP + 通用写代理 + 聚合读契约 + 审计已落地；P2/P3 尚未开始，P1 剩余项见 §13.1.1。本文其余部分保留目标架构、接口契约与实施阶段描述，现状以[架构说明](architecture.md)、[产品路线图](product-roadmap.md)和代码为准。
-> 基线：LightStar 2.0.2（`VERSION`），2026-12-12。
+> 基线：LightStar 2.1.0（`VERSION`），2026-12-12。
 > 范围：在**单个节点保持完整自治**的前提下，设计多个 LightStar 节点的统一注册、统一视图、统一入口、统一创建与放置、跨节点任务与事件；管理面由**中心化组件 PolarStar** 承担（默认独立部署；小规模/单机验证可用 `-role=both` 同进程形态）。
 > 关联：[架构说明](architecture.md) §1/§6/§8、[多节点自动化与拓扑环境](automation-multi-node.md)、[AI 原生测试与交付架构](ai-native-test-delivery.md)、[产品路线图](product-roadmap.md)、[容器与迁移指南](../docker/README.zh-CN.md)。
 
@@ -48,7 +48,7 @@
 | D7 | 放置确定性可复现 | 硬约束过滤 + 整数打分 + `score → name → id` tie-break；创建前 `admission` 无副作用预检；`placements.json` 记录决策与容量预留 |
 | D8 | 事件只是通知 | manager 作为每节点 SSE 订阅者，维护每节点水位与集群序号 `ce-<seq>`；不保证跨节点全序，丢失用 `stream.reset` 对账 |
 | D9 | 失败不做隐式跨节点重放 | 创建开始后节点失联标记 `outcome:"unknown"`，不做跨节点回滚/重放；**admission 预检失败**（无副作用）可自动换候选（`admissionFallback` 默认 true） |
-| D10 | TLS 校验是 P1 先行子项 | 现状 `InsecureSkipVerify: true`（`pkg/http/api/cluster.go:557`、`cmd/startctl/client.go:37`）必须改为默认校验；该修复独立于多节点功能，先于 P1 功能合入，生产禁止明文 HTTP 与节点 URL 环 |
+| D10 | TLS 校验是 P1 先行子项 | 现状 `InsecureSkipVerify: true`（`pkg/http/api/cluster.go:557`、`cmd/starctl/client.go:37`）必须改为默认校验；该修复独立于多节点功能，先于 P1 功能合入，生产禁止明文 HTTP 与节点 URL 环 |
 | D11 | 明确非目标 | 跨节点热迁移、分布式存储、统一 libvirt 资源池、自研共识/多主、把节点网络合并为全局二层/三层、用 K8s 替代管理面。**受控 overlay 拓扑是唯一例外**：仅自动化拓扑环境按需创建，由 NetworkProvider 编排、P2/P3 分阶段交付（见[多节点自动化与拓扑环境](automation-multi-node.md)） |
 | D12 | 只做增量扩展 | 新端点、新字段；节点本地路径保持不变；节点按**能力**而非版本号降级，滚动升级期间 N/N+1 共存 |
 
@@ -66,10 +66,10 @@
 
 | 能力 | 实现 | 边界 |
 | --- | --- | --- |
-| 单节点管理面 | Dashboard、`startctl` 与 `/api/*`、`/api/v1/*` 完整管理本节点的 VM、网络、存储、镜像、模板、环境、任务与证据 | 资源、用户与审计都属于本节点；任务、事件、指标与端口映射在进程内 |
+| 单节点管理面 | Dashboard、`starctl` 与 `/api/*`、`/api/v1/*` 完整管理本节点的 VM、网络、存储、镜像、模板、环境、任务与证据 | 资源、用户与审计都属于本节点；任务、事件、指标与端口映射在进程内 |
 | 本地身份与授权 | `auth.json` 中的用户、Token 与会话；实例归属在节点本地判定 | 没有管理面↔节点的服务身份、身份断言或授权快照 |
 | 节点事实 | `/api/hyper`、`/api/v1/health`、指标采样、诊断、日志与证据包 | 只描述本节点；没有跨节点的注册表、健康或聚合读 |
-| 单节点客户端 | `startctl --url` 面向一个 LightStar 节点 | 一次只连接一个节点 |
+| 单节点客户端 | `starctl --url` 面向一个 LightStar 节点 | 一次只连接一个节点 |
 | 审计 | 节点本地 `history.json` 记录写操作、认证与控制台 | 没有跨节点关联 ID |
 
 节点本地的这些能力在引入管理面后保持不变，这也是 R1/R2（节点是唯一事实源、管理面可选）的前提。
@@ -139,7 +139,7 @@
 | --- | --- | --- |
 | **node（节点）** | 本地 libvirt/存储/网络/镜像/模板/环境/任务/事件/证据/审计；本地用户与破窗管理；节点事实采集；本地授权终审 | 不感知其他节点；不依赖 manager 运行 |
 | **manager（管理面）** | 由中心化组件 **PolarStar** 承担（默认独立部署）；LightStar 的 `-role=both` 是可选的轻量内置形态。职责：节点注册表与状态机；聚合读与缓存；路由写与身份断言；统一创建与放置；集群任务/事件索引；集群审计 | 不直接操作 libvirt；不读写节点数据文件；不缓存资源权威副本 |
-| **client** | Dashboard、`startctl`、Python SDK、AI Agent/CI | — |
+| **client** | Dashboard、`starctl`、Python SDK、AI Agent/CI | — |
 
 ### 4.2 逻辑架构
 
@@ -616,7 +616,7 @@ sequenceDiagram
 | `node:grants:rw` | 应用 manager 签名的授权快照 | 版本号必须单调 |
 | `node:proxy:r` | 只读代理节点 API（P1 过渡） | P2 起由断言与节点终审收敛 |
 
-当前 MVP 已实现的节点联邦 scope 为 `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`；PolarStar Catalog 通过节点代理读取/管理模板、镜像和部署密钥，因此 `node-service` 预设还包含 `template:r/rw`、`image:r/rw`、`secret:r/rw`。Catalog 列表由 manager 聚合：`/api/v1/cluster/templates`、`/images`、`/secrets`、`/node-tasks`，每条记录带 `node`，因此 UI 不需要节点过滤。创建节点 service token 时可用权限组 `node-service` 一次授予全部（`startctl token create <name> --scope node-service --expires 720h`）。存储池与存储卷删除使用其中的 `node:datastores:rw`（`DELETE /api/v1/node/datastores/{name}`、`DELETE /api/v1/node/datastores/{name}/volumes/{volume}`），目前只由集群页的批量删除调用。升级前签发的节点 service token 缺少新增 scope（含 Catalog 的 `secret:r/rw` 等）时需要重新签发并更新管理面登记；否则管理面转发 Catalog/存储写操作时节点会返回 401/403，管理面显示 `node rejected the service token`。guest/network 的批量操作沿用 token 已有的 `node:instances:rw`/`node:networks:rw`，无需轮换。
+当前 MVP 已实现的节点联邦 scope 为 `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`；PolarStar Catalog 通过节点代理读取/管理模板、镜像和部署密钥，因此 `node-service` 预设还包含 `template:r/rw`、`image:r/rw`、`secret:r/rw`。Catalog 列表由 manager 聚合：`/api/v1/cluster/templates`、`/images`、`/secrets`、`/node-tasks`，每条记录带 `node`，因此 UI 不需要节点过滤。创建节点 service token 时可用权限组 `node-service` 一次授予全部（`starctl token create <name> --scope node-service --expires 720h`）。存储池与存储卷删除使用其中的 `node:datastores:rw`（`DELETE /api/v1/node/datastores/{name}`、`DELETE /api/v1/node/datastores/{name}/volumes/{volume}`），目前只由集群页的批量删除调用。升级前签发的节点 service token 缺少新增 scope（含 Catalog 的 `secret:r/rw` 等）时需要重新签发并更新管理面登记；否则管理面转发 Catalog/存储写操作时节点会返回 401/403，管理面显示 `node rejected the service token`。guest/network 的批量操作沿用 token 已有的 `node:instances:rw`/`node:networks:rw`，无需轮换。
 
 每节点独立 token，只在该节点有效，泄露不横向扩散；管理面侧用现有 `secret.key` 机制加密保存。节点审计记录 `token:<name>`，`GET /api/v1/token/self` 可自检（既有能力）。
 
@@ -624,7 +624,7 @@ sequenceDiagram
 
 用户 token（管理面侧）使用 `cluster:r` / `cluster:rw` 访问 `/api/v1/nodes/*` 与 `/api/v1/cluster/*`；节点 service token 不使用这两个 scope。
 
-**2026-12-13 落地**：管理面授权已按此实现——`GET/HEAD` 需要 `cluster:r`，写操作需要 `cluster:rw`（`admin` scope 或管理员会话仍然全量放行）；预设组 `cluster-read`（展开为 `cluster:r`）与 `cluster-write`（`cluster:r`+`cluster:rw`）可用于 `startctl token create --scope cluster-read`。每条集群响应带 `X-LightStar-Request-Id` 与 `Cache-Control: no-store`。管理面用户 token 与节点 service token 仍是两套独立凭据。
+**2026-12-13 落地**：管理面授权已按此实现——`GET/HEAD` 需要 `cluster:r`，写操作需要 `cluster:rw`（`admin` scope 或管理员会话仍然全量放行）；预设组 `cluster-read`（展开为 `cluster:r`）与 `cluster-write`（`cluster:r`+`cluster:rw`）可用于 `starctl token create --scope cluster-read`。每条集群响应带 `X-LightStar-Request-Id` 与 `Cache-Control: no-store`。管理面用户 token 与节点 service token 仍是两套独立凭据。
   - **角色隔离**：`cluster:*` 是 PolarStar 专用 scope；PolarStar 的 Token API 在 10011 的 `/api/v1/token`，节点 10010 的 Token API 拒绝 `cluster:*`，节点 Dashboard 的 Token 页面不显示 cluster 预设组；PolarStar Token API 同样拒绝节点侧 scope（`instance:*`、`node:*` 等）。因此创建管理面 CI token 必须指向 10011，而不是节点。
 
 ### 9.4 用户身份断言
@@ -766,7 +766,7 @@ data: {"id":"ce-1043","seq":1043,"type":"instance.ready","time":"...",
 ### 11.4 Dashboard 与 CLI
 
 - Dashboard：节点 Dashboard 保持单节点视图与本地语义；**集群视图**（节点卡片/健康、跨节点实例/环境/任务列表、不可达横幅）由 PolarStar 提供。独立 PolarStar Dashboard 使用 PolarStar 标识与 favicon（见[多节点管理 MVP](multi-node-mvp.md) §11.1），节点 Dashboard 保留 LightStar 标识。
-- `startctl`：新增 `startctl cluster node list|add|remove|probe|drain|undrain|maintenance|rotate|quarantine`、`startctl cluster task get/list`、`startctl cluster instance create --placement ...`；现有单节点命令保持兼容。
+- `starctl`：新增 `starctl cluster node list|add|remove|probe|drain|undrain|maintenance|rotate|quarantine`、`starctl cluster task get/list`、`starctl cluster instance create --placement ...`；现有单节点命令保持兼容。
 - AI Agent/CI：统一走 `/api/v1/cluster/*` 与 node 作用域的透传路径；用户 token 需要 `cluster:r` / `cluster:rw`（见 §9.3 与 §14.2 待决策 11）。
 
 ## 12. 部署形态与高可用
@@ -819,11 +819,11 @@ data: {"id":"ce-1043","seq":1043,"type":"instance.ready","time":"...",
 - **facts 契约扩展（第二批）**：节点 `GET /api/v1/node/facts` 支持 `include=catalog,network,secrets`、`fresh`、`timeoutMs`；基础事实缓存 TTL 10s（实例仍 2s），可选块按请求采集；新增 CPU `model/threads/load5`、内存 `availableMiB/usedPercent`、存储 `path/poolState`、`network` 块（NIC 名称/MAC/MTU/链路/驱动，bridge 名称/网络/类型）、`catalog` 镜像/模板名与 `secrets` 仅名称；manager 侧补 `fetchedAt/ageMs/transport`（见 §6.2）。
 - **节点模型与生命周期（第二批）**：注册表支持 `role`/`tenant`/`capacity`/`reserved` 与 `legacy` 标志；`drain`/`maintenance`/`quarantined` 标志持久化并映射 `draining`/`maintenance`/`quarantined` 状态；`POST /api/v1/nodes/{node}/drain|undrain|maintenance|quarantine|release` 已实现；`maintenance` 下读继续、写拒绝（409 `node_maintenance`），`quarantined` 下代理与聚合读均断开，`drain` **当前只改管理面状态**（放置联动属 P2）。
 - **管理面用户 scope（第二批）**：用户 token 支持 `cluster:r`（读）与 `cluster:rw`（写），预设组 `cluster-read`/`cluster-write`；admin 会话与 `admin` scope 不变；集群响应带 `X-LightStar-Request-Id` 与 `Cache-Control: no-store`。
-- **CLI 与 PolarStar Dashboard（第二批）**：`startctl cluster node add|update` 的认证/insecure/role/tenant/capacity 参数、`drain|undrain|maintenance|quarantine|release`、`cluster environments`、`cluster instance get|by-name`；`cluster node list|show` 展示 AUTH/INSECURE 与生命周期状态；Dashboard 节点页支持 auth/insecure/生命周期操作与编辑。PolarStar 自有 Users 页（账号 + Access Tokens，只展示 cluster 预设）、10011 的 `/api/user` 与 Token API 已接入，账号/Token 与节点库相互独立；节点 Token UI 不显示 cluster 预设，节点 API 也拒绝 cluster scope。
+- **CLI 与 PolarStar Dashboard（第二批）**：`starctl cluster node add|update` 的认证/insecure/role/tenant/capacity 参数、`drain|undrain|maintenance|quarantine|release`、`cluster environments`、`cluster instance get|by-name`；`cluster node list|show` 展示 AUTH/INSECURE 与生命周期状态；Dashboard 节点页支持 auth/insecure/生命周期操作与编辑。PolarStar 自有 Users 页（账号 + Access Tokens，只展示 cluster 预设）、10011 的 `/api/user` 与 Token API 已接入，账号/Token 与节点库相互独立；节点 Token UI 不显示 cluster 预设，节点 API 也拒绝 cluster scope。
 
-P1 尚未交付：完整 CLI/Dashboard 覆盖收尾；能力协商扩展（更细的能力→降级矩阵）；TLS 默认校验先行子项（D10，`startctl` 仍默认跳过校验，需 `--verify`）。P2/P3 不变；mTLS 属 P3。
+P1 尚未交付：完整 CLI/Dashboard 覆盖收尾；能力协商扩展（更细的能力→降级矩阵）；TLS 默认校验先行子项（D10，`starctl` 仍默认跳过校验，需 `--verify`）。P2/P3 不变；mTLS 属 P3。
 
-实现位置：`pkg/http/api/cluster.go`、`pkg/http/api/cluster_proxy.go`、`pkg/http/api/cluster_cache.go`、`pkg/http/api/node_facts.go`、`pkg/service/cluster.go`、`pkg/service/tokens.go`、`pkg/http/cluster_ws.go`、`cmd/startctl/cluster.go` 与 `pkg/http/static/js/container/cluster.js`。
+实现位置：`pkg/http/api/cluster.go`、`pkg/http/api/cluster_proxy.go`、`pkg/http/api/cluster_cache.go`、`pkg/http/api/node_facts.go`、`pkg/service/cluster.go`、`pkg/service/tokens.go`、`pkg/http/cluster_ws.go`、`cmd/starctl/cluster.go` 与 `pkg/http/static/js/container/cluster.js`。
 
 ### 13.2 P2：生命周期 + 身份委托 + 统一创建（约 2–3 人月）
 
@@ -962,7 +962,7 @@ manager 端点（`/api/v1/nodes*`、`/api/v1/cluster*`）接受管理员会话�
 | `pkg/http/api/v1.go` 与路由 | 注册 `cluster/*` 端点；能力声明与版本头 |
 | `pkg/http/audit.go`、`pkg/schema/history.go` | 增加 `requestId`/actor/epoch；补 WS 审计 |
 | `pkg/task`、`pkg/event` | 新增集群任务/事件类型与水位持久化；节点侧语义不变 |
-| `pkg/http/static/js/*`、`cmd/startctl` | 集群视图、节点管理、`startctl cluster` 子命令 |
+| `pkg/http/static/js/*`、`cmd/starctl` | 集群视图、节点管理、`starctl cluster` 子命令 |
 | `docs/` | 本文档与架构/路线图交叉引用 |
 
 ### D. 与现有文档的关系

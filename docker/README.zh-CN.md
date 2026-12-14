@@ -57,13 +57,13 @@ LightStar 是一个单一的静态 Go 二进制文件，负责渲染 SPA、暴�
 ### 构建
 
 ```bash
-docker build -f docker/Dockerfile -t lightstar:2.0.2 .
+docker build -f docker/Dockerfile -t lightstar:2.1.0 .
 ```
 
 构建阶段使用 vendor 中的依赖（`-mod=vendor`），并设置 `CGO_ENABLED=0`。
-运行时镜像包含服务端、`startctl` CLI、`virsh`、`qemu-img` 和静态资源。运行
-`docker exec lightstar startctl --help` 可查看可用命令。
-[startctl CLI 指南](../docs/cli.md)涵盖凭据、容器内执行、资源管理和故障排查。
+运行时镜像包含服务端、`starctl` CLI、`virsh`、`qemu-img` 和静态资源。运行
+`docker exec lightstar starctl --help` 可查看可用命令。
+[starctl CLI 指南](../docs/cli.md)涵盖凭据、容器内执行、资源管理和故障排查。
 
 LightStar 在其配置目录下的 `datastores.json` 中记录目录数据存储。首次启动时，
 它会就地导入标准的 libvirt 编号目录存储池，并保留其 UUID 和磁盘路径。已有的
@@ -89,7 +89,7 @@ docker run -d --name lightstar \
   -v /opt/lightstar/data:/lightstar \
   -v /var/lib/libvirt/images:/var/lib/libvirt/images \
   -v /sys/devices:/sys/devices:rw \
-  lightstar:2.0.2
+  lightstar:2.1.0
 ```
 
 也可以使用 compose 文件：它从 `LIGHTSTAR_ROOT`（默认为 `/opt/lightstar`）
@@ -127,7 +127,7 @@ docker run -d --name lightstar --restart unless-stopped \
   -v /opt/lightstar/cert:/var/lightstar/cert \
   -v /lightstar:/lightstar \
   -v /sys/devices:/sys/devices:rw \
-  ghcr.io/danieldin95/lightstar:2.0.2
+  ghcr.io/danieldin95/lightstar:2.1.0
 
 # 3. 从 systemd 单元接管 :10010。
 systemctl stop lightstar && systemctl disable lightstar
@@ -177,7 +177,7 @@ systemctl enable --now lightstar
 bcrypt 哈希和凭据版本，并只打印一次生成的密码：
 
 ```bash
-docker exec lightstar /usr/bin/startctl passwd-reset \
+docker exec lightstar /usr/bin/starctl passwd-reset \
   --conf /etc/lightstar --user admin --generate
 ```
 
@@ -341,11 +341,11 @@ docker compose -f docker/docker-compose.yml \
 # 的 conf/auth.json 拷过来。
 
 # 1. 在节点上创建一个带联邦权限的 service token。
-docker exec lightstar startctl token create polarstar-node \
+docker exec lightstar starctl token create polarstar-node \
   --scope node-service --expires 720h
 
 # 2. 在管理面上登记一次。token 用上一步的输出；nodeId 由首次成功探测回填。
-docker exec polarstar startctl --url https://127.0.0.1:10011 \
+docker exec polarstar starctl --url https://127.0.0.1:10011 \
   --user admin --password '<管理员密码>' \
   cluster node add --name node-a --url https://10.0.0.11:10010 --token lst_...
 ```
@@ -363,7 +363,7 @@ docker exec polarstar startctl --url https://127.0.0.1:10011 \
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:10011/api/health   # 200
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:10011/ui/login     # 200
 docker logs polarstar | grep 'cluster probe'          # node-a ready/recovered
-docker exec polarstar startctl --url https://127.0.0.1:10011 \
+docker exec polarstar starctl --url https://127.0.0.1:10011 \
   --user admin --password '<管理员密码>' cluster node list
 ```
 

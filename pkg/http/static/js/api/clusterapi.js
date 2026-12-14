@@ -275,17 +275,21 @@ export class ClusterApi extends V1Api {
         this.getJSON("/cluster/node-tasks" + this.limitQuery(options), done, fail);
     }
 
-    // Copies (replicates) deploy keys, images and guest templates from one node
-    // to another. The PolarStar Catalog calls it per item: the row's node is the
-    // source and only that resource (plus the image a template references) is
-    // listed in resources/names.
-    // The body is {source, target, resources: ["secrets","images","templates"],
-    // names: {secrets: [], images: [], templates: []}, datastore: ""}.
+    // Distributes deploy keys, images and guest templates to another node. The
+    // PolarStar Catalog sends the whole selection at once: one group per source
+    // node, each listing only the rows that node owns plus the image a template
+    // references.
+    // The body is {target, groups: [{source,
+    // resources: ["secrets","images","templates"],
+    // names: {secrets: [], images: [], templates: []}}], datastore: ""}.
     // resources/names are optional (empty = every resource); datastore only
     // applies to images and an empty value lets the manager pick the target
-    // node's same-name datastore, else its first available one. The manager
-    // answers 202 {taskId, source, target, state:"pending"}; follow the task
-    // with task(id) until its state is done or failed.
+    // node's same-name datastore, else its first available one. A single-source
+    // caller may still send {source, resources, names} instead of groups.
+    // The manager validates the request, then answers 202
+    // {taskId, sources, target, state:"pending"} and copies everything inside
+    // that one task; follow it with task(id) until its state is done or failed.
+    // The task is not cancelled by the request ending, so the dialog may close.
     copyCatalog(body, done, fail) {
         this.postJSON("/cluster/catalog/copy", body, done, fail);
     }

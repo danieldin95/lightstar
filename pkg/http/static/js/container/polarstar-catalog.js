@@ -19,7 +19,7 @@ const escapeHtml = (value) => $("<div>").text(value == null ? "" : String(value)
 const escapeAttr = (value) => escapeHtml(value).replace(/"/g, "&quot;");
 
 // Unique non-empty values in their original order; used to fold the selected
-// rows into one copy request per source node.
+// rows into one group per source node for a single copy request.
 const uniqueValues = (values) => {
     const seen = new Set();
     const result = [];
@@ -115,13 +115,13 @@ export class Catalog extends Container {
         this.selection = new Map();
         this.batchBusy = false;
         // Catalog distribute dialog state: the rows being copied, the node
-        // list, the followed tasks and their poll timers. distributeStarted
-        // marks that a task was submitted so the close handler refreshes the
-        // table and the rail counters.
+        // list and the poll timer of the one manager task that carries the
+        // whole copy. The copy runs on the manager, so the dialog only follows
+        // it and closing the dialog never cancels it. distributeStarted marks
+        // that a request was sent so the close handler refreshes the table and
+        // the rail counters.
         this.distributeTarget = null;
         this.distributeNodes = [];
-        this.distributeTaskIds = [];
-        this.distributeTaskItems = [];
         this.distributeJob = 0;
         this.distributeTimer = 0;
         this.distributeStarted = false;
@@ -326,9 +326,10 @@ export class Catalog extends Container {
     // ---- catalog distribute ----------------------------------------------
     // Distribute copies the selected rows (deploy keys, images or templates)
     // from the nodes that own them to one other node. A selection may span
-    // source nodes, so the manager gets one cluster task per source and the
-    // dialog follows them in turn, accumulating the item list and the final
-    // created/skipped/failed summary.
+    // source nodes, so the request carries one group per source and the manager
+    // copies all of them inside a single cluster task: the dialog submits once
+    // and then only mirrors that task's progress, and the task keeps running
+    // after the dialog is closed.
 
     openDistribute(node, name) {
         const item = this.detailItemFor(node, name);
@@ -354,8 +355,6 @@ export class Catalog extends Container {
         }
         this.distributeTarget = {tab: this.tab, items: list};
         this.distributeStarted = false;
-        this.distributeTaskIds = [];
-        this.distributeTaskItems = [];
         this.distributeJob += 1;
         this.distributeNodes = [];
         this.stopDistributePolling();
@@ -480,23 +479,35 @@ export class Catalog extends Container {
         box.removeClass("d-none").text(String(message));
     }
 
-    // distributeRequestBody selects exactly the rows of one source node: the
+    // distributeGroupBody selects exactly the rows of one source node: the
     // manager copies only the names listed, and a template also lists the
-    // images so the target can create it. The datastore only applies when
-    // image bytes are copied.
-    distributeRequestBody(items, target) {
+    // images so the target can create it.
+    distributeGroupBody(rows) {
         const tab = this.distributeTarget ? this.distributeTarget.tab : "";
         const names = {};
         const resources = [];
         const images = tab === "templates"
-            ? uniqueValues(items.map((item) => String(item.image || "").trim()).filter(Boolean)) : [];
+            ? uniqueValues(rows.map((item) => String(item.image || "").trim()).filter(Boolean)) : [];
         if (images.length) {
             resources.push("images");
             names.images = images;
         }
         resources.push(tab);
-        names[tab] = uniqueValues(items.map((item) => String(item.name || "")));
-        const body = {source: String(items[0].node || ""), target: target, resources: resources, names: names};
+        names[tab] = uniqueValues(rows.map((item) => String(item.name || "")));
+        return {source: String(rows[0].node || ""), resources: resources, names: names};
+    }
+
+    // A selection may mix source nodes. The manager takes one group per source
+    // and copies all of them inside a single cluster task, so the whole
+    // distribute is one request and one task to follow. The datastore only
+    // applies when image bytes are copied.
+    distributeRequestBody(target) {
+        const tab = this.distributeTarget ? this.distributeTarget.tab : "";
+        const items = this.distributeTarget ? this.distributeTarget.items : [];
+        const body = {
+            target: target,
+            groups: this.distributeGroups(items).map((group) => this.distributeGroupBody(group.items)),
+        };
         if (tab === "images" || tab === "templates") {
             const datastore = String($(this.id("#catalog-distribute-datastore")).val() || "").trim();
             if (datastore) {
@@ -506,8 +517,7 @@ export class Catalog extends Container {
         return body;
     }
 
-    // A selection may mix source nodes; the manager copy endpoint takes one
-    // source per task, so the rows are grouped and copied one node at a time.
+    // One entry per source node, in the order the rows were selected.
     distributeGroups(items) {
         const groups = new Map();
         for (const item of items) {
@@ -520,6 +530,11 @@ export class Catalog extends Container {
         return Array.from(groups.entries()).map(([source, rows]) => ({source: source, items: rows}));
     }
 
+    // Submitting answers as soon as the manager has accepted the task (202);
+    // the copy itself continues on the manager. Close stays enabled so the
+    // operator can leave the dialog, the page or the browser: the task keeps
+    // running and is visible in the Task Center. The poll below only mirrors
+    // its progress while the dialog is open.
     submitDistribute() {
         const target = this.distributeTarget;
         if (!this.writer || !target || target.items.length === 0) {
@@ -531,10 +546,11 @@ export class Catalog extends Container {
             this.distributeError(I18N.i("distribute select target"));
             return;
         }
-        const groups = this.distributeGroups(target.items);
         this.distributeError("");
-        this.distributeTaskIds = [];
-        this.distributeTaskItems = [];
+        // The request is about to leave, so a close from here on refreshes the
+        // catalog: the manager may already be copying even when the reply has
+        // not arrived yet.
+        this.distributeStarted = true;
         this.distributeJob += 1;
         this.stopDistributePolling();
         $(this.id("#catalog-distribute-form")).addClass("d-none");
@@ -543,68 +559,28 @@ export class Catalog extends Container {
         $(this.id("#catalog-distribute-percent")).text("0%");
         $(this.id("#catalog-distribute-bar")).css("width", "0%").attr("aria-valuenow", "0");
         $(this.id("#catalog-distribute-submit")).prop("disabled", true);
-        $(this.id("#catalog-distribute-close")).prop("disabled", true);
         $(this.id("#catalog-distribute-items")).empty();
         $(this.id("#catalog-distribute-summary")).addClass("d-none").text("");
-        this.runDistributeGroups(groups, destination, this.distributeJob);
-    }
-
-    async runDistributeGroups(groups, target, job) {
-        const total = groups.length;
-        for (const [index, group] of groups.entries()) {
+        const job = this.distributeJob;
+        this.copyCatalog(this.distributeRequestBody(destination)).then((resp) => {
             if (!this.distributeActive(job)) {
                 return;
             }
-            let taskId = "";
-            try {
-                const resp = await this.copyCatalog(this.distributeRequestBody(group.items, target));
-                taskId = String((resp && resp.taskId) || "");
-            } catch (err) {
-                if (!this.distributeActive(job)) {
-                    return;
-                }
-                // A single-row request fails before any task exists, so keep
-                // the form usable and the server message visible. A batch
-                // records the failure per row and carries on with the rest.
-                if (total === 1) {
-                    this.distributeFormError(this.distributeReason(err));
-                    return;
-                }
-                for (const item of group.items) {
-                    this.distributeTaskItems.push(
-                        `${this.distributeTabLabel()}/${item.name}: failed: ${this.distributeReason(err)}`);
-                }
-                continue;
-            }
+            const taskId = String((resp && resp.taskId) || "");
             if (!taskId) {
-                if (total === 1) {
-                    this.distributeFormError(I18N.i("failed"));
-                    return;
-                }
-                for (const item of group.items) {
-                    this.distributeTaskItems.push(
-                        `${this.distributeTabLabel()}/${item.name}: failed: ${I18N.i("failed")}`);
-                }
-                continue;
-            }
-            this.distributeStarted = true;
-            this.distributeTaskIds.push(taskId);
-            $(this.id("#catalog-distribute-task")).text(this.distributeTaskIds.join(", "));
-            const task = await this.pollDistributeTask(taskId, job, index, total);
-            if (!task || !this.distributeActive(job)) {
+                this.distributeFormError(I18N.i("failed"));
                 return;
             }
-            this.distributeTaskItems.push(...(Array.isArray(task.items) ? task.items : []));
-            // The poll's terminal render already advanced the overall bar for
-            // this group; only the accumulated item list changes here.
-            this.renderDistributeItems(this.distributeTaskItems);
-        }
-        if (!this.distributeActive(job)) {
-            return;
-        }
-        this.renderDistributeItems(this.distributeTaskItems);
-        this.renderDistributeSummary(this.distributeTaskItems, {state: "done"});
-        this.finishDistribute();
+            $(this.id("#catalog-distribute-task")).text(taskId);
+            this.followDistributeTask(taskId, job);
+        }, (err) => {
+            if (!this.distributeActive(job)) {
+                return;
+            }
+            // The request is rejected before a task exists (bad target, bad
+            // datastore, node gate), so the form comes back with the message.
+            this.distributeFormError(this.distributeReason(err));
+        });
     }
 
     copyCatalog(body) {
@@ -614,8 +590,8 @@ export class Catalog extends Container {
         });
     }
 
-    // A rejected single-row request puts the form back so the operator can fix
-    // the selection, keeping the server message visible.
+    // A rejected request puts the form back so the operator can fix the
+    // selection, keeping the server message visible.
     distributeFormError(message) {
         $(this.id("#catalog-distribute-progress")).addClass("d-none");
         $(this.id("#catalog-distribute-form")).removeClass("d-none");
@@ -632,41 +608,37 @@ export class Catalog extends Container {
         return this.alive && this.distributeJob === job;
     }
 
-    // One poll per second per task. The callback resolves with the terminal
-    // task (done/failed), so the group list can continue in order.
-    pollDistributeTask(taskId, job, index, total) {
-        return new Promise((resolve) => {
-            const tick = () => {
+    // One poll per second while the dialog is open, purely informational: the
+    // task is not tied to this request, so stopping the poll (closing the
+    // dialog) leaves the copy running.
+    followDistributeTask(taskId, job) {
+        const tick = () => {
+            if (!this.distributeActive(job)) {
+                return;
+            }
+            this.api.task(taskId, (task) => {
                 if (!this.distributeActive(job)) {
-                    resolve(null);
                     return;
                 }
-                this.api.task(taskId, (task) => {
-                    if (!this.distributeActive(job)) {
-                        resolve(null);
-                        return;
-                    }
-                    task = task || {};
-                    this.renderDistributeTask(task, index, total, this.distributeTaskItems);
-                    const state = String(task.state || "").toLowerCase();
-                    if (state === "done" || state === "failed") {
-                        this.stopDistributePolling();
-                        resolve(task);
-                        return;
-                    }
-                    this.distributeTimer = window.setTimeout(tick, 1000);
-                }, (err) => {
-                    if (!this.distributeActive(job)) {
-                        resolve(null);
-                        return;
-                    }
+                task = task || {};
+                this.renderDistributeTask(task);
+                const state = String(task.state || "").toLowerCase();
+                if (state === "done" || state === "failed") {
                     this.stopDistributePolling();
-                    this.distributeError(this.distributeReason(err));
-                    resolve({state: "failed", items: []});
-                });
-            };
-            tick();
-        });
+                    this.renderDistributeSummary(Array.isArray(task.items) ? task.items : [], task);
+                    this.finishDistribute();
+                    return;
+                }
+                this.distributeTimer = window.setTimeout(tick, 1000);
+            }, (err) => {
+                if (!this.distributeActive(job)) {
+                    return;
+                }
+                this.stopDistributePolling();
+                this.distributeError(this.distributeReason(err));
+            });
+        };
+        tick();
     }
 
     stopDistributePolling() {
@@ -676,17 +648,9 @@ export class Catalog extends Container {
         }
     }
 
-    // renderDistributeTask folds the current task into the whole selection:
-    // `finished` groups are complete, so overall progress is one part of the
-    // group count plus the running task's own percentage.
-    renderDistributeTask(task, finished, total, accumulated) {
+    renderDistributeTask(task) {
         const state = String(task.state || "").toLowerCase();
-        const terminal = state === "done" || state === "failed";
-        const taskProgress = Math.max(0, Math.min(100, Number(task.progress) || 0));
-        const overall = total > 0
-            ? Math.max(0, Math.min(100, ((finished + (terminal ? 1 : taskProgress / 100)) / total) * 100))
-            : 0;
-        const percent = Math.round(overall);
+        const percent = Math.max(0, Math.min(100, Number(task.progress) || 0));
         $(this.id("#catalog-distribute-stage")).text(distributeStageLabel(task.stage, state));
         $(this.id("#catalog-distribute-percent")).text(`${percent}%`);
         $(this.id("#catalog-distribute-bar"))
@@ -697,9 +661,7 @@ export class Catalog extends Container {
         if (task.target) {
             $(this.id("#catalog-distribute-task")).attr("title", String(task.target));
         }
-        const items = (Array.isArray(accumulated) ? accumulated : [])
-            .concat(Array.isArray(task.items) ? task.items : []);
-        this.renderDistributeItems(items);
+        this.renderDistributeItems(Array.isArray(task.items) ? task.items : []);
     }
 
     // Items are data, not markup: escape before injecting and colour the status
@@ -752,17 +714,12 @@ export class Catalog extends Container {
     }
 
     finishDistribute() {
-        // A group whose request failed before a task existed never reported
-        // progress; the batch is still over, so the bar settles at 100%.
+        // The task reached a terminal state (the bar reports task.progress, so
+        // the settle below only covers a task that ended without 100).
         $(this.id("#catalog-distribute-bar")).css("width", "100%").attr("aria-valuenow", "100");
         $(this.id("#catalog-distribute-percent")).text("100%");
         $(this.id("#catalog-distribute-submit")).addClass("d-none").prop("disabled", false);
         $(this.id("#catalog-distribute-close")).prop("disabled", false);
-    }
-
-    distributeTabLabel() {
-        const tab = this.distributeTarget ? this.distributeTarget.tab : this.tab;
-        return tab === "templates" ? "templates" : tab === "images" ? "images" : "secrets";
     }
 
     closeDistribute() {
@@ -771,9 +728,10 @@ export class Catalog extends Container {
         hideModal($(this.id("#catalog-distribute-modal")));
     }
 
-    // Closing the dialog (Close button, X or programmatic hide) ends the poll
-    // and, once a task was submitted, refreshes the aggregated table and the
-    // rail counters so the new catalog state is visible everywhere.
+    // Closing the dialog (Close button, X or programmatic hide) only stops the
+    // progress mirror: the manager task keeps running. Once a task was
+    // submitted the close handler refreshes the aggregated table and the rail
+    // counters so the catalog state is visible everywhere.
     afterDistributeClosed() {
         this.distributeJob += 1;
         this.stopDistributePolling();
@@ -782,8 +740,6 @@ export class Catalog extends Container {
             return;
         }
         this.distributeStarted = false;
-        this.distributeTaskIds = [];
-        this.distributeTaskItems = [];
         document.dispatchEvent(new Event("polarstar:stats"));
         this.load();
     }
@@ -962,8 +918,9 @@ export class Catalog extends Container {
             Alert.warn(this.api.tasks, I18N.i("no eligible rows selected"));
             return;
         }
-        // Distribute owns its dialog (one task per source node) and deletion
-        // asks once for the whole batch, so neither goes through runBatch.
+        // Distribute owns its dialog (one upload request, one manager task)
+        // and deletion asks once for the whole batch, so neither goes through
+        // runBatch.
         if (action === "distribute") {
             this.openDistributeBatch(items);
             return;
@@ -2357,6 +2314,7 @@ export class Catalog extends Container {
                                 <span class="text-muted">{{'task' | i}}</span>
                                 <span id="catalog-distribute-task" class="res-code">—</span>
                             </div>
+                            <p id="catalog-distribute-async" class="text-muted small mt-1 mb-0">{{'distribute async hint' | i}}</p>
                             <div id="catalog-distribute-items" class="mt-2 small"></div>
                             <div id="catalog-distribute-summary" class="alert d-none mt-2 mb-0 py-2" role="status"></div>
                         </div>

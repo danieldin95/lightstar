@@ -211,6 +211,18 @@ func (s *Sampler) sampleAt(now time.Time) {
 	s.lastAt = now
 }
 
+// LatestCPU returns the most recent host CPU sample. A zero time indicates
+// that the sampler has yet to collect a point.
+func (s *Sampler) LatestCPU() (float64, time.Time) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.samples) == 0 {
+		return 0, time.Time{}
+	}
+	latest := s.samples[len(s.samples)-1]
+	return latest.cpu, time.Unix(latest.at, 0)
+}
+
 // Bridge returns the retained rx/tx rates of one bridge interface since the
 // given unix time. The network page uses it for the bridge traffic trend.
 func (s *Sampler) Bridge(name string, since int64) []Point {

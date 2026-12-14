@@ -1,6 +1,6 @@
-# startctl CLI 使用指南
+# starctl CLI 使用指南
 
-`startctl` 通过 LightStar 的 HTTP API 管理虚拟机、数据存储、虚拟网络和宿主机 Linux Bridge。命令可以在管理工作站运行，也可以在 LightStar 容器内运行；执行权限与登录账号在 Dashboard 中的权限一致。
+`starctl` 通过 LightStar 的 HTTP API 管理虚拟机、数据存储、虚拟网络和宿主机 Linux Bridge。命令可以在管理工作站运行，也可以在 LightStar 容器内运行；执行权限与登录账号在 Dashboard 中的权限一致。
 
 本文对应当前仓库的命令实现。示例中的主机名、网卡、数据存储和文件名需要替换为实际值。
 
@@ -46,12 +46,12 @@
 从源码构建需要 Go 1.26 或更新版本。在仓库根目录执行：
 
 ```bash
-make startctl
-./build/startctl --help
+make starctl
+./build/starctl --help
 export PATH="$PWD/build:$PATH"
 ```
 
-原生安装包将客户端安装到 `/usr/bin/startctl`；容器镜像也内置该命令。客户端通过 API 访问服务，不需要在管理工作站安装 libvirt。
+原生安装包将客户端安装到 `/usr/bin/starctl`；容器镜像也内置该命令。客户端通过 API 访问服务，不需要在管理工作站安装 libvirt。
 
 设置连接信息并检查服务：
 
@@ -60,9 +60,9 @@ export LIGHTSTAR_URL='https://lightstar.example.com:10010'
 export LIGHTSTAR_USER='admin'
 export LIGHTSTAR_PASSWORD='<当前密码>'
 
-startctl --verify version
-startctl --verify hyper
-startctl --verify hyper stats
+starctl --verify version
+starctl --verify hyper
+starctl --verify hyper stats
 ```
 
 `--verify` 使用客户端系统的可信 CA 校验证书。当前 CLI 默认跳过证书校验；连接已配置可信证书的服务时应显式使用 `--verify`。如果服务器没有启用 TLS，将 URL 改成实际的 `http://...` 地址。
@@ -71,7 +71,7 @@ startctl --verify hyper stats
 
 ```bash
 export LIGHTSTAR_PASSWORD='<当前密码>'
-docker exec -e LIGHTSTAR_PASSWORD lightstar startctl \
+docker exec -e LIGHTSTAR_PASSWORD lightstar starctl \
   --url https://127.0.0.1:10010 version
 ```
 
@@ -82,14 +82,14 @@ docker exec -e LIGHTSTAR_PASSWORD lightstar startctl \
 命令格式：
 
 ```text
-startctl [全局参数] <命令> [子命令] [位置参数] [该子命令的选项]
+starctl [全局参数] <命令> [子命令] [位置参数] [该子命令的选项]
 ```
 
 **全局参数必须放在命令前；创建资源的选项放在资源名称后。** 例如：
 
 ```bash
-startctl --json guest list
-startctl --timeout 120 guest create demo-vm --cpu 2 --mem 2048 --disk 20GiB
+starctl --json guest list
+starctl --timeout 120 guest create demo-vm --cpu 2 --mem 2048 --disk 20GiB
 ```
 
 ### 全局参数
@@ -123,7 +123,7 @@ startctl --timeout 120 guest create demo-vm --cpu 2 --mem 2048 --disk 20GiB
 ```bash
 chmod 600 ./client-auth.json
 unset LIGHTSTAR_PASSWORD
-startctl --auth-file ./client-auth.json --user admin version
+starctl --auth-file ./client-auth.json --user admin version
 ```
 
 该文件保存的是明文客户端凭据，应限制访问，不要与服务端配置文件混用。只有连接 `localhost` 或回环 IP 时，CLI 才会自动寻找旧明文配置：先使用 `LIGHTSTAR_CONF/auth.json`（设置了 `LIGHTSTAR_CONF` 时），否则依次检查 `/etc/lightstar/auth.json`、`/opt/lightstar/conf/auth.json`。远程连接必须提供密码或显式凭据文件。
@@ -132,7 +132,7 @@ startctl --auth-file ./client-auth.json --user admin version
 
 ```bash
 export LIGHTSTAR_NEW_PASSWORD='<新密码>'
-startctl passwd
+starctl passwd
 # 上一条命令成功后，更新后续命令使用的密码。
 export LIGHTSTAR_PASSWORD="$LIGHTSTAR_NEW_PASSWORD"
 unset LIGHTSTAR_NEW_PASSWORD
@@ -146,20 +146,20 @@ unset LIGHTSTAR_NEW_PASSWORD
 
 ```bash
 # 生成随机密码并写入 auth.json；新密码只打印一次
-sudo startctl passwd-reset --conf /etc/lightstar --user admin --generate
+sudo starctl passwd-reset --conf /etc/lightstar --user admin --generate
 
 # 或使用指定密码；LIGHTSTAR_NEW_PASSWORD 不会被回显
 sudo LIGHTSTAR_NEW_PASSWORD='<新密码>' \
-  startctl passwd-reset --conf /etc/lightstar --user admin
+  starctl passwd-reset --conf /etc/lightstar --user admin
 
 # 只生成密码/哈希/凭据版本，不写文件（手工粘贴到 auth.json）
-sudo startctl passwd-reset --hash --generate
+sudo starctl passwd-reset --hash --generate
 ```
 
 命令会原子写入 `auth.json`（`0600`）：替换 `passwordHash`、轮换 `authVersion`，并删除遗留的明文 `password`/`session` 字段，因此该账号现有会话全部失效；运行中的 LightStar（节点或 PolarStar）会在 2 秒内热加载 `auth.json`，无需重启即生效（服务已停止时下次启动生效）。容器部署可在容器内执行：
 
 ```bash
-docker exec lightstar /usr/bin/startctl passwd-reset --conf /etc/lightstar --user admin --generate
+docker exec lightstar /usr/bin/starctl passwd-reset --conf /etc/lightstar --user admin --generate
 # 运行中的容器会在 2 秒内自动热加载，无需重启
 ```
 
@@ -178,13 +178,13 @@ LightStar 只有 `admin` 和 `guest` 两种角色。`admin` 可以访问全部�
 ## 3. 查询资源
 
 ```bash
-startctl version
-startctl hyper          # address, hostname, hypervisor host, CPU and memory
-startctl hyper stats
-startctl guest list
-startctl datastore list
-startctl network list
-startctl bridge list
+starctl version
+starctl hyper          # address, hostname, hypervisor host, CPU and memory
+starctl hyper stats
+starctl guest list
+starctl datastore list
+starctl network list
+starctl bridge list
 ```
 
 虚拟机、数据存储和虚拟网络通常可用名称或 UUID 指定；脚本可从列表结果中取得 UUID。数据存储建议使用列表显示的完整别名，例如 `datastore@01`。Linux Bridge 使用接口名称，例如 `br-lab`。
@@ -192,11 +192,11 @@ startctl bridge list
 `--url` 选择接收请求的 LightStar 服务，未指定时使用 `LIGHTSTAR_URL` 或默认的回环地址：
 
 ```bash
-startctl --url https://lightstar.example.com:10010 --verify hyper
-startctl --url https://lightstar.example.com:10010 --json guest list
+starctl --url https://lightstar.example.com:10010 --verify hyper
+starctl --url https://lightstar.example.com:10010 --json guest list
 ```
 
-CLI 一次只面向一个 LightStar 节点；需要统一管理多个节点时用 `startctl --url <PolarStar>:10011 cluster …`（见 §11 与[多节点管理](multi-node-management.md)）。
+CLI 一次只面向一个 LightStar 节点；需要统一管理多个节点时用 `starctl --url <PolarStar>:10011 cluster …`（见 §11 与[多节点管理](multi-node-management.md)）。
 
 ## 4. 虚拟机
 
@@ -205,14 +205,14 @@ CLI 一次只面向一个 LightStar 节点；需要统一管理多个节点时�
 先用 `datastore list`、`network list` 确认数据存储和网桥。以下示例使用已有的 `datastore@01` 和 `ltbrlab`：
 
 ```bash
-startctl guest create demo-vm \
+starctl guest create demo-vm \
   --datastore datastore@01 \
   --cpu 2 --mem 2048 --disk 20GiB \
   --family linux --cpu-mode host-model \
   --bridge ltbrlab
-startctl guest show demo-vm
-startctl guest xml demo-vm > demo-vm.xml
-startctl guest start demo-vm
+starctl guest show demo-vm
+starctl guest xml demo-vm > demo-vm.xml
+starctl guest start demo-vm
 ```
 
 不带 `--start` 时只创建虚拟机；添加 `--start` 可在创建后立即启动。
@@ -233,12 +233,12 @@ startctl guest start demo-vm
 安装 ISO 和模板镜像必须先上传到数据存储。`--iso`、`--disk-source` 接收服务端路径，不是客户端本地路径：
 
 ```bash
-startctl --timeout 600 datastore upload datastore@01 ./installer.iso
-startctl guest create install-vm --disk 20GiB --mem 2048 \
+starctl --timeout 600 datastore upload datastore@01 ./installer.iso
+starctl guest create install-vm --disk 20GiB --mem 2048 \
   --iso datastore@01:/installer.iso --bridge ltbrlab --start
 
-startctl --timeout 600 datastore upload datastore@01 ./template.qcow2
-startctl guest create clone-vm --disk-source datastore@01:/template.qcow2
+starctl --timeout 600 datastore upload datastore@01 ./template.qcow2
+starctl guest create clone-vm --disk-source datastore@01:/template.qcow2
 ```
 
 模板仍会被新虚拟机磁盘引用，不能在引用存在时删除。创建参数只设置虚拟硬件，不会自动完成客户机操作系统安装。
@@ -263,23 +263,23 @@ startctl guest create clone-vm --disk-source datastore@01:/template.qcow2
 涉及 CPU、内存、设备或快照时，是否允许在线操作及何时生效取决于对应 API 和 libvirt；可以先在关机状态下配置，再启动验证。`remove` 会删除虚拟机自有磁盘，不只是移除列表记录；快照元数据随虚拟机定义一起回收，快照数据随磁盘和客户机目录一起删除。证据包（bundle）本身仍保留，但其中的快照 ID 不再可用。
 
 ```bash
-startctl guest title demo-vm '开发测试机'
-startctl guest cpu demo-vm 4 host-model
-startctl guest memory demo-vm 4096
-startctl guest shutdown demo-vm
-startctl guest show demo-vm
+starctl guest title demo-vm '开发测试机'
+starctl guest cpu demo-vm 4 host-model
+starctl guest memory demo-vm 4096
+starctl guest shutdown demo-vm
+starctl guest show demo-vm
 # 确认状态为 shutoff，且确实要删除时执行：
-startctl guest remove demo-vm
+starctl guest remove demo-vm
 ```
 
 ### 磁盘与网卡
 
 ```bash
-startctl guest disk list demo-vm
-startctl guest disk add demo-vm 10GiB 2 virtio
-startctl guest disk iso demo-vm datastore@01:/installer.iso 3
-startctl guest interface list demo-vm
-startctl guest interface add demo-vm ltbrlab 1 virtio
+starctl guest disk list demo-vm
+starctl guest disk add demo-vm 10GiB 2 virtio
+starctl guest disk iso demo-vm datastore@01:/installer.iso 3
+starctl guest interface list demo-vm
+starctl guest interface add demo-vm ltbrlab 1 virtio
 ```
 
 磁盘槽位范围是 1–26，选择尚未使用的槽位；网卡的槽位用于 PCI 地址，也应避免冲突。磁盘总线可选 `virtio`（默认）、`ide`、`scsi`。普通网卡默认型号是 `virtio`。
@@ -287,8 +287,8 @@ startctl guest interface add demo-vm ltbrlab 1 virtio
 移除设备时，磁盘使用列表中的 `device`，网卡使用 MAC 地址：
 
 ```bash
-startctl guest disk remove demo-vm vdb
-startctl guest interface remove demo-vm 52:54:00:12:34:56
+starctl guest disk remove demo-vm vdb
+starctl guest interface remove demo-vm 52:54:00:12:34:56
 ```
 
 ### SR-IOV VF 直通
@@ -296,8 +296,8 @@ startctl guest interface remove demo-vm 52:54:00:12:34:56
 先在 Dashboard 的物理接口页面启用 PF 的 VF，确认 IOMMU/VFIO 已准备好，并选择空闲 VF。当前 CLI 可通过通用网卡命令附加已有 VF：
 
 ```bash
-startctl guest interface add demo-vm 0000:3b:02.1 0 virtio hostdev
-startctl guest interface list demo-vm
+starctl guest interface add demo-vm 0000:3b:02.1 0 virtio hostdev
+starctl guest interface list demo-vm
 ```
 
 这里的 `0000:3b:02.1` 是 VF 的 PCI 地址，也可使用 VF 的网卡名称。`0` 和 `virtio` 用于填充通用命令的位置参数；`hostdev` 模式实际使用服务器解析出的 VF PCI 地址，不用这两个参数生成普通 virtio 网卡。解绑仍使用 `guest interface remove <guest> <MAC>`。
@@ -309,19 +309,19 @@ CLI 暂无 PF 列表、启用 SR-IOV、调整 VF 数量的专用命令，也不�
 下面的快照示例适用于已关机的虚拟机；实际支持情况由磁盘格式和 libvirt 决定：
 
 ```bash
-startctl guest snapshot create demo-vm before-upgrade
-startctl guest snapshot list demo-vm
-startctl guest snapshot show demo-vm before-upgrade
-startctl guest snapshot revert demo-vm before-upgrade
-startctl guest snapshot remove demo-vm before-upgrade
+starctl guest snapshot create demo-vm before-upgrade
+starctl guest snapshot list demo-vm
+starctl guest snapshot show demo-vm before-upgrade
+starctl guest snapshot revert demo-vm before-upgrade
+starctl guest snapshot remove demo-vm before-upgrade
 ```
 
 ```bash
-startctl guest graphics list demo-vm
-startctl guest graphics add demo-vm vnc
-startctl guest graphics add demo-vm spice
-startctl guest console demo-vm
-startctl guest viewer demo-vm > demo-vm.vv
+starctl guest graphics list demo-vm
+starctl guest graphics add demo-vm vnc
+starctl guest graphics add demo-vm spice
+starctl guest console demo-vm
+starctl guest viewer demo-vm > demo-vm.vv
 ```
 
 只在需要新增显示设备时执行 `graphics add`。`console` 输出 VNC 网页控制台 URL，不会自动打开浏览器；`viewer` 输出供 virt-viewer 使用的配置。URL 或 `.vv` 文件可能包含显示连接密码，应按凭据保存。
@@ -329,11 +329,11 @@ startctl guest viewer demo-vm > demo-vm.vv
 ## 5. 数据存储与文件
 
 ```bash
-startctl datastore list
-startctl datastore create datastore@04 --type dir
-startctl datastore show datastore@04
-startctl datastore xml datastore@04
-startctl datastore refresh datastore@04
+starctl datastore list
+starctl datastore create datastore@04 --type dir
+starctl datastore show datastore@04
+starctl datastore xml datastore@04
+starctl datastore refresh datastore@04
 ```
 
 别名采用 `datastore@NN` 形式；先确认编号未使用。创建命令也接受 `04`，但后续查询建议使用完整别名或 UUID。`dir` 使用服务端配置的数据目录，不能通过 `--path` 指定任意本地目录。
@@ -341,20 +341,20 @@ startctl datastore refresh datastore@04
 创建 NFS 数据存储：
 
 ```bash
-startctl datastore create datastore@05 --type netfs \
+starctl datastore create datastore@05 --type netfs \
   --host 192.0.2.20 --path /exports/lightstar
 ```
 
 这里名称后面的 `--host` 是 NFS 服务器主机；NFS 导出和宿主机挂载条件需要事先准备好。
 
 ```bash
-startctl datastore stop datastore@04
-startctl datastore start datastore@04
-startctl --timeout 600 datastore upload datastore@04 ./installer.iso
-startctl datastore volume list datastore@04
-startctl datastore iso datastore@04
-startctl --timeout 600 datastore volume download datastore@04 installer.iso > downloaded.iso
-startctl datastore volume remove datastore@04 installer.iso
+starctl datastore stop datastore@04
+starctl datastore start datastore@04
+starctl --timeout 600 datastore upload datastore@04 ./installer.iso
+starctl datastore volume list datastore@04
+starctl datastore iso datastore@04
+starctl --timeout 600 datastore volume download datastore@04 installer.iso > downloaded.iso
+starctl datastore volume remove datastore@04 installer.iso
 ```
 
 上传的路径相对于执行 CLI 的机器；在容器内执行时，文件也必须在该容器内可读。下载直接将文件字节写到 stdout，应重定向到文件；`--json` 不会把文件内容转换为 JSON。
@@ -374,13 +374,13 @@ startctl datastore volume remove datastore@04 installer.iso
 创建 NAT 网络并配置 DHCP 与 DNS，地址段应与现有网络不冲突：
 
 ```bash
-startctl network create lab-net --bridge ltbrlab --mode nat \
+starctl network create lab-net --bridge ltbrlab --mode nat \
   --address 10.77.0.1 --prefix 24 \
   --dns 8.8.8.8,1.1.1.1 --domain lab.local
-startctl network show lab-net
-startctl network leases lab-net
-startctl network ports lab-net
-startctl network xml lab-net
+starctl network show lab-net
+starctl network leases lab-net
+starctl network ports lab-net
+starctl network xml lab-net
 ```
 
 网络创建会立即启动，并设置自动启动。`--dhcp-range` 可重复指定，使用它时必须提供 `--address`；省略后在桥地址之后自动生成到广播地址之前（`10.77.0.1/24` 得到 `10.77.0.2-10.77.0.254`）。`--netmask` 可以替代 `--prefix`。`--dns` 接受逗号或空格分隔的上游 DNS 服务器，dnsmasq 会把外部查询转发给它们；`--domain` 设置本网络的 DNS 域名。省略 `--bridge` 时名称为 `ltbr` 加网络名最后最多 6 个字符；显式指定便于避免重名。
@@ -390,24 +390,24 @@ startctl network xml lab-net
 隔离网络不指定 `--mode`：
 
 ```bash
-startctl network create isolated-net --bridge ltbriso \
+starctl network create isolated-net --bridge ltbriso \
   --address 10.78.0.1 --prefix 24
 ```
 
 桥接网络使用事先创建、尚未绑定其他虚拟网络的 Linux Bridge：
 
 ```bash
-startctl bridge create br-uplink
-startctl network create uplink-net --mode bridge --bridge br-uplink
+starctl bridge create br-uplink
+starctl network create uplink-net --mode bridge --bridge br-uplink
 ```
 
 `guest create --bridge` 和 `guest interface add` 使用的是网桥名（如 `ltbrlab`），不是虚拟网络名（如 `lab-net`）。当前不支持 Open vSwitch 虚拟网络。
 
 ```bash
-startctl network leases
-startctl network stop lab-net
-startctl network start lab-net
-startctl network remove lab-net
+starctl network leases
+starctl network stop lab-net
+starctl network start lab-net
+starctl network remove lab-net
 ```
 
 停止或删除网络会影响连接到它的虚拟机。CLI 还提供 `network undefine <network>`，同样会尝试停止并取消网络定义，不应视为只改元数据。
@@ -417,14 +417,14 @@ startctl network remove lab-net
 桥接写操作需要管理员权限，目标服务还需要宿主机网络管理权限。以下使用专门的无地址测试接口 `eth-test`；不要替换成正在承载管理连接的接口。
 
 ```bash
-startctl bridge list
-startctl bridge create br-lab
-startctl bridge show br-lab
-startctl bridge stp br-lab on
-startctl bridge add-member br-lab eth-test
-startctl bridge remove-member br-lab eth-test
-startctl bridge add-vlan br-lab eth-test 100
-startctl bridge show br-lab
+starctl bridge list
+starctl bridge create br-lab
+starctl bridge show br-lab
+starctl bridge stp br-lab on
+starctl bridge add-member br-lab eth-test
+starctl bridge remove-member br-lab eth-test
+starctl bridge add-vlan br-lab eth-test 100
+starctl bridge show br-lab
 ```
 
 `add-member` 加入已有接口；`add-vlan ... 0` 加入整个父接口，`1–4094` 创建并加入 `<parent>.<vlan>` 子接口。相关接口不能配置 IP 地址；创建 VLAN 时会按需要将父接口置为 UP。
@@ -432,9 +432,9 @@ startctl bridge show br-lab
 VXLAN 参数顺序为网桥、VXLAN 接口名、VNI、远端 IP、可选本地 IP、可选 UDP 端口：
 
 ```bash
-startctl bridge add-vxlan br-lab vxlan100 100 192.0.2.11 192.0.2.10 4789
+starctl bridge add-vxlan br-lab vxlan100 100 192.0.2.11 192.0.2.10 4789
 # 用 - 让服务端生成接口名；默认 UDP 端口为 4789。
-startctl bridge add-vxlan br-lab - 200 192.0.2.12
+starctl bridge add-vxlan br-lab - 200 192.0.2.12
 ```
 
 要跳过本地 IP 并指定端口，可以传空字符串：`bridge add-vxlan br-lab vxlan300 300 192.0.2.13 '' 4789`。
@@ -442,9 +442,9 @@ startctl bridge add-vxlan br-lab - 200 192.0.2.12
 `bridge show` 可查看成员、可用接口及转发表等信息。删除网桥前需移除其成员，并解除虚拟网络对网桥的占用：
 
 ```bash
-startctl bridge remove-member br-lab eth-test.100
+starctl bridge remove-member br-lab eth-test.100
 # 其余成员和虚拟网络占用都已解除后：
-startctl bridge remove br-lab
+starctl bridge remove br-lab
 ```
 
 LightStar 会记录并恢复自己创建的桥；外部网络管理器创建的桥仍由其管理。不要把“从桥移除成员”理解为一定删除对应 VLAN/VXLAN 接口。
@@ -452,12 +452,12 @@ LightStar 会记录并恢复自己创建的桥；外部网络管理器创建的�
 ## 8. 自动启动与恢复
 
 ```bash
-startctl datastore autostart datastore@01 true
-startctl network autostart lab-net true
-startctl guest autostart demo-vm true
-startctl --json guest show demo-vm
+starctl datastore autostart datastore@01 true
+starctl network autostart lab-net true
+starctl guest autostart demo-vm true
+starctl --json guest show demo-vm
 # 禁用时使用 false。
-startctl guest autostart demo-vm false
+starctl guest autostart demo-vm false
 ```
 
 自动启动设置由 LightStar 管理，libvirt 自身的 autostart 标志会关闭。启用标志不会立即启动已关机的虚拟机；需要立即启动时执行 `guest start`。
@@ -469,10 +469,10 @@ CLI 暂无恢复队列查询或手动重试命令。排查可结合各资源的 
 ## 9. 脚本、导出与退出码
 
 ```bash
-startctl --json guest list > guests.json
-startctl --json datastore list > datastores.json
-startctl audit
-startctl audit --csv > audit.csv
+starctl --json guest list > guests.json
+starctl --json datastore list > datastores.json
+starctl audit
+starctl audit --csv > audit.csv
 ```
 
 默认列表通常是表格，详情和设备命令通常是格式化 JSON。`--json` 输出原始 JSON；XML、virt-viewer 配置、文件下载等命令仍输出对应格式。`--json` 不能与 `audit --csv` 同时使用。
@@ -480,8 +480,8 @@ startctl audit --csv > audit.csv
 装有 `jq` 时，可以按字段读取结果：
 
 ```bash
-startctl --json guest list | jq -r '.items[] | [.uuid, .name, .state] | @tsv'
-startctl --json guest show demo-vm | jq -r '.state'
+starctl --json guest list | jq -r '.items[] | [.uuid, .name, .state] | @tsv'
+starctl --json guest show demo-vm | jq -r '.state'
 ```
 
 | 退出码 | 含义 |
@@ -500,24 +500,24 @@ startctl --json guest show demo-vm | jq -r '.state'
 ### 创建与使用 Token
 
 ```bash
-startctl token create ci --scope instance-write --expires 24h
+starctl token create ci --scope instance-write --expires 24h
 
 # 集群管理面接入节点：node-service 预设一次授予全部 node scope
-startctl token create polarstar-node --scope node-service --expires 720h
+starctl token create polarstar-node --scope node-service --expires 720h
 
 # 管理面（PolarStar 10011）的 CI/AI token：cluster-read 只读，cluster-write 读写
-startctl --url https://<manager>:10011 token create cluster-ci --scope cluster-read --expires 24h
-startctl --url https://<manager>:10011 token create cluster-ops --scope cluster-write --expires 24h
+starctl --url https://<manager>:10011 token create cluster-ci --scope cluster-read --expires 24h
+starctl --url https://<manager>:10011 token create cluster-ops --scope cluster-write --expires 24h
 # 输出中的 token 只显示一次，请立即保存
 export LIGHTSTAR_TOKEN=lst_...
-startctl --token "$LIGHTSTAR_TOKEN" health
+starctl --token "$LIGHTSTAR_TOKEN" health
 ```
 
 - 也可以使用全局参数 `--token`；设置后不再需要密码或会话。
 - 权限组：`instance-read`（客户机实例只读，展开为 `instance:r`）、`instance-write`（客户机实例读写，`instance:rw`）、`catalog-read`（目录与部署密钥只读，`template:r`、`image:r`、`secret:r`）、`catalog-write`（目录与部署密钥读写，`template:rw`、`image:rw`、`secret:rw`）、`node-service`（节点联邦 + 管理面 Catalog 代理，`node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`、`template:r/rw`、`image:r/rw`、`secret:r/rw`）、`cluster-read`（管理面只读，`cluster:r`）、`cluster-write`（管理面读写，`cluster:r`+`cluster:rw`）。Dashboard 显示实际能力名称；旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受。权限组可直接作为 `--scope` 或 `--group` 使用，也可与下面的细粒度 scope 混用（创建时展开并去重）；`token create` 会额外输出展开后的 scope 与匹配的 `groups`，`token list` 有 `GROUPS` 列，`token whoami` 同时显示 `groups` 与 scopes。
 - scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`secret:r`、`secret:rw`、`node:identity:r`、`node:facts:r`、`node:instances:r`、`node:instances:rw`、`node:networks:r`、`node:networks:rw`、`node:datastores:r`、`node:datastores:rw`、`node:catalog:r`、`cluster:r`、`cluster:rw`、`admin`。
 - scope 强制点：实例写接口需要 `instance:rw`；镜像注册/删除需要 `image:rw`；模板创建/删除需要 `template:rw`；deploy-key secret 的读取需要 `secret:r`，创建/删除需要 `secret:rw`；Token 管理仍要求管理员且具备 `admin` scope。`admin` scope 覆盖全部资源。管理面的 `/api/v1/nodes*` 与 `/api/v1/cluster*`：`GET/HEAD` 需要 `cluster:r`，写需要 `cluster:rw`（管理员会话不受这些 scope 限制）；节点 service token 的 `node:*` scope 与管理面用户 token 是两套凭据。
-- **角色隔离**：`cluster-read`/`cluster-write` 只在 PolarStar（10011）有效，管理面自己的 Token API 在 10011 的 `/api/v1/token`，所以请用 `startctl --url https://<manager>:10011 token create ...` 创建；节点（10010）的 Token API 会拒绝 `cluster:*`，节点 Dashboard 的 Token 页面也不再显示这两个预设组。反过来，PolarStar 的 Token API 会拒绝 `instance:*`/`node:*` 等节点侧 scope。PolarStar Dashboard 的 Users 页（Users/Access Tokens 两个标签）使用管理面自己的用户与 Token 库，Token 弹窗只显示 cluster 预设。Catalog 页为跨节点聚合只读视图（`/api/v1/cluster/templates|images|secrets|node-tasks`，每条带 `node`），节点侧创建/删除仍在节点 Automation Center。
+- **角色隔离**：`cluster-read`/`cluster-write` 只在 PolarStar（10011）有效，管理面自己的 Token API 在 10011 的 `/api/v1/token`，所以请用 `starctl --url https://<manager>:10011 token create ...` 创建；节点（10010）的 Token API 会拒绝 `cluster:*`，节点 Dashboard 的 Token 页面也不再显示这两个预设组。反过来，PolarStar 的 Token API 会拒绝 `instance:*`/`node:*` 等节点侧 scope。PolarStar Dashboard 的 Users 页（Users/Access Tokens 两个标签）使用管理面自己的用户与 Token 库，Token 弹窗只显示 cluster 预设。Catalog 页为跨节点聚合只读视图（`/api/v1/cluster/templates|images|secrets|node-tasks`，每条带 `node`），节点侧创建/删除仍在节点 Automation Center。
 - 镜像/模板的读接口对已认证身份开放；`template:r`、`image:r` 目前不改变读取权限，保留给未来的按资源读取隔离。secret 的读接口要求 `secret:r` 或 `secret:rw`。
 - `token whoami` 读取当前 Token 的名称、owner、scope 与过期时间（`GET /api/v1/token/self`），非管理员 Token 也能用，便于 CI 自检。
 - `token list` 只显示元信息（不含明文与哈希）；`token delete <id>` 立即吊销，吊销后携带该 token 的请求返回 401。
@@ -526,44 +526,44 @@ startctl --token "$LIGHTSTAR_TOKEN" health
 
 ```bash
 curl https://127.0.0.1:10010/api/health   # 免认证，仅表示进程存活
-startctl health                            # 认证，包含 libvirt 可达性与 token 数量
+starctl health                            # 认证，包含 libvirt 可达性与 token 数量
 ```
 
 ### 镜像与模板
 
 ```bash
 # 注册数据存储里已有的镜像文件（qcow2 或 raw，自动校验格式与 sha256）
-startctl image register ubuntu-24.04 --datastore datastore@01 --file ubuntu.qcow2 \
+starctl image register ubuntu-24.04 --datastore datastore@01 --file ubuntu.qcow2 \
   --os-family ubuntu --user ubuntu
-startctl image list
+starctl image list
 
 # 把本地文件流式上传到数据存储并注册（不用先 scp）
-startctl image upload ubuntu-24.04 --datastore datastore@01 --local ./ubuntu.qcow2
+starctl image upload ubuntu-24.04 --datastore datastore@01 --local ./ubuntu.qcow2
 
 # 先探测远程 URL 是否可达（HEAD，失败回退 GET 只读响应头；不可达退出码 1；
 # 回环/链路本地/组播地址返回 422 url_not_allowed，私网镜像源仍允许）
-startctl image preflight --url https://mirror.example/ubuntu.qcow2
+starctl image preflight --url https://mirror.example/ubuntu.qcow2
 
 # 提交异步下载：202 + taskId，用 task show 看进度，--wait 等到完成并打印镜像
-startctl image download ubuntu-24.04 --url https://mirror.example/ubuntu.qcow2 \
+starctl image download ubuntu-24.04 --url https://mirror.example/ubuntu.qcow2 \
   --datastore datastore@01 --file ubuntu.qcow2 --wait
 
 # 注销记录；--purge 同时删除数据存储里的文件
-startctl image delete ubuntu-24.04 --purge
+starctl image delete ubuntu-24.04 --purge
 
 # 基于镜像创建模板（默认 CPU/内存/初始用户，可加保护）
-startctl template create ubuntu --image ubuntu-24.04 --network virbr0 --cpu 2 --mem 2048 --protected
-startctl template list
+starctl template create ubuntu --image ubuntu-24.04 --network virbr0 --cpu 2 --mem 2048 --protected
+starctl template list
 
 # 从模板创建实例：linked 走 qcow2 backing，full 复制镜像；可带标签与启动
-startctl guest create ci-123-1 --template ubuntu --clone linked --start --label ci-run=123
+starctl guest create ci-123-1 --template ubuntu --clone linked --start --label ci-run=123
 
 # 注入 SSH 公钥并等待 SSH 就绪（cloud-init → 可 ssh）
-startctl guest create ci-123-2 --template ubuntu --start \
+starctl guest create ci-123-2 --template ubuntu --start \
   --ssh-key ~/.ssh/id_ed25519.pub --cloud-user ubuntu --wait --timeout 180
 
 # 单独等待/查询就绪状态
-startctl guest wait ci-123-2 --timeout 180
+starctl guest wait ci-123-2 --timeout 180
 curl -H "Authorization: Bearer $LIGHTSTAR_TOKEN" \
   https://127.0.0.1:10010/api/v1/instance/ci-123-2/status
 ```
@@ -576,13 +576,13 @@ cloud-init 参数：`--ssh-key` 可重复（路径或公钥字符串），`--clo
 
 ```bash
 # 查看 SSH 接入信息：状态、IP、建议用户、ssh 命令、WebSSH 链接、现有映射
-startctl guest ssh ci-123-1
+starctl guest ssh ci-123-1
 
 # 把实例的 22 端口映射到宿主 9000+ 的可用端口（默认绑 0.0.0.0，即所有网卡）
-startctl guest portmap list ci-123-1
-startctl guest portmap add ci-123-1 --guest-port 22
-startctl guest portmap add ci-123-1 --guest-port 22 --bind 0.0.0.0   # 也可指定某个宿主网卡地址
-startctl guest portmap remove ci-123-1 <mapping-id>
+starctl guest portmap list ci-123-1
+starctl guest portmap add ci-123-1 --guest-port 22
+starctl guest portmap add ci-123-1 --guest-port 22 --bind 0.0.0.0   # 也可指定某个宿主网卡地址
+starctl guest portmap remove ci-123-1 <mapping-id>
 ```
 
 - `guest ssh` 的 `webssh` 地址可直接在浏览器打开，使用 sshy 在浏览器内完成端到端加密的 SSH 登录。登录页提供两种方式，认证成功后在浏览器内打开终端：
@@ -591,9 +591,9 @@ startctl guest portmap remove ci-123-1 <mapping-id>
   用户名会从 WebSSH 链接的 `user` 参数预填（模板默认用户或手动地址中的用户）。服务端只允许公钥时登录页会自动切到私钥页，并提示服务器允许的认证方式；需要时仍可点“改用终端交互登录”回到 sshy 原生的终端提示登录。
 - **镜像没有 cloud-init 时**：guest agent / DHCP 都拿不到地址，可手工录入 SSH 地址（仅 IP，可选端口与用户），之后 `guest ssh` / WebSSH / 端口映射都会用它：
   ```bash
-  startctl guest address set app-dev --host 192.168.50.10 --port 2222 --user ubuntu
-  startctl guest address show app-dev
-  startctl guest address clear app-dev
+  starctl guest address set app-dev --host 192.168.50.10 --port 2222 --user ubuntu
+  starctl guest address show app-dev
+  starctl guest address clear app-dev
   ```
   只有实例 owner 或管理员可以设置；WS 隧道授权也会把该手动地址视为合法目标。
 - 每个映射可用 `--bind`（Dashboard 为“绑定地址”下拉框）选择本地监听地址：默认 `0.0.0.0`（所有网卡）；填 `127.0.0.1` 仅本机；也可填宿主某个网卡地址，仅在该网络暴露。默认与网卡地址都会对宿主机所在网络开放，请配合防火墙使用。
@@ -605,22 +605,22 @@ startctl guest portmap remove ci-123-1 <mapping-id>
 
 ```bash
 # 环境侧判定：errorClass / stage / exitCode / envSide / suggestedAction
-startctl guest diagnostics ci-123-1
-startctl environment diagnostics app-dev
+starctl guest diagnostics ci-123-1
+starctl environment diagnostics app-dev
 
 # 日志索引（sha256 / size / 首次出现时间）与内容
-startctl guest logs ci-123-1
-startctl guest log ci-123-1 console
-startctl guest log ci-123-1 bootstrap --bytes 65536
+starctl guest logs ci-123-1
+starctl guest log ci-123-1 console
+starctl guest log ci-123-1 bootstrap --bytes 65536
 
 # 持久化定义 vs 运行态的配置漂移
-startctl guest diff ci-123-1
+starctl guest diff ci-123-1
 
 # 采集证据包：快照 + 脱敏 XML + 日志 + 就绪事实 + 诊断
-startctl guest bundle ci-123-1 --reason ci-failure
-startctl guest forensics ci-123-1      # 同一能力的 M7 名字
-startctl guest bundles ci-123-1
-startctl environment bundle app-dev
+starctl guest bundle ci-123-1 --reason ci-failure
+starctl guest forensics ci-123-1      # 同一能力的 M7 名字
+starctl guest bundles ci-123-1
+starctl environment bundle app-dev
 ```
 
 说明：
@@ -635,33 +635,33 @@ startctl environment bundle app-dev
 
 ```bash
 # 1) 生成 deploy key；把输出的 public key 加到 git 仓库的 Deploy Keys
-startctl secret create gh-deploy
-startctl secret list
+starctl secret create gh-deploy
+starctl secret list
 
 # 2) 创建项目环境：预检仓库 → 建客户机 → cloud-init 注入 key 并克隆 → 等待 SSH
-startctl environment create app-dev --template ubuntu --clone full \
+starctl environment create app-dev --template ubuntu --clone full \
   --project-url git@github.com:acme/app.git --ref main \
   --secret gh-deploy --ssh-key ~/.ssh/id_ed25519.pub \
   --path /home/ubuntu/app --post-create "make setup" --wait
 
 # 2b) 复制已有环境：沿用模板、项目、Deploy Key、SSH 公钥与克隆方式，只换名字
-startctl environment clone app-dev app-dev-2 --wait
+starctl environment clone app-dev app-dev-2 --wait
 
 # 3) 查看与访问
-startctl environment list
-startctl environment show app-dev
-startctl environment ssh app-dev
-startctl environment wait app-dev --timeout 300
-startctl environment log app-dev            # 打印 clone 与 post-create 的输出
-startctl environment log app-dev --follow   # 持续跟踪到 done/failed，失败时退出码非 0
-startctl environment delete app-dev
+starctl environment list
+starctl environment show app-dev
+starctl environment ssh app-dev
+starctl environment wait app-dev --timeout 300
+starctl environment log app-dev            # 打印 clone 与 post-create 的输出
+starctl environment log app-dev --follow   # 持续跟踪到 done/failed，失败时退出码非 0
+starctl environment delete app-dev
 ```
 
 说明：
 
 - **实例模板提供镜像、CPU、内存与初始用户**：环境只补充项目与用户 SSH 公钥，避免和 Create Guest 重复配置；`--clone linked|full` 单独选择盘克隆方式，默认 `linked`（完整克隆不依赖模板镜像的 backing file，便于独立保留环境）。
 - 创建前会在宿主机执行 `git ls-remote` 预检 URL 与凭据，失败直接返回 422，不创建客户机。
-- REST API 可加 `?async=true`：立即返回 202 与 `taskId`，使用 `GET /api/v1/task/{id}` 或 `startctl task show <taskId>` 查看 `environment.create` 的目标、阶段、进度和错误。Dashboard 的 New Environment 使用此模式；不加参数的同步 API 和现有 CLI 创建流程保持兼容。
+- REST API 可加 `?async=true`：立即返回 202 与 `taskId`，使用 `GET /api/v1/task/{id}` 或 `starctl task show <taskId>` 查看 `environment.create` 的目标、阶段、进度和错误。Dashboard 的 New Environment 使用此模式；不加参数的同步 API 和现有 CLI 创建流程保持兼容。
 - 兼容旧调用：仍可用 `--image/--cpu/--mem`，但新用法应使用 `--template`（两者不能同时传）。
 - `environment clone <source> <new-name>` 调用 `POST /api/v1/environment/{name}/clone`：复制源环境的模板/镜像、clone 方式、项目（URL/ref/path/postCreate/auth）与 SSH 公钥，新环境重新 clone 仓库并跑引导；客户机磁盘不复制，源环境保持不变。
 - deploy key 由服务端生成并以 AES-GCM 加密保存在 `secrets.json`（主密钥为 `secret.key`）；API 只返回公钥，私钥不外泄。
@@ -678,67 +678,67 @@ startctl environment delete app-dev
 
 - 创建实例时可在 JSON 中携带 `labels`；列表用 `?label=ci-run=123,stage=test` 过滤；按名查询 `GET /api/v1/instance/by-name/<name>`。
 - 写接口支持 `Idempotency-Key` 请求头：同 key 同 body 返回首次结果，同 key 不同 body 返回 409。
-- 批量创建：`POST /api/v1/instance/batch` 返回 202 与 `taskId`，用 `startctl task show <taskId>` 查看进度、失败原因与已创建实例。
+- 批量创建：`POST /api/v1/instance/batch` 返回 202 与 `taskId`，用 `starctl task show <taskId>` 查看进度、失败原因与已创建实例。
 
 ```bash
-startctl task list
-startctl task show <taskId>
-startctl task delete <taskId>
+starctl task list
+starctl task show <taskId>
+starctl task delete <taskId>
 ```
 
 `task delete` 对应 `DELETE /api/v1/task/{id}`，仅删除已完成或失败的任务记录，保留已创建的实例和项目环境；等待中、执行中的任务返回 409 `task_active`。任务所有者或管理员可删除，Token 需要 `instance:rw` 或 `admin` scope。删除结果会持久化；持久化失败时返回错误并保留记录。任务在服务重启后恢复，未完成任务会标记为失败；事件仅保存在进程内。实例最终状态以 `guest show` 或 REST API 查询为准。
 
 ## 11. 集群管理（PolarStar）
 
-PolarStar 是独立的集群管理面（默认监听 10011）。`startctl cluster …` 只连接管理面，不直连节点；节点自身的命令（`guest`/`network`/`datastore` 等）仍指向节点 10010。管理面使用管理员会话，或带 `cluster:r`/`cluster:rw` 的用户 token：
+PolarStar 是独立的集群管理面（默认监听 10011）。`starctl cluster …` 只连接管理面，不直连节点；节点自身的命令（`guest`/`network`/`datastore` 等）仍指向节点 10010。管理面使用管理员会话，或带 `cluster:r`/`cluster:rw` 的用户 token：
 
 ```bash
 # 管理员会话
-startctl --url https://<manager>:10011 --user admin --password '<password>' cluster node list
+starctl --url https://<manager>:10011 --user admin --password '<password>' cluster node list
 
 # 用户 token：cluster-read/cluster-write 预设组，或细粒度 cluster:r / cluster:rw
 export LIGHTSTAR_TOKEN=lst_...
-startctl --url https://<manager>:10011 --token "$LIGHTSTAR_TOKEN" cluster instances
+starctl --url https://<manager>:10011 --token "$LIGHTSTAR_TOKEN" cluster instances
 ```
 
 ### 节点登记与认证
 
 ```bash
-# 标准节点：service token（节点侧 startctl token create polarstar-node --scope node-service）
-startctl --url https://<manager>:10011 cluster node add --name node-a \
+# 标准节点：service token（节点侧 starctl token create polarstar-node --scope node-service）
+starctl --url https://<manager>:10011 cluster node add --name node-a \
   --url https://10.0.0.11:10010 --token lst_xxx --label site=sh-a
 
 # 自签名/实验证书：只对这一个节点跳过 TLS 校验（仅 https 节点可用）
-startctl --url https://<manager>:10011 cluster node add --name node-a \
+starctl --url https://<manager>:10011 cluster node add --name node-a \
   --url https://10.0.0.11:10010 --token lst_xxx --insecure
 
 # 2.0.1 老节点：用节点管理员 Basic 凭据登记，只读接入
-startctl --url https://<manager>:10011 cluster node add --name node-old \
+starctl --url https://<manager>:10011 cluster node add --name node-old \
   --url https://10.0.0.12:10010 --auth legacy_basic --username admin --password '<node-password>'
 ```
 
 - `--auth service_token`（默认）用 Bearer token；`--auth legacy_basic` 用 HTTP Basic，只用于没有联邦面的 2.0.1 节点，接入成功时状态为 `legacy`、只读：manager 通用代理仅允许 `GET/HEAD` 且限节点 `/api/`，代理写请求返回 409 `node_read_only`；节点没有联邦写接口，typed 集群写会以 `capability_missing` 失败。`--token` 与 `--auth legacy_basic` 不能同时使用。
 - `--insecure` 按节点保存，只对 `https://` URL 生效；不指定时沿用 PolarStar 进程的 `-cluster:insecure`（实验兜底）。生产建议给 PolarStar 配置 `-cluster:ca`。
-- 注意区分：`cluster node add`/`update --insecure` 是**命令参数**，写入节点注册表、只作用于 manager→该节点的调用；全局 `startctl --insecure`（默认 true）只影响 startctl 连接管理面/节点本身的 TLS 校验，两者互不替代（全局校验用 `--verify` 或 `--insecure=false` 开启）。
+- 注意区分：`cluster node add`/`update --insecure` 是**命令参数**，写入节点注册表、只作用于 manager→该节点的调用；全局 `starctl --insecure`（默认 true）只影响 starctl 连接管理面/节点本身的 TLS 校验，两者互不替代（全局校验用 `--verify` 或 `--insecure=false` 开启）。
 - `cluster node update <name> …` 只发送显式给出的字段：`--insecure=false` 恢复证书校验；`--token`/`--password` 留空保留原凭据；`update` 还接受 `--role`、`--tenant`、`--capacity-cpu/--capacity-mem/--capacity-disk`（申报值，供展示与后续放置参考）。
 - `cluster node list` 显示名称、URL、认证方式、INSECURE、生命周期状态等；`cluster node show` 显示 role/tenant/capacity/reserved、labels 与凭据 ID。
 
 ```bash
-startctl --url https://<manager>:10011 cluster node list
-startctl --url https://<manager>:10011 cluster node show node-a
-startctl --url https://<manager>:10011 cluster node facts node-a   # legacy 节点无 facts，只有 /api/health 探测结果
-startctl --url https://<manager>:10011 cluster node probe node-a
+starctl --url https://<manager>:10011 cluster node list
+starctl --url https://<manager>:10011 cluster node show node-a
+starctl --url https://<manager>:10011 cluster node facts node-a   # legacy 节点无 facts，只有 /api/health 探测结果
+starctl --url https://<manager>:10011 cluster node probe node-a
 ```
 
 ### 生命周期动作
 
 ```bash
-startctl --url https://<manager>:10011 cluster node drain node-a
-startctl --url https://<manager>:10011 cluster node undrain node-a
-startctl --url https://<manager>:10011 cluster node maintenance node-a --enabled=true
-startctl --url https://<manager>:10011 cluster node maintenance node-a --enabled=false
-startctl --url https://<manager>:10011 cluster node quarantine node-a
-startctl --url https://<manager>:10011 cluster node release node-a
+starctl --url https://<manager>:10011 cluster node drain node-a
+starctl --url https://<manager>:10011 cluster node undrain node-a
+starctl --url https://<manager>:10011 cluster node maintenance node-a --enabled=true
+starctl --url https://<manager>:10011 cluster node maintenance node-a --enabled=false
+starctl --url https://<manager>:10011 cluster node quarantine node-a
+starctl --url https://<manager>:10011 cluster node release node-a
 ```
 
 - 这些是**管理面状态**：`drain` 只改状态，不迁移、不阻断既有资源；放置联动属 P2，当前没有实际调度影响。
@@ -752,15 +752,15 @@ Phase A 的集群环境由 manager 托管：创建请求立即返回 `ct-` 任�
 
 ```bash
 # 创建：返回 cluster task id（ct-...）与 state；--json 输出原始 202 响应
-startctl --url https://<manager>:10011 cluster environment create --name app-dev \
+starctl --url https://<manager>:10011 cluster environment create --name app-dev \
   --template ubuntu-24.04 --project-url git@github.com:acme/app.git \
   --project-ref main --secret repo-key --ssh-key ~/.ssh/id_ed25519.pub \
   --cpu 4 --mem 4096
 
-startctl --url https://<manager>:10011 cluster environment list  [--node <name>] [--limit N] [--offset N]
-startctl --url https://<manager>:10011 cluster environment show app-dev
-startctl --url https://<manager>:10011 cluster environment delete app-dev
-startctl --url https://<manager>:10011 cluster environment clone app-dev --name app-dev-2
+starctl --url https://<manager>:10011 cluster environment list  [--node <name>] [--limit N] [--offset N]
+starctl --url https://<manager>:10011 cluster environment show app-dev
+starctl --url https://<manager>:10011 cluster environment delete app-dev
+starctl --url https://<manager>:10011 cluster environment clone app-dev --name app-dev-2
 ```
 
 - 权限：`create`/`delete`/`clone` 需要 `cluster:rw`（或管理员会话）；`list`/`show` 用 `cluster:r` 即可。
@@ -773,12 +773,12 @@ startctl --url https://<manager>:10011 cluster environment clone app-dev --name 
 ### 聚合视图与单实例查询
 
 ```bash
-startctl --url https://<manager>:10011 cluster instances  [--node node-a] [--limit N] [--offset N]
-startctl --url https://<manager>:10011 cluster environments [--node node-a] [--limit N] [--offset N]
-startctl --url https://<manager>:10011 cluster health
+starctl --url https://<manager>:10011 cluster instances  [--node node-a] [--limit N] [--offset N]
+starctl --url https://<manager>:10011 cluster environments [--node node-a] [--limit N] [--offset N]
+starctl --url https://<manager>:10011 cluster health
 
-startctl --url https://<manager>:10011 cluster instance get <uuid> [--node node-a]
-startctl --url https://<manager>:10011 cluster instance by-name <name> --node node-a
+starctl --url https://<manager>:10011 cluster instance get <uuid> [--node node-a]
+starctl --url https://<manager>:10011 cluster instance by-name <name> --node node-a
 ```
 
 - 聚合读在不可达/legacy 节点上返回 `partial`，命令会打印每节点错误；加全局 `--json` 可拿到完整 `metadata`/`errors`。

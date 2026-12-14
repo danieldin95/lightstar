@@ -9,7 +9,7 @@ import (
 
 // JSONInt is an integer that also decodes a JSON string. The web forms are
 // serialized with jQuery's serializeArray, which turns every control into a
-// string, so a browser posts "vlan": "100" while curl and startctl post
+// string, so a browser posts "vlan": "100" while curl and starctl post
 // "vlan": 100. Both are accepted; responses still encode a plain number.
 type JSONInt int
 

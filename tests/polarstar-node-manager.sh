@@ -3,7 +3,7 @@
 # PolarStar node-manager lifecycle test.
 #
 # Exercises the manager-side node registry through the same HTTP API the
-# dashboard and startctl use:
+# dashboard and starctl use:
 #
 #   add -> list -> edit -> disable -> (aggregated reads skip it) -> enable -> delete
 #

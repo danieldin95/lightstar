@@ -12,7 +12,7 @@ import (
 
 func (c *commands) image(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, "usage: startctl image register|upload|download|preflight|list|delete ...\n")
+		fmt.Fprint(os.Stderr, "usage: starctl image register|upload|download|preflight|list|delete ...\n")
 		return 2
 	}
 	switch args[0] {
@@ -331,7 +331,7 @@ func (c *commands) imageDelete(args []string) int {
 
 func (c *commands) template(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, "usage: startctl template create|list|delete ...\n")
+		fmt.Fprint(os.Stderr, "usage: starctl template create|list|delete ...\n")
 		return 2
 	}
 	switch args[0] {

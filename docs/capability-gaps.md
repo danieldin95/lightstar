@@ -77,7 +77,7 @@
 | 就绪与访问 | status（agent IP→DHCP 回退、SSH 探测）、SSH 接入信息、端口映射、WebSSH、noVNC 控制台 | `/api/v1/instance/{id}/status`、`/api/v1/instance/{id}/ssh`、`pkg/portmap/`、`pkg/http/ext.go` |
 | 事实层 | 诊断（errorClass/stage/envSide/suggestedAction）、日志索引与 SHA-256、配置漂移、证据包/forensics、事件水位（`Last-Event-ID`） | `pkg/diagnostics/`、`pkg/evidence/`、`pkg/event/`、`/api/v1/instance/{id}/{diagnostics,logs,diff,bundle}` |
 | 自动化语义 | labels、按名查询、`Idempotency-Key`（进程内）、批量创建、任务查询/清理 | `/api/v1/instance/batch`、`pkg/task/`、`pkg/http/api/idempotency.go` |
-| 交付配套 | `startctl`、Python SDK、Dashboard 自动化菜单、`docs/automation/SKILL.md` | `cmd/startctl/`、`python/lightstar/`、`docs/automation/` |
+| 交付配套 | `starctl`、Python SDK、Dashboard 自动化菜单、`docs/automation/SKILL.md` | `cmd/starctl/`、`python/lightstar/`、`docs/automation/` |
 
 ### 1.2 PolarStar 管理面（含未提交增量）
 
@@ -88,7 +88,7 @@
 | facts 与代理 | `/api/v1/node/facts`（`include=catalog,network,secrets`）、通用写代理、环检测、维护/隔离/legacy 门禁 | 节点镜像二进制导出 `GET /api/v1/node/images/{name}/data` |
 | 生命周期 | drain/undrain/maintenance/quarantine/release/disable/enable（管理面状态），typed 写门禁 | — |
 | 集群自动化 | 单成员 `cluster/environments` CRUD/clone、`ct-` 任务、节点 automation 联邦、PolarStar Environments 页 | catalog sync（secret/image/template 跨节点复制）、manager 审计页、guest console/SSH 授权、manager 本地 owner 账本 |
-| 管理面入口 | 独立 `polarstar` 二进制/容器（10011）、`cluster:r/rw`、独立 Dashboard（Cluster/Guests/Networks/Datastores/Environments/Catalog/Users）、`startctl cluster ...` | Audit 页 |
+| 管理面入口 | 独立 `polarstar` 二进制/容器（10011）、`cluster:r/rw`、独立 Dashboard（Cluster/Guests/Networks/Datastores/Environments/Catalog/Users）、`starctl cluster ...` | Audit 页 |
 
 ### 1.3 基线边界与文档漂移
 
@@ -152,7 +152,7 @@
 | LS-5a | 项目/配额 | 只有 admin/guest 角色 + owner；全仓库无 quota/429 | 项目/命名空间、vCPU/内存/磁盘/实例数/端口映射/快照配额；超额 403/429；配额进入创建与批量路径 | P1 |
 | LS-5b | legacy `/api/*` scope 收口 | `pkg/http/server.go` 对 `user.Type=="admin"` 直接放行；admin 属主签发的低权限 Token 可调 legacy 管理面 | 统一“角色 + scope”判定；legacy 写接口按 scope 收敛；保留兼容期与审计告警 | P0 |
 | LS-5c | 只读 scope 真正生效 | 读接口不校验 `instance:r`/`catalog:r`（Token 只受认证约束） | 最小权限：facts 消费者只拿 `instance:r`，不能读目录/其他资源；补权限矩阵测试 | P1 |
-| LS-5d | 安全默认值 | 默认 HTTP；startctl `--insecure=true`；Python SDK `verify=False`；登录无失败限速 | 安装器生成自签证书并默认 HTTPS；客户端默认校验证书；登录失败限速/锁定；首登强制改密 | P0 |
+| LS-5d | 安全默认值 | 默认 HTTP；starctl `--insecure=true`；Python SDK `verify=False`；登录无失败限速 | 安装器生成自签证书并默认 HTTPS；客户端默认校验证书；登录失败限速/锁定；首登强制改密 | P0 |
 | LS-5e | 凭据与敏感接口 | deploy key 私钥不可回读是正确设计；未提交增量新增 `GET /api/v1/secret/{name}/private-key`，且 GET 不进审计 | 为私钥导出补审计/最小 scope/短期有效；或改为“导出一次性令牌”；轮换 secret 引用 | P0 |
 
 ### 2.6 快照、镜像与计算能力（P2）
@@ -190,7 +190,7 @@
 | 编号 | 能力 | 现状 | 缺口/建议 | 优先级 |
 | --- | --- | --- | --- | --- |
 | PS-2a | manager 权限边界 | `/api/user` 只查 admin 角色不查 scope；admin 名下只读 `cluster:r` Token 可建 admin 用户/读审计 | 管理面接口统一“admin 角色 + admin scope”；或 Token 不继承 owner 的 admin 类型；补权限矩阵测试 | P0 |
-| PS-2b | 传输安全 | 允许 `http://` 节点；startctl 默认跳过 TLS；catalog sync 会把私钥/镜像经 manager 转发 | 对外模式强制 https（显式 `--allow-http` 才降级）；startctl 默认校验证书；catalog sync 仅在 TLS/受信链路启用并审计 | P0 |
+| PS-2b | 传输安全 | 允许 `http://` 节点；starctl 默认跳过 TLS；catalog sync 会把私钥/镜像经 manager 转发 | 对外模式强制 https（显式 `--allow-http` 才降级）；starctl 默认校验证书；catalog sync 仅在 TLS/受信链路启用并审计 | P0 |
 | PS-2c | 身份断言 | 无 Ed25519 actor assertion、无 `managerEpoch`/jti/aud/TTL | `LIGHTSTAR_ACTOR_ASSERTION=off→warn→enforce` 三步；短 TTL + 单节点 aud + epoch；节点本地校验 | P1 |
 | PS-2d | 授权快照与节点终审 | 节点只认 service token，所有代理动作在节点侧等价 admin（R13） | manager 粗过滤 + 授权快照（grants.json）下发 + 节点终审；存量节点 dual-read 迁移 | P1 |
 | PS-2e | 节点 `/api/*` scope 化 | 旧 `/api/*` 透传路径 service token 仍等同 admin | 与 PS-2d 同批收回；危险写（destroy/undefine/clean/证据删除）节点本地二次确认 | P1 |
@@ -247,9 +247,9 @@
 | --- | --- | --- | --- | --- |
 | DE-1 | 没有 CI/发布流水线 | `.github/` 只有 `dependabot.yml`；`.travis.yml` 陈旧；`make test` 仍引用已删除的 `pkg/http/client`，会失败 | 加 GitHub Actions：`go build/vet/test -race`、Python/Node 测试、文档链接检查；tag 产出不可变镜像（tag+digest）、checksums、SBOM、release notes | P0 |
 | DE-2 | 版本无单一事实源 | `VERSION=2.0.2`，但 tag 之后 44 提交/106 文件；README/Compose/K8s/dist/python 30+ 处手写 2.0.2；同名镜像被反复重打 | 决定下一版本（2.1.0/3.0.0），用生成文件/脚本替代手写字面量；禁止重打同名 tag；写 CHANGELOG | P0 |
-| DE-3 | 安全默认值 | 随包固定 admin 密码 `2c814f8fd`；TLS 仅证书存在时启用；startctl 默认 `--insecure=true`；Python SDK `verify=False`；无登录限速 | 首启随机密码/强制改密；安装器生成自签证书并默认 HTTPS；客户端默认校验证书；登录限速/锁定 | P0 |
+| DE-3 | 安全默认值 | 随包固定 admin 密码 `2c814f8fd`；TLS 仅证书存在时启用；starctl 默认 `--insecure=true`；Python SDK `verify=False`；无登录限速 | 首启随机密码/强制改密；安装器生成自签证书并默认 HTTPS；客户端默认校验证书；登录限速/锁定 | P0 |
 | DE-4 | 升级/回滚安全 | 认证格式单向（旧二进制读不了新密码）；无升级前备份/健康断言；回滚靠手工恢复 compose+旧镜像 | 升级前自动备份配置+密钥；升级后健康断言；认证格式版本化；演练一次回滚 | P0 |
-| DE-5 | 备份/恢复 | 只有文档手工 `tar`；`secrets.json`+`secret.key`、`nodes.json`+`cluster.key` 必须成对 | 提供 `startctl system backup`、`restore`（校验和、版本、RTO/RPO），并纳入升级流程 | P1 |
+| DE-5 | 备份/恢复 | 只有文档手工 `tar`；`secrets.json`+`secret.key`、`nodes.json`+`cluster.key` 必须成对 | 提供 `starctl system backup`、`restore`（校验和、版本、RTO/RPO），并纳入升级流程 | P1 |
 | DE-6 | 配置校验/迁移 | 部分状态文件损坏仅打错误继续跑，下一次落盘会覆盖；无 schema 版本 | `--check-config`/validate；迁移框架与 dry-run；损坏文件拒绝启动而非静默覆盖 | P1 |
 | DE-7 | 可观测性 | 无 `/metrics`/`/readyz`；日志文本、启动截断、无轮转；审计 2 万条单 JSON | 与 LS-4 合并交付；审计归档/外部 sink | P1（LT）/P2（PS） |
 | DE-8 | 契约与文档 | 无 OpenAPI；`docs/automation-multi-node.md` 此前未进文档索引（本文已补）；README 仍列已删除的 `pkg/http/client`；`docs/report/*` 有过期描述 | 补 OpenAPI/契约测试；文档索引与链接检查进 CI；版本化文档发布说明 | P1 |
@@ -337,5 +337,5 @@
 
 - 基线：`HEAD 96ad7550`（2026-12-13，VERSION 2.0.2）+ 审计时约 69 项未提交改动；`v2.0.2` tag 为 `81ee4c24`，其后 44 个提交。
 - “已实现”= HEAD 中可运行且有路由/测试；“进行中”= 工作区未提交；“缺失”= 仓库无对应代码/路由/配置。
-- 主要证据：`pkg/http/api/*.go` 路由与 handler、`pkg/{task,event,metrics,portmap,cloudinit,bootstrap,diagnostics,evidence,service}/`、`cmd/startctl/`、`cmd/polarstar/`、`python/lightstar/client.py`、`tests/scenarios/automation/gaps.sh`、`docs/product-roadmap.md`、`docs/multi-node-management.md`、`docs/automation-multi-node.md`、`docs/automation/SKILL.md`。
+- 主要证据：`pkg/http/api/*.go` 路由与 handler、`pkg/{task,event,metrics,portmap,cloudinit,bootstrap,diagnostics,evidence,service}/`、`cmd/starctl/`、`cmd/polarstar/`、`python/lightstar/client.py`、`tests/scenarios/automation/gaps.sh`、`docs/product-roadmap.md`、`docs/multi-node-management.md`、`docs/automation-multi-node.md`、`docs/automation/SKILL.md`。
 - 本文只是能力分析，不代替设计文档；具体接口与数据模型在立项时按现有文档风格补设计。路线图与多节点设计中的历史状态以本文与代码核对结果为准。

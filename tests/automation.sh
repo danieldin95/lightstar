@@ -7,7 +7,7 @@
 # catalogue, template instantiation with cloud-init and labels, readiness,
 # events, tasks/batch, SSH access and port mappings, deploy-key secrets and
 # project environments, environment facts (diagnostics, log index, drift and
-# evidence bundles), plus the matching startctl passthrough. Features that are
+# evidence bundles), plus the matching starctl passthrough. Features that are
 # designed but not implemented yet are probed and reported as SKIP.
 #
 #   tests/automation.sh --url https://127.0.0.1:10010 --password secret
@@ -27,7 +27,7 @@ PASSWORD="${LIGHTSTAR_PASSWORD:-}"
 BEARER="${LIGHTSTAR_TOKEN:-}"
 INSECURE="${LIGHTSTAR_INSECURE:-1}"
 TIMEOUT="${LIGHTSTAR_TIMEOUT:-60}"
-STARTCTL="${LIGHTSTAR_STARTCTL:-$ROOT/build/startctl}"
+STARCTL="${LIGHTSTAR_STARCTL:-$ROOT/build/starctl}"
 TEST_IMAGE="${LIGHTSTAR_TEST_IMAGE:-}"
 IMAGE_URL="${LIGHTSTAR_TEST_IMAGE_URL:-}"
 GIT_URL="${LIGHTSTAR_TEST_GIT_URL:-}"
@@ -71,7 +71,7 @@ Options (flags win over the environment):
   -h, --help           show this help
 
 Environment only:
-  LIGHTSTAR_STARTCTL        startctl binary (default build/startctl)
+  LIGHTSTAR_STARCTL        starctl binary (default build/starctl)
   LIGHTSTAR_TEST_CLOUD_USER cloud-init login user (default ubuntu)
   LIGHTSTAR_TEST_OS_FAMILY  guest family; "linux" selects virtio NICs (default linux)
   LIGHTSTAR_TEST_SECRET     same as --secret
@@ -645,15 +645,15 @@ ssh_guest() {
     return 1
 }
 
-# cli <startctl args...>
+# cli <starctl args...>
 cli() {
     local args=(--url "$URL" --user "$USER" --timeout "$TIMEOUT")
     [[ "$INSECURE" == 1 ]] || args+=(--verify)
     if [[ "$AUTH_MODE" == bearer && -n "$BEARER" ]]; then args+=(--token "$BEARER"); fi
-    LIGHTSTAR_PASSWORD="$PASSWORD" "$STARTCTL" "${args[@]}" "$@"
+    LIGHTSTAR_PASSWORD="$PASSWORD" "$STARCTL" "${args[@]}" "$@"
 }
 
-# cli_json <startctl args...> captures JSON in BODY; returns startctl's status.
+# cli_json <starctl args...> captures JSON in BODY; returns starctl's status.
 cli_json() { cli --json "$@" >"$BODY" 2>"$ERR"; }
 
 cli_ok() {
@@ -736,7 +736,7 @@ write_report() {
         printf 'bridge=%s\n' "$BRIDGE"
         printf 'osFamily=%s\n' "$OS_FAMILY"
         printf 'cloudUser=%s\n' "$CLOUD_USER"
-        printf 'startctl=%s\n' "$STARTCTL"
+        printf 'starctl=%s\n' "$STARCTL"
         printf 'skipBoot=%s\n' "$SKIP_BOOT"
         printf 'verifyClone=%s\n' "$VERIFY_CLONE"
         printf 'template=%s\n' "${TPL_NAME:-}"

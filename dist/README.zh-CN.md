@@ -2,7 +2,7 @@
 
 # 从二进制安装包安装或升级 LightStar
 
-二进制安装包包含 LightStar 服务端、`startctl`、静态 Web 资源、示例配置、
+二进制安装包包含 LightStar 服务端、`starctl`、静态 Web 资源、示例配置、
 systemd 单元和版本标记。它需要一台装有 libvirt、QEMU 和 `qemu-img` 的
 Linux 宿主机。
 
@@ -10,7 +10,7 @@ Linux 宿主机。
 
 ```bash
 make bin
-sudo ./build/lightstar-<distribution>-2.0.2.bin
+sudo ./build/lightstar-<distribution>-2.1.0.bin
 ```
 
 `dist/resource/cert` 子模块只提供全新安装使用的默认自签名证书；未检出该
@@ -20,8 +20,8 @@ sudo ./build/lightstar-<distribution>-2.0.2.bin
 若要使用 tarball，或将文件布置到另一个根目录：
 
 ```bash
-sudo ./dist/install.sh --tar build/lightstar-<distribution>-2.0.2.tar.gz
-./dist/install.sh --tar build/lightstar-<distribution>-2.0.2.tar.gz \
+sudo ./dist/install.sh --tar build/lightstar-<distribution>-2.1.0.tar.gz
+./dist/install.sh --tar build/lightstar-<distribution>-2.1.0.tar.gz \
   --target /path/to/rootfs
 ```
 
@@ -42,10 +42,10 @@ sudo ./dist/install.sh --tar build/lightstar-<distribution>-2.0.2.tar.gz
 常用参数：
 
 ```bash
-sudo ./lightstar-<distribution>-2.0.2.bin --dry-run    # 只打印将执行的操作
-sudo ./lightstar-<distribution>-2.0.2.bin --no-restart # 只更新文件，不重启服务
-sudo ./lightstar-<distribution>-2.0.2.bin --nodeps     # 跳过 libvirt/qemu 依赖安装
-sudo ./lightstar-<distribution>-2.0.2.bin --version    # 打印安装包版本
+sudo ./lightstar-<distribution>-2.1.0.bin --dry-run    # 只打印将执行的操作
+sudo ./lightstar-<distribution>-2.1.0.bin --no-restart # 只更新文件，不重启服务
+sudo ./lightstar-<distribution>-2.1.0.bin --nodeps     # 跳过 libvirt/qemu 依赖安装
+sudo ./lightstar-<distribution>-2.1.0.bin --version    # 打印安装包版本
 ```
 
 `--target <dir>` 安装到暂存根目录：只复制文件、补齐缺失配置，不安装宿主机
@@ -60,4 +60,4 @@ sudo systemctl status lightstar
 ```
 
 Dashboard 参见仓库 [README](../README.zh-CN.md)，认证和命令示例参见
-[startctl CLI 指南](../docs/cli.md)。
+[starctl CLI 指南](../docs/cli.md)。

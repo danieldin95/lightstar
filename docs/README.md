@@ -27,7 +27,7 @@ lightstar/
 │   ├── images/ai-test-delivery-architecture.svg  # AI 测试交付逻辑架构
 │   ├── images/ai-test-delivery-deployment.svg    # AI 测试交付部署拓扑
 │   ├── images/multi-node-architecture.svg        # 多节点统一管理架构图（PolarStar 中心化管理面）
-│   ├── cli.md                         # startctl 命令、认证与自动化示例
+│   ├── cli.md                         # starctl 命令、认证与自动化示例
 │   ├── automation.md                  # 自动化工作流实战（CLI 命令清单）
 │   ├── dashboard.md                   # Dashboard 英文指南（LightStar 节点 + PolarStar 管理面）
 │   ├── dashboard.zh-CN.md             # Dashboard 中文指南（LightStar 节点 + PolarStar 管理面）
@@ -64,7 +64,7 @@ AI 控制循环，读[AI 原生测试与交付架构](ai-native-test-delivery.md
 | 项目总览 | [README.zh-CN.md](../README.zh-CN.md) | [README.md](../README.md) |
 | 架构说明 | [docs/architecture.md](architecture.md) | 无英文版本（仅有中文） |
 | Dashboard 指南（LightStar 节点 + PolarStar 管理面） | [docs/dashboard.zh-CN.md](dashboard.zh-CN.md) | [docs/dashboard.md](dashboard.md) |
-| startctl CLI 指南 | [docs/cli.md](cli.md) | 无英文版本（仅有中文） |
+| starctl CLI 指南 | [docs/cli.md](cli.md) | 无英文版本（仅有中文） |
 | 自动化工作流实战 | [docs/automation.md](automation.md) | 无英文版本（仅有中文） |
 | AI 原生测试与交付架构 | [docs/ai-native-test-delivery.md](ai-native-test-delivery.md) | 无英文版本（仅有中文） |
 | 多节点统一管理设计（PolarStar 中心化管理面，设计稿） | [docs/multi-node-management.md](multi-node-management.md) | 无英文版本（仅有中文） |

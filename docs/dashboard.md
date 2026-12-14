@@ -11,7 +11,7 @@ registers LightStar nodes and gives one entry point for their health, guests,
 networks, datastores, environments and catalog (see
 [PolarStar dashboard](#polarstar-dashboard)).
 
-The node Dashboard and the `startctl` client use the same node REST API, so the
+The node Dashboard and the `starctl` client use the same node REST API, so the
 permissions and ownership rules described here apply to both; PolarStar keeps
 its own accounts, tokens and cluster API. The node Dashboard remains fully
 usable on its own — PolarStar only aggregates and routes, and a node keeps
@@ -174,7 +174,7 @@ instances assigned to them (their rows are built from those guests alone). The
 sampler resolves every domain's UUID as well, so an assignment stored by UUID
 shows up in the monitoring cards exactly like a name-based assignment (the
 instance list already honours both). The same sampled data is available from
-`startctl guest usage`.
+`starctl guest usage`.
 
 ## Roles and user management
 
@@ -289,9 +289,9 @@ the local DNS domain. The DHCP range is optional: when it is left empty the
 bridge address is reserved and the range starts after it and ends before the
 broadcast address, so a /24 with `10.77.0.1` hands out `10.77.0.2-10.77.0.254`.
 The bridge name is not part of the dialog; libvirt generates one, and an
-explicit name can still be passed through the API, `startctl` or the XML. The
+explicit name can still be passed through the API, `starctl` or the XML. The
 node Dashboard creates NAT networks and Linux-bridge networks in two dialogs;
-an isolated network has no Dashboard form yet, but the API, `startctl` and the
+an isolated network has no Dashboard form yet, but the API, `starctl` and the
 XML accept it and the list shows it as **isolated**.
 
 Network settings can be changed later from **Actions → Edit**: address, prefix,
@@ -605,17 +605,23 @@ health timestamp. Missing nodes are never silently presented as empty.
 ### Dashboard page
 
 The Dashboard (`#/dashboard`, the default page) is the manager-wide monitoring
-snapshot. It reads the same aggregate lists as the management pages, so it adds
-no manager endpoint and works for read-only sessions. Eight KPI cards show ready
-nodes over the registered total, running guests over the aggregate, allocated
+snapshot. It uses the existing aggregate lists and node facts and works for
+read-only sessions. Eight KPI cards show ready nodes over the registered total,
+running guests over the aggregate, allocated
 vCPU and memory (with the running share), datastore allocation over capacity,
 active networks over the total, and the guest-template / registered-image
 counts; each card links to its management page. Below them, **Node health**
-lists each node's probe state, guest count, version and last-seen time,
-**Guest states** shows the state distribution, **Datastore usage** shows each
-datastore's allocation and capacity, and **Automation inventory** links the
-template, image, deploy-key and environment counts. The page refreshes every 30
-seconds and on demand; the last successful refresh time is shown in the header.
+lists each node's probe state, guest count, CPU usage, memory usage, combined
+datastore usage, version and last-seen time. A dash marks a missing measurement.
+A green dot marks each ready node. When the node list is current, complete and
+nonempty and every node is ready, the **Nodes** KPI value is green; a
+degraded node clears the mark.
+**Running guest usage** lists each running guest and its node, sampled CPU
+usage, memory used and total, and disk read and write rates.
+**Datastore usage** shows each datastore's allocation and capacity. Utilization
+values are green below 50%, blue at 50–70%, yellow at 70–90% and red above 90%.
+The page refreshes every 30 seconds and on demand; the last successful refresh
+time is shown in the header.
 
 ### Cluster page
 
@@ -764,9 +770,8 @@ The Environments page aggregates project environments — a guest template plus 
 git project — across nodes: **Node**, **Name**, **State** (with the cluster
 task ID underneath while the environment is being created), **Owner**,
 **Template**, **Project** (URL and ref; only http(s) URLs become links),
-**Instance** (links to the guest) and **Created at**. Managed environments link
-to their detail page; node-local environments recorded on a node are shown as
-read-only rows.
+**Instance** (links to the guest) and **Created at**. Click an environment name
+to open its details in a dialog. Node-local environment details are read-only.
 
 **Create environment** asks for the name, an optional node (**Auto-select
 node** lets the manager place it on a ready node that has the template),
@@ -774,7 +779,7 @@ template, clone mode (**Linked** or **Full** — the disk clone mode, not an
 environment copy), project URL, git ref, guest path, deploy key name,
 post-create commands and SSH public keys. The manager queues a cluster task and
 returns its ID, so creation continues in the background; the list shows the
-task ID under the state, and the detail page shows the task's state, stage,
+task ID under the state, and the detail dialog shows the task's state, stage,
 progress and error.
 
 Environments has no row action menu, selection column or batch bar: creation
@@ -782,12 +787,12 @@ and deletion are the only Dashboard actions. Copying an environment definition
 is available from the API/CLI (`POST /api/v1/cluster/environments/{name}/clone`),
 not from this page.
 
-The environment detail page (`#/environments/<name>`) shows the state and
-owner, the cluster task, template and clone mode, the instance link, the project
-definition and a **Members** table (member, node, template, clone mode, state,
-instance, error). **Delete** removes the manager record and its member guests;
-it asks for confirmation and is refused with an explanatory hint while the
-creation task is still running.
+The detail dialog shows the state and owner, the cluster task, template and
+clone mode, the instance link, the project definition and a **Members** table
+for managed environments. Users with cluster write access can select **Delete**
+for a managed environment and confirm removal of the record and its member
+guests. If the creation task is still running, PolarStar explains why deletion
+is blocked. Direct links to `#/environments/<name>` still open the detail page.
 
 ### Catalog
 
@@ -816,13 +821,17 @@ column, a per-page select-all and a batch bar:
 
 The selection is cleared by a filter change, a tab switch or a reload, so a
 batch never reaches a row that is no longer listed. **Distribute** copies every
-selected row to one target node; a selection may span source nodes, in which
-case the manager runs one cluster task per source and the dialog follows them
-in turn. A guest template also carries the images it references. **Delete**
-asks once for the whole batch and runs the deletes sequentially; a resource the
-node refuses with `in_use` or `protected` is retried after one **Force remove**
-confirmation. The task batch deletes only task records, keeps the guests they
-created, and leaves running tasks unselectable.
+selected row to one target node as a single manager task: the request carries
+one group per source node and is answered immediately with `202` and a `ct-`
+task id, so a selection that spans nodes is still one operation to follow. The
+copy keeps running on the manager, which means the dialog — and the page or
+browser — can be closed while it runs; the Task Center shows the task until it
+reaches `done` or `failed`. A guest template also carries the images it
+references. **Delete** asks once for the whole batch and runs the deletes
+sequentially; a resource the node refuses with `in_use` or `protected` is
+retried after one **Force remove** confirmation. The task batch deletes only
+task records, keeps the guests they created, and leaves running tasks
+unselectable.
 
 A read-only session sees the same rows without the selection column, batch bar
 or per-row action menu. Creating, uploading and downloading individual files
@@ -934,7 +943,7 @@ Manager endpoints live under `/api/v1/nodes` and `/api/v1/cluster`, and the
 manager's own audit trail under `/api/audit`; a node API
 without a typed manager endpoint is reachable through
 `/api/v1/nodes/{node}/proxy/...`, which swaps the caller's session for the
-node's service token. `startctl cluster …` uses the same endpoints. Reads are cached briefly (instances, networks and datastores 2 s;
+node's service token. `starctl cluster …` uses the same endpoints. Reads are cached briefly (instances, networks and datastores 2 s;
 templates, images and environments 5 s) and may be served stale for up to 30 s
 while a node is unreachable, with `partial`/`stale` metadata and the banner
 described above. Writes go to the owning node with a request id and are audited
@@ -952,7 +961,7 @@ Cluster API responses are `no-store`. For the full design see
 - [Architecture guide (中文)](architecture.md) — modules, request flows, persistence,
   and deployment topology.
 
-- [startctl CLI guide (中文)](cli.md)
+- [starctl CLI guide (中文)](cli.md)
 - [Multi-node management design (中文)](multi-node-management.md) and
   [multi-node MVP (中文)](multi-node-mvp.md) — the PolarStar control plane,
   node registration, scopes and rollback.

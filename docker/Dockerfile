@@ -37,7 +37,7 @@ RUN set -eu; \
             -X github.com/danieldin95/lightstar/pkg/libstar.Date=${date} \
             -X github.com/danieldin95/lightstar/pkg/libstar.Commit=${commit}" \
         -o /out/polarstar ./cmd/polarstar; \
-    go build -trimpath -ldflags "-s -w" -o /out/startctl ./cmd/startctl
+    go build -trimpath -ldflags "-s -w" -o /out/starctl ./cmd/starctl
 
 FROM debian:bookworm-slim
 
@@ -60,7 +60,7 @@ RUN set -eu; \
 
 COPY --from=build /out/lightstar /usr/bin/lightstar
 COPY --from=build /out/polarstar /usr/bin/polarstar
-COPY --from=build /out/startctl /usr/bin/startctl
+COPY --from=build /out/starctl /usr/bin/starctl
 COPY pkg/http/static /var/lightstar/static
 COPY docker/entrypoint.sh /usr/local/bin/lightstar-entrypoint
 

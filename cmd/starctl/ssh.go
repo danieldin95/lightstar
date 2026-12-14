@@ -204,7 +204,7 @@ func (c *commands) guestAddress(args []string) int {
 			return 0
 		}
 		fmt.Printf("address  %s (user %s)\n", *host, *user)
-		fmt.Println("next     startctl guest ssh " + id)
+		fmt.Println("next     starctl guest ssh " + id)
 		return 0
 	case "show":
 		raw, err := c.client.Get(base)

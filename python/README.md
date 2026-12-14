@@ -1,7 +1,7 @@
 # LightStar Python SDK
 
 `python/lightstar` 是 LightStar 自动化 API（`/api/v1`）的 Python 客户端。它只依赖
-标准库（Python 3.8+），可以直接复制进 CI 镜像；接口、scope 与 `startctl`、
+标准库（Python 3.8+），可以直接复制进 CI 镜像；接口、scope 与 `starctl`、
 `tests/automation.sh` 完全一致。用户视角的完整流程见
 [docs/automation.md](../docs/automation.md)。
 
@@ -22,7 +22,7 @@ PYTHONPATH=python python3 -c 'import lightstar; print(lightstar.__version__)'
 ```python
 from lightstar import LightStar
 
-# 1) Token（推荐）：管理员用 startctl token create 签出
+# 1) Token（推荐）：管理员用 starctl token create 签出
 ls = LightStar("https://127.0.0.1:10010", token="lst_...")
 
 # 2) HTTP Basic：没有 Token 时用账号密码
@@ -46,7 +46,7 @@ ls = LightStar("https://127.0.0.1:10010", user="admin", password="...")
 export LIGHTSTAR_URL=https://127.0.0.1:10010
 export LIGHTSTAR_TOKEN=lst_...
 PYTHONPATH=python python3 python/examples/readonly.py
-# server    2.0.2 cf3d170...
+# server    2.1.0 cf3d170...
 # token     ci scopes=instance:rw,image:rw,template:rw,secret:rw
 # images      1 ['jammy']
 # ...
@@ -288,7 +288,7 @@ except LightStarTimeout as err:
 
 ## 与 CLI / REST 的对应
 
-| 任务 | SDK | startctl |
+| 任务 | SDK | starctl |
 | --- | --- | --- |
 | 注册镜像 | `image_register` | `image register` |
 | 建模板 | `template_create` | `template create` |

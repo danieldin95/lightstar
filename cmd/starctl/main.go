@@ -13,17 +13,17 @@ import (
 	"github.com/satori/go.uuid"
 )
 
-const usage = `startctl - command line client for LightStar
+const usage = `starctl - command line client for LightStar
 
 Usage:
-  startctl [options] <command> [arguments]
+  starctl [options] <command> [arguments]
 
 Options:
   --url <url>          server address (LIGHTSTAR_URL, default https://127.0.0.1:10010)
   --user <name>        login name (LIGHTSTAR_USER, default admin)
   --password <pass>    login password (LIGHTSTAR_PASSWORD)
   --auth-file <path>   read login from auth.json (LIGHTSTAR_AUTH_FILE)
-  --token <token>      API token from "startctl token create" (LIGHTSTAR_TOKEN)
+  --token <token>      API token from "starctl token create" (LIGHTSTAR_TOKEN)
   --insecure           skip TLS verification (default true, use --verify to check)
   --timeout <seconds>  request timeout (default 30)
   --json               print the raw JSON answer
@@ -231,7 +231,7 @@ Commands:
   cluster health                 cluster-wide node health summary
 
   Tokens for manager API access use the cluster:r (reads) and cluster:rw
-  (writes) scopes, e.g. startctl token create ops --scope cluster:r
+  (writes) scopes, e.g. starctl token create ops --scope cluster:r
 `
 
 type options struct {
@@ -257,7 +257,7 @@ func env(key, def string) string {
 
 func run(args []string) int {
 	opts := &options{}
-	fs := flag.NewFlagSet("startctl", flag.ContinueOnError)
+	fs := flag.NewFlagSet("starctl", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&opts.url, "url", env("LIGHTSTAR_URL", "https://127.0.0.1:10010"), "")
 	fs.StringVar(&opts.user, "user", env("LIGHTSTAR_USER", "admin"), "")
@@ -291,7 +291,7 @@ func run(args []string) int {
 	if opts.token == "" && opts.password == "" {
 		password, err := filePassword(opts.url, opts.user, *authFile, os.Getenv("LIGHTSTAR_CONF"))
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "startctl: %v\n", err)
+			fmt.Fprintf(os.Stderr, "starctl: %v\n", err)
 			return 2
 		}
 		opts.password = password
@@ -337,7 +337,7 @@ func run(args []string) int {
 	case "cluster":
 		return cmd.cluster(rest[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "startctl: unknown command %q\n\n%s", rest[0], usage)
+		fmt.Fprintf(os.Stderr, "starctl: unknown command %q\n\n%s", rest[0], usage)
 		return 2
 	}
 }
@@ -348,7 +348,7 @@ type commands struct {
 }
 
 func (c *commands) fail(err error) int {
-	fmt.Fprintf(os.Stderr, "startctl: %v\n", err)
+	fmt.Fprintf(os.Stderr, "starctl: %v\n", err)
 	return 1
 }
 
@@ -451,12 +451,12 @@ func (c *commands) guest(args []string) int {
 	case "diagnostics", "diff", "logs", "log", "bundle", "forensics", "bundles":
 		return c.guestFacts(args)
 	default:
-		return c.missing("a guest command from startctl --help")
+		return c.missing("a guest command from starctl --help")
 	}
 }
 
 func (c *commands) missing(what string) int {
-	fmt.Fprintf(os.Stderr, "startctl: expected %s\n", what)
+	fmt.Fprintf(os.Stderr, "starctl: expected %s\n", what)
 	return 2
 }
 
@@ -639,7 +639,7 @@ func (c *commands) guestAction(action, id string, args []string) int {
 	case "remove":
 		if force {
 			if _, err := c.client.Put(path + "/destroy"); err != nil {
-				fmt.Fprintf(os.Stderr, "startctl: stop before remove: %v\n", err)
+				fmt.Fprintf(os.Stderr, "starctl: stop before remove: %v\n", err)
 			}
 		}
 		raw, err := c.client.Delete(path)

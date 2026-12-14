@@ -89,15 +89,17 @@ type ListNode struct {
 	Items []ClusterNode `json:"items"`
 }
 
-// NodeCPU is the CPU summary a node publishes.
+// NodeCPU is the CPU summary a node publishes. UtilSampledAt is present when
+// UtilPercent comes from a host CPU sample.
 type NodeCPU struct {
-	Model       string  `json:"model,omitempty"`
-	Sockets     int     `json:"sockets"`
-	Cores       int     `json:"cores"`
-	Threads     int     `json:"threads,omitempty"`
-	Load1       float64 `json:"load1"`
-	Load5       float64 `json:"load5,omitempty"`
-	UtilPercent float64 `json:"utilPercent"`
+	Model         string  `json:"model,omitempty"`
+	Sockets       int     `json:"sockets"`
+	Cores         int     `json:"cores"`
+	Threads       int     `json:"threads,omitempty"`
+	Load1         float64 `json:"load1"`
+	Load5         float64 `json:"load5,omitempty"`
+	UtilPercent   float64 `json:"utilPercent"`
+	UtilSampledAt string  `json:"utilSampledAt,omitempty"`
 }
 
 // NodeMemory is the memory summary in MiB.

@@ -39,13 +39,13 @@ env:
 	gofmt -w -s ./pkg ./cmd
 
 ## light star
-.PHONY: lightstar startctl image test test-python test-e2e test-automation test-dashboard test-polarstar test-webssh test-time test-chart scenario test-all
+.PHONY: lightstar starctl image test test-python test-e2e test-automation test-dashboard test-polarstar test-webssh test-time test-chart scenario test-all
 
 lightstar: env
 	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/lightstar ./cmd/lightstar
 
 
-tar: env lightstar startctl ## build tar packages
+tar: env lightstar starctl ## build tar packages
 	@pushd $(BUR_DIR)
 	@rm -rf $(LIN_DIR) && mkdir -p $(LIN_DIR)
 
@@ -70,7 +70,7 @@ tar: env lightstar startctl ## build tar packages
 
 	@mkdir -p $(LIN_DIR)/usr/bin
 	@cp -rvf $(BUR_DIR)/lightstar $(LIN_DIR)/usr/bin
-	@cp -rvf $(BUR_DIR)/startctl $(LIN_DIR)/usr/bin
+	@cp -rvf $(BUR_DIR)/starctl $(LIN_DIR)/usr/bin
 
 	@mkdir -p $(LIN_DIR)/usr/lib/systemd/system
 	@cp $(SRC_DIR)/dist/resource/lightstar.service $(LIN_DIR)/usr/lib/systemd/system
@@ -83,9 +83,9 @@ tar: env lightstar startctl ## build tar packages
 	@popd
 
 
-startctl: ## build the command line client
+starctl: ## build the command line client
 	@mkdir -p $(BUR_DIR)
-	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/startctl ./cmd/startctl
+	go build -mod=vendor -ldflags "$(LDFLAGS)" -o $(BUR_DIR)/starctl ./cmd/starctl
 
 ## container images: the lightstar client and the libvirt host
 image: ## build the container images
@@ -98,12 +98,12 @@ test: ## execute the unit test
 	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/storage
 	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/compute
 	go test -v -mod=vendor -bench=. github.com/danieldin95/lightstar/pkg/http/client
-	go test -v -mod=vendor ./pkg/task ./pkg/event ./pkg/diagnostics ./pkg/evidence ./pkg/http/api ./cmd/startctl
+	go test -v -mod=vendor ./pkg/task ./pkg/event ./pkg/diagnostics ./pkg/evidence ./pkg/http/api ./cmd/starctl
 
-test-e2e: startctl ## run the CLI scenario against LIGHTSTAR_URL (see tests/README.md)
+test-e2e: starctl ## run the CLI scenario against LIGHTSTAR_URL (see tests/README.md)
 	tests/scenario.sh
 
-test-automation: startctl ## automation API feature tests (see tests/README.md)
+test-automation: starctl ## automation API feature tests (see tests/README.md)
 	tests/automation.sh
 
 test-python: ## Python SDK tests (standard library only, see python/README.md)

@@ -22,6 +22,10 @@ const NODE_STATE_CLASS = {
     unknown: "st-unknown",
 };
 
+export function nodeStateClass(state) {
+    return NODE_STATE_CLASS[state] || NODE_STATE_CLASS.unknown;
+}
+
 // Manager-side lifecycle actions confirm before they run; power-style actions
 // (disable/enable) keep their one-click behaviour.
 const NODE_LIFECYCLE_ACTIONS = {
@@ -284,7 +288,7 @@ export class Cluster extends Container {
                 url,
                 local,
                 state,
-                stateClass: NODE_STATE_CLASS[state] || NODE_STATE_CLASS.unknown,
+                stateClass: nodeStateClass(state),
                 // Keep unknown future states readable instead of showing the key.
                 stateLabel: label === key ? state : label,
                 stateMessage: status.message ? String(status.message) : "",

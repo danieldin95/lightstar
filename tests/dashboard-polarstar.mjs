@@ -43,6 +43,7 @@ function renderShell(role) {
         .replaceAll("{{.User.GroupAttr}}", "")
         .replaceAll("{{.Version.Version}}", "test");
 }
+let nodeBState = "ready";
 const guests = [
     {node: "node-a", uuid: "g-1", name: "db-1", state: "shutoff", maxCpu: 2, maxMem: 1024, owner: "admin"},
     {node: "node-b", uuid: "g-2", name: "web-1", state: "shutoff", maxCpu: 2, maxMem: 2048, owner: "admin"},
@@ -58,8 +59,11 @@ const datastores = [
 ];
 const environments = [
     {node: "node-a", name: "env-1", managed: true, owner: "alice", template: "ubuntu-24.04",
-        project: {url: "https://github.com/acme/repo", ref: "main"}, instance: "g-1", instanceName: "db-1",
-        createdAt: "2026-12-13T10:00:00+08:00"},
+        state: "ready", taskId: "t-1", clone: "linked",
+        project: {url: "https://github.com/acme/repo", ref: "main", path: "/srv/app"},
+        instance: "g-1", instanceName: "db-1", createdAt: "2026-12-13T10:00:00+08:00",
+        members: [{name: "env-1", node: "node-a", template: "ubuntu-24.04",
+            clone: "linked", state: "shutoff", instance: "g-1", instanceName: "db-1"}]},
     {node: "node-b", name: "env-2", owner: "bob", template: "rocky-9",
         project: {url: "git@github.com:acme/repo.git"}, instance: "", instanceName: "",
         createdAt: "2026-12-13T11:00:00+08:00"},
@@ -117,9 +121,11 @@ function auditRows(params) {
 
 const chromeFlags = process.env.LIGHTSTAR_TEST_CHROME_NO_SANDBOX ? ["--no-sandbox"] : [];
 const requests = [];
-// Catalog distribute: the POST starts one cluster task and the dialog polls it.
-// The mock reports it running twice with a partial item list, then done, so both
+// Catalog distribute: one POST carries the whole selection (one group per
+// source node) and the manager answers 202 with a single cluster task. The mock
+// reports that task running twice with a partial item list, then done, so both
 // the progress view and the final created/skipped/failed summary are exercised.
+// The task is not tied to the request, so the dialog may be closed mid-run.
 let copyPolls = 0;
 const copyRunningItems = [
     "secret/deploy-a: created",
@@ -186,8 +192,9 @@ const server = createServer(async (req, res) => {
                 message: "datastore bad-store does not exist on node-b"}}, 422);
             return;
         }
-        reply(res, {taskId: "ct-copy-1", source: payload.source, target: payload.target,
-            state: "pending"}, 202);
+        const groups = Array.isArray(payload.groups) ? payload.groups : [];
+        reply(res, {taskId: "ct-copy-1", sources: groups.map((group) => group.source),
+            target: payload.target, state: "pending"}, 202);
         return;
     }
     // Catalog create dialogs post through the manager's node proxy. The bodies
@@ -353,6 +360,12 @@ const server = createServer(async (req, res) => {
     case "/api/v1/cluster/instances/g-1/usage":
         reply(res, {items: [{cpu: 12.5, memUsed: 524288, memTotal: 1048576}]});
         return;
+    case "/api/v1/cluster/instances/g-3/usage": {
+        const at = Math.floor(Date.now() / 1000);
+        reply(res, {at, items: [{uuid: "g-3", state: "running", vcpu: 4, cpu: 23.5,
+            memUsed: 1536, memTotal: 4096, diskRead: 2097152, diskWrite: 524288, at}]});
+        return;
+    }
     case "/api/v1/cluster/instances/g-1/ssh":
     case "/api/v1/cluster/instances/g-9/ssh":
         reply(res, {host: "192.168.122.10", port: 22, user: "root"});
@@ -385,12 +398,7 @@ const server = createServer(async (req, res) => {
         return;
     }
     case "/api/v1/cluster/environments/env-1":
-        reply(res, {managed: true, name: "env-1", node: "node-a", owner: "alice",
-            template: "ubuntu-24.04", state: "ready", taskId: "t-1", clone: "linked",
-            createdAt: "2026-12-13T10:00:00+08:00",
-            project: {url: "https://github.com/acme/repo", ref: "main", path: "/srv/app"},
-            members: [{name: "env-1", node: "node-a", template: "ubuntu-24.04",
-                clone: "linked", state: "shutoff", instance: "g-1", instanceName: "db-1"}]});
+        reply(res, environments[0]);
         return;
     case "/api/v1/cluster/environments/env-busy":
         reply(res, {managed: true, name: "env-busy", node: "node-a", owner: "alice",
@@ -444,7 +452,7 @@ const server = createServer(async (req, res) => {
     case "/api/v1/nodes":
         reply(res, {items: [
             {name: "node-a", status: {state: "ready"}},
-            {name: "node-b", status: {state: "ready"}},
+            {name: "node-b", status: {state: nodeBState}},
         ]});
         return;
     case "/api/v1/cluster/health":
@@ -481,6 +489,22 @@ const server = createServer(async (req, res) => {
                 fingerprint: "SHA256:abc", createdAt: "2026-12-13T10:00:00+08:00",
                 publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA ci-key"},
         ]});
+        return;
+    case "/api/v1/nodes/node-a/facts":
+        reply(res, {node: "node-a", cpu: {
+            cores: 8, threads: 16, utilPercent: 28.7, utilSampledAt: new Date().toISOString()},
+            memory: {totalMiB: 16384, availableMiB: 6144, usedPercent: 62.5},
+            storage: [
+                {name: "datastore@01", totalGiB: 500, freeGiB: 200},
+                {name: "datastore@02", totalGiB: 300, freeGiB: 240},
+            ],
+            instances: {allocCpu: 4, allocMemMiB: 4096}});
+        return;
+    case "/api/v1/nodes/node-b/facts":
+        reply(res, {node: "node-b", cpu: {cores: 4, threads: 8, utilPercent: 0},
+            memory: {totalMiB: 8192, freeMiB: 6144},
+            storage: [{name: "datastore@01", totalGiB: 1000, freeGiB: 600}],
+            instances: {allocCpu: 2, allocMemMiB: 2048}});
         return;
     case "/api/v1/nodes/node-a/proxy/api/datastore":
         reply(res, {items: [
@@ -839,6 +863,143 @@ try {
         $('#polarstar-tabs .polarstar-tab[data-tab=environments]').hasClass('active')`);
     console.log("PASS environments page renders safely and links to guest detail");
 
+    // ---- dashboard: aggregate monitoring (administrator) ------------------
+    // The PolarStar dashboard is the default page and reads the same
+    // aggregate lists as the management pages; no extra manager endpoint.
+    await evaluate("location.hash = ''");
+    await waitFor("location.hash === '#/dashboard' && $('#dashboard-body .dash-kpi').length === 8");
+    await check("Dashboard is the default page and leads the rail", `
+        $('#polarstar-tabs .polarstar-tab').first().attr('data-tab') === 'dashboard' &&
+        $('#polarstar-tabs .polarstar-tab[data-tab=dashboard]').hasClass('active') &&
+        $('#dashboard-body .dash-kpi').length === 8`);
+    await check("Dashboard KPIs aggregate nodes, guests, CPU, memory, storage and catalog", `
+        $('#dashboard-body .dash-kpi').eq(0).find('.dash-kpi-value').text().trim() === '2/2' &&
+        $('#dashboard-body .dash-kpi').eq(1).find('.dash-kpi-value').text().trim() === '1/3' &&
+        $('#dashboard-body .dash-kpi').eq(2).find('.dash-kpi-value').text().trim() === '8' &&
+        $('#dashboard-body .dash-kpi').eq(3).find('.dash-kpi-value').text().trim() === '7.0 MiB' &&
+        $('#dashboard-body .dash-kpi').eq(4).find('.dash-kpi-value').text().trim() === '37%' &&
+        $('#dashboard-body .dash-kpi').eq(5).find('.dash-kpi-value').text().trim() === '1/2' &&
+        $('#dashboard-body .dash-kpi').eq(6).find('.dash-kpi-value').text().trim() === '3' &&
+        $('#dashboard-body .dash-kpi').eq(7).find('.dash-kpi-value').text().trim() === '1'`);
+    await check("Dashboard panels show node health, running guest usage and datastore usage", `
+        $('#dashboard-nodes tr').length === 2 &&
+        $('#dashboard-nodes [data-state=ready] .st-running').length === 2 &&
+        $('#dashboard-nodes').text().includes('node-a') &&
+        $('#dashboard-nodes').text().includes('1/2') &&
+        $('#dashboard-guest-usage tbody tr').length === 1 &&
+        $('#dashboard-guest-usage tbody tr[data-guest=g-3][data-node=node-a]').length === 1 &&
+        $('#dashboard-datastores').text().includes('store-a') &&
+        $('#dashboard-datastores').text().includes('store-b') &&
+        $('#dashboard-inventory').length === 0 &&
+        !$('#dashboard-body').text().includes('Automation inventory')`);
+    await waitFor("$('#dashboard-guest-usage [data-guest-usage=cpu]').text() === '23.5%'");
+    await check("Dashboard shows sampled metrics on the running guest's own row", `
+        $('#dashboard-guest-usage tr[data-guest=g-3] a').attr('href') === '#/guests/node-a/g-3' &&
+        $('#dashboard-guest-usage tr[data-guest=g-3] [data-guest-usage]').map((_, cell) => $(cell).text())
+            .get().join('|') === '23.5%|1.5 MiB / 4.0 MiB|2.00 MiB/s|512 KiB/s' &&
+        $('[data-guest-usage-status]').hasClass('d-none')`);
+    {
+        const tally = await evaluate("fetch('/__requests').then((r) => r.json())");
+        const usage = tally.filter((item) => item.path.includes("/instances/") && item.path.includes("/usage"));
+        assert.deepEqual(usage.map((item) => item.path), ["/api/v1/cluster/instances/g-3/usage?node=node-a"]);
+    }
+    await waitFor("$('#dashboard-nodes [data-node=node-a] [data-utilization=cpu]').text() === '28.7%' && " +
+        "$('#dashboard-nodes [data-node=node-b] [data-utilization=disk]').text() === '40%'");
+    await check("Node health shows sampled CPU, memory usage and capacity-weighted disk usage", `
+        $('#dashboard-nodes [data-node=node-a] [data-utilization]').map((_, cell) => $(cell).text())
+            .get().join(',') === '28.7%,62.5%,45%' &&
+        $('#dashboard-nodes [data-node=node-b] [data-utilization]').map((_, cell) => $(cell).text())
+            .get().join(',') === '—,25%,40%' &&
+        $('#dashboard-nodes [data-node=node-a] [data-utilization=cpu]').hasClass('is-ok') &&
+        $('#dashboard-nodes [data-node=node-a] [data-utilization=memory]').hasClass('is-info') &&
+        $('#dashboard-nodes [data-node=node-a] [data-utilization=disk]').hasClass('is-ok') &&
+        $('#dashboard-nodes [data-node=node-b] [data-utilization=memory]').hasClass('is-ok') &&
+        $('#dashboard-nodes [data-node=node-b] [data-utilization=disk]').hasClass('is-ok') &&
+        $('#dashboard-guest-usage [data-guest-usage=cpu]').hasClass('is-ok') &&
+        $('#dashboard-guest-usage [data-guest-usage=memory]').hasClass('is-ok')`);
+    await check("Dashboard renders the updated timestamp and refresh button", `
+        $('#dashboard-updated').text().includes('Updated') &&
+        $('#dashboard-refresh').length === 1`);
+    await check("Only the two node cards are marked healthy when all nodes are ready", `
+        $('#dashboard-body .is-healthy').length === 2 &&
+        $('#dashboard-body .dash-kpi[href="#/cluster"]').hasClass('is-healthy') &&
+        $('#dashboard-node-health').hasClass('is-healthy') &&
+        $('#dashboard-nodes [data-state=ready] .dash-dot.up').length === 2`);
+    nodeBState = "degraded";
+    await click("#dashboard-refresh");
+    await waitFor("$('#dashboard-nodes [data-node=node-b]').attr('data-state') === 'degraded'");
+    await check("A degraded node clears both healthy marks and leaves only the ready node marked", `
+        $('#dashboard-body .is-healthy').length === 0 &&
+        $('#dashboard-nodes [data-node=node-a] .dash-dot.up').length === 1 &&
+        $('#dashboard-nodes [data-node=node-b] .dash-dot.up').length === 0 &&
+        $('#dashboard-nodes [data-node=node-b] .st-paused').length === 1`);
+    nodeBState = "ready";
+    console.log("PASS PolarStar dashboard aggregates the cluster statistics");
+
+    // The cluster table fills the capacity column from each node's facts; the
+    // fact read is asynchronous, so wait for the allocated/total pairs.
+    await evaluate("location.hash = '#/cluster'");
+    await waitFor("$('#node-body .js-node-row').length === 2 && " +
+        "$('#node-body tr[data-name=node-a]').text().includes('4/8')");
+    await check("Cluster nodes show CPU, memory and disk capacity from facts", `
+        $('#cluster-nodes thead th').length === 10 &&
+        $('#node-body tr[data-name=node-a]').text().includes('4/8') &&
+        $('#node-body tr[data-name=node-a]').text().includes('4/16 GiB') &&
+        $('#node-body tr[data-name=node-a]').text().includes('360/800 GiB') &&
+        $('#node-body tr[data-name=node-b]').text().includes('2/4') &&
+        $('#node-body tr[data-name=node-b]').text().includes('2/8 GiB') &&
+        $('#node-body tr[data-name=node-b]').text().includes('400/1000 GiB')`);
+
+    // Node selection feeds a batch bar: lifecycle actions ask once, then run
+    // sequentially; remove reuses the remove dialog with a batch name.
+    await check("node batch bar starts hidden with all actions disabled", `
+        $('#node-batch-bar').hasClass('d-none') &&
+        $('#node-body .js-select').length === 2`);
+    await evaluate(`(() => {
+        $('#node-body .js-select').each(function () {
+            $(this).prop('checked', true).trigger('change');
+        });
+        return true;
+    })()`);
+    await waitFor("$('#node-batch-count').text() === '2 selected' && " +
+        "!$('#node-batch-bar').hasClass('d-none')");
+    await check("node batch actions follow the selected states", `
+        $('#node-batch-count').text() === '2 selected' &&
+        $('[data-batch-action=disable]').prop('disabled') === false &&
+        $('[data-batch-action=enable]').prop('disabled') === true &&
+        $('[data-batch-action=drain]').prop('disabled') === false &&
+        $('[data-batch-action=remove]').prop('disabled') === false`);
+    await click("#node-batch-buttons [data-batch-action=disable]");
+    await waitFor("$('#lightstar-toast').text().includes('2 succeeded, 0 failed') && " +
+        "$('#node-batch-bar').hasClass('d-none')");
+    console.log("PASS node batch disable runs once and clears the selection");
+    await waitFor("$('#node-body .js-node-row').length === 2 && $('#node-body .js-select').length === 2");
+
+    await evaluate(`(() => {
+        $('#node-body .js-select').each(function () {
+            $(this).prop('checked', true).trigger('change');
+        });
+        return true;
+    })()`);
+    await waitFor("$('#node-batch-count').text() === '2 selected'");
+    await click("#node-batch-buttons [data-batch-action=remove]");
+    await waitFor("$('#remove-node-modal').hasClass('show') && " +
+        "!$('#remove-node-modal').data('bs.modal')._isTransitioning");
+    await check("node batch remove names the selection", `
+        $('#remove-node-name').text().includes('2 ×') &&
+        $('#remove-node-force').prop('checked') === false`);
+    await click("#remove-node-submit");
+    {
+        const wanted = (item) => item.method === "DELETE" &&
+            (item.path === "/api/v1/nodes/node-a" || item.path === "/api/v1/nodes/node-b");
+        const tally = await waitRequests((items) => items.filter(wanted).length === 2,
+            "batch node remove");
+        assert.equal(tally.filter(wanted).length, 2);
+    }
+    await waitFor("$('#remove-node-modal').hasClass('show') === false && " +
+        "$('#lightstar-toast').text().includes('2 succeeded, 0 failed')");
+    console.log("PASS node batch remove deletes both selected nodes");
+
     // ---- guests: create dialog, row actions and detail (administrator) ----
     // The guests page has two write surfaces: the create dialog (a node-scoped
     // instance definition) and the per-row menu (power, ownership, deletion).
@@ -956,13 +1117,18 @@ try {
         $('#guest-disks').text().includes('db-1.img') &&
         $('#guest-disks').text().includes('virtio') &&
         $('#guest-disks').text().includes('1.00GiB') &&
-        $('#guest-disks').text().includes('512.00MiB')`);
+        $('#guest-disks').text().includes('512.00MiB') &&
+        $('#guest-disks tbody tr:first-child td').eq(3).text().trim() === 'datastore@01:/db-1.img' &&
+        $('#guest-disks a[href="#/datastores/node-a/datastore%4001"]').text() === 'datastore@01' &&
+        $('#guest-disks tbody tr:first-child td').eq(3).find('span').text() === ':/db-1.img' &&
+        !$('#guest-disks').text().includes('/lightstar/datastore/01/')`);
     await click("#guest-interfaces-tab");
     await waitFor("$('#guest-interfaces').hasClass('show')");
     await check("guest detail lists the interfaces", `
         $('#guest-interfaces').text().includes('52:54:00:00:00:01') &&
         $('#guest-interfaces').text().includes('192.168.122.10') &&
-        $('#guest-interfaces').text().includes('net-a')`);
+        $('#guest-interfaces').text().includes('net-a') &&
+        $('#guest-interfaces a[href="#/networks/node-a/net-a"]').length === 1`);
     await click("#guest-snapshots-tab");
     await waitFor("$('#guest-snapshot-body').text().includes('clean')");
     await check("guest detail lists the snapshots", `
@@ -1257,10 +1423,33 @@ try {
     // the member guest the manager placed.
     await evaluate("location.hash = '#/environments'");
     await waitFor("$('#table-body .js-row').length === 2 && $('#create').length === 1");
-    await check("managed environments link to their detail page", `
+    await check("environment names open the details dialog", `
         $('#create').text().includes('Create environment') &&
-        $('#table-body .js-row').eq(0).find('a[href="#/environments/env-1"]').length === 1 &&
-        $('#table-body .js-row').eq(1).find('a[href^="#/environments/"]').length === 0`);
+        $('#table-body .js-environment-detail').length === 2`);
+    await click('#table-body tr[data-name="env-1"] .js-environment-detail');
+    await waitFor("$('#environment-detail-modal').hasClass('show') && " +
+        "$('[data-environment-task-state]').text() === 'Completed (100%)'");
+    await check("managed environment details show the definition and members in place", `
+        location.hash === '#/environments' &&
+        $('#environment-detail-title').text() === 'Environment details' &&
+        $('#environment-detail-body').text().includes('/srv/app') &&
+        $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
+        $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
+    await click("#environment-detail-close");
+    await waitFor("$('#environment-detail-modal').length === 0");
+    await evaluate("$('#filter').val('env-2').trigger('input')");
+    await click("#table-body .js-environment-detail");
+    await waitFor("$('#environment-detail-modal').hasClass('show')");
+    await check("node-local environment details show the selected row without delete", `
+        $('#environment-detail-body').text().includes('git@github.com:acme/repo.git') &&
+        $('#environment-detail-body a').length === 0 &&
+        $('#environment-detail-modal [data-detail-action=delete]').length === 0`);
+    await click("#environment-detail-modal .modal-header .close");
+    await waitFor("$('#environment-detail-modal').length === 0");
+    await check("closing environment details preserves the list filter", `
+        $('#filter').val() === 'env-2' && $('#table-body .js-row').length === 1 &&
+        $('.modal-backdrop').length === 0`);
+    await evaluate("$('#filter').val('').trigger('input')");
     await click("#create");
     await waitFor("$('#create-modal').hasClass('show') && " +
         "$('#create-env-node option').length === 3 && " +
@@ -1320,17 +1509,28 @@ try {
         $('#env-body').text().includes('/srv/app') &&
         $('#env-body').text().includes('db-1') &&
         $('#env-actions [data-action=delete]').length === 1`);
-    await click("#env-actions [data-action=delete]");
+    await evaluate("location.hash = '#/environments'");
+    await waitFor("$('#table-body .js-environment-detail').length === 2");
+    await click('#table-body tr[data-name="env-1"] .js-environment-detail');
+    await waitFor("$('#environment-detail-modal').hasClass('show')");
+    await click("#environment-detail-modal [data-detail-action=delete]");
     await waitFor("$('#confirm-modal').hasClass('show')");
-    await check("the environment delete asks first", `
+    await check("the environment delete replaces details with a confirmation", `
         $('#confirm-modal').text().includes('Confirm delete environment') &&
-        $('#confirm-modal').text().includes('env-1')`);
-    await click("#confirm-modal [name=finish-btn]");
-    await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
-        item.path === "/api/v1/cluster/environments/env-1"), "environment delete");
+        $('#confirm-modal').text().includes('env-1') &&
+        $('#environment-detail-modal').length === 0 && $('.modal-backdrop').length === 1`);
+    {
+        const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/cluster/environments?");
+        await click("#confirm-modal [name=finish-btn]");
+        await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
+            item.path === "/api/v1/cluster/environments/env-1"), "environment delete");
+        await waitRequests((items) => count(items, "GET", "/api/v1/cluster/environments?") > before,
+            "environment list reload after delete");
+    }
     await waitFor("location.hash === '#/environments' && $('#table-body .js-row').length === 2");
     await waitFor(`${toastText}.includes('Environment deleted')`);
-    console.log("PASS environment detail renders the task and returns to the list after delete");
+    console.log("PASS environment detail shows the task and refreshes the list after delete");
 
     await evaluate("location.hash = '#/environments/env-busy'");
     await waitFor("$('#env-title').text() === 'env-busy' && " +
@@ -1424,16 +1624,18 @@ try {
         const post = tally.find((item) =>
             item.method === "POST" && item.path === "/api/v1/cluster/catalog/copy");
         const payload = JSON.parse(post.body);
-        assert.equal(payload.source, "node-a");
         assert.equal(payload.target, "node-b");
-        assert.deepEqual(payload.resources, ["secrets"]);
-        assert.deepEqual(payload.names, {secrets: ["ci-key"]});
+        assert.equal(payload.source, undefined);
+        assert.equal(payload.groups.length, 1);
+        assert.equal(payload.groups[0].source, "node-a");
+        assert.deepEqual(payload.groups[0].resources, ["secrets"]);
+        assert.deepEqual(payload.groups[0].names, {secrets: ["ci-key"]});
         assert.equal(payload.datastore, undefined);
     }
     console.log("PASS a row distribute posts only the clicked deploy key");
     await waitFor("!$('#catalog-distribute-progress').hasClass('d-none') && " +
         "$('#catalog-distribute-items').text().includes('image/ubuntu: skipped (already exists)')");
-    await check("Distribute dialog follows the running task progress", `
+    await check("Distribute dialog follows the running task and can be closed at any time", `
         $('#catalog-distribute-form').hasClass('d-none') &&
         $('#catalog-distribute-task').text() === 'ct-copy-1' &&
         $('#catalog-distribute-bar').attr('aria-valuenow') === '40' &&
@@ -1441,7 +1643,8 @@ try {
         $('#catalog-distribute-stage').text() === 'Images' &&
         $('#catalog-distribute-items').text().includes('secret/deploy-a: created') &&
         $('#catalog-distribute-submit').prop('disabled') === true &&
-        $('#catalog-distribute-close').prop('disabled') === true`);
+        $('#catalog-distribute-close').prop('disabled') === false &&
+        $('#catalog-distribute-async').text().includes('manager task')`);
     await waitFor("!$('#catalog-distribute-summary').hasClass('d-none') && " +
         "$('#catalog-distribute-summary').text().includes('1 created')");
     await check("Distribute dialog shows the final summary and re-enables Close", `
@@ -1492,10 +1695,11 @@ try {
         const tally = await waitRequests((items) => items.some(wanted), "template copy POST");
         const post = tally.filter(wanted).pop();
         const payload = JSON.parse(post.body);
-        assert.equal(payload.source, "node-a");
         assert.equal(payload.target, "node-b");
-        assert.deepEqual(payload.resources, ["images", "templates"]);
-        assert.deepEqual(payload.names, {images: ["ubuntu"], templates: ["ubuntu-24.04"]});
+        assert.equal(payload.groups.length, 1);
+        assert.equal(payload.groups[0].source, "node-a");
+        assert.deepEqual(payload.groups[0].resources, ["images", "templates"]);
+        assert.deepEqual(payload.groups[0].names, {images: ["ubuntu"], templates: ["ubuntu-24.04"]});
         assert.equal(payload.datastore, undefined);
     }
     await waitFor("!$('#catalog-distribute-summary').hasClass('d-none') && $('#catalog-distribute-submit').hasClass('d-none')");
@@ -1568,22 +1772,28 @@ try {
             item.body.includes('"templates":["ubuntu-24.04","ubuntu-24.10"]');
         const tally = await waitRequests((items) => items.some(wanted), "batch template copy POST");
         const payload = JSON.parse(tally.filter(wanted).pop().body);
-        assert.equal(payload.source, "node-a");
         assert.equal(payload.target, "node-b");
-        assert.deepEqual(payload.resources, ["images", "templates"]);
-        assert.deepEqual(payload.names, {
+        assert.equal(payload.groups.length, 1);
+        assert.equal(payload.groups[0].source, "node-a");
+        assert.deepEqual(payload.groups[0].resources, ["images", "templates"]);
+        assert.deepEqual(payload.groups[0].names, {
             images: ["ubuntu"], templates: ["ubuntu-24.04", "ubuntu-24.10"],
         });
     }
-    await waitFor("!$('#catalog-distribute-summary').hasClass('d-none') && " +
-        "$('#catalog-distribute-submit').hasClass('d-none')");
+    // The copy is one manager task now, so the dialog may be closed while it
+    // runs: that only stops the progress mirror, never the copy itself.
+    await waitFor("!$('#catalog-distribute-progress').hasClass('d-none') && " +
+        "$('#catalog-distribute-submit').prop('disabled') === true");
     const templatesBeforeClose = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
         "GET", "/api/v1/cluster/templates");
     await click("#catalog-distribute-close");
     await waitFor("$('#catalog-distribute-modal').hasClass('show') === false");
     await waitRequests((tally) => count(tally, "GET", "/api/v1/cluster/templates") > templatesBeforeClose,
         "catalog template reload after the batch distribute");
-    console.log("PASS a batch distribute posts every selected template once per source node");
+    await check("closing a running distribute leaves the manager task alone", `
+        $('#catalog-distribute-modal').hasClass('show') === false &&
+        $('#catalog-body').length === 1`);
+    console.log("PASS a batch distribute posts one group per source node in one task and can be closed while it runs");
 
     await evaluate(`(() => {
         $('#catalog-body .js-select').eq(0).prop('checked', true).trigger('change');
@@ -2386,14 +2596,15 @@ try {
     console.log("PASS guest guests page is read-only but fully readable");
 
     await evaluate("location.hash = '#/cluster'");
-    await waitFor("$('#node-body .js-node-row').length === 2");
+    await waitFor("$('#node-body .js-node-row').length === 2 && $('#node-body').text().includes('4/8')");
     await check("guest cluster page hides node writes", `
         $('#add-node').length === 0 &&
         $('#node-body .table-row-more').length === 0 &&
-        $('#cluster-nodes thead th').length === 7`);
-    await check("guest cluster page still renders the nodes", `
+        $('#cluster-nodes thead th').length === 8`);
+    await check("guest cluster page still renders the nodes and capacity", `
         $('#node-body .js-node-row').length === 2 &&
-        $('#node-body').text().includes('node-a')`);
+        $('#node-body').text().includes('node-a') &&
+        $('#node-body').text().includes('4/8')`);
     console.log("PASS guest cluster view hides add/lifecycle actions");
 
     await evaluate("location.hash = '#/networks'");
@@ -2435,6 +2646,13 @@ try {
     await check("guest environments page hides create", `
         $('#create').length === 0 && $('#table-body .js-row').length === 2 &&
         $('#table-body').text().includes('env-1')`);
+    await click('#table-body tr[data-name="env-1"] .js-environment-detail');
+    await waitFor("$('#environment-detail-modal').hasClass('show')");
+    await check("guest environment dialog shows members without delete", `
+        $('#environment-detail-modal [data-detail-action=delete]').length === 0 &&
+        $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').length === 1`);
+    await click('#environment-detail-body table a[href="#/guests/node-a/g-1"]');
+    await waitFor("$('#guest-title').text() === 'db-1' && $('.modal-backdrop').length === 0");
     await evaluate("location.hash = '#/environments/env-1'");
     await waitFor("$('#env-title').text() === 'env-1' && $('#env-body').text().includes('acme/repo')");
     await check("guest environment detail hides delete but shows members", `
@@ -2509,22 +2727,29 @@ try {
     console.log("PASS guest catalog remains a read-only aggregate with detail");
 
     // A hand-typed #/users is not a valid page for a guest shell: the router
-    // falls back to the cluster view instead of instantiating the users page.
+    // falls back to the default dashboard instead of instantiating the users
+    // page. The dashboard itself is read-only for a guest.
     await evaluate("location.hash = '#/users'");
-    await waitFor("location.hash === '#/cluster' && $('#node-body .js-node-row').length === 2");
-    console.log("PASS guest #/users falls back to the cluster view");
+    await waitFor("location.hash === '#/dashboard' && $('#dashboard-body .dash-kpi').length === 8");
+    await waitFor("$('#dashboard-nodes [data-node=node-a] [data-utilization=cpu]').text() === '28.7%'");
+    await waitFor("$('#dashboard-guest-usage [data-guest-usage=cpu]').text() === '23.5%'");
+    await check("guest dashboard is read-only but shows the aggregate", `
+        $('#dashboard-refresh').length === 1 &&
+        $('#dashboard-nodes tr').length === 2 &&
+        $('#dashboard-body [data-action]').length === 0`);
+    console.log("PASS guest #/users falls back to the read-only dashboard");
 
     // The audit trail is manager-local and administrator-only: a guest shell
     // has no Audit tab (its badge never probes /api/audit either) and a
-    // hand-typed #/audit falls back to the cluster view.
+    // hand-typed #/audit falls back to the default dashboard.
     await check("guest shell hides the Audit tab and badge", `
         $('#polarstar-tabs .polarstar-tab[data-tab=audit]').length === 0 &&
         $('[data-tab-count=audit]').length === 0`);
     await evaluate("location.hash = '#/guests'");
     await waitFor("$('#table-body .js-row').length === 3 && location.hash === '#/guests'");
     await evaluate("location.hash = '#/audit'");
-    await waitFor("location.hash === '#/cluster' && $('#node-body .js-node-row').length === 2");
-    console.log("PASS guest #/audit falls back to the cluster view");
+    await waitFor("location.hash === '#/dashboard' && $('#dashboard-body .dash-kpi').length === 8");
+    console.log("PASS guest #/audit falls back to the read-only dashboard");
 
     {
         const audit = await evaluate("fetch('/__requests').then((r) => r.json())");

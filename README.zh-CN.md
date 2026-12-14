@@ -4,7 +4,7 @@
 
 LightStar 是面向 AI 的自动化测试平台，以 libvirt 作为虚拟化执行底座。它为 AI
 Agent 与 CI/CD 控制循环提供可随时创建/销毁的虚拟环境，以及机器可读的环境事实，
-并通过 Web Dashboard、REST API、`startctl` 命令行客户端和 Python SDK 暴露完整
+并通过 Web Dashboard、REST API、`starctl` 命令行客户端和 Python SDK 暴露完整
 生命周期；虚拟机、虚拟网络、存储和 Linux 网桥仍由同一套平台管理。
 
 除虚拟机管理外，它还提供面向 AI Agent 与 CI 的自动化能力：客户机模板与镜像、
@@ -18,14 +18,7 @@ Agent 与 CI/CD 控制循环提供可随时创建/销毁的虚拟环境，以及
 所有项目文档及其英文版本见[文档索引](docs/README.md)。
 模块职责、请求链路、持久化与部署拓扑见[架构说明](docs/architecture.md)。
 
-版本 **2.0.2** 用独立的集群管理面 **PolarStar** 取代旧的 zone 多主机功能
-（独立 `polarstar` 二进制/容器，监听 10011，拥有独立 Dashboard 与登录页，
-提供 `/api/v1/nodes` 与 `/api/v1/cluster`）。PolarStar 可注册 LightStar 节点，
-统一查看并管理各节点的客户机、网络和数据存储；管理面不可用时节点仍能独立
-运行。对 zone 用户这是**破坏性变更**：`/api/zone`、`/host/{name}` 代理、
-Dashboard 的节点选择器、`startctl --host` 与 `zone.json` 均已移除，升级后
-可删除 `zone.json`。节点本地 `/api`、`/api/v1`、Dashboard 与 Python SDK
-保持原有契约。
+版本 **2.1.0** 把命令行客户端由 `startctl` 更名为 `starctl`（使用 `startctl` 的脚本需要切换），并完善 PolarStar：Dashboard 展示集群健康、节点容量与用量、运行客户机用量和数据存储利用率；集群节点支持批量生命周期与移除操作；资源目录支持多选分发/删除；客户机磁盘带容量/分配并可跳转到所属数据存储；控制台与 WebSSH 保持管理面品牌。本版本还包含客户机生命周期/TTL 回收、失败批次回滚，节点本地 `/api`、`/api/v1`、Dashboard 与 Python SDK 契约保持不变。
 
 该版本仍以文件和目录的形式管理本地数据存储与客户机镜像。虚拟机、快照和虚拟
 网络仍由 libvirt 管理。已有的编号目录存储池会被就地导入，并保留其 UUID 和磁盘
@@ -74,7 +67,7 @@ LightStar 是 AI 驱动测试交付的**执行底座与事实底座**。Dashboar
 
 两条性质让 AI 控制循环可以安全使用：环境事实是只读的，并与业务判定严格分层；
 所有动作都通过限权 API Token（`instance-read`、`instance-write`、`catalog-read`、
-`catalog-write`）执行，任务、事件与错误契约确定。`startctl`、Python SDK 与
+`catalog-write`）执行，任务、事件与错误契约确定。`starctl`、Python SDK 与
 Dashboard 共用同一套 API，AI Agent、CI 任务和人工操作遵循同一契约。LightStar
 如何实现这层底座见[架构说明](docs/architecture.md)，上层控制循环（事实
 sidecar、护栏网关、证据与交付门禁）见
@@ -108,8 +101,8 @@ AI 自动化测试的底座在当前代码库中已经具备：`/api/v1` 与限�
 ```bash
 git clone https://github.com/danieldin95/lightstar.git
 cd lightstar
-git checkout v2.0.2
-docker build -f docker/Dockerfile -t lightstar:2.0.2 .
+git checkout v2.1.0
+docker build -f docker/Dockerfile -t lightstar:2.1.0 .
 LIGHTSTAR_SOCKET=/var/run/libvirt \
   docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
@@ -142,7 +135,7 @@ docker compose -f docker/docker-compose.yml \
 ```
 
 节点用带 `node-service` scope 的 service token 登记一次即可
-（`startctl cluster node add`）；没有管理面时节点也能独立工作。
+（`starctl cluster node add`）；没有管理面时节点也能独立工作。
 自签名实验节点可用 `--insecure` 按节点跳过 TLS 校验；没有联邦面的 2.0.1 节点
 可用 `--auth legacy_basic --username … --password …` 只读接入。
 PolarStar 自己用户库里 `guest` 角色的账号也能登录，但只是**只读观察者**：
@@ -158,7 +151,7 @@ PolarStar 自己用户库里 `guest` 角色的账号也能登录，但只是**�
 复用：
 
 ```bash
-docker build -f docker/Dockerfile -t lightstar:2.0.2 .
+docker build -f docker/Dockerfile -t lightstar:2.1.0 .
 docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
 
@@ -172,14 +165,14 @@ Web Dashboard 管理客户机生命周期与设备、快照、存储、虚拟网
 审计日志和用户账号，并支持管理员与客户机两种角色以及按客户机实例分配。功能、
 角色、权限和截图见 [Dashboard 指南](docs/dashboard.zh-CN.md)。
 
-`startctl` 在 shell 中提供相同的管理功能，并且包含在容器镜像中。认证、命令、
-脚本和故障排查见 [startctl CLI 指南](docs/cli.md)。
+`starctl` 在 shell 中提供相同的管理功能，并且包含在容器镜像中。认证、命令、
+脚本和故障排查见 [starctl CLI 指南](docs/cli.md)。
 
 `auth.json` 只保存 bcrypt 哈希，忘记密码后无法从文件恢复。可离线重置：
-`startctl passwd-reset --conf /etc/lightstar --user admin --generate` 会写入新的
+`starctl passwd-reset --conf /etc/lightstar --user admin --generate` 会写入新的
 哈希和凭据版本，并只打印一次生成的密码；运行中的 LightStar 会在约 2 秒内热加载
 `auth.json`，无需重启（凭据版本轮换仍会使旧会话失效）。容器部署可执行
-`docker exec lightstar /usr/bin/startctl passwd-reset --conf /etc/lightstar
+`docker exec lightstar /usr/bin/starctl passwd-reset --conf /etc/lightstar
 --user admin --generate`，容器会自动生效；加 `--hash` 只打印哈希和凭据版本，不
 修改 `auth.json`。
 
@@ -190,7 +183,7 @@ Dashboard 还包含 **自动化中心**（实例模板、镜像库、项目环�
 ## 自动化与项目环境
 
 LightStar 在 Dashboard API 之外提供版本化的自动化 API（`/api/v1`）。同一套能力
-也可以通过 `startctl` 和 Python SDK（`python/lightstar`）调用，Dashboard 的自动化
+也可以通过 `starctl` 和 Python SDK（`python/lightstar`）调用，Dashboard 的自动化
 中心同样基于它实现：AI Agent 或 CI 任务可以注册镜像、按模板创建客户机、等待 SSH
 就绪、转发端口、读取环境事实、采集证据，并在结束后删除全部资源，全程不依赖
 Dashboard。
@@ -199,17 +192,17 @@ Dashboard。
 
 | 能力 | 说明 | 入口 |
 | --- | --- | --- |
-| 镜像库 | 把数据存储中已有的 qcow2/raw 文件注册为镜像，识别格式并记录 sha256 | `startctl image ...`、`/api/v1/image` |
-| 实例模板 | 固化镜像、CPU/内存、网卡与初始用户；被实例或环境引用时自动受保护 | `startctl template ...`、`/api/v1/template` |
-| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write`/`node-service` 以及管理面专用的 `cluster-read`/`cluster-write` 等权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`startctl token ...`、`/api/v1/token` |
-| 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试（进程内缓存）与等待 SSH | `startctl guest ...`、`/api/v1/instance` |
-| SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发（默认监听 `0.0.0.0`，可用 `--bind` 收窄）与 WebSSH | `startctl guest ssh`、`startctl guest portmap`、`/api/v1/instance/{id}/ssh` |
-| 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `startctl environment ...`、`/api/v1/environment` |
-| 环境诊断 | 环境侧 `errorClass`、阶段、退出码与 `suggestedAction`，不输出业务结论 | `startctl guest diagnostics`、`/api/v1/instance/{id}/diagnostics`、`/api/v1/environment/{name}/diagnostics` |
-| 日志索引 | 串口与引导日志的 sha256、大小、首次出现时间，供只读事实消费方同步 | `startctl guest logs` / `guest log`、`/api/v1/instance/{id}/logs` |
-| 证据包 | 一次可校验的现场采集：快照 id、脱敏后的 domain XML、日志、就绪事实与诊断 | `startctl guest bundle`、`/api/v1/instance/{id}/bundle`、`/api/v1/instance/{id}/forensics` |
-| 配置漂移 | 持久化定义与运行态 domain 的结构化 diff（磁盘、网卡、通道、串口） | `startctl guest diff`、`/api/v1/instance/{id}/diff` |
-| 任务与事件 | 批量与异步创建的持久化后台任务，以及带可续传 id 的 SSE 事件流 | `startctl task ...`、`/api/v1/task`、`/api/v1/events` |
+| 镜像库 | 把数据存储中已有的 qcow2/raw 文件注册为镜像，识别格式并记录 sha256 | `starctl image ...`、`/api/v1/image` |
+| 实例模板 | 固化镜像、CPU/内存、网卡与初始用户；被实例或环境引用时自动受保护 | `starctl template ...`、`/api/v1/template` |
+| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write`/`node-service` 以及管理面专用的 `cluster-read`/`cluster-write` 等权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`starctl token ...`、`/api/v1/token` |
+| 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试（进程内缓存）与等待 SSH | `starctl guest ...`、`/api/v1/instance` |
+| SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发（默认监听 `0.0.0.0`，可用 `--bind` 收窄）与 WebSSH | `starctl guest ssh`、`starctl guest portmap`、`/api/v1/instance/{id}/ssh` |
+| 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `starctl environment ...`、`/api/v1/environment` |
+| 环境诊断 | 环境侧 `errorClass`、阶段、退出码与 `suggestedAction`，不输出业务结论 | `starctl guest diagnostics`、`/api/v1/instance/{id}/diagnostics`、`/api/v1/environment/{name}/diagnostics` |
+| 日志索引 | 串口与引导日志的 sha256、大小、首次出现时间，供只读事实消费方同步 | `starctl guest logs` / `guest log`、`/api/v1/instance/{id}/logs` |
+| 证据包 | 一次可校验的现场采集：快照 id、脱敏后的 domain XML、日志、就绪事实与诊断 | `starctl guest bundle`、`/api/v1/instance/{id}/bundle`、`/api/v1/instance/{id}/forensics` |
+| 配置漂移 | 持久化定义与运行态 domain 的结构化 diff（磁盘、网卡、通道、串口） | `starctl guest diff`、`/api/v1/instance/{id}/diff` |
+| 任务与事件 | 批量与异步创建的持久化后台任务，以及带可续传 id 的 SSE 事件流 | `starctl task ...`、`/api/v1/task`、`/api/v1/events` |
 
 诊断、日志、漂移与证据包是控制循环行动前消费的只读事实；写操作仍走普通的
 客户机与环境 API。诊断只判定环境侧故障（磁盘、启动、cloud-init、网络、SSH、
@@ -227,7 +220,7 @@ AI 原生测试与交付平台设计见
 ### Token 与 scope
 
 Token 由管理员创建（在 **用户 → 访问令牌** 标签页为任意账号签发，或使用
-`startctl token ...`），明文只在创建时返回一次。`--expires` 接受 Go duration
+`starctl token ...`），明文只在创建时返回一次。`--expires` 接受 Go duration
 （`24h`）或 RFC3339 时间；不指定 scope 时默认为 `instance:rw`。令牌所有者还可以
 用 Token 登录 Dashboard：登录页的 **访问令牌** 模式、把 Token 粘贴到密码框，
 或 HTTP Basic `用户名:令牌`。这样建立的会话携带该 Token 的 scope，并在 Token
@@ -250,7 +243,7 @@ Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 `cluster-*` 预设只在 PolarStar 管理面（`10011` 端口）提供；节点 Dashboard 只列出
 五个节点侧预设。
 
-凡接受 scope 的地方都可以直接使用权限组名：`startctl token create ci
+凡接受 scope 的地方都可以直接使用权限组名：`starctl token create ci
 --scope instance-write --scope catalog-read ...`，或 Dashboard 创建对话框里的复选
 框。旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为
 兼容别名接受。也可以混用细粒度 scope；只用细粒度 scope 创建的 Token 同样会报告
@@ -275,11 +268,11 @@ Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 scope 可组合，CI Token 可以用重复的 `--scope` 组合权限组：
 
 ```bash
-startctl token create ci --scope instance-write --scope catalog-read --expires 720h
+starctl token create ci --scope instance-write --scope catalog-read --expires 720h
 # 展开为：instance:rw template:r image:r secret:r
 ```
 
-`startctl token whoami`（或 `GET /api/v1/token/self`）输出当前 Token 的名称、
+`starctl token whoami`（或 `GET /api/v1/token/self`）输出当前 Token 的名称、
 owner、scope 与过期时间，是排查 403 最快的方式。客户机、镜像和模板的读接口只要
 求已认证身份（客户机仍受 owner 限制）；Deploy Key 的读接口需要 `secret:r` 或
 `secret:rw`。带 `:r` 的 scope 用于签发“不能写”的 Token。
@@ -288,37 +281,37 @@ owner、scope 与过期时间，是排查 403 最快的方式。客户机、镜�
 
 ```bash
 # 每台宿主一次：管理员签出 CI Token
-startctl token create ci --scope instance-write --scope catalog-write --expires 720h
+starctl token create ci --scope instance-write --scope catalog-write --expires 720h
 export LIGHTSTAR_TOKEN=...        # 也可以每条命令带 --token
 
 # 每个镜像一次：注册文件并建模板
-startctl image register ubuntu-24.04 --datastore datastore@01 \
+starctl image register ubuntu-24.04 --datastore datastore@01 \
   --file ubuntu-24.04-server-cloudimg-amd64.img --os-family ubuntu --user ubuntu
-startctl template create ubuntu --image ubuntu-24.04 --network virbr0 \
+starctl template create ubuntu --image ubuntu-24.04 --network virbr0 \
   --cpu 2 --mem 2048 --min-disk 10GiB --protected
 
 # 每个仓库一次：服务端生成 deploy key（私钥不会离开服务器）
-startctl secret create gh-deploy
+starctl secret create gh-deploy
 # 把输出的公钥加到仓库的 Deploy Keys
 
 # 每个任务：注入用户公钥建环境，等待 SSH 就绪
-startctl environment create app-dev --template ubuntu \
+starctl environment create app-dev --template ubuntu \
   --project-url git@github.com:acme/app.git --ref main \
   --secret gh-deploy --ssh-key ~/.ssh/id_ed25519.pub --wait
 
 # 跟踪克隆与创建后命令的输出
-startctl environment log app-dev --follow
+starctl environment log app-dev --follow
 ```
 
 不需要仓库时，
-`startctl guest create ci-123-1 --template ubuntu --clone linked --start --wait`
+`starctl guest create ci-123-1 --template ubuntu --clone linked --start --wait`
 完成同样的等待：轮询 `/api/v1/instance/{id}/status`，直到客户机 running、
-拿到 IP 且 SSH 端口可达。`startctl guest ssh <guest>` 输出 ssh 命令、
+拿到 IP 且 SSH 端口可达。`starctl guest ssh <guest>` 输出 ssh 命令、
 `~/.ssh/config` 片段和 WebSSH 地址；
-`startctl guest portmap add <guest> --guest-port 22` 通过用户态代理转发客户机
+`starctl guest portmap add <guest> --guest-port 22` 通过用户态代理转发客户机
 端口，`--bind` 选择监听地址（默认 `0.0.0.0` 即所有网卡；设为 `127.0.0.1`
 仅本机），服务端的 `--public:host` 或 `LIGHTSTAR_PUBLIC_HOST` 只改变对外公布的
-连接地址。没有 cloud-init 的镜像可用 `startctl guest address set` 手工录入
+连接地址。没有 cloud-init 的镜像可用 `starctl guest address set` 手工录入
 SSH 地址后接入。
 
 ### 首次启动、日志与清理
@@ -326,7 +319,7 @@ SSH 地址后接入。
 首次启动时 cloud-init 会注入用户公钥与 deploy key，把仓库克隆到客户机（可选
 执行 `--post-create`），随后删除 deploy key，客户机即可通过 SSH 访问。这些
 步骤在环境任务结束之后才在客户机内完成，因此可用
-`startctl environment log app-dev --follow`（或 Dashboard 的
+`starctl environment log app-dev --follow`（或 Dashboard 的
 **查看详情 → 查看引导日志**）跟踪克隆与创建后命令的输出、阶段
 （`clone`、`post-create`、`done`）与退出码；日志来自宿主侧保留的串口控制台
 文件（`<guest>/console.log`），不依赖客户机内的 agent 或 SSH，失败时命令以非
@@ -334,7 +327,7 @@ SSH 地址后接入。
 转发字节，并且只允许连接到当前登录用户有权访问的客户机地址。
 
 耗时操作会记录到**任务中心**：批量创建与 `?async=true` 请求返回 `202` 和
-`taskId`，用 `startctl task show` 轮询。任务记录在重启后保留，而
+`taskId`，用 `starctl task show` 轮询。任务记录在重启后保留，而
 `Idempotency-Key` 幂等缓存（24 小时）和事件流只存在于进程内。
 `DELETE /api/v1/task/{id}?withInstances=true` 会同时删除该任务已创建的客户机。
 环境回收仍依赖显式 `DELETE /api/v1/environment/{name}` 或删除客户机；TTL 自动
@@ -348,7 +341,7 @@ cloud-init 与 sshd（若包管理器可用，bootstrap 会通过 cloud-init 安
 
 完整命令清单、scope 矩阵、错误码表和排查顺序见
 [自动化工作流实战](docs/automation.md)；命令参考见
-[startctl CLI 指南](docs/cli.md)；SDK 用法见 [Python SDK](python/README.md)；
+[starctl CLI 指南](docs/cli.md)；SDK 用法见 [Python SDK](python/README.md)；
 端到端套件为 `tests/automation.sh`（`make test-automation`）。实现状态与分阶段
 路线见[产品路线图 v0.13](docs/product-roadmap.md)，下一批能力与优先级见
 [能力补齐建议](docs/capability-gaps.md)。
@@ -377,7 +370,7 @@ LIGHTSTAR_PASSWORD=<password> make test-e2e
 lightstar/
 ├── cmd/
 │   ├── lightstar/       # 服务端入口
-│   └── startctl/        # HTTP 命令行客户端
+│   └── starctl/        # HTTP 命令行客户端
 ├── pkg/                 # 后端模块与公共数据模型
 │   └── http/
 │       ├── api/         # 资源管理与自动化 API

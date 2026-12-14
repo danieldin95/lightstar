@@ -76,7 +76,7 @@
   <text x="140" y="273" text-anchor="middle" class="name-sm">Dashboard</text>
   <text x="140" y="293" text-anchor="middle" class="tiny">集群视图</text>
   <rect x="40" y="328" width="200" height="64" rx="10" class="client"/>
-  <text x="140" y="357" text-anchor="middle" class="name-sm">startctl / SDK</text>
+  <text x="140" y="357" text-anchor="middle" class="name-sm">starctl / SDK</text>
   <text x="140" y="377" text-anchor="middle" class="tiny">cluster 子命令</text>
 
   <!-- PolarStar: the centralized control plane, deliberately the visual anchor. -->

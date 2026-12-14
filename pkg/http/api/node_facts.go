@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/danieldin95/lightstar/pkg/metrics"
 	"github.com/danieldin95/lightstar/pkg/network"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
@@ -161,6 +162,10 @@ var defaultNodeFactsSources = nodeFactsSources{
 // Existing callers that only need the base view use collectLocalFacts.
 func collectLocalFactsWithOptions(include string, fresh bool) schema.NodeFacts {
 	facts, _ := localFactsCache.get(nodeFactsBaseTTL, fresh, collectLocalFactsUncached)
+	if utilization, sampledAt := metrics.HISTORY.LatestCPU(); !sampledAt.IsZero() && time.Since(sampledAt) <= 2*metrics.Interval {
+		facts.CPU.UtilPercent = utilization
+		facts.CPU.UtilSampledAt = sampledAt.UTC().Format(time.RFC3339)
+	}
 	return decorateNodeFacts(facts, parseNodeFactsInclude(include), defaultNodeFactsSources)
 }
 

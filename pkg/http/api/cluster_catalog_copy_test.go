@@ -279,3 +279,150 @@ func TestClusterCatalogCopyValidation(t *testing.T) {
 		}
 	}
 }
+
+// TestClusterCatalogCopyMultiSourceTask proves a selection that spans source
+// nodes becomes one manager task: both sources are copied inside the same
+// ct- task, one group at a time, and every item line carries its source node.
+func TestClusterCatalogCopyMultiSourceTask(t *testing.T) {
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	task.Reset()
+
+	sourceA, _ := fakeFederationNode(t, map[string]http.HandlerFunc{
+		"GET /api/v1/secret": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, schema.ListSecret{Items: []schema.Secret{{
+				Name: "key-a", Type: "ssh_deploy_key", PublicKey: "ssh-ed25519 AAAA key-a",
+			}}, Total: 1})
+		},
+		"GET /api/v1/secret/key-a/private-key": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, map[string]interface{}{
+				"name": "key-a", "type": "ssh_deploy_key", "publicKey": "ssh-ed25519 AAAA key-a",
+				"privateKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nmulti\n-----END OPENSSH PRIVATE KEY-----",
+			})
+		},
+		// The merged group also asks for templates; an empty list is a no-op.
+		"GET /api/v1/template": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, schema.ListTemplate{})
+		},
+	})
+	sourceB, _ := fakeFederationNode(t, map[string]http.HandlerFunc{
+		"GET /api/v1/template": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, schema.ListTemplate{Items: []schema.Template{{
+				Name: "tpl-b", Image: "img-b", OsFamily: "linux", DefaultCpu: 2, DefaultMem: 2048,
+			}}, Total: 1})
+		},
+	})
+	target, targetCaptured := fakeFederationNode(t, map[string]http.HandlerFunc{
+		"GET /api/v1/secret": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, schema.ListSecret{})
+		},
+		"GET /api/v1/image": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, schema.ListImage{})
+		},
+		"GET /api/v1/template": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, schema.ListTemplate{})
+		},
+		"POST /api/v1/secret/import": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+			writeTestJSON(t, w, schema.Secret{})
+		},
+		"POST /api/v1/template": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+			writeTestJSON(t, w, schema.Template{})
+		},
+	})
+	for name, server := range map[string]string{
+		"node-a": sourceA.URL, "node-b": sourceB.URL, "node-dst": target.URL,
+	} {
+		injectNode(t, cluster, schema.ClusterNode{
+			Name: name, URL: server, Token: "lst_" + name,
+			Status: schema.NodeStatus{State: schema.NodeStateReady},
+		})
+	}
+	router := federationRouter()
+	// node-a is listed twice: the manager merges the groups of one source so a
+	// node is walked once, keeping the first-seen source order.
+	body := `{"target":"node-dst","groups":[
+		{"source":"node-a","resources":["secrets"],"names":{"secrets":["key-a"]}},
+		{"source":"node-b","resources":["templates"],"names":{"templates":["tpl-b"]}},
+		{"source":"node-a","resources":["templates"]}]}`
+	resp := serveAPI(router, basicRequest(http.MethodPost,
+		"http://lightstar/api/v1/cluster/catalog/copy", "admin", password, body)).Result()
+	if resp.StatusCode != http.StatusAccepted {
+		payload, _ := io.ReadAll(resp.Body)
+		t.Fatalf("multi-source copy = %d %s", resp.StatusCode, payload)
+	}
+	var accepted clusterCatalogCopyResponse
+	if err := json.NewDecoder(resp.Body).Decode(&accepted); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(accepted.Sources, ",") != "node-a,node-b" || accepted.Source != "" ||
+		accepted.Target != "node-dst" || accepted.State != task.StatePending {
+		t.Fatalf("accepted = %+v", accepted)
+	}
+	item := catalogCopyTaskWait(t, accepted.TaskID)
+	if item.State != task.StateDone || item.Progress != 100 || item.Stage != "done" {
+		t.Fatalf("task = %+v", item)
+	}
+	if item.Target != "node-a, node-b -> node-dst" {
+		t.Fatalf("task target = %q", item.Target)
+	}
+	want := []string{"node-a/secret/key-a: created", "node-b/template/tpl-b: created"}
+	if strings.Join(item.Items, "|") != strings.Join(want, "|") {
+		t.Fatalf("task items = %v, want %v", item.Items, want)
+	}
+	// Both groups wrote to the same target inside the one task.
+	writes := 0
+	for _, request := range drainCapturedRequests(targetCaptured) {
+		if request.Method == http.MethodPost {
+			writes++
+		}
+	}
+	if writes != 2 {
+		t.Fatalf("target writes = %d, want 2", writes)
+	}
+}
+
+func TestClusterCatalogCopyGroupValidation(t *testing.T) {
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	source, _ := fakeFederationNode(t, map[string]http.HandlerFunc{})
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-src", URL: source.URL, Token: "lst_src",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-dst", URL: source.URL, Token: "lst_dst",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	router := federationRouter()
+	cases := []struct {
+		name   string
+		body   string
+		status int
+		code   string
+	}{
+		{"group on the target", `{"target":"node-src","groups":[{"source":"node-src"}]}`,
+			http.StatusConflict, "source_equals_target"},
+		{"group without source", `{"target":"node-dst","groups":[{"resources":["images"]}]}`,
+			http.StatusUnprocessableEntity, "invalid_node"},
+		{"no source at all", `{"target":"node-dst"}`,
+			http.StatusUnprocessableEntity, "invalid_node"},
+		{"unknown group source", `{"target":"node-dst","groups":[{"source":"nope"}]}`,
+			http.StatusNotFound, "node_not_found"},
+		{"bad group resource", `{"target":"node-dst","groups":[{"source":"node-src","resources":["volumes"]}]}`,
+			http.StatusUnprocessableEntity, "invalid_resources"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := serveAPI(router, basicRequest(http.MethodPost,
+				"http://lightstar/api/v1/cluster/catalog/copy", "admin", password, c.body))
+			if w.Code != c.status {
+				t.Fatalf("%s = %d %s", c.name, w.Code, w.Body.String())
+			}
+			if code := decodeError(t, w.Body.String()).Error.Code; code != c.code {
+				t.Fatalf("%s code = %q, want %q", c.name, code, c.code)
+			}
+		})
+	}
+}

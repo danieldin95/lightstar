@@ -19,12 +19,17 @@ import (
 )
 
 // Catalog copy replicates catalog resources (deploy keys, images and
-// templates) from one managed node to another. The manager orchestrates the
-// copy: the source node exports the bytes/key material through its automation
+// templates) from managed nodes to another node. The manager orchestrates the
+// copy: each source node exports the bytes/key material through its automation
 // API, the manager streams them to the target node, and every resource is
 // created with the target node's own service token. Nothing is copied when a
 // same-named resource already exists, so a copy is idempotent and safe to
 // repeat.
+//
+// A distribute is one manager task: the request may carry several source
+// groups (a Catalog selection can span nodes), and the task runs them in order
+// after the HTTP request has already been answered. Closing the Dashboard or
+// losing the connection therefore does not stop the copy.
 
 const (
 	catalogCopySecrets   = "secrets"
@@ -36,19 +41,35 @@ const (
 // templates can be created on the target node.
 var catalogCopyOrder = []string{catalogCopySecrets, catalogCopyImages, catalogCopyTemplates}
 
-type clusterCatalogCopyRequest struct {
+// clusterCatalogCopyGroup is one source node's share of a distribute request:
+// the rows that node owns plus the resources they need. Every group of one
+// request is validated up front and then copied inside the same task.
+type clusterCatalogCopyGroup struct {
 	Source    string              `json:"source"`
-	Target    string              `json:"target"`
 	Resources []string            `json:"resources"`
 	Names     map[string][]string `json:"names"`
-	Datastore string              `json:"datastore"`
+}
+
+// clusterCatalogCopyRequest describes one distribute. The single-source fields
+// (source/resources/names) stay supported for API callers that copy one node;
+// the Catalog sends groups instead.
+type clusterCatalogCopyRequest struct {
+	Source    string                    `json:"source"`
+	Target    string                    `json:"target"`
+	Resources []string                  `json:"resources"`
+	Names     map[string][]string       `json:"names"`
+	Groups    []clusterCatalogCopyGroup `json:"groups"`
+	Datastore string                    `json:"datastore"`
 }
 
 type clusterCatalogCopyResponse struct {
 	TaskID string `json:"taskId"`
-	Source string `json:"source"`
-	Target string `json:"target"`
-	State  string `json:"state"`
+	// Source stays populated for a single-source request so older callers keep
+	// reading the same field; Sources is always the resolved source list.
+	Source  string   `json:"source,omitempty"`
+	Sources []string `json:"sources"`
+	Target  string   `json:"target"`
+	State   string   `json:"state"`
 }
 
 type catalogCopyGateError struct {
@@ -110,6 +131,113 @@ func normalizeCatalogCopyResources(resources []string) ([]string, error) {
 	return out, nil
 }
 
+// normalizeCatalogCopyGroups folds the request into one group per source node.
+// The single-source fields describe one group; repeated sources (a caller that
+// lists a node twice) are merged so each node is walked once.
+func normalizeCatalogCopyGroups(req *clusterCatalogCopyRequest) ([]clusterCatalogCopyGroup, error) {
+	raw := make([]clusterCatalogCopyGroup, 0, len(req.Groups)+1)
+	if strings.TrimSpace(req.Source) != "" {
+		raw = append(raw, clusterCatalogCopyGroup{
+			Source:    req.Source,
+			Resources: req.Resources,
+			Names:     req.Names,
+		})
+	}
+	raw = append(raw, req.Groups...)
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("source or groups is required")
+	}
+	order := make([]string, 0, len(raw))
+	merged := make(map[string]*clusterCatalogCopyGroup, len(raw))
+	for _, group := range raw {
+		source := strings.TrimSpace(group.Source)
+		if source == "" {
+			return nil, fmt.Errorf("every group needs a source node")
+		}
+		resources, err := normalizeCatalogCopyResources(group.Resources)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", source, err)
+		}
+		item, ok := merged[source]
+		if !ok {
+			item = &clusterCatalogCopyGroup{Source: source}
+			merged[source] = item
+			order = append(order, source)
+		}
+		item.Resources = mergeCatalogCopyResources(item.Resources, resources)
+		item.Names = mergeCatalogCopyNames(item.Names, group.Names)
+	}
+	out := make([]clusterCatalogCopyGroup, 0, len(order))
+	for _, source := range order {
+		out = append(out, *merged[source])
+	}
+	return out, nil
+}
+
+func mergeCatalogCopyResources(current, add []string) []string {
+	seen := make(map[string]bool, len(current)+len(add))
+	for _, name := range current {
+		seen[name] = true
+	}
+	for _, name := range add {
+		seen[name] = true
+	}
+	out := make([]string, 0, len(seen))
+	for _, name := range catalogCopyOrder {
+		if seen[name] {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// mergeCatalogCopyNames unions two name filters for the same source. An empty
+// filter selects every name, so merging it with a list keeps the empty filter.
+func mergeCatalogCopyNames(current, add map[string][]string) map[string][]string {
+	if len(current) == 0 {
+		return cloneCatalogCopyNames(add)
+	}
+	if len(add) == 0 {
+		return current
+	}
+	out := cloneCatalogCopyNames(current)
+	for resource, names := range add {
+		existing, ok := out[resource]
+		if !ok {
+			out[resource] = append([]string{}, names...)
+			continue
+		}
+		if len(existing) == 0 || len(names) == 0 {
+			out[resource] = nil
+			continue
+		}
+		seen := make(map[string]bool, len(existing)+len(names))
+		for _, name := range existing {
+			seen[name] = true
+		}
+		for _, name := range names {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			existing = append(existing, name)
+		}
+		out[resource] = existing
+	}
+	return out
+}
+
+func cloneCatalogCopyNames(names map[string][]string) map[string][]string {
+	if len(names) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(names))
+	for resource, list := range names {
+		out[resource] = append([]string{}, list...)
+	}
+	return out
+}
+
 func catalogCopySelected(selection map[string][]string, resource, name string) bool {
 	names := selection[resource]
 	if len(names) == 0 {
@@ -123,9 +251,18 @@ func catalogCopySelected(selection map[string][]string, resource, name string) b
 	return false
 }
 
+// catalogCopyPlan is one validated source group: the resolved node plus the
+// resources and names selected on it.
+type catalogCopyPlan struct {
+	node      schema.ClusterNode
+	resources []string
+	names     map[string][]string
+}
+
 // CatalogCopy starts a manager-side copy of deploy keys, images and templates
-// from one node's catalog to another. The copy runs as a cluster task; the
-// response carries its id for polling.
+// from one or more nodes to another. Validation happens synchronously so a bad
+// request never creates a task; the copy itself runs as a ct- cluster task and
+// the response carries its id for polling.
 func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
 	if !clusterAccessAllowed(w, r) {
 		return
@@ -138,39 +275,64 @@ func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
 	req.Source = strings.TrimSpace(req.Source)
 	req.Target = strings.TrimSpace(req.Target)
 	req.Datastore = strings.TrimSpace(req.Datastore)
-	if req.Source == "" || req.Target == "" {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_node", "source and target nodes are required")
+	if req.Target == "" {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_node", "target node is required")
 		return
 	}
-	if req.Source == req.Target {
-		ErrorJson(w, http.StatusConflict, "source_equals_target", "source and target nodes must differ")
+	if req.Source == "" && len(req.Groups) == 0 {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_node", "source or groups is required")
 		return
 	}
-	resources, err := normalizeCatalogCopyResources(req.Resources)
+	for index := range req.Groups {
+		req.Groups[index].Source = strings.TrimSpace(req.Groups[index].Source)
+		if req.Groups[index].Source == "" {
+			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_node", "every group needs a source node")
+			return
+		}
+	}
+	groups, err := normalizeCatalogCopyGroups(&req)
 	if err != nil {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_resources", err.Error())
 		return
 	}
-	req.Resources = resources
-
-	source, ok := service.SERVICE.Cluster.Get(req.Source)
-	if !ok {
-		ErrorJson(w, http.StatusNotFound, "node_not_found", "source node "+req.Source+" is not registered")
-		return
+	// The source/target conflict is checked before any node lookup so it stays
+	// a property of the request rather than of the registry.
+	for _, group := range groups {
+		if group.Source == req.Target {
+			ErrorJson(w, http.StatusConflict, "source_equals_target", "source and target nodes must differ")
+			return
+		}
 	}
+
 	target, ok := service.SERVICE.Cluster.Get(req.Target)
 	if !ok {
 		ErrorJson(w, http.StatusNotFound, "node_not_found", "target node "+req.Target+" is not registered")
 		return
 	}
-	for _, gate := range []struct {
-		node  schema.ClusterNode
-		write bool
-	}{{source, false}, {target, true}} {
-		if err := catalogCopyNodeGate(gate.node, gate.write); err != nil {
-			ErrorJson(w, err.status, err.code, err.message)
+	plans := make([]catalogCopyPlan, 0, len(groups))
+	sources := make([]string, 0, len(groups))
+	for _, group := range groups {
+		source, ok := service.SERVICE.Cluster.Get(group.Source)
+		if !ok {
+			ErrorJson(w, http.StatusNotFound, "node_not_found", "source node "+group.Source+" is not registered")
 			return
 		}
+		plans = append(plans, catalogCopyPlan{
+			node:      source,
+			resources: group.Resources,
+			names:     group.Names,
+		})
+		sources = append(sources, source.Name)
+	}
+	for _, plan := range plans {
+		if err := catalogCopyNodeGate(plan.node, false); err != nil {
+			ErrorJson(w, err.status, err.code, err.message+" ("+plan.node.Name+")")
+			return
+		}
+	}
+	if err := catalogCopyNodeGate(target, true); err != nil {
+		ErrorJson(w, err.status, err.code, err.message)
+		return
 	}
 	// Validate a caller-chosen target datastore before starting the task so a
 	// typo fails fast instead of after the images are already being copied.
@@ -190,32 +352,42 @@ func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
 	user, _ := GetUser(r)
 	created := task.CreatePrefix("ct-", "cluster.catalog.copy", user.Name)
 	task.Update(created.Id, func(item *task.Task) {
-		item.Target = source.Name + " -> " + target.Name
+		item.Target = strings.Join(sources, ", ") + " -> " + target.Name
 		item.Stage = "pending"
 	})
-	go runClusterCatalogCopy(created.Id, source, target, req)
+	go runClusterCatalogCopy(created.Id, target, plans, req.Datastore)
 	w.WriteHeader(http.StatusAccepted)
-	ResponseJson(w, clusterCatalogCopyResponse{
-		TaskID: created.Id, Source: source.Name, Target: target.Name, State: task.StatePending,
-	})
+	resp := clusterCatalogCopyResponse{
+		TaskID: created.Id, Sources: sources, Target: target.Name, State: task.StatePending,
+	}
+	if len(sources) == 1 {
+		resp.Source = sources[0]
+	}
+	ResponseJson(w, resp)
 }
 
-// catalogCopyRun accumulates the per-item results of one copy.
+// catalogCopyRun accumulates the per-item results of one distribute task.
+// A task may cover several source nodes; in that case every item line is
+// prefixed with its source node so the list stays unambiguous.
 type catalogCopyRun struct {
 	id         string
-	source     schema.ClusterNode
 	target     schema.ClusterNode
-	req        clusterCatalogCopyRequest
+	plans      []catalogCopyPlan
+	datastore  string
 	items      []string
 	created    int
 	skipped    int
 	failed     int
 	stage      string
 	datastores []schema.DataStore
+	labelled   bool
 }
 
-func (r *catalogCopyRun) result(format string, args ...interface{}) {
+func (r *catalogCopyRun) result(plan *catalogCopyPlan, format string, args ...interface{}) {
 	line := fmt.Sprintf(format, args...)
+	if r.labelled {
+		line = plan.node.Name + "/" + line
+	}
 	r.items = append(r.items, line)
 	task.Update(r.id, func(item *task.Task) {
 		item.Items = append([]string{}, r.items...)
@@ -239,25 +411,38 @@ func (r *catalogCopyRun) setProgress(percent int) {
 	task.Update(r.id, func(item *task.Task) { item.Progress = percent })
 }
 
-func runClusterCatalogCopy(id string, source, target schema.ClusterNode, req clusterCatalogCopyRequest) {
-	run := &catalogCopyRun{id: id, source: source, target: target, req: req}
+func runClusterCatalogCopy(id string, target schema.ClusterNode, plans []catalogCopyPlan, datastore string) {
+	run := &catalogCopyRun{
+		id: id, target: target, plans: plans, datastore: datastore, labelled: len(plans) > 1,
+	}
 	task.Update(id, func(item *task.Task) {
 		item.State = task.StateRunning
 		item.StartedAt = time.Now().Format(time.RFC3339)
 	})
-	span := 100 / len(req.Resources)
-	for index, resource := range req.Resources {
-		run.setStage(resource)
-		base := index * span
-		next := base + span
-		switch resource {
-		case catalogCopySecrets:
-			run.copySecrets(base, next)
-		case catalogCopyImages:
-			run.copyImages(base, next)
-		case catalogCopyTemplates:
-			run.copyTemplates(base, next)
+	// Every source group owns an equal slice of the bar; the resources of one
+	// group split its slice in dependency order.
+	groupSpan := 100 / len(plans)
+	for gindex := range plans {
+		plan := &plans[gindex]
+		base := gindex * groupSpan
+		resourceSpan := groupSpan / len(plan.resources)
+		if resourceSpan < 1 {
+			resourceSpan = 1
 		}
+		for index, resource := range plan.resources {
+			run.setStage(resource)
+			start := base + index*resourceSpan
+			next := start + resourceSpan
+			switch resource {
+			case catalogCopySecrets:
+				run.copySecrets(plan, start, next)
+			case catalogCopyImages:
+				run.copyImages(plan, start, next)
+			case catalogCopyTemplates:
+				run.copyTemplates(plan, start, next)
+			}
+		}
+		run.setProgress(base + groupSpan)
 	}
 	finished := time.Now().Format(time.RFC3339)
 	if run.failed > 0 {
@@ -280,50 +465,50 @@ func runClusterCatalogCopy(id string, source, target schema.ClusterNode, req clu
 	})
 }
 
-func (r *catalogCopyRun) copySecrets(base, next int) {
+func (r *catalogCopyRun) copySecrets(plan *catalogCopyPlan, base, next int) {
 	sourceList := schema.ListSecret{}
-	if err := nodeGetJSON(r.source, "/api/v1/secret", &sourceList); err != nil {
-		r.failAll(catalogCopySecrets, len(sourceList.Items), fmt.Errorf("list source secrets: %w", err))
+	if err := nodeGetJSON(plan.node, "/api/v1/secret", &sourceList); err != nil {
+		r.failAll(plan, catalogCopySecrets, 0, fmt.Errorf("list source secrets: %w", err))
 		return
 	}
 	targetList := schema.ListSecret{}
 	if err := nodeGetJSON(r.target, "/api/v1/secret", &targetList); err != nil {
-		r.failAll(catalogCopySecrets, len(sourceList.Items), fmt.Errorf("list target secrets: %w", err))
+		r.failAll(plan, catalogCopySecrets, len(sourceList.Items), fmt.Errorf("list target secrets: %w", err))
 		return
 	}
 	existing := make(map[string]bool, len(targetList.Items))
 	for _, item := range targetList.Items {
 		existing[item.Name] = true
 	}
-	selected := filteredSecrets(sourceList.Items, r.req)
+	selected := filteredSecrets(sourceList.Items, plan.names)
 	for index, item := range selected {
 		r.setProgress(base + (index*next-base)/maxInt(len(selected), 1))
 		if existing[item.Name] {
 			r.skipped++
-			r.result("secret/%s: skipped (already exists)", item.Name)
+			r.result(plan, "secret/%s: skipped (already exists)", item.Name)
 			continue
 		}
-		if err := r.copySecret(item); err != nil {
+		if err := r.copySecret(plan, item); err != nil {
 			r.failed++
-			r.result("secret/%s: failed: %s", item.Name, catalogCopyErrorText(err))
+			r.result(plan, "secret/%s: failed: %s", item.Name, catalogCopyErrorText(err))
 			continue
 		}
 		r.created++
-		r.result("secret/%s: created", item.Name)
+		r.result(plan, "secret/%s: created", item.Name)
 	}
 }
 
-func filteredSecrets(items []schema.Secret, req clusterCatalogCopyRequest) []schema.Secret {
+func filteredSecrets(items []schema.Secret, names map[string][]string) []schema.Secret {
 	out := make([]schema.Secret, 0, len(items))
 	for _, item := range items {
-		if catalogCopySelected(req.Names, catalogCopySecrets, item.Name) {
+		if catalogCopySelected(names, catalogCopySecrets, item.Name) {
 			out = append(out, item)
 		}
 	}
 	return out
 }
 
-func (r *catalogCopyRun) copySecret(secret schema.Secret) error {
+func (r *catalogCopyRun) copySecret(plan *catalogCopyPlan, secret schema.Secret) error {
 	body := map[string]interface{}{
 		"name": secret.Name,
 		"type": secret.Type,
@@ -333,7 +518,7 @@ func (r *catalogCopyRun) copySecret(secret schema.Secret) error {
 			schema.Secret
 			PrivateKey string `json:"privateKey"`
 		}{}
-		if err := nodeGetJSON(r.source, "/api/v1/secret/"+url.PathEscape(secret.Name)+"/private-key", &export); err != nil {
+		if err := nodeGetJSON(plan.node, "/api/v1/secret/"+url.PathEscape(secret.Name)+"/private-key", &export); err != nil {
 			return err
 		}
 		if strings.TrimSpace(export.PrivateKey) == "" {
@@ -347,15 +532,15 @@ func (r *catalogCopyRun) copySecret(secret schema.Secret) error {
 	return nodeRequestJSON(r.target, http.MethodPost, "/api/v1/secret/import", body, nil)
 }
 
-func (r *catalogCopyRun) copyImages(base, next int) {
+func (r *catalogCopyRun) copyImages(plan *catalogCopyPlan, base, next int) {
 	sourceList := schema.ListImage{}
-	if err := nodeGetJSON(r.source, "/api/v1/image", &sourceList); err != nil {
-		r.failAll(catalogCopyImages, 0, fmt.Errorf("list source images: %w", err))
+	if err := nodeGetJSON(plan.node, "/api/v1/image", &sourceList); err != nil {
+		r.failAll(plan, catalogCopyImages, 0, fmt.Errorf("list source images: %w", err))
 		return
 	}
 	targetList := schema.ListImage{}
 	if err := nodeGetJSON(r.target, "/api/v1/image", &targetList); err != nil {
-		r.failAll(catalogCopyImages, len(sourceList.Items), fmt.Errorf("list target images: %w", err))
+		r.failAll(plan, catalogCopyImages, len(sourceList.Items), fmt.Errorf("list target images: %w", err))
 		return
 	}
 	existing := make(map[string]bool, len(targetList.Items))
@@ -364,7 +549,7 @@ func (r *catalogCopyRun) copyImages(base, next int) {
 	}
 	selected := make([]schema.Image, 0, len(sourceList.Items))
 	for _, item := range sourceList.Items {
-		if catalogCopySelected(r.req.Names, catalogCopyImages, item.Name) {
+		if catalogCopySelected(plan.names, catalogCopyImages, item.Name) {
 			selected = append(selected, item)
 		}
 	}
@@ -372,20 +557,20 @@ func (r *catalogCopyRun) copyImages(base, next int) {
 		r.setProgress(base + (index*next-base)/maxInt(len(selected), 1))
 		if existing[item.Name] {
 			r.skipped++
-			r.result("image/%s: skipped (already exists)", item.Name)
+			r.result(plan, "image/%s: skipped (already exists)", item.Name)
 			continue
 		}
-		if err := r.copyImage(item); err != nil {
+		if err := r.copyImage(plan, item); err != nil {
 			r.failed++
-			r.result("image/%s: failed: %s", item.Name, catalogCopyErrorText(err))
+			r.result(plan, "image/%s: failed: %s", item.Name, catalogCopyErrorText(err))
 			continue
 		}
 		r.created++
-		r.result("image/%s: created", item.Name)
+		r.result(plan, "image/%s: created", item.Name)
 	}
 }
 
-func (r *catalogCopyRun) copyImage(image schema.Image) error {
+func (r *catalogCopyRun) copyImage(plan *catalogCopyPlan, image schema.Image) error {
 	datastore, err := r.resolveTargetDatastore(image)
 	if err != nil {
 		return err
@@ -394,7 +579,7 @@ func (r *catalogCopyRun) copyImage(image schema.Image) error {
 	if filename == "." || filename == "/" || filename == "" {
 		return fmt.Errorf("image %s has no usable file name", image.Name)
 	}
-	resp, err := catalogCopyOpenNodeStream(r.source, "/api/v1/node/images/"+url.PathEscape(image.Name)+"/data")
+	resp, err := catalogCopyOpenNodeStream(plan.node, "/api/v1/node/images/"+url.PathEscape(image.Name)+"/data")
 	if err != nil {
 		return err
 	}
@@ -423,13 +608,13 @@ func (r *catalogCopyRun) resolveTargetDatastore(image schema.Image) (string, err
 	if len(datastores) == 0 {
 		return "", fmt.Errorf("target node has no datastore")
 	}
-	if r.req.Datastore != "" {
+	if r.datastore != "" {
 		for _, item := range datastores {
-			if item.Name == r.req.Datastore {
+			if item.Name == r.datastore {
 				return item.Name, nil
 			}
 		}
-		return "", fmt.Errorf("datastore %s does not exist on the target node", r.req.Datastore)
+		return "", fmt.Errorf("datastore %s does not exist on the target node", r.datastore)
 	}
 	// Prefer the source datastore name so the record keeps referring to the same
 	// pool once both nodes use the standard layout.
@@ -458,15 +643,15 @@ func (r *catalogCopyRun) targetDatastoreList() ([]schema.DataStore, error) {
 	return list, nil
 }
 
-func (r *catalogCopyRun) copyTemplates(base, next int) {
+func (r *catalogCopyRun) copyTemplates(plan *catalogCopyPlan, base, next int) {
 	sourceList := schema.ListTemplate{}
-	if err := nodeGetJSON(r.source, "/api/v1/template", &sourceList); err != nil {
-		r.failAll(catalogCopyTemplates, 0, fmt.Errorf("list source templates: %w", err))
+	if err := nodeGetJSON(plan.node, "/api/v1/template", &sourceList); err != nil {
+		r.failAll(plan, catalogCopyTemplates, 0, fmt.Errorf("list source templates: %w", err))
 		return
 	}
 	targetList := schema.ListTemplate{}
 	if err := nodeGetJSON(r.target, "/api/v1/template", &targetList); err != nil {
-		r.failAll(catalogCopyTemplates, len(sourceList.Items), fmt.Errorf("list target templates: %w", err))
+		r.failAll(plan, catalogCopyTemplates, len(sourceList.Items), fmt.Errorf("list target templates: %w", err))
 		return
 	}
 	existing := make(map[string]bool, len(targetList.Items))
@@ -475,7 +660,7 @@ func (r *catalogCopyRun) copyTemplates(base, next int) {
 	}
 	selected := make([]schema.Template, 0, len(sourceList.Items))
 	for _, item := range sourceList.Items {
-		if catalogCopySelected(r.req.Names, catalogCopyTemplates, item.Name) {
+		if catalogCopySelected(plan.names, catalogCopyTemplates, item.Name) {
 			selected = append(selected, item)
 		}
 	}
@@ -483,16 +668,16 @@ func (r *catalogCopyRun) copyTemplates(base, next int) {
 		r.setProgress(base + (index*next-base)/maxInt(len(selected), 1))
 		if existing[item.Name] {
 			r.skipped++
-			r.result("template/%s: skipped (already exists)", item.Name)
+			r.result(plan, "template/%s: skipped (already exists)", item.Name)
 			continue
 		}
 		if err := r.copyTemplate(item); err != nil {
 			r.failed++
-			r.result("template/%s: failed: %s", item.Name, catalogCopyErrorText(err))
+			r.result(plan, "template/%s: failed: %s", item.Name, catalogCopyErrorText(err))
 			continue
 		}
 		r.created++
-		r.result("template/%s: created", item.Name)
+		r.result(plan, "template/%s: created", item.Name)
 	}
 }
 
@@ -518,13 +703,13 @@ func (r *catalogCopyRun) copyTemplate(template schema.Template) error {
 
 // failAll records one failure covering every selected item of a resource when
 // its list could not be read.
-func (r *catalogCopyRun) failAll(resource string, count int, err error) {
+func (r *catalogCopyRun) failAll(plan *catalogCopyPlan, resource string, count int, err error) {
 	if count < 1 {
 		count = 1
 	}
 	r.failed += count
 	for i := 0; i < count; i++ {
-		r.result("%s: failed: %s", resource, catalogCopyErrorText(err))
+		r.result(plan, "%s: failed: %s", resource, catalogCopyErrorText(err))
 	}
 }
 

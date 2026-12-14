@@ -83,7 +83,7 @@ func (a *clusterAPI) write(w http.ResponseWriter, status int, body string) {
 	_, _ = w.Write([]byte(body))
 }
 
-// run executes startctl against the fake API and captures stdout and stderr.
+// run executes starctl against the fake API and captures stdout and stderr.
 func (a *clusterAPI) run(srv *httptest.Server, args ...string) (int, string, string) {
 	a.t.Helper()
 	origOut, origErr := os.Stdout, os.Stderr

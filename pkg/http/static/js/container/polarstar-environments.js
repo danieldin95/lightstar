@@ -2,6 +2,7 @@ import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 import {ClusterApi} from "../api/clusterapi.js";
 import {Alert} from "../lib/alert.js";
 import {I18N} from "../lib/i18n.js";
+import {hideModal} from "../lib/modal.js";
 import {formatShortTime} from "../lib/time.js";
 
 // Environment states are manager task phases; map them onto the shared status
@@ -85,7 +86,7 @@ function environmentMember(member) {
 
 // normalizeEnvironment folds the manager's managed record (with its members)
 // and the node-local aggregated item into one view model shared by the list and
-// the detail page. Node names and UUIDs are URL-encoded before they become
+// the detail views. Node names and UUIDs are URL-encoded before they become
 // links, and only http(s) project URLs become anchors.
 function normalizeEnvironment(item) {
     item = item || {};
@@ -144,16 +145,121 @@ function normalizeEnvironment(item) {
         error,
         createdAt,
         createdText: createdAt ? formatShortTime(createdAt) : "—",
-        detailHref: managed && name ? `#/environments/${encodeURIComponent(name)}` : "",
         search: [node, name, owner, template, projectURL, projectRef, instanceName, instance, state, taskID]
             .join(" ").toLowerCase(),
     };
 }
 
+const ENVIRONMENT_MEMBERS_TEMPLATE = `
+        <h3 class="h6 text-uppercase text-muted mt-4 mb-2">{{'environment members' | i}}</h3>
+        <div class="card-body-tbl">
+            <table class="table table-striped">
+                <thead>
+                <tr>
+                    <th>{{'member' | i}}</th>
+                    <th>{{'node' | i}}</th>
+                    <th>{{'template' | i}}</th>
+                    <th>{{'clone mode' | i}}</th>
+                    <th>{{'state' | i}}</th>
+                    <th>{{'instance' | i}}</th>
+                    <th>{{'error' | i}}</th>
+                </tr>
+                </thead>
+                <tbody>
+                {{if members.length === 0}}
+                <tr><td colspan="7" class="text-center text-muted">{{'no environment members' | i}}</td></tr>
+                {{/if}}
+                {{each members member}}
+                <tr>
+                    <td>{{member.name !== '' ? member.name : '—'}}</td>
+                    <td class="cell-node-name text-nowrap">
+                        <span class="node-name">{{member.node}}</span>
+                    </td>
+                    <td>{{member.template !== '' ? member.template : (member.image !== '' ? member.image : '—')}}</td>
+                    <td>{{member.clone !== '' ? member.clone : '—'}}</td>
+                    <td>
+                        {{if member.state}}
+                        <span class="{{member.stateClass}}" data-state="{{member.state}}">{{member.stateLabel}}</span>
+                        {{else}}—{{/if}}
+                    </td>
+                    <td>
+                        {{if member.instanceHref}}
+                        <a href="{{member.instanceHref}}"
+                           title="{{member.instance}}">{{member.instanceText}}</a>
+                        {{else}}—{{/if}}
+                    </td>
+                    <td class="text-danger small">{{member.error}}</td>
+                </tr>
+                {{/each}}
+                </tbody>
+            </table>
+        </div>`;
+
+class EnvironmentPage extends PolarStarPage {
+    // The record already has a task ID. The task endpoint adds live progress.
+    loadTask(taskID, state) {
+        if (!taskID) {
+            return;
+        }
+        this.api.task(taskID, (task) => {
+            if (!this.alive || !task) {
+                return;
+            }
+            const parts = [];
+            if (task.state) {
+                parts.push(taskStateLabel(task.state));
+            }
+            if (task.stage) {
+                parts.push(String(task.stage));
+            }
+            let text = parts.join(" · ");
+            const progress = Number(task.progress) || 0;
+            if (progress > 0) {
+                text += ` (${progress}%)`;
+            }
+            if (task.error) {
+                text += ` · ${String(task.error)}`;
+            }
+            state.text(text || "—");
+        }, () => {
+            // The environment record still provides the task ID and state.
+        });
+    }
+
+    confirmDelete(name, onDeleted, showError) {
+        this.confirm({
+            title: "confirm delete environment",
+            prompt: "are you sure you want to delete",
+            name,
+            hint: "delete environment warning",
+        }, () => {
+            this.api.deleteEnvironment(name, () => {
+                if (!this.alive) {
+                    return;
+                }
+                Alert.success(this.api.tasks, I18N.i("environment deleted"));
+                document.dispatchEvent(new Event("polarstar:stats"));
+                onDeleted();
+            }, (err) => {
+                if (!this.alive) {
+                    return;
+                }
+                let message = this.reason(err);
+                if (Number(err && err.status) === 409) {
+                    message = `${message} · ${I18N.i("delete environment while creating")}`;
+                }
+                if (showError) {
+                    showError(message);
+                }
+                Alert.danger(this.api.tasks, message);
+            });
+        });
+    }
+}
+
 // Automation environments aggregated across nodes: a guest template plus a git
-// project. Managed rows are recorded by the manager and link to the environment
-// detail page; node-local rows remain read-only and link their guest.
-export class Environments extends PolarStarPage {
+// project. The manager can delete managed environments from their details.
+export class Environments extends EnvironmentPage {
     // {
     //    parent: "#container",
     // }
@@ -185,19 +291,43 @@ export class Environments extends PolarStarPage {
     }
 
     modals() {
-        if (!this.writer) {
-            return "";
-        }
-        return `<div id="create-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>`;
+        const create = this.writer
+            ? '<div id="create-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>'
+            : "";
+        return `
+        <div id="environment-detail-host"></div>
+        ${create}`;
     }
 
     loading() {
         super.loading();
+        $(this.id("#table-body"))
+            .off("click.polarstar", ".js-environment-detail")
+            .on("click.polarstar", ".js-environment-detail", (e) => {
+                const trigger = $(e.currentTarget);
+                const row = trigger.closest("tr");
+                const item = this.items.find((item) =>
+                    item.node === row.attr("data-node") && item.name === row.attr("data-name"));
+                if (item) {
+                    this.openDetail(item, trigger);
+                }
+            });
         if (!this.writer) {
             return;
         }
         this.renderCreate();
         $(this.id("#create")).off("click").on("click", () => this.openCreate());
+    }
+
+    destroy() {
+        super.destroy();
+        const modal = this.formModal("#environment-detail-modal");
+        const instance = modal.data("bs.modal");
+        if (instance && instance._isShown) {
+            // A member link can change the route while Bootstrap traps focus.
+            $(document).off("focusin.bs.modal");
+            $(window).off("resize.bs.modal");
+        }
     }
 
     headers() {
@@ -242,7 +372,9 @@ export class Environments extends PolarStarPage {
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                 </td>
                 <td>
-                    {{if v.detailHref}}<a href="{{v.detailHref}}">{{v.name}}</a>{{else}}{{v.name}}{{/if}}
+                    {{if v.name}}
+                    <button type="button" class="btn btn-link btn-sm p-0 js-environment-detail">{{v.name}}</button>
+                    {{/if}}
                 </td>
                 <td class="text-nowrap">
                     {{if v.state}}
@@ -274,6 +406,102 @@ export class Environments extends PolarStarPage {
             <tr id="filter-empty" class="d-none">
                 <td colspan="8" class="text-center text-muted">{{'no matching entries' | i}}</td>
             </tr>`, {items: items}));
+    }
+
+    openDetail(item, trigger) {
+        const host = $(this.id("#environment-detail-host"));
+        if (host.children().length) {
+            return;
+        }
+        const canDelete = this.writer && item.managed;
+        host.html(this.detailModalHTML(item, canDelete));
+        const modal = host.children();
+        modal.one("hidden.bs.modal", () => {
+            modal.remove();
+            if (this.alive) {
+                trigger.trigger("focus");
+            }
+        });
+        this.bindFormDismiss(modal);
+        modal.find("[data-detail-action=delete]").one("click", () => {
+            modal.one("hidden.bs.modal", () => {
+                if (this.alive) {
+                    this.confirmDelete(item.name, () => this.refresh());
+                }
+            });
+            hideModal(modal);
+        });
+        this.openModal(modal);
+        this.loadTask(item.taskID, modal.find("[data-environment-task-state]"));
+    }
+
+    detailModalHTML(item, canDelete) {
+        const facts = [
+            {label: "node", value: item.node},
+            {label: "name", value: item.name},
+            {label: "state", value: item.stateLabel, state: item.state, stateClass: item.stateClass},
+            {label: "owner", value: item.owner},
+            {label: "template", value: item.template},
+            {label: "image", value: item.image},
+            {label: "clone mode", value: item.clone},
+            {label: "project url", value: item.projectURL, href: item.projectHref, external: true},
+            {label: "git ref", value: item.projectRef},
+            {label: "guest path", value: item.projectPath},
+            {label: "deploy key", value: item.secretRef},
+            {label: "instance", value: item.instanceText, href: item.instanceHref},
+            {label: "created at", value: item.createdAt},
+        ];
+        return this.compile(`
+        <div id="environment-detail-modal" class="modal fade" tabindex="-1" role="dialog"
+             aria-hidden="true" aria-labelledby="environment-detail-title">
+            <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="environment-detail-title">{{'environment details' | i}}</h5>
+                        <button type="button" class="close" data-dismiss="modal"
+                                aria-label="{{'close' | i}}"><span aria-hidden="true">&times;</span></button>
+                    </div>
+                    <div class="modal-body" id="environment-detail-body">
+                        {{if error}}<div class="alert alert-danger" role="alert">{{error}}</div>{{/if}}
+                        <dl class="row mb-0">
+                            {{each facts fact}}
+                            <dt class="col-sm-4">{{fact.label | i}}</dt>
+                            <dd class="col-sm-8" style="overflow-wrap:anywhere">
+                                {{if fact.href}}
+                                <a href="{{fact.href}}" {{if fact.external}}target="_blank" rel="noopener noreferrer"{{/if}}>{{fact.value}}</a>
+                                {{else if fact.state}}
+                                <span class="{{fact.stateClass}}" data-state="{{fact.state}}">{{fact.value}}</span>
+                                {{else}}{{fact.value || '—'}}{{/if}}
+                            </dd>
+                            {{/each}}
+                            {{if taskID}}
+                            <dt class="col-sm-4">{{'task' | i}}</dt>
+                            <dd class="col-sm-8">
+                                <code>{{taskID}}</code>
+                                <span class="text-muted small ml-2" data-environment-task-state></span>
+                            </dd>
+                            {{/if}}
+                            {{if postCreate}}
+                            <dt class="col-sm-4">{{'post create command' | i}}</dt>
+                            <dd class="col-sm-8"><pre class="res-code small mb-0">{{postCreate}}</pre></dd>
+                            {{/if}}
+                        </dl>
+                        {{if managed}}
+                        ${ENVIRONMENT_MEMBERS_TEMPLATE}
+                        {{/if}}
+                    </div>
+                    <div class="modal-footer">
+                        {{if canDelete}}
+                        <button type="button" class="btn btn-outline-danger btn-sm mr-auto" data-detail-action="delete">
+                            <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
+                        </button>
+                        {{/if}}
+                        <button id="environment-detail-close" type="button" class="btn btn-outline-dark btn-sm"
+                                data-dismiss="modal">{{'close' | i}}</button>
+                    </div>
+                </div>
+            </div>
+        </div>`, {...item, canDelete, facts});
     }
 
     // ---- create dialog ----------------------------------------------------
@@ -549,7 +777,7 @@ export class Environments extends PolarStarPage {
 // One managed environment: its definition, the cluster task and the member
 // guest(s) the manager placed. The detail route keeps the operator in the
 // PolarStar shell and links the member guest to the existing guest page.
-export class EnvironmentDetail extends PolarStarPage {
+export class EnvironmentDetail extends EnvironmentPage {
     // {
     //    parent: "#container",
     //    name: "env-1",
@@ -655,7 +883,7 @@ export class EnvironmentDetail extends PolarStarPage {
             .attr("data-state", view.state).text(view.stateLabel);
         $(this.id("#env-body")).html(this.compile(this.detailTemplate, view));
         this.bindActions();
-        this.loadTask();
+        this.loadTask(view.taskID, $(this.id("#env-task-state")));
     }
 
     get detailTemplate() {
@@ -737,84 +965,7 @@ export class EnvironmentDetail extends PolarStarPage {
             </div>
             {{/if}}
         </div>
-        <h3 class="h6 text-uppercase text-muted mt-4 mb-2">{{'environment members' | i}}</h3>
-        <div class="card-body-tbl">
-            <table class="table table-striped">
-                <thead>
-                <tr>
-                    <th>{{'member' | i}}</th>
-                    <th>{{'node' | i}}</th>
-                    <th>{{'template' | i}}</th>
-                    <th>{{'clone mode' | i}}</th>
-                    <th>{{'state' | i}}</th>
-                    <th>{{'instance' | i}}</th>
-                    <th>{{'error' | i}}</th>
-                </tr>
-                </thead>
-                <tbody>
-                {{if members.length === 0}}
-                <tr><td colspan="7" class="text-center text-muted">{{'no environment members' | i}}</td></tr>
-                {{/if}}
-                {{each members member}}
-                <tr>
-                    <td>{{member.name !== '' ? member.name : '—'}}</td>
-                    <td class="cell-node-name text-nowrap">
-                        <span class="node-name">{{member.node}}</span>
-                    </td>
-                    <td>{{member.template !== '' ? member.template : (member.image !== '' ? member.image : '—')}}</td>
-                    <td>{{member.clone !== '' ? member.clone : '—'}}</td>
-                    <td>
-                        {{if member.state}}
-                        <span class="{{member.stateClass}}" data-state="{{member.state}}">{{member.stateLabel}}</span>
-                        {{else}}—{{/if}}
-                    </td>
-                    <td>
-                        {{if member.instanceHref}}
-                        <a href="{{member.instanceHref}}"
-                           title="{{member.instance}}">{{member.instanceText}}</a>
-                        {{else}}—{{/if}}
-                    </td>
-                    <td class="text-danger small">{{member.error}}</td>
-                </tr>
-                {{/each}}
-                </tbody>
-            </table>
-        </div>`;
-    }
-
-    // The cluster task carries the stage/progress of the asynchronous creation;
-    // an older manager without /cluster/tasks simply leaves the dash in place.
-    loadTask() {
-        const taskID = this.view ? this.view.taskID : "";
-        const state = $(this.id("#env-task-state"));
-        state.text("—");
-        if (taskID === "") {
-            return;
-        }
-        this.api.task(taskID, (task) => {
-            if (!this.alive || !this.view || this.view.taskID !== taskID) {
-                return;
-            }
-            task = task || {};
-            const parts = [];
-            if (task.state) {
-                parts.push(taskStateLabel(task.state));
-            }
-            if (task.stage) {
-                parts.push(String(task.stage));
-            }
-            let text = parts.join(" · ");
-            const progress = Number(task.progress) || 0;
-            if (progress > 0) {
-                text += ` (${progress}%)`;
-            }
-            if (task.error) {
-                text += ` · ${String(task.error)}`;
-            }
-            state.text(text || "—");
-        }, () => {
-            // Best effort: the environment record already shows id and state.
-        });
+        ${ENVIRONMENT_MEMBERS_TEMPLATE}`;
     }
 
     bindActions() {
@@ -831,34 +982,10 @@ export class EnvironmentDetail extends PolarStarPage {
             return;
         }
         const name = this.view ? (this.view.name || this.name) : this.name;
-        this.confirm({
-            title: "confirm delete environment",
-            prompt: "are you sure you want to delete",
-            name: name,
-            hint: "delete environment warning",
-        }, () => this.deleteEnvironment(name));
-    }
-
-    deleteEnvironment(name) {
-        this.api.deleteEnvironment(name, () => {
-            if (!this.alive) {
-                return;
-            }
-            Alert.success(this.api.tasks, I18N.i("environment deleted"));
-            document.dispatchEvent(new Event("polarstar:stats"));
+        this.confirmDelete(name, () => {
             window.location.hash = "#/environments";
-        }, (err) => {
-            if (!this.alive) {
-                return;
-            }
-            let message = this.reason(err);
-            // The manager refuses to delete while the create task is still
-            // running (409); keep the page and explain the wait.
-            if (Number(err && err.status) === 409) {
-                message = `${message} · ${I18N.i("delete environment while creating")}`;
-            }
+        }, (message) => {
             $(this.id("#env-error")).removeClass("d-none").text(message);
-            Alert.danger(this.api.tasks, message);
         });
     }
 }

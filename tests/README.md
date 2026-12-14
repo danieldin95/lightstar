@@ -3,7 +3,7 @@
 # LightStar end-to-end scenario
 
 The scenario checks HTTP authentication and static assets with `curl`, then uses
-`startctl` against a running LightStar server backed by libvirt. It checks command
+`starctl` against a running LightStar server backed by libvirt. It checks command
 results and reads back state through the CLI. It needs Bash, curl, Python 3, and
 administrator access to the test server.
 
@@ -57,7 +57,7 @@ and share fixtures through the entry (`IMAGE_NAME`, `TPL_NAME`, `VM_NAME`,
 | `ssh.sh` | SSH bundle, manual address, port mappings and real TCP reachability, WebSSH fields |
 | `environment.sh` | Deploy-key secrets, environment validation/preflight and the environment happy path |
 | `diagnostics.sh` | Guest/environment diagnostics, log index + sha256, persistent/live drift, evidence bundle capture/read/delete and the forensics alias |
-| `cli.sh` | startctl passthrough for tokens, images, templates, guests, port maps, secrets and environments |
+| `cli.sh` | starctl passthrough for tokens, images, templates, guests, port maps, secrets and environments |
 | `upload.sh` | Local multipart image upload, URL preflight (including the loopback/link-local address policy) and asynchronous URL download (with `--image-url`) |
 | `sdk.sh` | Runs `python/lightstar` against the same server and fixtures (`sdk_check.py`) |
 | `gaps.sh` | Probes designed-but-unimplemented endpoints and reports them as SKIP |
@@ -92,7 +92,7 @@ LIGHTSTAR_VERIFY_CLONE=1 \
 tests/automation.sh --skip-boot --token "$LIGHTSTAR_TOKEN"
 ```
 
-`make test-automation` builds `build/startctl` and runs the suite with the
+`make test-automation` builds `build/starctl` and runs the suite with the
 environment defaults. Exit status is non-zero only when a check FAILs; absent
 design features are reported as SKIP.
 
@@ -120,7 +120,7 @@ Flags win over the environment.
 | `--no-insecure` | `LIGHTSTAR_INSECURE=0` | | Verify TLS certificates |
 | `--skip-boot` | `LIGHTSTAR_SKIP_BOOT` | `0` | Skip checks that need a booted guest (readiness, SSH, port-map reachability, environment wait/clone); creation errors still FAIL |
 | `--verify-clone` | `LIGHTSTAR_VERIFY_CLONE` | `0` | SSH into the environment guest and verify the project checkout with `git log` |
-| | `LIGHTSTAR_STARTCTL` | `build/startctl` | startctl binary used by the `cli` module |
+| | `LIGHTSTAR_STARCTL` | `build/starctl` | starctl binary used by the `cli` module |
 | | `LIGHTSTAR_TEST_CLOUD_USER` | `ubuntu` | cloud-init login user (template `defaultUser`) |
 | | `LIGHTSTAR_TEST_OS_FAMILY` | `linux` | Guest family used by the fixture template |
 
@@ -151,7 +151,7 @@ Template reference protection is covered by `go test -mod=vendor ./pkg/http/api 
 | M16 deploy-key secrets | `environment`, `cli` | Secret create (public key only, fingerprint), duplicate 422, list is public-only, unknown 404, secret-in-use 409, delete 200 |
 | Dashboard automation UI | `health` | `container/automation.js`, `widget/automation/*`, `api/automationapi.js`, `images/automation.svg` are public 200; the WebSSH assets under `/static/sshy` are served 200 with a session/token and the anonymous WebSSH page is rejected with 401 |
 | WebSSH private key login | standalone Node case | Ed25519/RSA key parsing (OpenSSH, PKCS#1, PKCS#8), RFC 8032 vectors, RSA signatures identical to OpenSSL for `rsa-sha2-256`/`ssh-rsa`, generated userauth packet parsed independently and verified over `session-id + request`, public/encrypted/ECDSA keys rejected, page loads the login card assets |
-| startctl passthrough | `cli` | `version`, `health`, `token create/list/delete`, `image register/list/delete`, `template create --network`/list/delete, `guest create --template/--label/--ssh-key`, show/list/wait/ssh/address set+show+clear/portmap add/list/remove, remove --force, `task list`, `secret create/list/delete`, `environment list/show/ssh/wait` (+create/delete with a git fixture) |
+| starctl passthrough | `cli` | `version`, `health`, `token create/list/delete`, `image register/list/delete`, `template create --network`/list/delete, `guest create --template/--label/--ssh-key`, show/list/wait/ssh/address set+show+clear/portmap add/list/remove, remove --force, `task list`, `secret create/list/delete`, `environment list/show/ssh/wait` (+create/delete with a git fixture) |
 | Image upload + download | `upload` | Local file uploaded as multipart into the fixture datastore (201, sha256/format verified, duplicate 409, checksum mismatch 422 without leaving a file), URL preflight (`reachable=false` on an unreachable URL, 422 `invalid_url` for non-HTTP), asynchronous download task (`202 taskId`, `done` + registered image with `--image-url`, 422 `url_unreachable` otherwise), and `?purge=true` removal of the stored file |
 | Python SDK | `sdk` | `python/lightstar` runs against the same server/fixtures: health, authenticated health, token self (SKIP until the endpoint is deployed), image/template/guest list against the fixtures, guest status + SSH bundle, environment/task lists, audit query, and the v1 error envelope mapping (404 `not_found`); the module SKIPs when `python3` or `python/lightstar` is missing |
 | Environment facts | `diagnostics`, `cli` | Diagnostics `classifier/errorClass/stage/envSide/suggestedAction/capturedAt`; log index entries with `sha256`/`size`/`url` and console download; drift `equal/changes/checks`; bundle 201 with `snapshotId`/entries, manifest + entry download, guest list, delete, `forensics` alias; environment diagnostics/drift naming the environment |
@@ -163,13 +163,13 @@ Run the focused cases using temporary files and HTTP test servers; a running
 LightStar service or libvirt installation is not required:
 
 ```bash
-go test -mod=vendor ./pkg/task ./pkg/http/api ./cmd/startctl -run 'TestTask|TestV1Task|TestRunTask' -v
+go test -mod=vendor ./pkg/task ./pkg/http/api ./cmd/starctl -run 'TestTask|TestV1Task|TestRunTask' -v
 ```
 
 | Case | Action | Expected result | Test file |
 | --- | --- | --- | --- |
 | Delete records | Delete done/failed and pending/running tasks; reload storage; make storage unwritable | Only terminal tasks delete; unknown ID returns not found; deleted records stay deleted; save failures restore memory | `pkg/task/task_test.go` |
-| Delete API and CLI | Owner/admin/foreign user, read-only token, active/missing IDs; text/JSON and argument errors | Correct DELETE request; 200/401/403/404/409 as applicable; CLI output and exit status match | `pkg/http/api/v1_task_test.go`, `cmd/startctl/task_test.go` |
+| Delete API and CLI | Owner/admin/foreign user, read-only token, active/missing IDs; text/JSON and argument errors | Correct DELETE request; 200/401/403/404/409 as applicable; CLI output and exit status match | `pkg/http/api/v1_task_test.go`, `cmd/starctl/task_test.go` |
 | State and partial results | pending → running → done/failed; update a terminal task again | No finish time while running; terminal states set an RFC3339 finish time and preserve an existing value; progress, completed items and failure reason are retained | `pkg/task/task_test.go` |
 | Filtering and ordering | Create tasks for different owners and dates; list all/specific/unknown owners | Matching tasks only, newest first; unknown owner returns an empty list | `pkg/task/task_test.go` |
 | Unknown ID and copy isolation | Update a missing ID; mutate items returned by Get | No callback or new task for the unknown ID; changing the copy leaves stored items intact | `pkg/task/task_test.go` |
@@ -177,9 +177,9 @@ go test -mod=vendor ./pkg/task ./pkg/http/api ./cmd/startctl -run 'TestTask|Test
 | Detail authentication and access | Read anonymously/with wrong password/as owner/as admin/as another user | 401/401/200/200/403; missing ID returns 404; error envelopes contain code and message | `pkg/http/api/v1_task_test.go` |
 | Detail fields | Read a failed task with partial results | ID, operation, owner, state, progress, items, error and timestamps match the stored task | `pkg/http/api/v1_task_test.go` |
 | API lists | Empty/admin/guest/anonymous lists | Empty list is `items:[]`/`total:0`; admin sees all, guest sees own tasks only, total matches; anonymous gets 401 | `pkg/http/api/v1_task_test.go` |
-| CLI success and empty list | `task show/list` in text and `--json` modes | Correct GET path and Bearer auth; text includes state/progress/error/items; JSON preserves response; exit 0 and empty stderr | `cmd/startctl/task_test.go` |
-| CLI service errors | Detail returns 403/404; list returns invalid JSON | Exit 1, diagnostics on stderr, empty stdout | `cmd/startctl/task_test.go` |
-| CLI argument errors | Missing subcommand/ID, extra show argument, unknown subcommand | Exit 2, usage/error diagnostic, no HTTP request | `cmd/startctl/task_test.go` |
+| CLI success and empty list | `task show/list` in text and `--json` modes | Correct GET path and Bearer auth; text includes state/progress/error/items; JSON preserves response; exit 0 and empty stderr | `cmd/starctl/task_test.go` |
+| CLI service errors | Detail returns 403/404; list returns invalid JSON | Exit 1, diagnostics on stderr, empty stdout | `cmd/starctl/task_test.go` |
+| CLI argument errors | Missing subcommand/ID, extra show argument, unknown subcommand | Exit 2, usage/error diagnostic, no HTTP request | `cmd/starctl/task_test.go` |
 
 The real batch creation flow remains in `instance.sh`: 202 and taskId, polling
 to done with progress=100, and items matching both created guests. `cli.sh`
@@ -340,7 +340,7 @@ export LIGHTSTAR_PASSWORD=secret
 make test-e2e
 
 # Use a prebuilt CLI and write a summary.
-LIGHTSTAR_STARTCTL=/path/to/startctl tests/scenario.sh --report build/test-report
+LIGHTSTAR_STARCTL=/path/to/starctl tests/scenario.sh --report build/test-report
 ```
 
 `make test-e2e` builds the CLI. `make scenario` is an alias and `make test-all`
@@ -359,7 +359,7 @@ names and pass, fail, and skip counts.
 | `--keep` | | keep the test guest, network, and datastore |
 | `--verbose` | | show HTTP authentication and asset requests |
 | `--no-insecure` | `LIGHTSTAR_INSECURE=0` | verify TLS certificates |
-| | `LIGHTSTAR_STARTCTL` | `build/startctl` |
+| | `LIGHTSTAR_STARCTL` | `build/starctl` |
 | | `LIGHTSTAR_TEST_LIBVIRT_CONTAINER` | optional container with `virsh` connected to the tested hypervisor, for verifying that new directory datastores and guests have no libvirt pools |
 | | `LIGHTSTAR_TEST_LIBVIRT_URI` | explicit `virsh` connection URI; enables host-side checks when no container is set, or selects the connection inside the configured container |
 | | `LIGHTSTAR_TEST_BRIDGE_CONTAINER` | optional LightStar container with `ip` and `NET_ADMIN`, in the same network namespace as the tested service |
@@ -383,7 +383,7 @@ The selected libvirt connection must contain the same guests and networks as
 LightStar. A matching URI string alone does not imply that two containers use
 the same daemon. Missing resources are reported as inspection errors, not as
 enabled autostart flags. The audit CSV check follows the nine-column
-`startctl audit --csv` format; the HTTP audit export has its own schema.
+`starctl audit --csv` format; the HTTP audit export has its own schema.
 
 ## Coverage
 

@@ -89,7 +89,7 @@ const (
 	// GroupNodeService is the node-side federation surface a cluster manager
 	// needs: identity/facts, catalog reads, datastore reads/removal, instance
 	// and network management, plus the template/image/deploy-key scopes the
-	// manager's Catalog proxy uses. It exists for `startctl token create
+	// manager's Catalog proxy uses. It exists for `starctl token create
 	// --scope node-service` and the Dashboard preset, which otherwise require
 	// enumerating the fine-grained scopes by hand.
 	GroupNodeService = "node-service"

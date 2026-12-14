@@ -42,7 +42,7 @@ token(admin) ──▶ image/template/secret ──▶ environment(name)
 ## 鉴权与 API 速查
 
 ```bash
-export LS=https://<lightstar>:10010       # 自签证书：curl -k / startctl --insecure
+export LS=https://<lightstar>:10010       # 自签证书：curl -k / starctl --insecure
 export TOKEN=lst_...                      # 管理员签发，明文只出现一次
 
 curl -sk "$LS/api/health"
@@ -74,11 +74,11 @@ Bearer 与 CI 用法不变，Token 吊销或过期后相关会话立即失效。
 ## 资源准备（一次性，项目间可复用）
 
 1. **镜像**：数据存储里已有 qcow2/raw 文件；
-   `startctl image register <name> --datastore datastore@01 --file <file> --os-family ubuntu --user ubuntu`
+   `starctl image register <name> --datastore datastore@01 --file <file> --os-family ubuntu --user ubuntu`
 2. **模板**：固化 image/CPU/内存/磁盘/网卡/初始用户；后续环境只引用模板。
-   `startctl template create <name> --image <image> --network virbr0 --cpu 4 --mem 8192 --min-disk 20GiB --user ubuntu`
+   `starctl template create <name> --image <image> --network virbr0 --cpu 4 --mem 8192 --min-disk 20GiB --user ubuntu`
    镜像决定客户机发行版与版本（如 `jammy` = Ubuntu 22.04）；模板名与 `PROJECT.md` 里要注明该发行版/版本，postCreate 据此选 debian 或 centos 骨架。**只支持最近的 LTS/主线**（Ubuntu 22.04/24.04、Debian 12、CentOS Stream 9/RHEL 9），更老版本不在支持范围。
-3. **deploy key**：`startctl secret create <name>`（打印 public key，加到 Git 仓库 Deploy Keys，只读即可）。
+3. **deploy key**：`starctl secret create <name>`（打印 public key，加到 Git 仓库 Deploy Keys，只读即可）。
 4. **登录公钥**：用用户自己的 `~/.ssh/*.pub`，或 `secret list` 里已有的 `ssh_public_key`。
 
 模板决定 CPU/内存/磁盘/用户/网卡，是不同项目之间唯一需要按规模挑选的资源；镜像、deploy key、登录公钥都可以跨项目共用。**客户机发行版与版本由模板引用的镜像固定**（本次 `jammy` = Ubuntu 22.04），换发行版就换模板/镜像，并同步换 postCreate 骨架（debian ↔ centos）。

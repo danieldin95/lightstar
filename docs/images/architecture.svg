@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="850" viewBox="0 0 1120 850" role="img" aria-labelledby="title description">
   <title id="title">LightStar 总体架构</title>
-  <desc id="description">核心链路为 Dashboard、startctl 和 CI 经统一 API 接入单进程 LightStar 管理服务，再由服务操作宿主机虚拟化资源。服务主要提供资源管理和自动化环境两类能力，以本地 JSON 文件保存管理状态；跨节点的统一管理由独立的 PolarStar 管理面提供（见 docs/multi-node-management.md）。</desc>
+  <desc id="description">核心链路为 Dashboard、starctl 和 CI 经统一 API 接入单进程 LightStar 管理服务，再由服务操作宿主机虚拟化资源。服务主要提供资源管理和自动化环境两类能力，以本地 JSON 文件保存管理状态；跨节点的统一管理由独立的 PolarStar 管理面提供（见 docs/multi-node-management.md）。</desc>
   <defs>
     <marker id="main-arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M0 0 12 6 0 12Z" class="main-arrow"/>
@@ -44,7 +44,7 @@
   <text x="166" y="162" text-anchor="middle" class="heading">Dashboard</text>
   <text x="166" y="189" text-anchor="middle" class="body">浏览器管理</text>
   <rect x="302" y="130" width="220" height="78" rx="12" class="client"/>
-  <text x="412" y="162" text-anchor="middle" class="heading">startctl</text>
+  <text x="412" y="162" text-anchor="middle" class="heading">starctl</text>
   <text x="412" y="189" text-anchor="middle" class="body">命令行管理</text>
   <rect x="548" y="130" width="220" height="78" rx="12" class="client"/>
   <text x="658" y="162" text-anchor="middle" class="heading">CI / API</text>

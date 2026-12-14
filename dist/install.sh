@@ -271,7 +271,7 @@ prepare_stage() {
       rm -f "$STAGE_DIR/var/lightstar/cert/$file"
     fi
   done
-  for file in lightstar startctl; do
+  for file in lightstar starctl; do
     if [[ -f "$STAGE_DIR/usr/bin/$file" ]]; then
       mv -f "$STAGE_DIR/usr/bin/$file" "$TMP_DIR/$file.new"
     fi
@@ -280,7 +280,7 @@ prepare_stage() {
 
 install_binaries() {
   local file source target temp
-  for file in lightstar startctl; do
+  for file in lightstar starctl; do
     source="$TMP_DIR/$file.new"
     [[ -f "$source" ]] || continue
     target="$ROOT/usr/bin/$file"

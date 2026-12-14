@@ -1,7 +1,7 @@
 # 自动化工作流（CLI 实战）
 
 本文把 `tests/automation.sh` 覆盖的端到端流程整理成用户可以直接照做的命令清单，
-面向 CI、脚本和第一次接触自动化的开发者。所有示例都只用 `startctl` 和 `/api/v1`；
+面向 CI、脚本和第一次接触自动化的开发者。所有示例都只用 `starctl` 和 `/api/v1`；
 测试脚本是这些流程的可执行版本，覆盖范围与失败断言见
 [tests/README.zh-CN.md](../tests/README.zh-CN.md)。
 
@@ -10,7 +10,7 @@
 ```bash
 export LS=https://127.0.0.1:10010
 export TOKEN=lst_...
-startctl --url "$LS" --token "$TOKEN" health
+starctl --url "$LS" --token "$TOKEN" health
 ```
 
 ## 1. 十分钟上手：一台可 SSH 的机器
@@ -18,11 +18,11 @@ startctl --url "$LS" --token "$TOKEN" health
 ### 1.1 签一个 CI Token（管理员执行一次）
 
 ```bash
-startctl --url "$LS" --password "$LIGHTSTAR_PASSWORD" \
+starctl --url "$LS" --password "$LIGHTSTAR_PASSWORD" \
   token create ci --scope instance:rw --scope image:rw --scope template:rw \
   --expires 72h
 # 明文只显示一次；随后所有命令都可以只带 --token
-startctl --url "$LS" --token "$TOKEN" token whoami
+starctl --url "$LS" --token "$TOKEN" token whoami
 ```
 
 `token whoami` 读取当前 Token 的名称、owner、scope、过期时间（`GET /api/v1/token/self`），
@@ -41,10 +41,10 @@ Token 的签发与吊销也可以在 Dashboard 的 **用户 → 访问令牌** �
 镜像必须是数据存储里已经存在的 qcow2/raw 文件，注册时校验格式与 sha256：
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" image register ubuntu-24.04 \
+starctl --url "$LS" --token "$TOKEN" image register ubuntu-24.04 \
   --datastore datastore@01 --file ubuntu-24.04-server-cloudimg-amd64.img \
   --os-family ubuntu --user ubuntu
-startctl --url "$LS" --token "$TOKEN" image list
+starctl --url "$LS" --token "$TOKEN" image list
 ```
 
 重复注册同名镜像返回 409；文件路径必须是数据存储内的相对路径；sha256 不匹配返回
@@ -55,7 +55,7 @@ startctl --url "$LS" --token "$TOKEN" image list
 模板把镜像、CPU/内存、初始用户和网卡固化下来，后续建机只引用模板：
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" template create ubuntu \
+starctl --url "$LS" --token "$TOKEN" template create ubuntu \
   --image ubuntu-24.04 --network virbr0 --cpu 2 --mem 2048 --user ubuntu \
   --min-disk 10GiB --protected
 ```
@@ -65,7 +65,7 @@ startctl --url "$LS" --token "$TOKEN" template create ubuntu \
 ### 1.4 建机并等待 SSH
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" guest create ci-123-1 \
+starctl --url "$LS" --token "$TOKEN" guest create ci-123-1 \
   --template ubuntu --clone linked --start \
   --ssh-key ~/.ssh/id_ed25519.pub --cloud-user ubuntu \
   --label ci-run=123 --wait --timeout 180
@@ -77,8 +77,8 @@ startctl --url "$LS" --token "$TOKEN" guest create ci-123-1 \
 ### 1.5 接入与端口映射
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" guest ssh ci-123-1        # 命令、WebSSH、现有映射
-startctl --url "$LS" --token "$TOKEN" guest portmap add ci-123-1 --guest-port 22
+starctl --url "$LS" --token "$TOKEN" guest ssh ci-123-1        # 命令、WebSSH、现有映射
+starctl --url "$LS" --token "$TOKEN" guest portmap add ci-123-1 --guest-port 22
 ```
 
 映射默认按服务端 `DefaultBind` 监听（一般是 `0.0.0.0`）；只允许宿主本机访问时用
@@ -92,7 +92,7 @@ startctl --url "$LS" --token "$TOKEN" guest portmap add ci-123-1 --guest-port 22
 ### 2.1 生成 Deploy Key
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" secret create app-deploy
+starctl --url "$LS" --token "$TOKEN" secret create app-deploy
 # 把输出的 public key 加到 Git 仓库的 Deploy Keys（只读即可）
 ```
 
@@ -102,7 +102,7 @@ startctl --url "$LS" --token "$TOKEN" secret create app-deploy
 ### 2.2 建环境
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" environment create app-env \
+starctl --url "$LS" --token "$TOKEN" environment create app-env \
   --template ubuntu --clone full \
   --project-url git@github.com:acme/app.git \
   --secret app-deploy \
@@ -115,7 +115,7 @@ startctl --url "$LS" --token "$TOKEN" environment create app-env \
 需要复制一个已配置好的环境时：
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" environment clone app-env app-env-copy --wait
+starctl --url "$LS" --token "$TOKEN" environment clone app-env app-env-copy --wait
 ```
 
 创建前的 preflight 会在服务端用同一把 key 执行 `git ls-remote`：不可达或权限不足
@@ -125,9 +125,9 @@ startctl --url "$LS" --token "$TOKEN" environment clone app-env app-env-copy --w
 ### 2.3 看引导日志与排错
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" environment log app-env --follow --timeout 120
-startctl --url "$LS" --token "$TOKEN" environment show app-env
-startctl --url "$LS" --token "$TOKEN" environment wait app-env --timeout 300
+starctl --url "$LS" --token "$TOKEN" environment log app-env --follow --timeout 120
+starctl --url "$LS" --token "$TOKEN" environment show app-env
+starctl --url "$LS" --token "$TOKEN" environment wait app-env --timeout 300
 ```
 
 引导分阶段：`clone → post-create → done`。`state=failed` 时日志里有 `git` 或
@@ -137,8 +137,8 @@ startctl --url "$LS" --token "$TOKEN" environment wait app-env --timeout 300
 ### 2.4 清理
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" environment delete app-env
-startctl --url "$LS" --token "$TOKEN" secret delete app-deploy   # 被环境引用时 409 in_use
+starctl --url "$LS" --token "$TOKEN" environment delete app-env
+starctl --url "$LS" --token "$TOKEN" secret delete app-deploy   # 被环境引用时 409 in_use
 ```
 
 ## 3. 批量、幂等与事件
@@ -148,7 +148,7 @@ startctl --url "$LS" --token "$TOKEN" secret delete app-deploy   # 被环境引�
 curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"ci-batch","template":"ubuntu","count":5,"start":"false","labels":{"ci-run":"123"}}' \
   "$LS/api/v1/instance/batch"
-startctl --url "$LS" --token "$TOKEN" task show <taskId>
+starctl --url "$LS" --token "$TOKEN" task show <taskId>
 
 # 标签过滤
 curl -sS -H "Authorization: Bearer $TOKEN" "$LS/api/v1/instance?label=ci-run%3D123"
@@ -182,7 +182,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
   "$LS/api/v1/instance/ci-123-1/diagnostics"
 curl -sS -H "Authorization: Bearer $TOKEN" \
   "$LS/api/v1/environment/app-env/diagnostics"
-startctl --url "$LS" --token "$TOKEN" guest diagnostics ci-123-1
+starctl --url "$LS" --token "$TOKEN" guest diagnostics ci-123-1
 ```
 
 ```json
@@ -231,8 +231,8 @@ startctl --url "$LS" --token "$TOKEN" guest diagnostics ci-123-1
 ### 3.5.2 日志索引与下载
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" guest logs ci-123-1
-startctl --url "$LS" --token "$TOKEN" guest log ci-123-1 bootstrap --bytes 65536
+starctl --url "$LS" --token "$TOKEN" guest logs ci-123-1
+starctl --url "$LS" --token "$TOKEN" guest log ci-123-1 bootstrap --bytes 65536
 
 curl -sS -H "Authorization: Bearer $TOKEN" \
   "$LS/api/v1/instance/ci-123-1/logs"
@@ -248,7 +248,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 ### 3.5.3 配置漂移
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" guest diff ci-123-1
+starctl --url "$LS" --token "$TOKEN" guest diff ci-123-1
 curl -sS -H "Authorization: Bearer $TOKEN" \
   "$LS/api/v1/instance/ci-123-1/diff"
 ```
@@ -262,12 +262,12 @@ cloud-init seed 是否仍在。`equal: true` 表示持久化定义与运行态�
 
 ```bash
 # 采集：快照 + 串口日志 + 脱敏 XML + 就绪事实 + 诊断
-startctl --url "$LS" --token "$TOKEN" guest bundle ci-123-1 --reason ci-failure
+starctl --url "$LS" --token "$TOKEN" guest bundle ci-123-1 --reason ci-failure
 # M7 旧名字是同一能力
 curl -sS -X POST -H "Authorization: Bearer $TOKEN" \
   "$LS/api/v1/instance/ci-123-1/forensics"
 
-startctl --url "$LS" --token "$TOKEN" guest bundles ci-123-1
+starctl --url "$LS" --token "$TOKEN" guest bundles ci-123-1
 curl -sS -H "Authorization: Bearer $TOKEN" "$LS/api/v1/bundle/<bundleId>"
 curl -sS -H "Authorization: Bearer $TOKEN" \
   "$LS/api/v1/bundle/<bundleId>/entries/console.log"
@@ -316,14 +316,14 @@ API/CLI 稳定，Dashboard 用实际能力名称展示：
 解析到同样的预设。例如 CI 需要读写客户机并读取镜像/模板/部署密钥时：
 
 ```bash
-startctl --url "$LS" --password "$LIGHTSTAR_PASSWORD" \
+starctl --url "$LS" --password "$LIGHTSTAR_PASSWORD" \
   token create ci --scope instance-write --scope catalog-read --expires 720h
 # 等价于 instance:rw template:r image:r secret:r
 ```
 
 `POST /api/v1/token`、`GET /api/v1/token`、`/api/v1/token/self` 与 Dashboard 的
 访问令牌列表都会返回/显示 `groups`（由持有 scope 反推，细粒度 scope 创建的 Token
-同样有组）；`startctl token create/list` 目前打印展开后的细粒度 scope。
+同样有组）；`starctl token create/list` 目前打印展开后的细粒度 scope。
 
 ### 4.2 客户机角色的 Token 与自动化中心
 
@@ -352,8 +352,8 @@ scope 显示（`template:rw`、`image:rw`、`secret:rw`、`instance:rw`）。只
 
 排查顺序：
 
-1. `startctl health` 看服务与 libvirt 依赖；
-2. `startctl token whoami` 看 scope 与过期时间；
+1. `starctl health` 看服务与 libvirt 依赖；
+2. `starctl token whoami` 看 scope 与过期时间；
 3. 建机失败先看 `guest show` / `/api/v1/instance/{id}/status`，再看 guest 的 console；
 4. 环境失败先看 `environment log`，`project_unreachable` 多半是 Deploy Key 或网络；
 5. 端口映射连不上，确认 `bind`、`hostPort` 与访问端是否在同一网络。
@@ -366,7 +366,7 @@ scope 显示（`template:rw`、`image:rw`、`secret:rw`、`instance:rw`）。只
 ### 6.1 本地文件上传
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" image upload ubuntu-24.04 \
+starctl --url "$LS" --token "$TOKEN" image upload ubuntu-24.04 \
   --datastore datastore@01 --local ./ubuntu-24.04-server-cloudimg-amd64.img \
   --os-family ubuntu --user ubuntu
 ```
@@ -381,7 +381,7 @@ Image Library 也有 “Upload Image” 按钮：本地文件走同一个 upload
 ### 6.2 URL 预检
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" image preflight \
+starctl --url "$LS" --token "$TOKEN" image preflight \
   --url https://mirror.example/ubuntu-24.04.qcow2
 ```
 
@@ -395,14 +395,14 @@ scheme 返回 422 `invalid_url`。服务器会拒绝回环、链路本地（例�
 ### 6.3 异步下载
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" image download ubuntu-24.04 \
+starctl --url "$LS" --token "$TOKEN" image download ubuntu-24.04 \
   --url https://mirror.example/ubuntu-24.04.qcow2 \
   --datastore datastore@01 --file ubuntu-24.04.qcow2 --wait
 ```
 
 REST：`POST /api/v1/image/download` → 202 `{"taskId","name","state"}`。提交前会做一次
 与 preflight 相同的探测，不可达直接 422 `url_unreachable`；下载在后台任务
-（`op=image.download`）里进行，进度用 `startctl task show <id>` 或
+（`op=image.download`）里进行，进度用 `starctl task show <id>` 或
 `GET /api/v1/task/{id}` 查看；下载完成会校验 `sha256`、落盘并注册镜像，失败会删除
 临时文件并把 `state=failed`、`errorCode` 写回任务。下载落盘不会覆盖同名文件：
 并发提交同一个 `file` 时只有先完成的一方注册成功，另一方任务失败并返回
@@ -412,7 +412,7 @@ REST：`POST /api/v1/image/download` → 202 `{"taskId","name","state"}`。提�
 ### 6.4 清理
 
 ```bash
-startctl --url "$LS" --token "$TOKEN" image delete ubuntu-24.04 --purge
+starctl --url "$LS" --token "$TOKEN" image delete ubuntu-24.04 --purge
 ```
 
 默认只注销记录、保留文件；`--purge` 同时删除数据存储里的文件（若还有其它镜像记录
@@ -431,7 +431,7 @@ startctl --url "$LS" --token "$TOKEN" image delete ubuntu-24.04 --purge
 | `ssh` | SSH bundle、手工地址、端口映射与真实 TCP 连通性 |
 | `environment` | Deploy Key、preflight 校验、环境 happy path 与引导日志 |
 | `diagnostics` | 诊断、日志索引/下载、持久化/运行态漂移、证据包采集/读取/删除、`forensics` 别名与环境视角 |
-| `cli` | 上述能力的 `startctl` 透传 |
+| `cli` | 上述能力的 `starctl` 透传 |
 | `upload` | 本地文件上传、URL 预检与异步 URL 下载（`--image-url`） |
 | `sdk` | `python/lightstar` 对同一服务的健康、目录、实例、环境、任务、audit 与错误映射冒烟 |
 | `gaps` | 设计未实现接口探测（记为 SKIP） |

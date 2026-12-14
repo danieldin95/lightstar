@@ -36,7 +36,7 @@ func (c *commands) passwdReset(args []string) int {
 	generate := fs.Bool("generate", false, "generate a random password instead of using LIGHTSTAR_NEW_PASSWORD")
 	hashOnly := fs.Bool("hash", false, "print the hash instead of writing auth.json")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: startctl passwd-reset [--conf <dir>|--auth-file <file>] [--user <name>] [--generate] [--hash]")
+		fmt.Fprintln(os.Stderr, "Usage: starctl passwd-reset [--conf <dir>|--auth-file <file>] [--user <name>] [--generate] [--hash]")
 		fmt.Fprintln(os.Stderr, "")
 		fmt.Fprintln(os.Stderr, "Reset a forgotten local account password offline. A running service hot-reloads")
 		fmt.Fprintln(os.Stderr, "auth.json within a couple of seconds; the new credential version also")

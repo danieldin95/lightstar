@@ -2,7 +2,7 @@
 
 # Install or upgrade LightStar from a binary package
 
-The binary package contains the LightStar server, `startctl`, static web
+The binary package contains the LightStar server, `starctl`, static web
 assets, example configuration, the systemd unit and a version marker. It needs
 a Linux host with libvirt, QEMU and `qemu-img`.
 
@@ -10,7 +10,7 @@ Build the self-extracting installer on a Linux build host:
 
 ```bash
 make bin
-sudo ./build/lightstar-<distribution>-2.0.2.bin
+sudo ./build/lightstar-<distribution>-2.1.0.bin
 ```
 
 The `dist/resource/cert` submodule only supplies the default self-signed
@@ -20,8 +20,8 @@ serves plain HTTP until you drop a `crt`/`key` pair into `/var/lightstar/cert`).
 To use a tarball, or to stage the files into another root:
 
 ```bash
-sudo ./dist/install.sh --tar build/lightstar-<distribution>-2.0.2.tar.gz
-./dist/install.sh --tar build/lightstar-<distribution>-2.0.2.tar.gz \
+sudo ./dist/install.sh --tar build/lightstar-<distribution>-2.1.0.tar.gz
+./dist/install.sh --tar build/lightstar-<distribution>-2.1.0.tar.gz \
   --target /path/to/rootfs
 ```
 
@@ -45,10 +45,10 @@ place:
 Useful flags:
 
 ```bash
-sudo ./lightstar-<distribution>-2.0.2.bin --dry-run    # show the actions only
-sudo ./lightstar-<distribution>-2.0.2.bin --no-restart # update files, keep the service stopped
-sudo ./lightstar-<distribution>-2.0.2.bin --nodeps     # skip libvirt/qemu dependency installation
-sudo ./lightstar-<distribution>-2.0.2.bin --version    # print the packaged version
+sudo ./lightstar-<distribution>-2.1.0.bin --dry-run    # show the actions only
+sudo ./lightstar-<distribution>-2.1.0.bin --no-restart # update files, keep the service stopped
+sudo ./lightstar-<distribution>-2.1.0.bin --nodeps     # skip libvirt/qemu dependency installation
+sudo ./lightstar-<distribution>-2.1.0.bin --version    # print the packaged version
 ```
 
 `--target <dir>` installs into a staging rootfs: it copies files, seeds missing
@@ -63,4 +63,4 @@ sudo systemctl status lightstar
 ```
 
 See the repository [README](../README.md) for the Dashboard and the
-[startctl CLI guide (中文)](../docs/cli.md) for authentication and command examples.
+[starctl CLI guide (中文)](../docs/cli.md) for authentication and command examples.

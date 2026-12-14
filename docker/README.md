@@ -60,13 +60,13 @@ configuration for settings that must survive a reboot.
 ### Build
 
 ```bash
-docker build -f docker/Dockerfile -t lightstar:2.0.2 .
+docker build -f docker/Dockerfile -t lightstar:2.1.0 .
 ```
 
 The build stage uses the vendored dependencies (`-mod=vendor`) with
-`CGO_ENABLED=0`. The runtime image includes the server, the `startctl` CLI,
-`virsh`, `qemu-img`, and the static assets. Run `docker exec lightstar startctl --help`
-to see the available commands. The [startctl CLI guide (中文)](../docs/cli.md)
+`CGO_ENABLED=0`. The runtime image includes the server, the `starctl` CLI,
+`virsh`, `qemu-img`, and the static assets. Run `docker exec lightstar starctl --help`
+to see the available commands. The [starctl CLI guide (中文)](../docs/cli.md)
 covers credentials, container execution, resource management, and troubleshooting.
 
 LightStar records directory datastores in `datastores.json` under its
@@ -96,7 +96,7 @@ docker run -d --name lightstar \
   -v /opt/lightstar/data:/lightstar \
   -v /var/lib/libvirt/images:/var/lib/libvirt/images \
   -v /sys/devices:/sys/devices:rw \
-  lightstar:2.0.2
+  lightstar:2.1.0
 ```
 
 or the compose file, which reads the same layout from `LIGHTSTAR_ROOT`
@@ -136,7 +136,7 @@ docker run -d --name lightstar --restart unless-stopped \
   -v /opt/lightstar/cert:/var/lightstar/cert \
   -v /lightstar:/lightstar \
   -v /sys/devices:/sys/devices:rw \
-  ghcr.io/danieldin95/lightstar:2.0.2
+  ghcr.io/danieldin95/lightstar:2.1.0
 
 # 3. Take over :10010 from the systemd unit.
 systemctl stop lightstar && systemctl disable lightstar
@@ -192,7 +192,7 @@ password; this writes a new bcrypt hash and credential version into the config
 volume and prints the generated password once:
 
 ```bash
-docker exec lightstar /usr/bin/startctl passwd-reset \
+docker exec lightstar /usr/bin/starctl passwd-reset \
   --conf /etc/lightstar --user admin --generate
 ```
 
@@ -376,12 +376,12 @@ First start and registration:
 # the first start instead.
 
 # 1. On the node: one service token with the federation scopes.
-docker exec lightstar startctl token create polarstar-node \
+docker exec lightstar starctl token create polarstar-node \
   --scope node-service --expires 720h
 
 # 2. On the manager: register the node once. The token is the one printed above;
 #    nodeId is filled in by the first successful probe.
-docker exec polarstar startctl --url https://127.0.0.1:10011 \
+docker exec polarstar starctl --url https://127.0.0.1:10011 \
   --user admin --password '<admin-password>' \
   cluster node add --name node-a --url https://10.0.0.11:10010 --token lst_...
 ```
@@ -400,7 +400,7 @@ startup log line can be ignored.
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:10011/api/health   # 200
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:10011/ui/login     # 200
 docker logs polarstar | grep 'cluster probe'          # node-a ready/recovered
-docker exec polarstar startctl --url https://127.0.0.1:10011 \
+docker exec polarstar starctl --url https://127.0.0.1:10011 \
   --user admin --password '<admin-password>' cluster node list
 ```
 

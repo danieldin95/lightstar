@@ -2,7 +2,7 @@
 
 # LightStar 端到端场景
 
-该场景先用 `curl` 检查 HTTP 认证和静态资源，然后使用 `startctl` 连接由
+该场景先用 `curl` 检查 HTTP 认证和静态资源，然后使用 `starctl` 连接由
 libvirt 支撑的运行中 LightStar 服务器。它检查命令结果，并通过 CLI 读回状态。
 它需要 Bash、curl、Python 3，以及对测试服务器的管理员访问权限。
 
@@ -32,7 +32,7 @@ libvirt 支撑的运行中 LightStar 服务器。它检查命令结果，并通�
 | `ssh.sh` | SSH bundle、手动地址、端口映射与真实 TCP 连通性、WebSSH 字段 |
 | `environment.sh` | Deploy Key Secret、环境校验/预检与环境 happy path |
 | `diagnostics.sh` | 客户机/环境诊断、日志索引与 sha256、持久化/运行态漂移、证据包采集/读取/删除与 forensics 别名 |
-| `cli.sh` | startctl 透传：token、镜像、模板、客户机、端口映射、Secret、环境 |
+| `cli.sh` | starctl 透传：token、镜像、模板、客户机、端口映射、Secret、环境 |
 | `upload.sh` | 本地 multipart 上传镜像、URL 预检（含回环/链路本地地址策略）与异步 URL 下载（需 `--image-url`） |
 | `sdk.sh` | 用 `python/lightstar`（`sdk_check.py`）对同一服务与夹具做冒烟 |
 | `gaps.sh` | 探测设计但未实现的接口并记为 SKIP |
@@ -65,7 +65,7 @@ LIGHTSTAR_VERIFY_CLONE=1 \
 tests/automation.sh --skip-boot --token "$LIGHTSTAR_TOKEN"
 ```
 
-`make test-automation` 会构建 `build/startctl` 并用环境变量默认值运行该套件。
+`make test-automation` 会构建 `build/starctl` 并用环境变量默认值运行该套件。
 只有检查 FAIL 时退出码非零；设计但未实现的能力统一记为 SKIP。
 
 ### 选项与环境变量
@@ -92,7 +92,7 @@ tests/automation.sh --skip-boot --token "$LIGHTSTAR_TOKEN"
 | `--no-insecure` | `LIGHTSTAR_INSECURE=0` | | 校验 TLS 证书 |
 | `--skip-boot` | `LIGHTSTAR_SKIP_BOOT` | `0` | 跳过需要启动客户机的检查（就绪、SSH、端口映射连通性、环境等待/克隆）；创建本身出错仍记 FAIL |
 | `--verify-clone` | `LIGHTSTAR_VERIFY_CLONE` | `0` | SSH 进入环境客户机，用 `git log` 验证项目已克隆 |
-| | `LIGHTSTAR_STARTCTL` | `build/startctl` | `cli` 模块使用的 startctl 二进制 |
+| | `LIGHTSTAR_STARCTL` | `build/starctl` | `cli` 模块使用的 starctl 二进制 |
 | | `LIGHTSTAR_TEST_CLOUD_USER` | `ubuntu` | cloud-init 登录用户（模板 `defaultUser`） |
 | | `LIGHTSTAR_TEST_OS_FAMILY` | `linux` | 夹具模板使用的客户机 family |
 
@@ -118,7 +118,7 @@ LightStar 宿主机上（默认只绑定 `127.0.0.1`）。
 | M16 Deploy Key Secret | `environment`、`cli` | Secret 创建（只返回公钥、fingerprint）、重复 422、列表只含公开信息、未知 404、被环境引用 409、删除 200 |
 | Dashboard 自动化界面 | `health` | `container/automation.js`、`widget/automation/*`、`api/automationapi.js`、`images/automation.svg` 为公开 200；`/static/sshy` 下的 WebSSH 资源需会话/Token 才返回 200，匿名访问 WebSSH 页面返回 401 |
 | WebSSH 私钥登录 | 独立 Node 用例 | Ed25519/RSA 私钥解析（OpenSSH、PKCS#1、PKCS#8）、RFC 8032 向量、RSA 签名与 OpenSSL 逐字节一致（`rsa-sha2-256`/`ssh-rsa`）、独立解析生成的 userauth 报文并按 `session-id + request` 验签、拒绝公钥/带口令/ECDSA 密钥、页面加载登录卡片资源 |
-| startctl 透传 | `cli` | `version`、`health`、`token create/list/delete`、`image list`、`template create --network`/list/delete、`guest create --template/--label/--ssh-key`、show/list/wait/ssh/portmap add/list/remove、remove --force、`secret create/list/delete`、`environment list/show/ssh`（有 git 夹具时含 create/delete） |
+| starctl 透传 | `cli` | `version`、`health`、`token create/list/delete`、`image list`、`template create --network`/list/delete、`guest create --template/--label/--ssh-key`、show/list/wait/ssh/portmap add/list/remove、remove --force、`secret create/list/delete`、`environment list/show/ssh`（有 git 夹具时含 create/delete） |
 | 镜像上传与下载 | `upload` | 本地文件 multipart 上传到夹具数据存储（201、sha256/格式校验、重复 409、校验和不匹配 422 且不留文件），URL 预检（不可达 `reachable=false`，非 HTTP 422 `invalid_url`），异步下载任务（202 `taskId`；有 `--image-url` 时 `done` 且注册镜像，否则 422 `url_unreachable`），以及 `?purge=true` 删除数据存储文件 |
 | Python SDK | `sdk` | `python/lightstar` 对同一服务与夹具运行：健康检查、认证健康、token self（接口未部署时 SKIP）、夹具镜像/模板/实例列表、实例状态与 SSH bundle、环境/任务列表、audit 查询、v1 错误信封映射（404 `not_found`）；缺少 `python3` 或 `python/lightstar` 时整模块 SKIP |
 | 环境事实 | `diagnostics`、`cli` | 诊断 `classifier/errorClass/stage/envSide/suggestedAction/capturedAt`；日志索引含 `sha256`/`size`/`url` 与 console 下载；漂移 `equal/changes/checks`；证据包 201（`snapshotId`/entries）、清单与条目下载、客户机列表、删除、`forensics` 别名；环境诊断/漂移带环境名 |
@@ -131,7 +131,7 @@ LightStar 宿主机上（默认只绑定 `127.0.0.1`）。
 以下用例在本机使用临时文件和 HTTP 测试服务执行，无需运行 LightStar 或 libvirt：
 
 ```bash
-go test -mod=vendor ./pkg/task ./pkg/http/api ./cmd/startctl -run 'TestTask|TestV1Task|TestRunTask' -v
+go test -mod=vendor ./pkg/task ./pkg/http/api ./cmd/starctl -run 'TestTask|TestV1Task|TestRunTask' -v
 ```
 
 | 用例 | 操作 | 预期结果 | 测试文件 |
@@ -143,9 +143,9 @@ go test -mod=vendor ./pkg/task ./pkg/http/api ./cmd/startctl -run 'TestTask|Test
 | 详情认证与权限 | 匿名/错误密码/所有者/管理员/其他用户查询详情 | 分别为 401/401/200/200/403；未知 ID 返回 404；错误带 code 和 message | `pkg/http/api/v1_task_test.go` |
 | 详情字段 | 查询含部分成功结果的失败任务 | ID、操作、用户、状态、进度、items、错误与时间字段完整匹配 | `pkg/http/api/v1_task_test.go` |
 | API 列表 | 空列表、管理员列表、普通用户列表、匿名列表 | 空列表为 `items:[]`/`total:0`；管理员可见全部，普通用户仅见自己的任务，total 匹配；匿名 401 | `pkg/http/api/v1_task_test.go` |
-| CLI 成功与空列表 | `task show/list`，分别使用文本与 `--json` | 正确的 GET 路径和 Bearer 认证；文本展示状态/进度/错误/结果；JSON 保留响应；退出码 0，stderr 为空 | `cmd/startctl/task_test.go` |
-| CLI 服务错误 | 详情返回 403/404；列表返回无效 JSON | 退出码 1，错误写入 stderr，stdout 为空 | `cmd/startctl/task_test.go` |
-| CLI 参数错误 | 缺少子命令/ID、show 多余参数、未知子命令 | 退出码 2，输出用法或错误说明，不发送 HTTP 请求 | `cmd/startctl/task_test.go` |
+| CLI 成功与空列表 | `task show/list`，分别使用文本与 `--json` | 正确的 GET 路径和 Bearer 认证；文本展示状态/进度/错误/结果；JSON 保留响应；退出码 0，stderr 为空 | `cmd/starctl/task_test.go` |
+| CLI 服务错误 | 详情返回 403/404；列表返回无效 JSON | 退出码 1，错误写入 stderr，stdout 为空 | `cmd/starctl/task_test.go` |
+| CLI 参数错误 | 缺少子命令/ID、show 多余参数、未知子命令 | 退出码 2，输出用法或错误说明，不发送 HTTP 请求 | `cmd/starctl/task_test.go` |
 
 真实批量创建与轮询仍由 `instance.sh` 覆盖：返回 202 与 taskId，最终 done、
 progress=100，items 与实际创建的两台客户机匹配；`cli.sh` 检查 task list/show。
@@ -273,7 +273,7 @@ export LIGHTSTAR_PASSWORD=secret
 make test-e2e
 
 # 使用预构建的 CLI 并写入汇总。
-LIGHTSTAR_STARTCTL=/path/to/startctl tests/scenario.sh --report build/test-report
+LIGHTSTAR_STARCTL=/path/to/starctl tests/scenario.sh --report build/test-report
 ```
 
 `make test-e2e` 会构建 CLI。`make scenario` 是别名，`make test-all` 会运行
@@ -291,7 +291,7 @@ LIGHTSTAR_STARTCTL=/path/to/startctl tests/scenario.sh --report build/test-repor
 | `--keep` | | 保留测试客户机、网络和数据存储 |
 | `--verbose` | | 显示 HTTP 认证和资源请求 |
 | `--no-insecure` | `LIGHTSTAR_INSECURE=0` | 校验 TLS 证书 |
-| | `LIGHTSTAR_STARTCTL` | `build/startctl` |
+| | `LIGHTSTAR_STARCTL` | `build/starctl` |
 | | `LIGHTSTAR_TEST_LIBVIRT_CONTAINER` | 可选容器，其中的 `virsh` 已连接被测虚拟机监控程序，用于验证新建的目录数据存储和客户机不产生 libvirt 存储池 |
 | | `LIGHTSTAR_TEST_LIBVIRT_URI` | 显式 `virsh` 连接 URI；未指定容器时启用宿主机检查，指定容器时选择容器内的连接 |
 | | `LIGHTSTAR_TEST_BRIDGE_CONTAINER` | 可选 LightStar 容器，带有 `ip` 和 `NET_ADMIN`，与被测服务处于同一网络命名空间 |
@@ -312,7 +312,7 @@ LIGHTSTAR_TEST_LIBVIRT_CONTAINER=lightstar-libvirtd \
 
 所选 libvirt 连接必须能看到 LightStar 管理的同一批客户机和网络。不同容器中
 相同的 URI 字符串不代表同一个 daemon。找不到资源会报告检查目标错误，不再
-误报为自动启动已开启。审计 CSV 检查遵循 `startctl audit --csv` 的九列表头，
+误报为自动启动已开启。审计 CSV 检查遵循 `starctl audit --csv` 的九列表头，
 HTTP 审计导出使用单独的格式。
 
 ## PolarStar 节点管理生命周期

@@ -1,7 +1,7 @@
 # PolarStar 与 LightStar API 及权限设计
 
 > 状态：**当前实现对账 + 设计评审稿**（2026-12-13）。
-> 基线：LightStar / PolarStar `2.0.2`，包含多节点 P1、Automation Phase A 与当前工作区的增量改动。
+> 基线：LightStar / PolarStar `2.1.0`，包含多节点 P1、Automation Phase A 与当前工作区的增量改动。
 > 范围：两套控制面的 API 分层、身份/凭据、scope、授权判定链、代理授权、节点生命周期门禁，以及当前实现中的风险点。
 > 关联文档：[多节点统一管理](multi-node-management.md)、[多节点管理 MVP](multi-node-mvp.md)、[多节点自动化与拓扑环境](automation-multi-node.md)、[架构说明](architecture.md)、[Dashboard 指南](dashboard.md)。
 
@@ -362,7 +362,7 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
 | 网络 | `GET /api/v1/cluster/networks`、`.../networks/{name}`、`POST .../networks`、`.../networks/{name}/action`、`DELETE .../networks/{name}` |
 | 存储 | `GET /api/v1/cluster/datastores`、`.../datastores/{name}`、`.../volumes`、`.../stats`、`DELETE` 存储池/卷 |
 | 目录 | `GET /api/v1/cluster/templates`、`GET /api/v1/cluster/images` |
-| 集群环境 | `GET/POST /api/v1/cluster/environments`、`GET/DELETE .../environments/{name}`、`POST .../clone` |
+| 集群环境 | `GET/POST /api/v1/cluster/environments`、`GET/DELETE .../environments/{name}`、`POST .../clone`、`POST .../{name}/renew`（续期） |
 | 集群任务 | `GET /api/v1/cluster/tasks`、`GET /api/v1/cluster/tasks/{id}` |
 | Catalog 分发 | `POST /api/v1/cluster/catalog/copy`（202 + `ct-` 任务，op `cluster.catalog.copy`） |
 | 健康 | `GET /api/v1/cluster/health` |
@@ -375,18 +375,23 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
 
 ### 5.4.1 Catalog 跨节点分发（copy）
 
-`POST /api/v1/cluster/catalog/copy` 把一个 node 的 deploy key / image / template 复制到另一个 node（旧路径 `/catalog/sync` 已更名为 `/catalog/copy`）：
+`POST /api/v1/cluster/catalog/copy` 把一个或多个 node 的 deploy key / image / template 复制到另一个 node（旧路径 `/catalog/sync` 已更名为 `/catalog/copy`）：
 
 ```json
-{"source":"node-a","target":"node-b","resources":["secrets","images","templates"],
- "names":{"secrets":["gh-deploy"]},"datastore":""}
+{"target":"node-b",
+ "groups":[{"source":"node-a","resources":["images","templates"],
+            "names":{"images":["ubuntu"],"templates":["ubuntu-24.04"]}},
+           {"source":"node-c","resources":["secrets"],"names":{"secrets":["gh-deploy"]}}],
+ "datastore":""}
 ```
 
+- **整批只创建一个 `ct-` 任务**：接口先校验目标节点、每个源节点的门禁和目标 datastore，然后立即返回 `202`；复制在 manager 后台按 `groups` 顺序执行，请求结束不影响任务，客户端可关闭对话框、断开连接，再用 `GET /api/v1/cluster/tasks/{id}` 跟踪；
+- 单源调用方仍可发 `{"source","resources","names"}`（等价于一个 group）；同一源节点在 `groups` 里出现多次会合并（资源取并集、`names` 取并集，先出现的顺序优先）；
 - 只复制目标节点不存在的同名资源，重复执行幂等（已有项记为 skipped，不覆盖、不删除）；
-- 固定依赖顺序 `secrets → images → templates`（模板引用镜像）；`names` 为空表示全量；
-- PolarStar Catalog 的分发入口**按条目触发**：行 Actions 的 Distribute（或详情弹窗的 Distribute）只提交该条目的 `names`，模板会一并提交它引用的镜像（`resources:["images","templates"]`），源节点固定为该行所属节点；
+- 每个 group 内固定依赖顺序 `secrets → images → templates`（模板引用镜像）；`names` 为空表示全量；
+- PolarStar Catalog 的每个分发入口都只提交所选条目：行 Actions 的 Distribute、详情弹窗的 Distribute 或批量栏的 Distribute 都按源节点分组后一次提交，模板会一并提交它引用的镜像（`resources:["images","templates"]`）；
 - `datastore` 仅用于 image：为空时优先目标节点同名 datastore，否则第一个可用 datastore；
-- 返回 `202 {"taskId":"ct-...","source","target","state":"pending"}`，任务可通过 `GET /api/v1/cluster/tasks/{id}` 轮询；`items` 逐项记录 `secret/x: created|skipped|failed: ...`，`stage` 为 `secrets|images|templates|done`；
+- 返回 `202 {"taskId":"ct-...","sources":["node-a","node-c"],"source":"node-a","target":"node-b","state":"pending"}`（`source` 仅在单源请求中出现，保留给旧调用方），任务可通过 `GET /api/v1/cluster/tasks/{id}` 轮询；`items` 逐项记录 `secret/x: created|skipped|failed: ...`，多源任务带源节点前缀（`node-a/image/ubuntu: created`），`stage` 为 `secrets|images|templates|done`；
 - 实现路径：manager 用节点 service token 读源节点 automation API（secret 列表/私钥导出、image 列表、template 列表），把 image 字节从 `GET /api/v1/node/images/{name}/data` 流式转发到目标节点 `POST /api/v1/image/upload`，再用目标节点 automation API 创建 secret/template；
 - 授权：`cluster:rw` token 或 admin 会话；源/目标节点需为 `service_token` 接入的新版本节点（旧节点缺 automation/新端点会逐项失败并提示 `capability_missing`），目标节点处于 disabled/quarantine/maintenance/legacy_basic 时直接拒绝；
 - 安全：私钥导出/导入只允许 `secret:rw`（manager 的 node service token），私钥不写 manager 磁盘、不入日志；所有目标写操作由节点审计（`token:<name>`）。该接口适合受信节点之间分发，不用于跨租户复制凭据。

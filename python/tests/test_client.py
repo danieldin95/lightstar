@@ -104,7 +104,7 @@ class FakeServer:
 class ClientTests(unittest.TestCase):
     def test_token_auth_and_health(self):
         with FakeServer() as srv:
-            srv.route("GET", "/api/health", (200, {"status": "ok", "version": "2.0.2"}))
+            srv.route("GET", "/api/health", (200, {"status": "ok", "version": "2.1.0"}))
             srv.route("GET", "/api/v1/health", (200, {"status": "ok"}))
             ls = LightStar(srv.url, token="lst_test")
             self.assertEqual(ls.health()["status"], "ok")
@@ -160,10 +160,10 @@ class ClientTests(unittest.TestCase):
         with FakeServer() as srv:
             srv.route("GET", "/api/v1/instance/ci-1/status",
                       (200, {"state": "running", "ready": False}),
-                      (200, {"state": "running", "ready": True, "ip": "192.0.2.10"}))
+                      (200, {"state": "running", "ready": True, "ip": "192.1.0.10"}))
             ls = LightStar(srv.url, token="lst_test")
             status = ls.guest_wait("ci-1", timeout=5, interval=0.01)
-            self.assertEqual(status["ip"], "192.0.2.10")
+            self.assertEqual(status["ip"], "192.1.0.10")
 
     def test_guest_wait_timeout(self):
         with FakeServer() as srv:

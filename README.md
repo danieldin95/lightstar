@@ -5,7 +5,7 @@
 LightStar is an AI-oriented automated testing platform built on libvirt. It gives
 AI agents and CI/CD control loops disposable virtual environments plus
 machine-readable facts about them, and exposes the whole lifecycle through a web
-Dashboard, REST API, `startctl` command line client and a Python SDK. The same
+Dashboard, REST API, `starctl` command line client and a Python SDK. The same
 platform manages virtual machines, virtual networks, storage and Linux bridges.
 
 Beyond VM management it ships an automation surface designed for AI agents and
@@ -23,15 +23,15 @@ All project documentation and their Chinese versions are listed in the
 For module responsibilities, request flows, persistence, and deployment topology,
 see the [architecture guide (中文)](docs/architecture.md).
 
-Version **2.0.2** replaces the legacy multi-host zone feature with **PolarStar**,
-the standalone cluster manager (`polarstar` binary/container, port 10011, its own
-Dashboard and login, `/api/v1/nodes` and `/api/v1/cluster`). PolarStar registers
-LightStar nodes, shows and manages their guests, networks and datastores, and
-keeps every node fully usable while it is down. This is a **breaking change** for
-zone users: `/api/zone`, the `/host/{name}` proxy, the Dashboard zone selector,
-`startctl --host` and `zone.json` are removed, so delete `zone.json` after
-upgrading. Node-local `/api`, `/api/v1`, the Dashboard and the Python SDK keep
-their existing contracts.
+Version **2.1.0** renames the command line client from `startctl` to `starctl`
+(scripts invoking `startctl` must switch to `starctl`) and rounds out PolarStar:
+its Dashboard shows cluster health, node capacity and usage, running guest
+usage and datastore utilization; cluster nodes support batch lifecycle and remove
+actions; the Catalog supports multi-select distribute/delete; guest disks carry
+capacity/allocation and link to the owning datastore; and console/WebSSH keep the
+manager brand. Guest lifecycle/TTL reclaim and failed-batch rollback are
+included; `/api`, `/api/v1`, the Dashboard and the Python SDK keep their
+contracts.
 
 The release continues to manage local datastores and guest images as files and
 directories. Libvirt continues to manage virtual machines, snapshots, and
@@ -87,7 +87,7 @@ surface that an agent or CI orchestrator drives:
 Two properties make this safe for AI control loops: environment facts are
 read-only and separated from business verdicts, and every action is available
 through a scoped API token (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`)
-with deterministic task, event and error contracts. `startctl` and the Python SDK
+with deterministic task, event and error contracts. `starctl` and the Python SDK
 expose the same API, so an AI agent, a CI job and a human operator share one
 contract. See the [architecture guide](docs/architecture.md) for how LightStar
 implements the substrate, and the
@@ -129,8 +129,8 @@ On a host with libvirt and Docker Compose, build and run the LightStar client:
 ```bash
 git clone https://github.com/danieldin95/lightstar.git
 cd lightstar
-git checkout v2.0.2
-docker build -f docker/Dockerfile -t lightstar:2.0.2 .
+git checkout v2.1.0
+docker build -f docker/Dockerfile -t lightstar:2.1.0 .
 LIGHTSTAR_SOCKET=/var/run/libvirt \
   docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
@@ -165,7 +165,7 @@ docker compose -f docker/docker-compose.yml \
                -f docker/docker-compose.polarstar.yml up -d lightstar polarstar
 ```
 
-Register each node once with `startctl cluster node add`, using a service token
+Register each node once with `starctl cluster node add`, using a service token
 created with `--scope node-service`; a node works without a manager too.
 Self-signed lab nodes can be registered with `--insecure` (per node), and 2.0.1
 nodes without the federation API can be added read-only with
@@ -186,7 +186,7 @@ Rebuild or pull the client image, then recreate only the client container; the
 configuration, certificate, and datastore volumes are reused:
 
 ```bash
-docker build -f docker/Dockerfile -t lightstar:2.0.2 .
+docker build -f docker/Dockerfile -t lightstar:2.1.0 .
 docker compose -f docker/docker-compose.yml up -d --no-build lightstar
 ```
 
@@ -204,17 +204,17 @@ administrator and guest roles and per-guest instance assignments. See the
 [Dashboard guide](docs/dashboard.md) for features, roles, permissions, and
 screenshots.
 
-`startctl` provides the same management functions from a shell and is included
-in the container image. See the [startctl CLI guide (中文)](docs/cli.md) for
+`starctl` provides the same management functions from a shell and is included
+in the container image. See the [starctl CLI guide (中文)](docs/cli.md) for
 authentication, commands, scripting, and troubleshooting.
 
 `auth.json` stores only bcrypt hashes, so a forgotten password cannot be
-recovered. Reset it offline instead: `startctl passwd-reset --conf
+recovered. Reset it offline instead: `starctl passwd-reset --conf
 /etc/lightstar --user admin --generate` writes a new hash and credential
 version and prints the generated password once. A running LightStar
 hot-reloads the file within about two seconds, so no restart is needed; the
 new credential version still invalidates existing sessions. In the container
-run `docker exec lightstar /usr/bin/startctl passwd-reset --conf
+run `docker exec lightstar /usr/bin/starctl passwd-reset --conf
 /etc/lightstar --user admin --generate` and the container picks the change up
 automatically. Add `--hash` to print the hash and version without touching
 `auth.json`.
@@ -228,7 +228,7 @@ filtering and revoking scoped tokens for any account.
 ## Automation and project environments
 
 LightStar exposes a versioned automation API (`/api/v1`) next to the Dashboard
-API. The same surface is available from `startctl` and the Python SDK
+API. The same surface is available from `starctl` and the Python SDK
 (`python/lightstar`), and the Dashboard's Automation Center is built on it, so an
 AI agent or a CI job can register an image, create a guest from a template, wait
 for SSH, forward a port, read the environment facts, capture evidence, and
@@ -238,17 +238,17 @@ delete everything again without touching the Dashboard.
 
 | Capability | What it does | Entry points |
 | --- | --- | --- |
-| Image library | Register an existing qcow2/raw datastore file, detect its format and record its sha256 | `startctl image ...`, `/api/v1/image` |
-| Guest templates | Image, CPU/memory, NIC and initial-user defaults; protected while guests or environments reference it | `startctl template ...`, `/api/v1/template` |
-| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from node permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`, `node-service`) or the manager-only `cluster-read`/`cluster-write` presets; also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `startctl token ...`, `/api/v1/token` |
-| Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries (process-local cache), wait for SSH | `startctl guest ...`, `/api/v1/instance` |
-| SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding (listens on `0.0.0.0` by default; narrow with `--bind`), WebSSH | `startctl guest ssh` / `startctl guest portmap`, `/api/v1/instance/{id}/ssh` |
-| Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `startctl environment ...`, `/api/v1/environment` |
-| Environment diagnostics | Environment-side `errorClass`, stage, exit code and `suggestedAction`; never a business verdict | `startctl guest diagnostics`, `/api/v1/instance/{id}/diagnostics`, `/api/v1/environment/{name}/diagnostics` |
-| Log index | Console and bootstrap transcripts with sha256, size and first-seen, for read-only facts consumers | `startctl guest logs` / `guest log`, `/api/v1/instance/{id}/logs` |
-| Evidence bundle | One verifiable capture: snapshot id, redacted domain XML, transcript, readiness facts and diagnostics | `startctl guest bundle`, `/api/v1/instance/{id}/bundle`, `/api/v1/instance/{id}/forensics` |
-| Configuration drift | Structured diff between the persistent and live domain (disks, NICs, channels, console) | `startctl guest diff`, `/api/v1/instance/{id}/diff` |
-| Tasks and events | Persisted background tasks for batch and async creates, plus an SSE event stream with resumable ids | `startctl task ...`, `/api/v1/task`, `/api/v1/events` |
+| Image library | Register an existing qcow2/raw datastore file, detect its format and record its sha256 | `starctl image ...`, `/api/v1/image` |
+| Guest templates | Image, CPU/memory, NIC and initial-user defaults; protected while guests or environments reference it | `starctl template ...`, `/api/v1/template` |
+| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from node permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`, `node-service`) or the manager-only `cluster-read`/`cluster-write` presets; also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `starctl token ...`, `/api/v1/token` |
+| Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries (process-local cache), wait for SSH | `starctl guest ...`, `/api/v1/instance` |
+| SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding (listens on `0.0.0.0` by default; narrow with `--bind`), WebSSH | `starctl guest ssh` / `starctl guest portmap`, `/api/v1/instance/{id}/ssh` |
+| Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `starctl environment ...`, `/api/v1/environment` |
+| Environment diagnostics | Environment-side `errorClass`, stage, exit code and `suggestedAction`; never a business verdict | `starctl guest diagnostics`, `/api/v1/instance/{id}/diagnostics`, `/api/v1/environment/{name}/diagnostics` |
+| Log index | Console and bootstrap transcripts with sha256, size and first-seen, for read-only facts consumers | `starctl guest logs` / `guest log`, `/api/v1/instance/{id}/logs` |
+| Evidence bundle | One verifiable capture: snapshot id, redacted domain XML, transcript, readiness facts and diagnostics | `starctl guest bundle`, `/api/v1/instance/{id}/bundle`, `/api/v1/instance/{id}/forensics` |
+| Configuration drift | Structured diff between the persistent and live domain (disks, NICs, channels, console) | `starctl guest diff`, `/api/v1/instance/{id}/diff` |
+| Tasks and events | Persisted background tasks for batch and async creates, plus an SSE event stream with resumable ids | `starctl task ...`, `/api/v1/task`, `/api/v1/events` |
 
 The diagnostics, log, diff and bundle endpoints are the read-only facts a
 control loop consumes before it acts; the corresponding writes keep flowing
@@ -271,7 +271,7 @@ delivery system built on these facts is in
 ### Token scopes
 
 Tokens are created by an administrator, from the **Users → Access Tokens** tab
-for any account or with `startctl token ...`, and the plaintext value is
+for any account or with `starctl token ...`, and the plaintext value is
 returned only once. `--expires` accepts a Go duration (`24h`) or an RFC3339
 timestamp, and a token without a scope defaults to `instance:rw`. The token owner
 can also sign in to the Dashboard with it: use the login page's **access token**
@@ -298,7 +298,7 @@ capability name so the label matches what the group really grants:
 The `cluster-*` presets are offered only on the PolarStar manager (port 10011);
 the node Dashboard lists the five node presets.
 
-Group names are accepted wherever a scope is: `startctl token create ci
+Group names are accepted wherever a scope is: `starctl token create ci
 --scope instance-write --scope catalog-read ...` or the checkboxes in the Dashboard create
 dialog. The legacy identifiers `ci-read`, `ci-write`, `admin-read` and
 `admin-write` are still accepted as aliases. Fine scopes can still be mixed in,
@@ -327,11 +327,11 @@ Automation Center.
 Scopes compose, so a CI token can combine presets with repeated flags:
 
 ```bash
-startctl token create ci --scope instance-write --scope catalog-read --expires 720h
+starctl token create ci --scope instance-write --scope catalog-read --expires 720h
 # expands to: instance:rw template:r image:r secret:r
 ```
 
-`startctl token whoami` (or `GET /api/v1/token/self`) reports the name, owner,
+`starctl token whoami` (or `GET /api/v1/token/self`) reports the name, owner,
 scopes and expiry of the current token and is the quickest way to diagnose a
 `403`. Guest, image and template reads are open to any authenticated identity
 (guests stay owner-scoped), while deploy-key reads need `secret:r` or
@@ -341,47 +341,47 @@ scopes and expiry of the current token and is the quickest way to diagnose a
 
 ```bash
 # once per host: sign the CI token as an administrator
-startctl token create ci --scope instance-write --scope catalog-write --expires 720h
+starctl token create ci --scope instance-write --scope catalog-write --expires 720h
 export LIGHTSTAR_TOKEN=...        # or pass --token on every call
 
 # once per image: register the file and build a template
-startctl image register ubuntu-24.04 --datastore datastore@01 \
+starctl image register ubuntu-24.04 --datastore datastore@01 \
   --file ubuntu-24.04-server-cloudimg-amd64.img --os-family ubuntu --user ubuntu
-startctl template create ubuntu --image ubuntu-24.04 --network virbr0 \
+starctl template create ubuntu --image ubuntu-24.04 --network virbr0 \
   --cpu 2 --mem 2048 --min-disk 10GiB --protected
 
 # once per repository: a server-side deploy key (the private half stays on the server)
-startctl secret create gh-deploy
+starctl secret create gh-deploy
 # add the printed public key to the repository Deploy Keys
 
 # per job: an environment with the user's SSH key, waiting until SSH answers
-startctl environment create app-dev --template ubuntu \
+starctl environment create app-dev --template ubuntu \
   --project-url git@github.com:acme/app.git --ref main \
   --secret gh-deploy --ssh-key ~/.ssh/id_ed25519.pub --wait
 
 # follow the clone and post-create transcript
-startctl environment log app-dev --follow
+starctl environment log app-dev --follow
 ```
 
 For a plain guest without a repository,
-`startctl guest create ci-123-1 --template ubuntu --clone linked --start --wait`
+`starctl guest create ci-123-1 --template ubuntu --clone linked --start --wait`
 does the same wait: it polls `/api/v1/instance/{id}/status` until the guest is
 running, has an IP address and its SSH port answers.
 
-`startctl guest ssh <guest>` prints the ssh command, a `~/.ssh/config` snippet
-and a WebSSH URL, and `startctl guest portmap add <guest> --guest-port 22`
+`starctl guest ssh <guest>` prints the ssh command, a `~/.ssh/config` snippet
+and a WebSSH URL, and `starctl guest portmap add <guest> --guest-port 22`
 forwards a guest port through a user-space proxy. `--bind` selects the
 listening address (defaults to `0.0.0.0`, all interfaces; use `127.0.0.1` for
 loopback-only), while the server's `--public:host` or `LIGHTSTAR_PUBLIC_HOST`
 only changes the advertised connect address. Images without cloud-init can
-record a manual SSH address with `startctl guest address set`.
+record a manual SSH address with `starctl guest address set`.
 
 ### First boot, logs, and cleanup
 
 On first boot cloud-init injects the user's public keys and the deploy key,
 clones the repository into the guest, runs `--post-create` when given, removes
 the deploy key, and the guest becomes reachable over SSH. Because that work
-continues after the environment task finishes, `startctl environment log
+continues after the environment task finishes, `starctl environment log
 app-dev --follow` (or **View details → View bootstrap log** in the Dashboard)
 streams the transcript with its stage (`clone`, `post-create`, `done`) and exit
 code; it reads the host-side serial console log (`<guest dir>/console.log`) and
@@ -390,7 +390,7 @@ in the browser (password or private-key login); the server only tunnels bytes
 and restricts the tunnel to guest addresses the signed-in user can access.
 
 Long-running work is tracked in the **Task Center**: batch creation and
-`?async=true` requests answer `202` with a `taskId`, and `startctl task show`
+`?async=true` requests answer `202` with a `taskId`, and `starctl task show`
 polls it. Task records survive a restart, while the `Idempotency-Key` cache
 (24 hours) and the event stream are process-local.
 `DELETE /api/v1/task/{id}?withInstances=true` also removes the guests a
@@ -408,7 +408,7 @@ cloud-init when the package manager is available).
 
 The full command walkthrough, scope matrix, error-code table and
 troubleshooting order are in the [automation guide (中文)](docs/automation.md);
-the command reference is the [startctl CLI guide (中文)](docs/cli.md), the SDK
+the command reference is the [starctl CLI guide (中文)](docs/cli.md), the SDK
 is documented in [python/README.md](python/README.md), and the end-to-end suite
 is `tests/automation.sh` / `make test-automation`. Implementation status and the
 phased roadmap are in the [product roadmap v0.13 (中文)](docs/product-roadmap.md);
@@ -441,7 +441,7 @@ Both are described in [tests/README.md](tests/README.md) and
 lightstar/
 ├── cmd/
 │   ├── lightstar/       # Server entry point
-│   └── startctl/        # HTTP command line client
+│   └── starctl/        # HTTP command line client
 ├── pkg/                 # Backend modules and shared data models
 │   └── http/
 │       ├── api/         # Resource and automation APIs

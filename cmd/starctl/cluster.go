@@ -39,7 +39,7 @@ func (c *commands) cluster(args []string) int {
 		}
 		return c.clusterHealth()
 	default:
-		fmt.Fprintf(os.Stderr, "startctl: unknown cluster command %q\n", args[0])
+		fmt.Fprintf(os.Stderr, "starctl: unknown cluster command %q\n", args[0])
 		return 2
 	}
 }
@@ -100,7 +100,7 @@ func (c *commands) clusterNode(args []string) int {
 		}
 		return c.clusterNodeFacts(rest[0])
 	default:
-		fmt.Fprintf(os.Stderr, "startctl: unknown cluster node command %q\n", action)
+		fmt.Fprintf(os.Stderr, "starctl: unknown cluster node command %q\n", action)
 		return 2
 	}
 }
@@ -508,7 +508,7 @@ func (c *commands) clusterEnvironment(args []string) int {
 	case "clone":
 		return c.clusterEnvironmentClone(rest)
 	default:
-		fmt.Fprintf(os.Stderr, "startctl: unknown cluster environment command %q\n", action)
+		fmt.Fprintf(os.Stderr, "starctl: unknown cluster environment command %q\n", action)
 		return 2
 	}
 }
@@ -985,7 +985,7 @@ func (c *commands) clusterInstance(args []string) int {
 		}
 		return c.clusterInstanceByName(rest[0], rest[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "startctl: unknown cluster instance command %q\n", action)
+		fmt.Fprintf(os.Stderr, "starctl: unknown cluster instance command %q\n", action)
 		return 2
 	}
 }
@@ -1140,7 +1140,7 @@ func (c *commands) renderFacts(facts schema.NodeFacts) {
 // invalid reports a usage error the same way missing does, so flag mistakes
 // stay distinguishable from API failures (exit 2 vs 1).
 func (c *commands) invalid(err error) int {
-	fmt.Fprintf(os.Stderr, "startctl: %v\n", err)
+	fmt.Fprintf(os.Stderr, "starctl: %v\n", err)
 	return 2
 }
 

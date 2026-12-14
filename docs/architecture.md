@@ -1,13 +1,13 @@
 # LightStar 架构说明
 
 > 语言：本文档仅有简体中文版本。
-> 范围：基于当前仓库实现（`VERSION` 为 `2.0.2`）描述系统结构、模块职责和运行流程。
+> 范围：基于当前仓库实现（`VERSION` 为 `2.1.0`）描述系统结构、模块职责和运行流程。
 > 产品目标与后续阶段见[产品路线图](product-roadmap.md)，部署步骤见[容器与迁移指南](../docker/README.zh-CN.md)。
 
 LightStar 是**面向 AI 的自动化测试平台**，以 Linux/libvirt 宿主机作为虚拟化执行
 底座：AI Agent 与 CI 控制循环通过机器可读接口创建一次性测试环境、执行测试、读取
 环境事实并采集证据；一个 `lightstar` 进程提供 Dashboard、REST API、控制台与 SSH
-转发，`startctl` 是独立的 HTTP 客户端。虚拟机和虚拟网络由 libvirt/QEMU 执行，本地
+转发，`starctl` 是独立的 HTTP 客户端。虚拟机和虚拟网络由 libvirt/QEMU 执行，本地
 目录数据存储、镜像文件与管理元数据由 LightStar 管理。系统使用 JSON 文件保存状态，
 无需部署数据库或消息队列。
 
@@ -48,7 +48,7 @@ LightStar 是**面向 AI 的自动化测试平台**，以 Linux/libvirt 宿主�
 
 [![LightStar 总体架构：面向 AI 自动化测试的统一 API、资源执行与环境事实](images/architecture.svg)](images/architecture.svg)
 
-核心链路是 **AI Agent / CI / Dashboard / startctl → 统一 API → LightStar 管理服务
+核心链路是 **AI Agent / CI / Dashboard / starctl → 统一 API → LightStar 管理服务
 → 宿主机资源与事实层**。服务提供资源执行、自动化环境与环境事实三类能力；管理
 状态保存在本地 JSON 文件中。后台任务和事件总线也在同一进程内运行。LightStar 的
 作用范围是单个 libvirt 宿主节点，跨节点的统一管理与聚合读由独立的 PolarStar
@@ -63,7 +63,7 @@ LightStar 是**面向 AI 的自动化测试平台**，以 Linux/libvirt 宿主�
 LightStar 的定位不是"给 VM 加一层 Web UI"，而是 **AI 驱动测试交付的执行底座与
 事实底座**：AI Agent 是控制循环的中心，LightStar 负责把 libvirt、网络、存储、
 cloud-init、任务、事件和证据做成确定、可审计、可回放的执行面。Dashboard、
-`startctl` 和 Python SDK 都是同一套 API 的消费者，人类与 AI 共享一份契约。
+`starctl` 和 Python SDK 都是同一套 API 的消费者，人类与 AI 共享一份契约。
 
 职责边界保持分层，避免模型把"环境问题"误判成"业务问题"：
 
@@ -120,7 +120,7 @@ LightStar 如何实现其执行与事实底座。
 lightstar/
 ├── cmd/
 │   ├── lightstar/       # 服务入口、参数解析与模块初始化
-│   └── startctl/        # CLI：认证、资源管理与自动化命令
+│   └── starctl/        # CLI：认证、资源管理与自动化命令
 ├── pkg/
 │   ├── http/
 │   │   ├── api/         # 资源 API、v1 自动化 API、资源访问检查
@@ -161,7 +161,7 @@ HTML 位于 `static/ui`，交互逻辑位于 `static/js`，采用 JavaScript 模
 Bootstrap 与模板资源。页面由 Go 模板注入用户和初始配置信息，再调用 API 获取资源。
 静态文件通过 `-static:dir` 指定目录提供，部署时需随服务分发。
 
-`cmd/startctl` 解析 CLI 参数并通过 HTTP 调用服务；管理工作站无需安装 libvirt。
+`cmd/starctl` 解析 CLI 参数并通过 HTTP 调用服务；管理工作站无需安装 libvirt。
 CLI 与 Dashboard 共用服务端权限和资源操作，命令用法见 [CLI 指南](cli.md)。
 
 ### 2.2 业务逻辑与资源适配
@@ -319,7 +319,7 @@ Linked clone 依赖源镜像作为 backing file，迁移时必须保留依赖链
    `postCreate` 的输出和阶段标记（`== star-bootstrap stage=... state=... rc=...`）
    写到串口，同时在客户机内保留 `/var/log/star-bootstrap.log` 供 SSH 查看。
    `GET /api/v1/environment/{name}/log` 读取宿主侧 console.log 并解析出阶段与
-   日志尾段，`startctl environment log` 和 Dashboard 的「引导日志」复用同一接口。
+   日志尾段，`starctl environment log` 和 Dashboard 的「引导日志」复用同一接口。
    这些命令在环境任务结束之后才执行，因此任务状态读不到它们的结果；读取过程不依赖
    客户机内的 agent 或 SSH。
    引导脚本会把 `post-create.sh` 和 `BOOT_USER/BOOT_REPO/BOOT_LOG` 保存在客户机
@@ -441,7 +441,7 @@ SSH 接入需要 sshd，guest agent 可改善地址发现。
 
 ## 9. 开发与验证入口
 
-构建要求为 Go 1.26 或更新版本。`make startctl` 构建 CLI，`make bin` 打包
+构建要求为 Go 1.26 或更新版本。`make starctl` 构建 CLI，`make bin` 打包
 原生服务与客户端，`make image` 构建 LightStar 和 libvirtd 镜像。
 
 `go test ./...` 运行 Go 测试。端到端测试通过真实 LightStar HTTP 服务验证资源

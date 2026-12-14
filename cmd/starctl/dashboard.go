@@ -292,7 +292,7 @@ func (c *commands) guestDevice(resource string, args []string) int {
 		method, suffix = "DELETE", "/"+url.PathEscape(values[0])
 	}
 	if method == "" {
-		return c.missing("a guest " + resource + " command from startctl --help")
+		return c.missing("a guest " + resource + " command from starctl --help")
 	}
 
 	path, err := c.resourcePath("/api/instance", args[1])
@@ -412,7 +412,7 @@ func (c *commands) resourceAction(collection string, args []string, extraActions
 			}
 		}
 		if suffix == "" {
-			return c.missing("a " + strings.TrimPrefix(collection, "/api/") + " command from startctl --help")
+			return c.missing("a " + strings.TrimPrefix(collection, "/api/") + " command from starctl --help")
 		}
 	}
 	if args[0] != "autostart" && len(args) != 2 {

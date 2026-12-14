@@ -18,6 +18,17 @@ func TestCPUUsage(t *testing.T) {
 	}
 }
 
+func TestLatestCPU(t *testing.T) {
+	s := &Sampler{}
+	if _, at := s.LatestCPU(); !at.IsZero() {
+		t.Fatalf("empty sampler reported a sample at %v", at)
+	}
+	s.samples = []sample{{at: 30, cpu: 55}, {at: 60, cpu: 0}}
+	if utilization, at := s.LatestCPU(); utilization != 0 || at.Unix() != 60 {
+		t.Fatalf("latest CPU = %v at %v, want the idle sample at 60", utilization, at)
+	}
+}
+
 func TestRate(t *testing.T) {
 	if got := rate(100, 700, 30); got != 20 {
 		t.Fatalf("rate = %v, want 20", got)

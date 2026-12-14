@@ -33,14 +33,14 @@ cloud-init 在客户机内完成 clone + post-create。
 ```bash
 export LS=https://100.100.5.254:10010
 export TOKEN=lst_...          # 本次使用的 admin/CI token（scopes: instance/template/image/secret rw）
-startctl --url "$LS" --token "$TOKEN" template create openlan-4c8g \
+starctl --url "$LS" --token "$TOKEN" template create openlan-4c8g \
   --image jammy --os-family linux --user ubuntu --cpu 4 --mem 8192 --min-disk 20GiB \
   --network virbr0
-startctl --url "$LS" --token "$TOKEN" environment create openlan-autotest \
+starctl --url "$LS" --token "$TOKEN" environment create openlan-autotest \
   --template openlan-4c8g --project-url git@github.com:luscis/openlan.git \
   --secret go --path /home/ubuntu/openlan \
   --ssh-key ~/.ssh/id_rsa.pub --post-create "$(cat postcreate.sh)"
-startctl --url "$LS" --token "$TOKEN" environment log openlan-autotest --follow
+starctl --url "$LS" --token "$TOKEN" environment log openlan-autotest --follow
 ```
 
 ## 2. 测试环境（Automation 客户机）
@@ -127,8 +127,8 @@ OPENLAN_TEST_RESULT rc=0
 - 清理（二选一）：
 
 ```bash
-startctl --url https://100.100.5.254:10010 --token "$TOKEN" environment delete openlan-autotest
-startctl --url https://100.100.5.254:10010 --token "$TOKEN" template delete openlan-4c8g
+starctl --url https://100.100.5.254:10010 --token "$TOKEN" environment delete openlan-autotest
+starctl --url https://100.100.5.254:10010 --token "$TOKEN" template delete openlan-4c8g
 ```
 
 - 复现：用本目录 [postcreate.sh](postcreate.sh) 作为 `--post-create`，重新创建同名环境即可

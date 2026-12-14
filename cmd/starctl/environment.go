@@ -349,7 +349,7 @@ func (c *commands) environmentCreate(args []string) int {
 	if *wait {
 		return c.environmentWait([]string{resp.Environment.Name, "--timeout", "300"})
 	}
-	fmt.Println("next         startctl environment ssh " + resp.Environment.Name)
+	fmt.Println("next         starctl environment ssh " + resp.Environment.Name)
 	return 0
 }
 

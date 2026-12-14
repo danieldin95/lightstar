@@ -17,7 +17,7 @@
 | 云镜像 | `datastore@01:images/debian-12-genericcloud-amd64.qcow2`（sha256 `7830dc49…f2008`，Debian 12 genericcloud，含 cloud-init+sshd，无 guest agent） |
 | 网络 | container libvirtd 网络 `lightstar-autotest`：bridge `virbr3`，192.168.240.0/24，NAT + DHCP .10–.200，autostart/persistent（`internal`/`physnet1` 未改动） |
 | Git | `lightstar-gitfixture.service` → `git://192.168.240.1/lightstar-repo.git`（2 commits，`d9eeae3`/`b9da83f`，宿主与客户机均可达） |
-| CLI | `/root/lightstar-autotest/build/startctl`（与镜像同源） |
+| CLI | `/root/lightstar-autotest/build/starctl`（与镜像同源） |
 | 模板 | 由套件创建：`osFamily=linux`（virtio NIC）、`BRIDGE=virbr3`、`CLOUD_USER=debian` |
 
 > 重要前提：客户机 family 必须为 `linux`。domain builder 对其它 family 强制
@@ -72,7 +72,7 @@ PASS project is cloned inside the environment guest (git log works)
 
 入口 `tests/automation.sh` + `tests/scenarios/automation/*.sh`，共 8 个模块、
 约 2000 行、360+ 断言，覆盖 `pkg/http/api` 中 v1 相关的全部 35 条路由与
-`startctl` 的全部自动化子命令（token/image/template/health/task/guest
+`starctl` 的全部自动化子命令（token/image/template/health/task/guest
 wait+ssh+address+portmap/secret/environment），并覆盖 Dashboard Automation
 静态资源与 WebSSH 资源。完整矩阵见 `tests/README.md` 的 "Coverage matrix"：
 
@@ -86,7 +86,7 @@ wait+ssh+address+portmap/secret/environment），并覆盖 Dashboard Automation
 | M6 任务与 SSE | `instance` |
 | M15 项目环境 | `environment`、`cli` |
 | M16 deploy key/Secret | `environment`、`cli` |
-| Dashboard/startctl 透传 | `health`、`cli` |
+| Dashboard/starctl 透传 | `health`、`cli` |
 | v0.9 未实现项（显式 SKIP） | `gaps` |
 
 ## 本轮发现并修复的产品缺陷

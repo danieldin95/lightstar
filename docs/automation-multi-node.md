@@ -2,7 +2,7 @@
 
 > 语言：本文档仅有简体中文版本。
 > 状态：**设计稿 + Phase A 已实现（2026-12-13，代码落地）**。Phase A（单成员集群环境 CRUD + `ct-` 任务 + UI/CLI）与 PolarStar P1 增量同期实现；Phase B–D 尚未开始。现状以[多节点统一管理设计](multi-node-management.md)、[产品路线图](product-roadmap.md)和代码为准。
-> 基线：LightStar 2.0.2（`VERSION`），2026-12-13；PolarStar P1 已实现（见 `multi-node-management.md` §13.1.1）。
+> 基线：LightStar 2.1.0（`VERSION`），2026-12-13；PolarStar P1 已实现（见 `multi-node-management.md` §13.1.1）。
 > 范围：在单节点 Automation Center 保持本地执行器的前提下，为 PolarStar 增加**集群自动化控制面**：把「环境」从单台客户机升级为可跨物理节点的**拓扑环境**（成员、网络、链路、放置与清理策略），并提供集群环境 API、`ct-` 集群任务与阶段化编排。
 > 关联：[多节点统一管理设计](multi-node-management.md)、[多节点管理 MVP](multi-node-mvp.md)、[产品路线图](product-roadmap.md) §4 M13、[AI 原生测试与交付架构](ai-native-test-delivery.md)、[自动化指南](automation.md)。
 
@@ -46,7 +46,7 @@
 | C9 | 放置确定性 | 复用多节点设计的「硬约束过滤 + 整数打分 + tie-break」；Phase A 只支持显式 `node` 或单候选，跨节点放置 Phase C 才启用 |
 | C10 | 分阶段交付 | A：单成员集群环境 CRUD + `ct-`；B：单节点多 VM 拓扑；C：跨节点 VXLAN 放置；D：OpenLAN/provider 插件与 HA |
 
-**当前状态（2026-12-13）**：Phase A 已实现——单成员集群环境 CRUD、`ct-` 任务、节点 automation 联邦、PolarStar Environments 页面（列表/创建/详情/删除）与 `startctl cluster environment`；跨节点拓扑（Phase B/C）尚未开始。
+**当前状态（2026-12-13）**：Phase A 已实现——单成员集群环境 CRUD、`ct-` 任务、节点 automation 联邦、PolarStar Environments 页面（列表/创建/详情/删除）与 `starctl cluster environment`；跨节点拓扑（Phase B/C）尚未开始。
 
 ## 1. 目标与非目标
 
@@ -522,16 +522,16 @@ Phase B/C 目标：
 
 ```bash
 # 创建托管环境：manager 放置（--node 省略）或指定节点；立即返回 ct- 任务
-startctl --url https://<manager>:10011 cluster environment create --name sandbox-123 \
+starctl --url https://<manager>:10011 cluster environment create --name sandbox-123 \
   --project-url git@github.com:acme/repo.git --template ubuntu-24.04 \
   [--node node-a] [--clone linked|full] [--image <img>] \
   [--project-ref main] [--project-path /home/ubuntu/repo] [--post-create '<cmd>'] \
   [--secret deploy-key-ai] [--ssh-key ~/.ssh/id_ed25519.pub] [--cpu 2] [--mem 2048]
 
-startctl --url https://<manager>:10011 cluster environment list [--node <name>] [--limit N] [--offset N]
-startctl --url https://<manager>:10011 cluster environment show sandbox-123
-startctl --url https://<manager>:10011 cluster environment delete sandbox-123
-startctl --url https://<manager>:10011 cluster environment clone sandbox-123 --name sandbox-124
+starctl --url https://<manager>:10011 cluster environment list [--node <name>] [--limit N] [--offset N]
+starctl --url https://<manager>:10011 cluster environment show sandbox-123
+starctl --url https://<manager>:10011 cluster environment delete sandbox-123
+starctl --url https://<manager>:10011 cluster environment clone sandbox-123 --name sandbox-124
 ```
 
 - `create`/`clone` 打印 `ct-` 任务 ID 与 `state`；`--json` 输出原始 202/错误响应。查看任务进度用 `curl -H "Authorization: Bearer $TOKEN" https://<manager>:10011/api/v1/cluster/tasks/<ct-id>`（CLI 暂无 `cluster tasks` 子命令）。
@@ -555,7 +555,7 @@ startctl --url https://<manager>:10011 cluster environment clone sandbox-123 --n
 
 | 阶段 | 主题 | 交付物 | 验收 | 回滚 |
 | --- | --- | --- | --- | --- |
-| **A（已实现，2026-12-13）** | 集群环境 CRUD（单成员） | manager 环境账本（`cluster/environments.json`）+ `POST/GET/DELETE/clone /api/v1/cluster/environments` + `ct-` 任务（`/cluster/tasks`）+ 节点 `/api/v1/node/automation/environments` + PolarStar Environments 页（create/list/detail/delete + 任务轮询）+ `startctl cluster environment create/list/show/delete/clone` | 单成员环境创建到 `ready`；`ct-` 任务 `create`→`done` 可见；list 合并托管/未托管且隐藏同名节点本地项；delete/clone 正常；显式节点 disabled/quarantined/legacy 返回 409 `node_not_placeable`；缺模板/密钥由节点报错（manager 收口为 `node_error` 原文）；既有节点本地环境 API 不变 | 删除 `cluster/environments.json` 与托管记录；用节点 automation DELETE 或节点本地 API 回收成员；用户仍可用节点本地环境 |
+| **A（已实现，2026-12-13）** | 集群环境 CRUD（单成员） | manager 环境账本（`cluster/environments.json`）+ `POST/GET/DELETE/clone /api/v1/cluster/environments` + `ct-` 任务（`/cluster/tasks`）+ 节点 `/api/v1/node/automation/environments` + PolarStar Environments 页（create/list/detail/delete + 任务轮询）+ `starctl cluster environment create/list/show/delete/clone` | 单成员环境创建到 `ready`；`ct-` 任务 `create`→`done` 可见；list 合并托管/未托管且隐藏同名节点本地项；delete/clone 正常；显式节点 disabled/quarantined/legacy 返回 409 `node_not_placeable`；缺模板/密钥由节点报错（manager 收口为 `node_error` 原文）；既有节点本地环境 API 不变 | 删除 `cluster/environments.json` 与托管记录；用节点 automation DELETE 或节点本地 API 回收成员；用户仍可用节点本地环境 |
 | **B（未开始）** | 单节点多 VM 拓扑 | `members[]`/`networks[]`/`links[]` + 节点内多成员编排 + 静态 IPAM + 拓扑详情视图 + 连通性校验 | 单节点上 2–N 成员按声明建网络并互通；失败补偿正确；删除无残留；UI 详情显示成员/网络 | 删除环境；provider=none；回到单成员 |
 | **C（未开始）** | 跨节点 VXLAN 放置 | 跨节点 placement + vxlan-mesh provider + `/node/topology/segments` + 集群事件聚合 | 2+ 节点拓扑创建成功，成员跨节点互通（ping/SSH）；节点失联时 `partial`/`unknown` 正确、隐藏残留可对账；drain 节点不参与放置 | 删除环境回收段/VNI；provider 切回 `none`；manager 环境账本可手工清理 |
 | **D（未开始）** | OpenLAN/provider 插件与 HA | `openlan` provider、镜像/密钥预置、集群事件/任务持久化增强、多 manager/HA 与拓扑对账 | OpenLAN 拓扑创建/回收；provider 插件可配置切换；HA 切换后环境账本无重复/无丢失；SLO/演练达到多节点设计 P3 要求 | 关闭 provider/副本，退回 vxlan-mesh + 单 manager；删除 provider 段 |
@@ -595,5 +595,5 @@ startctl --url https://<manager>:10011 cluster environment clone sandbox-123 --n
 - 产品路线图：本文补足 M13（Sandbox API / 多 VM 拓扑）的多节点实现路径，见 [product-roadmap.md](product-roadmap.md) §4。
 - 节点本地环境 API 与 Automation Center：[automation.md](automation.md)；本文不改变其语义。
 - AITD 边界：[ai-native-test-delivery.md](ai-native-test-delivery.md)；Guard 仍是每节点/每 run 的唯一写入口，manager 只做环境编排。
-- 代码落点（Phase A 已实现）：`pkg/http/api/cluster_environment.go`、`pkg/service/cluster_environment.go`、`pkg/schema/cluster_environment.go`、`pkg/http/api/node_automation.go`、`cmd/startctl/cluster.go`、`pkg/http/static/js/container/polarstar-environments.js`、`pkg/http/static/js/api/clusterapi.js`；改动的既有文件：`pkg/http/api/v1_environment.go`（抽取 manager 创建路径）、`pkg/http/api/cluster.go`（路由与列表合并）、`pkg/task/task.go`（`CreatePrefix`/`ct-`）、`pkg/service/service.go`（账本加载）、`cmd/startctl/main.go`（命令帮助）。
+- 代码落点（Phase A 已实现）：`pkg/http/api/cluster_environment.go`、`pkg/service/cluster_environment.go`、`pkg/schema/cluster_environment.go`、`pkg/http/api/node_automation.go`、`cmd/starctl/cluster.go`、`pkg/http/static/js/container/polarstar-environments.js`、`pkg/http/static/js/api/clusterapi.js`；改动的既有文件：`pkg/http/api/v1_environment.go`（抽取 manager 创建路径）、`pkg/http/api/cluster.go`（路由与列表合并）、`pkg/task/task.go`（`CreatePrefix`/`ct-`）、`pkg/service/service.go`（账本加载）、`cmd/starctl/main.go`（命令帮助）。
 - Phase B/C 落点：`pkg/network/node_bridge.go`（VXLAN 成员能力）、新增 `pkg/service/cluster_topology.go` 与节点 `/api/v1/node/topology/*` handler。

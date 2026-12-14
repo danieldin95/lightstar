@@ -3,7 +3,7 @@
 # End-to-end scenario test for LightStar.
 #
 # It checks the web assets and authentication with curl, then drives
-# Dashboard operations through startctl and verifies the resulting state.
+# Dashboard operations through starctl and verifies the resulting state.
 #
 #   tests/scenario.sh --url https://10.0.0.5:10010 --password secret
 #
@@ -13,7 +13,7 @@
 #   LIGHTSTAR_PASSWORD  2c814f8fd
 #   LIGHTSTAR_STORE     datastore@01     datastore used for the guest disk
 #   LIGHTSTAR_INSECURE  1                skip TLS verification
-#   LIGHTSTAR_STARTCTL  build/startctl   CLI binary
+#   LIGHTSTAR_STARCTL  build/starctl   CLI binary
 #   LIGHTSTAR_TEST_SERVICE_CONTAINER    optional LightStar container for restart checks
 #
 set -uo pipefail
@@ -28,7 +28,7 @@ VERBOSE=0
 TIMEOUT=60
 REPORT=""
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-STARTCTL="${LIGHTSTAR_STARTCTL:-$ROOT/build/startctl}"
+STARCTL="${LIGHTSTAR_STARCTL:-$ROOT/build/starctl}"
 LIBVIRT_CONTAINER="${LIGHTSTAR_TEST_LIBVIRT_CONTAINER:-}"
 LIBVIRT_URI="${LIGHTSTAR_TEST_LIBVIRT_URI:-}"
 BRIDGE_TEST_CONTAINER="${LIGHTSTAR_TEST_BRIDGE_CONTAINER:-}"
@@ -74,8 +74,8 @@ if [[ ! "$TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
     printf 'timeout must be a positive integer\n' >&2
     exit 2
 fi
-if [[ ! -x "$STARTCTL" ]]; then
-    printf 'startctl was not found at %s. Run make startctl or set LIGHTSTAR_STARTCTL.\n' "$STARTCTL" >&2
+if [[ ! -x "$STARCTL" ]]; then
+    printf 'starctl was not found at %s. Run make starctl or set LIGHTSTAR_STARCTL.\n' "$STARCTL" >&2
     exit 2
 fi
 WORK="$(mktemp -d)" || exit 1
@@ -224,7 +224,7 @@ PY
 cli() {
     local args=(--url "$URL" --user "$USER" --timeout "$TIMEOUT")
     [[ "$INSECURE" == 1 ]] || args+=(--verify)
-    LIGHTSTAR_PASSWORD="$PASSWORD" "$STARTCTL" "${args[@]}" "$@"
+    LIGHTSTAR_PASSWORD="$PASSWORD" "$STARCTL" "${args[@]}" "$@"
 }
 
 cli_check() {
