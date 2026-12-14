@@ -616,3 +616,14 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 验证：`polarstar` healthy；10011 `/api/health` 与 `/ui/login` 200；10010 `/api/health` 200；manager 日志 `cluster probe node-250/node-254 recovered`（05:43:57）；线上 `/static/js/container/polarstar-catalog.js` 里 `id="catalog-add"` 只剩一处且带 `... flex-shrink-0 ml-2`（工具栏行）；镜像内嵌 `cfae2db2`。
 - 备份/回滚：`/root/polarstar-deploy/20261214-054239/`（升级前 compose/env/conf、polarstar 容器 inspect、`lightstar:2.0.2` 镜像 inspect、`DEPLOY`）。回滚：`docker tag lightstar:2.0.2-polarstar-20261214-034358 lightstar:2.0.2`，再 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`。
 - 说明：管理面与节点容器现在指向不同 tag（`...-054239` / `...-034358`），两者代码只差这一处静态改动，节点侧页面不加载 Catalog，无需跟随；下次节点升级会自动对齐。
+
+### 11.21 2026-12-14 升级记录：254 管理面 → `...-20261214-055704`（Catalog 多选批量操作）
+
+- 主机：254 的**管理面容器**（10011）；节点容器 `lightstar` 未动。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-055704`（id `cd2101b45598`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `7098e580`）。上一管理面镜像 `...-20261214-054239`（id `fd3d44296cc2`）保留回滚。
+- 内容：Catalog 四个页签（实例模板/镜像库/部署密钥/任务中心）支持多选批量操作——模板分发/删除，镜像下载/分发/删除，部署密钥下载公钥/分发/删除，任务删除已结束记录；批量分发按源节点分组，模板携带镜像；批量删除一次确认，`in_use`/`protected` 走一次强制确认；筛选、切换页签与刷新清空选择。纯 manager 静态改动，见提交 `7098e580`。
+- 构建：为避免工作区里并行开发的其他 Go 改动进入镜像，构建源用 `git archive HEAD`（该提交只含本次功能）导出到 `/root/lightstar-build-20261214-055704/`；`sed "/^# syntax=/d" docker/Dockerfile > Dockerfile.deploy`，`docker build --build-arg COMMIT=7098e580 --build-arg DATE=2026-12-14T05:57:25+0000`。镜像内 `polarstar-catalog.js` 与工作区文件 sha256 一致（`dfd44bb82058…`），i18n 含 `distribute template batch dependency`。
+- 部署（只动管理面）：`docker tag lightstar:2.0.2-polarstar-20261214-055704 lightstar:2.0.2`，`docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`；节点容器保持 `...-034358`（Up 2h+），VM/网络/存储不受影响。
+- 验证：`polarstar` healthy（镜像 id `cd2101b45598`）；10011 `/api/health` 返回 `2.0.2`/`7098e580` 且 `/ui/login` 200；10010 `/api/health` 200；manager 日志 `cluster probe node-250/node-254 recovered`（05:58:14/15）；线上 `GET /static/js/container/polarstar-catalog.js` 的 sha256 与本机一致，并含 `catalog-batch-bar`。
+- 备份/回滚：`/root/polarstar-deploy/20261214-055704/`（升级前 `docker-compose.yml`、`docker-compose.polarstar.yml`、`env`、`auth.json`、`session.json`、`nodes.json`、`owners.json`、`environments.json`、`cluster.key`、容器与镜像 inspect）。回滚：`docker tag lightstar:2.0.2-polarstar-20261214-054239 lightstar:2.0.2`，再 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`。
+- 说明：节点仍为 `...-034358`；本次只改管理面静态资源，节点不加载 Catalog，无需跟随。线上未用管理员凭据做交互冒烟，批量交互由 `tests/dashboard-polarstar.mjs`（含新增批次用例）覆盖。
