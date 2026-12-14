@@ -640,4 +640,17 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
   - 250：`/opt/lightstar/docker-compose.autotest.yml` 的 image 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.autotest.yml up -d --force-recreate lightstar`；`lightstar-libvirtd` 未动。
 - 验证：两节点容器 healthy；10010 `/api/health` 均返回 `2.0.2`/`af0b7b83`；254 的 `dpdk-es9.01`、`ub24.2` 与 250 的 `ub01` 在升级前后都保持 `running`；管理面 10011 `/api/health` 仍为 `7098e580`，254 → 250 的 HTTPS 健康检查 200；`GOCACHE=$PWD/.gocache go test -mod=vendor -run 'TestV1TaskDelete|TestTaskDelete' ./pkg/http/api` 通过。
 - 备份/回滚：254/250 各 `/root/lightstar-upgrade-20261214-060205/`（升级前 compose、容器/镜像 inspect、`virsh-before.txt`）。回滚：compose 的节点 image 指回 `...-20261214-034358`，再 `docker compose ... up -d --force-recreate lightstar`（旧镜像仍在两端本机）。
-- 待办：任务记录未删除，可在 Catalog 重试批量删除；管理面代理的错误信息仍会把 403 折叠为“node rejected the service token”，后续可考虑透出节点错误详情。
+- 待办：管理面代理的错误信息仍会把 403 折叠为“node rejected the service token”，后续可考虑透出节点错误详情。任务记录在 11.23 升级后已清空（见下）。
+
+### 11.23 2026-12-14 全量升级：254（管理面+节点）与 250（节点）→ `...-20261214-060727`
+
+- 主机：254（`100.100.5.254`，管理面 10011 + 节点 10010）、250（`100.100.5.250`，节点 10010；`lightstar-libvirtd` 未动）。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-060727`（254 id `f4d93b25e862`；250 经 `docker save | gzip -1 | ssh 250 'gunzip | docker load'`，本地 id `a1daaf591dbc`；版本 `2.0.2`，commit `b91ed23d`）。上一管理面 `...-055704`/`7098e580`、上一节点 `...-060205`/`af0b7b83` 均保留回滚。
+- 内容（截至 `b91ed23d` 的全部已提交代码）：客户机生命周期与 v1 电源动作、TTL/renew/gc 与 janitor 回收、失败批次回滚、Catalog 四页签多选批量操作（`7098e580`）、任务删除接受 `node:instances:rw`（`af0b7b83`），以及此前的挂起/恢复、Catalog 分发与监控窗口等。
+- 构建：用 `git archive HEAD`（`b91ed23d`）导出到 `/root/lightstar-build-20261214-060727/`，`sed "/^# syntax=/d" docker/Dockerfile > Dockerfile.deploy`，`docker build --build-arg COMMIT=b91ed23d`；工作区里尚未提交的后续 Catalog 改动没有进入镜像。
+- 部署：
+  - 254：节点 compose 的 image 指到新 tag，`docker tag ... lightstar:2.0.2`，`docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`；
+  - 250：`/opt/lightstar/docker-compose.autotest.yml` 的 image 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.autotest.yml up -d --force-recreate lightstar`。
+- 验证：254 的 `polarstar` 与 `lightstar`、250 的 `lightstar` 均 healthy；10011/10010 `/api/health` 都返回 `2.0.2`/`b91ed23d`；254 线上 `polarstar-catalog.js` sha256 `dfd44bb82058…`（与提交内文件一致，含 `catalog-batch-bar`）；254 的 `dpdk-es9.01`、`ub24.2` 与 250 的 `ub01` 升级前后都保持 `running`；manager 日志 `cluster probe node-250/node-254 recovered`（06:08:30/31），254 → 250 健康检查 200。
+- 备份/回滚：254 `/root/polarstar-deploy/20261214-060727/`（管理面 conf/nodes/owners/environments/cluster.key、容器与两个旧镜像 inspect、节点 `virsh-before.txt`）；250 `/root/lightstar-upgrade-20261214-060727/`（compose、容器/镜像 inspect、`virsh-before.txt`）。回滚：管理面 `docker tag lightstar:2.0.2-polarstar-20261214-055704 lightstar:2.0.2` 并 force-recreate `polarstar`；节点把 compose image 指回 `...-20261214-060205`（或更早 `...-034358`）并 force-recreate `lightstar`。
+- 说明：升级后 250 的 `tasks.json` 已是空数组，原 11 条已结束任务记录不再存在（与重试批量删除成功一致）；现有实例都没有 `expiresAt`，janitor 不会回收任何存量客户机。
