@@ -85,7 +85,10 @@ func (ClusterUI) Console(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	file := api.GetFile("ui/console.html")
-	if err := api.ParseFiles(w, file, nil); err != nil {
+	// A console opened from PolarStar keeps the manager brand in the tab even
+	// though it is the same noVNC page the node serves.
+	data := struct{ PolarStar bool }{PolarStar: true}
+	if err := api.ParseFiles(w, file, data); err != nil {
 		libstar.Error("ClusterUI.Console %s", err)
 	}
 }

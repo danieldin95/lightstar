@@ -133,6 +133,10 @@ func TestClusterGuestReadOnlyDashboard(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("guest GET own console = %d %s", w.Code, w.Body.String())
 	}
+	if body := w.Body.String(); !strings.Contains(body, "Console - PolarStar") ||
+		!strings.Contains(body, "polarstar-favicon.svg") {
+		t.Fatalf("manager console is not branded: %s", body)
+	}
 	w = withSession(router, http.MethodGet,
 		"http://polarstar/ui/console?node=node-a&id=other", cookie)
 	if w.Code != http.StatusForbidden {

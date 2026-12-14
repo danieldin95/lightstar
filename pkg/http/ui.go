@@ -52,7 +52,10 @@ func (ui UI) Console(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	file := api.GetFile("ui/console.html")
-	if err := api.ParseFiles(w, file, nil); err != nil {
+	// The console page uses the same noVNC shell on both listeners; the flag
+	// keeps the node's brand (title and favicon) when the node serves it.
+	data := struct{ PolarStar bool }{PolarStar: false}
+	if err := api.ParseFiles(w, file, data); err != nil {
 		libstar.Error("UI.Console %s", err)
 	}
 }

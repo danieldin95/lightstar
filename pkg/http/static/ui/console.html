@@ -13,7 +13,9 @@
     or the fragment:
         http://example.com/#host=HOST&port=PORT&encrypt=1
     -->
-    <title>Console - LightStar</title>
+    <title>{{if .PolarStar}}Console - PolarStar{{else}}Console - LightStar{{end}}</title>
+    <link rel="icon" type="image/svg+xml"
+          href="{{if .PolarStar}}/static/images/polarstar-favicon.svg{{else}}/static/images/favicon.svg{{end}}">
 
     <meta charset="utf-8">
 
