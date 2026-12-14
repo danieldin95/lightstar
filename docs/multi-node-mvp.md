@@ -754,3 +754,16 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署：`/opt/lightstar/docker-compose.yml` 的节点 image 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar`。
 - 验证：`lightstar` healthy，10010 `/api/health` 与管理面 10011 都返回 `04aa4dea-dashboard-38471dcc`；254 的 `dpdk-es9.01`、`ub24.2` 升级前后保持 `running`；manager 的 250/254 探测正常。
 - 备份/回滚：`/root/lightstar-upgrade-20261214-094535/`（compose、容器/镜像 inspect、`virsh-before.txt`）；回滚把节点 image 指回 `...-20261214-085658` 后 force-recreate `lightstar`。
+
+### 11.33 2026-12-14 升级记录：254 管理面 → `...-20261214-110332`（Dashboard 健康标绿）
+
+- 主机：254 的**管理面容器**（10011）；节点未动（仍为 `...-093738`）。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-110332`（id `5fcb0a9b3dfe`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，构建串 `bf18a95b-dashboard-green`）。上一管理面 `...-093738`（id `b50e875f87ce`）保留回滚。
+- 内容：
+  - 所有节点就绪时，节点 KPI 卡与 **Node health** 卡片加 `is-healthy` 绿色边框，KPI 数值和图标、卡片标题变绿；节点降级后两处绿色同时清除；
+  - 节点健康表的 CPU/内存/磁盘利用率按 `<70%` 绿色、`70–85%` 琥珀、`≥85%` 红色着色；运行客户机的 CPU/内存采样同样按阈值着色；
+  - 数据存储进度条在 70% 以下改绿（70–85% 琥珀、≥85% 红）；
+  - 文本/类名由 `polarstar-dashboard.js` 和 `main.css` 提供，不新增接口。
+- 构建/部署：由于 Dashboard 的重写仍在工作区未提交，本次用 `git ls-files` 把当前工作区的已跟踪文件（含未提交的 Dashboard/CSS/API 改动）同步到 `/root/lightstar-build-20261214-110332/` 构建，`--build-arg COMMIT=bf18a95b-dashboard-green`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
+- 验证：`polarstar` healthy，10011 `/api/health` 返回该构建串，`/ui/login` 200；镜像内 `polarstar-dashboard.js` 含 `is-healthy`/`utilizationTone`，`main.css` 含健康与 `is-ok/is-warn/is-crit` 规则；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含"只有两个节点卡显示健康边框"和"节点降级清除健康边框"）；`cluster probe node-250/node-254 recovered`（11:04:30/31）。
+- 备份/回滚：`/root/polarstar-deploy/20261214-110332/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-093738 lightstar:2.0.2`，再 force-recreate `polarstar`。
