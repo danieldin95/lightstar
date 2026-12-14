@@ -737,3 +737,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 构建/部署：`git archive HEAD`（`531447c3`）到 `/root/lightstar-build-20261214-071331/`，`Dockerfile.deploy` + `--build-arg COMMIT=531447c3`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
 - 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`531447c3`，`/ui/login` 200；镜像内 `cluster.js` 含 `loadNodeFacts`、`clusterapi.js` 含 `nodeFacts`、i18n 含 `capacity hint`；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（新增管理员/guest Cluster 容量断言：`4/8`、`4/16 GiB`、`300/500 GiB` 等）；`cluster probe node-250/node-254 recovered`（07:14:30）。
 - 备份/回滚：`/root/polarstar-deploy/20261214-071331/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-070549 lightstar:2.0.2`，再 force-recreate `polarstar`。
+
+### 11.31 2026-12-14 升级记录：254 管理面 → `...-20261214-083000`（Cluster 节点批量操作）
+
+- 主机：254 的**管理面容器**（10011）；节点 254/250 未动（仍为 `...-065751`/`55104742`）。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-083000`（id `94a4295d0555`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `0929eaf8`）。上一管理面 `...-071331`（id `cabc56e61052`）保留回滚。
+- 内容：Cluster 节点表新增选择列、全选和批量栏（仅写权限）：启用/停用、排空/取消排空、进入/退出维护、隔离/解除隔离、移除。生命周期操作对整个批次只确认一次；移除复用原对话框并显示批次名称与强制注销开关；按顺序执行并汇总 succeeded/failed，刷新与批量后清空选择。只读会话不渲染选择列和批量栏。
+- 构建/部署：`git archive HEAD`（`0929eaf8`）到 `/root/lightstar-build-20261214-083000/`，`Dockerfile.deploy` + `--build-arg COMMIT=0929eaf8`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
+- 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`0929eaf8`，`/ui/login` 200；镜像内 `cluster.js` 含 `node-batch-bar`/`batchDefinitions`/`node-select-all`；浏览器套件中节点批量用例通过（批量栏初始隐藏、按状态启用按钮、批量停用一次执行、批量移除两个节点）；`cluster probe node-250/node-254 recovered`（08:31:01）。
+- 备份/回滚：`/root/polarstar-deploy/20261214-083000/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-071331 lightstar:2.0.2`，再 force-recreate `polarstar`。
