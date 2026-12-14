@@ -682,3 +682,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署（只动管理面）：`docker tag lightstar:2.0.2-polarstar-20261214-062746 lightstar:2.0.2`，`docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`。
 - 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`7213ef87`，`/ui/login` 200；线上 `polarstar-guest-detail.js` sha256 `00b1199a067f…` 与提交内文件一致；manager 日志 `cluster probe node-250/node-254 recovered`（06:28:47/48）；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过，包含磁盘 `datastore@01` 链接与网络 `#/networks/node-a/net-a` 链接断言。
 - 备份/回滚：`/root/polarstar-deploy/20261214-062746/`（compose/env/conf、节点注册与 cluster.key、polarstar 容器与 `lightstar:2.0.2` 镜像 inspect）。回滚：`docker tag lightstar:2.0.2-polarstar-20261214-061324 lightstar:2.0.2`，再 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`。
+
+### 11.25 2026-12-14 修正：254 管理面磁盘 source 保留文件名 → `...-20261214-064058`
+
+- 背景：§11.24 的初版把 source 缩成只剩 `datastore@NN`，丢掉了文件名；节点 Dashboard 的 Virtual disk source 实际显示 `datastore@NN:/文件`，仅把存储部分做成链接。按该行为修正。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-064058`（id `44f9b5284eca`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `f839f87b`）。上一管理面 `...-062746`（id `41b31a621fff`）保留回滚。
+- 内容：`/lightstar/datastore/01/db-1.img` 显示为 `datastore@01:/db-1.img`；`datastore@01` 链接到 `#/datastores/<node>/datastore@01`，`:/db-1.img` 为普通文本；完整路径仍在单元格 title 中。网络 source 的解析与链接不变。
+- 部署（只动管理面）：`docker tag lightstar:2.0.2-polarstar-20261214-064058 lightstar:2.0.2`，`docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`；节点 254/250 未动。
+- 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`f839f87b`，`/ui/login` 200；线上 `polarstar-guest-detail.js` sha256 `c066fd2e5229…`；manager 日志 `cluster probe node-250/node-254 recovered`（06:41:57/58）；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过，断言单元格文本为 `datastore@01:/db-1.img`、链接文本为 `datastore@01`、后缀为 `:/db-1.img`。
+- 备份/回滚：`/root/polarstar-deploy/20261214-064058/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-062746 lightstar:2.0.2`，再 force-recreate `polarstar`。
