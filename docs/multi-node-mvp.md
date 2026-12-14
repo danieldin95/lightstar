@@ -700,3 +700,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 构建/部署：`git archive HEAD`（`11c53837`）到 `/root/lightstar-build-20261214-064758/`，`Dockerfile.deploy` + `--build-arg COMMIT=11c53837`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
 - 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`11c53837`，`/ui/login` 200；镜像内 `console.html` 同时含 PolarStar/LightStar 分支；`GOCACHE=$PWD/.gocache go test -mod=vendor -run 'TestClusterGuestReadOnlyDashboard|TestNodeConsoleKeepsLightStarBrand' ./pkg/http` 通过；`cluster probe node-250/node-254 recovered`（06:48:57）。
 - 备份/回滚：`/root/polarstar-deploy/20261214-064758/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-064058 lightstar:2.0.2`，再 force-recreate `polarstar`。
+
+### 11.27 2026-12-14 升级记录：254 管理面 → `...-20261214-065215`（WebSSH 品牌）
+
+- 主机：254 的**管理面容器**（10011）；节点 254/250 未动。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-065215`（id `9f215edebfc0`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `9c6eab31`）。上一管理面 `...-064758`（id `0b3dd4093677`）保留回滚。
+- 内容：SSHy 是节点/管理面共用的静态页。PolarStar 打开时本来就带 `node=<name>`，现在用这个标记把标签标题设为 `PolarStar WebSSH - <target>`、favicon 设为 `polarstar-favicon.svg`，登录卡品牌设为 `PolarStar WebSSH`；节点 Dashboard 打开时没有 `node=`，继续保持 `SSHy - <target>`、`favicon.svg` 和 `LightStar WebSSH`。
+- 构建/部署：`git archive HEAD`（`9c6eab31`）到 `/root/lightstar-build-20261214-065215/`，`Dockerfile.deploy` + `--build-arg COMMIT=9c6eab31`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
+- 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`9c6eab31`，`/ui/login` 200；镜像内 `sshy/index.html` 与 `ls-authkey.js` 均含 `PolarStar WebSSH` 和 `polarstar-favicon.svg`；`node tests/sshy-auth.mjs` 115 项检查通过；`cluster probe node-250/node-254 recovered`（06:53:15）。`/static/sshy/*` 需要登录态，未做未授权 curl 内容校验。
+- 备份/回滚：`/root/polarstar-deploy/20261214-065215/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-064758 lightstar:2.0.2`，再 force-recreate `polarstar`。
