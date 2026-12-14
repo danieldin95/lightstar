@@ -592,3 +592,17 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 验证：两容器 healthy；`10010`/`10011` `/api/health` 与 `/ui/login` 均 200；`cluster probe node-250/node-254 recovered`；镜像内静态含 `distribute`（150 处）、`widget/common/metriczoom.js`、i18n 的 `filter volumes`/`modified at`/`click to enlarge`/`time range`；`/usr/bin/polarstar` 含 `invalid_range` 与 `catalog/copy`，内嵌 `commit=0d56cd0e`。
 - 备份/回滚：`/root/polarstar-deploy/20261214-034358/`（升级前 compose/env/nodes/auth/session/owners、容器与镜像 inspect、`DEPLOY`）；回滚：恢复该目录 `docker-compose.yml`（节点镜像 024415），`docker tag lightstar:2.0.2-polarstar-20261214-024415 lightstar:2.0.2`，再 force-recreate 两容器。
 - 已知边界：节点 250 仍是旧版本，`?range=` 会被忽略并回 1h 数据（弹窗选 6h/24h 只拿到 1h 曲线，按钮状态与实际窗口不一致）；要让 250 的长周期真实生效需同步升级。线上仍未用管理员凭据做功能冒烟，交互由本机 mock 的 214 项浏览器断言覆盖。
+
+### 11.19 2026-12-14 升级记录：250 → `...-20261214-034358`（节点跟随 254）
+
+- 主机：250（`100.100.5.250`，`k8s-3`，只有节点 10010，管理面在 254）。本批把 §11.18 的同一构建同步到节点侧。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-034358`（250 本地 id `6fe340c46568`；版本 `2.0.2`，commit `0d56cd0e`）。上一镜像 `...-20261213-130913`（id `adfc1d6f71df`）保留回滚。
+- 传输：`docker save lightstar:2.0.2-polarstar-20261214-034358 | gzip -1 | ssh 250 'gunzip | docker load'`（254 → 250 直连，无需落地中转文件）。
+- 部署：`/opt/lightstar/docker-compose.autotest.yml` 的 `image` 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.autotest.yml up -d --force-recreate lightstar`；`lightstar-libvirtd` 与其数据卷未动，`LIGHTSTAR_CLUSTER_LISTEN=off` 的 override 保持原样。
+- 验证：
+  - `lightstar` 容器 `healthy`（libvirtd 容器仍 Up 10 days）；`https://127.0.0.1:10010/api/health` 与从 254 发起的 `https://100.100.5.250:10010/api/health` 均 200；
+  - 启动日志：`2.0.2 2026-12-14T03:44:06+0000 0d56cd0e`、`Server.Start https://0.0.0.0:10010`，节点 ID `nid-8a8d96999f29e131` 未变；
+  - 节点二进制含 `invalid_range`，静态 i18n 含 `filter volumes` —— 即 §11.18 的 `?range=` 与卷日期/搜索在节点侧生效；
+  - manager（254）日志此前已有 `cluster probe node-250 recovered`，升级后 254 → 250 的 HTTPS 健康检查 200。
+- 备份/回滚：`/root/lightstar-upgrade-20261214-034623/`（升级前 `docker-compose.yml`、`docker-compose.autotest.yml`、容器/镜像 inspect、`DEPLOY`；该主机无 `.env`）。回滚：恢复该目录 `docker-compose.autotest.yml`（镜像指回 130913），再 `docker compose -f docker-compose.yml -f docker-compose.autotest.yml up -d --force-recreate lightstar`（旧镜像仍在本机）。
+- 结果：254/250 现为同一 `0d56cd0e` 构建，Catalog 分发与两端监控弹窗的 1h/6h/24h 都拿得到真实窗口；§11.18 里"250 只回 1h"的边界解除。
