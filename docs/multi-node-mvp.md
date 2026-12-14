@@ -728,3 +728,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 构建/部署：`git archive HEAD`（`c26bbea1`）到 `/root/lightstar-build-20261214-070549/`，`Dockerfile.deploy` + `--build-arg COMMIT=c26bbea1`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
 - 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`c26bbea1`，`/ui/login` 200；镜像内含 `polarstar-dashboard.js`、导航 `data-tab="dashboard"` 和新 i18n 键；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（新增 Dashboard 默认页/KPI/面板断言，guest 回落到只读 Dashboard）；`cluster probe node-250/node-254 recovered`（07:06:49）。
 - 备份/回滚：`/root/polarstar-deploy/20261214-070549/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-065215 lightstar:2.0.2`，再 force-recreate `polarstar`。
+
+### 11.30 2026-12-14 升级记录：254 管理面 → `...-20261214-071331`（Cluster 节点容量列）
+
+- 主机：254 的**管理面容器**（10011）；节点 254/250 未动（仍为 `...-065751`/`55104742`）。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-071331`（id `cabc56e61052`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `531447c3`）。上一管理面 `...-070549`（id `936a71ae209a`）保留回滚。
+- 内容：Cluster 节点表新增 **Capacity** 列，按节点 facts 显示已分配/总 vCPU、内存（GiB）和磁盘（GiB，所有数据存储求和）；表先按 `/api/v1/nodes` 渲染，再并行读取 `/api/v1/nodes/{node}/facts` 后回填，legacy/不可达节点显示 `—`。只读会话同样可见。
+- 构建/部署：`git archive HEAD`（`531447c3`）到 `/root/lightstar-build-20261214-071331/`，`Dockerfile.deploy` + `--build-arg COMMIT=531447c3`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
+- 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`531447c3`，`/ui/login` 200；镜像内 `cluster.js` 含 `loadNodeFacts`、`clusterapi.js` 含 `nodeFacts`、i18n 含 `capacity hint`；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（新增管理员/guest Cluster 容量断言：`4/8`、`4/16 GiB`、`300/500 GiB` 等）；`cluster probe node-250/node-254 recovered`（07:14:30）。
+- 备份/回滚：`/root/polarstar-deploy/20261214-071331/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-070549 lightstar:2.0.2`，再 force-recreate `polarstar`。
