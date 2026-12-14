@@ -86,6 +86,7 @@
   "delete": "Delete",
   "source": "Source",
   "capacity": "Capacity",
+  "capacity hint": "Allocated / total CPU, memory and disk",
   "available": "Available",
   "create network": "Create network",
   "create existing bridge": "Create existing bridge",

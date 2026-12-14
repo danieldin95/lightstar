@@ -60,6 +60,9 @@ export class Cluster extends Container {
         this.current = "#index";
         this.api = new ClusterApi({silent: true});
         this.nodes = [];
+        // name -> last facts snapshot; the capacity column is filled after the
+        // registry renders so a slow or legacy node never blocks the table.
+        this.facts = new Map();
         this.updatedAt = "";
         this.nodesLoaded = false;
         this.editNodeName = "";
@@ -74,7 +77,7 @@ export class Cluster extends Container {
     // The actions column only exists for a cluster writer; a read-only shell
     // renders the same registry without the per-node action menu.
     columnCount() {
-        return this.writer ? 8 : 7;
+        return this.writer ? 9 : 8;
     }
 
     loading() {
@@ -195,6 +198,7 @@ export class Cluster extends Container {
             this.nodesLoaded = true;
             this.renderNodes();
             this.updateSummary();
+            this.loadNodeFacts(seq);
         }, (err) => {
             if (seq !== this.seq) {
                 return;
@@ -278,6 +282,52 @@ export class Cluster extends Container {
         });
     }
 
+    // Facts are per node; fetch them after the registry is visible so a slow
+    // or legacy node never delays the table. A failed facts read leaves the
+    // capacity cells as a dash.
+    loadNodeFacts(seq) {
+        const pending = this.nodes.map((node) => new Promise((resolve) => {
+            this.api.nodeFacts(node.name, (resp) => {
+                if (seq === this.seq) {
+                    this.facts.set(node.name, resp || {});
+                }
+                resolve();
+            }, () => resolve());
+        }));
+        Promise.all(pending).then(() => {
+            if (seq === this.seq) {
+                this.renderNodes();
+            }
+        });
+    }
+
+    formatGiB(value) {
+        const number = Number(value) || 0;
+        return number >= 100 ? String(Math.round(number)) : String(+number.toFixed(1));
+    }
+
+    capacityOf(name) {
+        const facts = this.facts.get(name);
+        if (!facts) {
+            return {capacityCpu: "—", capacityMem: "—", capacityDisk: "—"};
+        }
+        const cpu = Number(facts.cpu && facts.cpu.cores) || Number(facts.cpu && facts.cpu.threads) || 0;
+        const allocCpu = Number(facts.instances && facts.instances.allocCpu) || 0;
+        const memTotal = (Number(facts.memory && facts.memory.totalMiB) || 0) / 1024;
+        const allocMem = (Number(facts.instances && facts.instances.allocMemMiB) || 0) / 1024;
+        let diskTotal = 0;
+        let diskFree = 0;
+        for (const store of Array.isArray(facts.storage) ? facts.storage : []) {
+            diskTotal += Number(store && store.totalGiB) || 0;
+            diskFree += Number(store && store.freeGiB) || 0;
+        }
+        return {
+            capacityCpu: cpu ? `${allocCpu}/${cpu}` : "—",
+            capacityMem: memTotal ? `${this.formatGiB(allocMem)}/${this.formatGiB(memTotal)} GiB` : "—",
+            capacityDisk: diskTotal ? `${this.formatGiB(diskTotal - diskFree)}/${this.formatGiB(diskTotal)} GiB` : "—",
+        };
+    }
+
     renderNodes() {
         if (this.nodes.length === 0) {
             $(this.id("#node-body")).html(this.compile(`
@@ -287,6 +337,7 @@ export class Cluster extends Container {
                 </td></tr>`));
             return;
         }
+        const items = this.nodes.map((node) => Object.assign({}, node, this.capacityOf(node.name)));
         $(this.id("#node-body")).html(this.compile(`
             {{each items v}}
             <tr class="js-node-row" data-name="{{v.name}}">
@@ -310,6 +361,11 @@ export class Cluster extends Container {
                     <span title="{{v.running}} {{'running' | i}} / {{v.total}} {{'total' | i}}">
                         <b>{{v.running}}</b>/{{v.total}}
                     </span>
+                </td>
+                <td class="text-nowrap" title="{{'capacity hint' | i}}">
+                    <span class="d-block small"><i class="bi bi-cpu" aria-hidden="true"></i> {{v.capacityCpu}}</span>
+                    <span class="d-block small"><i class="bi bi-memory" aria-hidden="true"></i> {{v.capacityMem}}</span>
+                    <span class="d-block small"><i class="bi bi-hdd" aria-hidden="true"></i> {{v.capacityDisk}}</span>
                 </td>
                 <td>
                     <span title="{{v.lastSeenRaw}}">{{v.lastSeen}}</span>
@@ -372,7 +428,7 @@ export class Cluster extends Container {
                 </td>
                 {{/if}}
             </tr>
-            {{/each}}`, {items: this.nodes, writer: this.writer}));
+            {{/each}}`, {items: items, writer: this.writer}));
     }
 
     renderUpdated() {
@@ -757,6 +813,7 @@ export class Cluster extends Container {
                             <th>{{'status' | i}}</th>
                             <th>{{'version' | i}}</th>
                             <th>{{'instances' | i}}</th>
+                            <th>{{'capacity' | i}}</th>
                             <th>{{'last seen' | i}}</th>
                             ${this.writer ? `<th>{{'actions' | i}}</th>` : ""}
                         </tr>

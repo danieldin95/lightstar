@@ -86,6 +86,7 @@
   "delete": "删除",
   "source": "来源",
   "capacity": "容量",
+  "capacity hint": "已分配 / 总 CPU、内存与磁盘",
   "available": "可用",
   "create network": "新建网络",
   "create existing bridge": "现有网桥的网络",

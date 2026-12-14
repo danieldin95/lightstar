@@ -631,6 +631,7 @@ node (the built-in `localhost` row is marked **Local**):
 | Status | **Ready**, **Degraded**, **Unreachable**, **Legacy**, **Disabled**, **Draining**, **Maintenance**, **Quarantined** or **Unknown**, with the node's message in the tooltip |
 | Version | The node version, with commit and date in the tooltip |
 | Instances | Running / total guests on that node |
+| Capacity | Allocated / total vCPU, memory and disk from the node's facts (disk sums every datastore) |
 | Last seen | Last successful probe, in browser local time with the UTC offset |
 | Actions | Per-node menu (write access only) |
 

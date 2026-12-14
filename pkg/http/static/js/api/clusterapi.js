@@ -90,6 +90,12 @@ export class ClusterApi extends V1Api {
         this.getJSON(`/nodes/${segment(name)}/token`, done, fail);
     }
 
+    // The node's last facts snapshot: CPU, memory, datastore capacity and the
+    // allocation counters. The Cluster page uses it for the capacity column.
+    nodeFacts(name, done, fail) {
+        this.getJSON(`/nodes/${segment(name)}/facts`, done, fail);
+    }
+
     // Instances across every reachable node. The manager caps limit at 1000;
     // the MVP table renders a single page, so ask for the maximum up front.
     instances(done, fail) {
