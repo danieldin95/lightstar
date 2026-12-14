@@ -794,3 +794,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 构建/部署：工作区 Dashboard 仍未提交，继续用 `git ls-files` 同步已跟踪文件到 `/root/lightstar-build-20261214-111635/` 构建；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
 - 验证：`polarstar` healthy，`/api/health` 返回该构建串，`/ui/login` 200；镜像内 `polarstar-dashboard.js` 的四档判定为 `>90 is-crit / >=70 is-warn / >=50 is-info / else is-ok`；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含 28.7% 绿、62.5% 蓝等 class 断言）。
 - 备份/回滚：`/root/polarstar-deploy/20261214-111635/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-111137 lightstar:2.0.2`，再 force-recreate `polarstar`。
+
+### 11.37 2026-12-14 升级记录：254 管理面 → `...-20261214-111909`（Dashboard 标题不用彩色）
+
+- 主机：254 的**管理面容器**（10011）；节点未动（仍为 `...-093738`）。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-111909`（id `af549f2c97bf`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，构建串 `ece9a7c6-dashboard-no-title-color`）。上一管理面 `...-20261214-111635`（id `a69508b88318`）保留回滚。
+- 内容：移除 Dashboard 健康卡片的标题绿色规则；健康标记只保留在节点 KPI 数值/图标上，利用率四档配色（`<50` 绿、`50–70` 蓝、`70–90` 黄、`>90` 红）不变。
+- 构建/部署：工作区 Dashboard 仍未提交，继续用 `git ls-files` 同步已跟踪文件到 `/root/lightstar-build-20261214-111909/` 构建；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
+- 验证：`polarstar` healthy，`/api/health` 返回该构建串，`/ui/login` 200；镜像内 CSS 不再有健康卡标题着色规则；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过。
+- 备份/回滚：`/root/polarstar-deploy/20261214-111909/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-111635 lightstar:2.0.2`，再 force-recreate `polarstar`。
