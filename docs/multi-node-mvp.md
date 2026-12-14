@@ -654,3 +654,21 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 验证：254 的 `polarstar` 与 `lightstar`、250 的 `lightstar` 均 healthy；10011/10010 `/api/health` 都返回 `2.0.2`/`b91ed23d`；254 线上 `polarstar-catalog.js` sha256 `dfd44bb82058…`（与提交内文件一致，含 `catalog-batch-bar`）；254 的 `dpdk-es9.01`、`ub24.2` 与 250 的 `ub01` 升级前后都保持 `running`；manager 日志 `cluster probe node-250/node-254 recovered`（06:08:30/31），254 → 250 健康检查 200。
 - 备份/回滚：254 `/root/polarstar-deploy/20261214-060727/`（管理面 conf/nodes/owners/environments/cluster.key、容器与两个旧镜像 inspect、节点 `virsh-before.txt`）；250 `/root/lightstar-upgrade-20261214-060727/`（compose、容器/镜像 inspect、`virsh-before.txt`）。回滚：管理面 `docker tag lightstar:2.0.2-polarstar-20261214-055704 lightstar:2.0.2` 并 force-recreate `polarstar`；节点把 compose image 指回 `...-20261214-060205`（或更早 `...-034358`）并 force-recreate `lightstar`。
 - 说明：升级后 250 的 `tasks.json` 已是空数组，原 11 条已结束任务记录不再存在（与重试批量删除成功一致）；现有实例都没有 `expiresAt`，janitor 不会回收任何存量客户机。
+
+### 11.21 2026-12-14 升级记录：254 + 250 → `...-20261214-061324`（生命周期、TTL、环境过期）
+
+- 主机：254（节点 10010 + 管理面 10011）与 250（`k8s-3`，节点 10010），两侧同一构建。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-061324`（254 本地 id `9a6f6c0d30c8`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `af7ed82e`，origin/master）。上一镜像：254 节点 `...-20261214-060727`、管理面 `lightstar:2.0.2`（id `fd3d44296cc2`）；250 节点 `...-20261214-060727`。
+- 内容（本批三条提交）：
+  - **guest lifecycle + v1 电源动作**：`lifecycle=ephemeral|persistent`，`GET /api/v1/instance/{id}`、`POST /api/v1/instance/{id}/action`（start/stop/force-stop/suspend/resume/reset）；
+  - **LS-1a/1b**：`ttl`/`expiresAt`、`POST /instance/{id}/renew`、`pkg/janitor`（节点与 manager 各一个 `-janitor`，默认 30s）、`DELETE /api/v1/instance/{id}`、按 label 批量回收（默认 dry-run）、`POST /api/v1/instance/gc`；
+  - **LS-1d 起步**：批量失败回滚（`partialOk`/`keep` 可退出）、元数据落盘失败补偿删除 guest；
+  - **环境 TTL**：节点 `POST /api/v1/environment/{name}/renew`、`POST /api/v1/environment/gc`，janitor 回收环境并发 `environment.expired`；manager `POST /api/v1/cluster/environments/{name}/renew` 与管理面 janitor（到期删除节点成员 + 记录）。
+- 构建：**用 `git archive HEAD` 导出的干净树**（当时工作区还有另一会话未提交的 Catalog 多源批量分发改动），rsync 到 `/root/lightstar-build-20261214-061324/`，`Dockerfile.deploy` + `--build-arg COMMIT=af7ed82e`。因此镜像内容严格等于 origin/master，不含未提交代码。
+- 部署：254 `docker tag … lightstar:2.0.2` 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`；250 把 `docker-compose.autotest.yml` 的镜像指到新 tag 后只重建 `lightstar`（libvirtd 与数据卷未动）。250 的镜像经 **250 → 254** 拉取（`ssh 250 'ssh 254 "docker save | gzip -1"' | gunzip | docker load`）：本机 → 254 的直连流两次在传输中被 sshd 重置。
+- 验证：
+  - 254 两容器、250 `lightstar` 容器均 `healthy`；10010/10011 `/api/health` 与 `/ui/login` 200；`cluster probe node-250/node-254 recovered`（06:14:56）；254 → 250 的 HTTPS 健康检查 200；
+  - 两侧二进制内嵌 `af7ed82e`；节点侧含 `/api/v1/environment/{name}/renew`、`/api/v1/environment/gc`、`environment.expired`，管理面含 `/api/v1/cluster/environments/{name}/renew`、`environment.expired`；
+  - 250 节点 ID `nid-8a8d96999f29e131` 未变；两角色 janitor 均按默认 30s 启动（无到期项时不写日志）。
+- 备份/回滚：254 `/root/polarstar-deploy/20261214-061324/`（compose/env/conf、容器与镜像 inspect、`DEPLOY`），回滚 = 恢复该 `docker-compose.yml`（节点镜像 060727）并将 `lightstar:2.0.2` 指回 `...-060727` 后 force-recreate 两容器；250 `/root/lightstar-upgrade-20261214-061539/`（两份 compose、inspect、`DEPLOY`），回滚 = 恢复 `docker-compose.autotest.yml` 后 force-recreate `lightstar`。
+- 说明：构建时 254 上运行的 `...-060727` 来自当时的工作区快照，可能包含未提交代码；本次已把两端统一回 origin/master（`af7ed82e`）口径。Catalog 多源批量分发的未提交改动不在本镜像内，提交后再按同一流程升级即可。
