@@ -233,14 +233,15 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/cluster/environments/{name}", Cluster{}.ClusterEnvironment).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/environments/{name}", Cluster{}.DeleteClusterEnvironment).Methods("DELETE")
 	router.HandleFunc("/api/v1/cluster/environments/{name}/clone", Cluster{}.CloneClusterEnvironment).Methods("POST")
+	router.HandleFunc("/api/v1/cluster/environments/{name}/renew", Cluster{}.RenewClusterEnvironment).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/tasks", Cluster{}.ClusterTasks).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/tasks/{id}", Cluster{}.ClusterTask).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/templates", Cluster{}.Templates).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/images", Cluster{}.Images).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/secrets", Cluster{}.Secrets).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/node-tasks", Cluster{}.NodeTasks).Methods("GET")
-	// Catalog copy replicates deploy keys, images and templates from one node
-	// to another; it runs as a ct- cluster task.
+	// Catalog copy replicates deploy keys, images and templates from one or
+	// more nodes to another; the whole selection runs as one ct- cluster task.
 	router.HandleFunc("/api/v1/cluster/catalog/copy", Cluster{}.CatalogCopy).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/instances", Cluster{}.CreateInstance).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/networks", Cluster{}.CreateNetwork).Methods("POST")

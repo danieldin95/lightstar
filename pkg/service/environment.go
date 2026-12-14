@@ -73,6 +73,31 @@ func (e *Environments) Add(environment schema.Environment) error {
 	return nil
 }
 
+// Set writes a record, replacing an existing one. Renewal uses it so it does
+// not have to delete and recreate the entry.
+func (e *Environments) Set(environment schema.Environment) error {
+	if !ValidCatalogName(environment.Name) {
+		return fmt.Errorf("a valid environment name is required")
+	}
+	e.Lock.Lock()
+	defer e.Lock.Unlock()
+	if e.Items == nil {
+		e.Items = make(map[string]*schema.Environment)
+	}
+	previous, had := e.Items[environment.Name]
+	copy := environment
+	e.Items[environment.Name] = &copy
+	if err := e.saveLocked(); err != nil {
+		if had {
+			e.Items[environment.Name] = previous
+		} else {
+			delete(e.Items, environment.Name)
+		}
+		return err
+	}
+	return nil
+}
+
 func (e *Environments) Get(name string) (schema.Environment, bool) {
 	e.Lock.RLock()
 	defer e.Lock.RUnlock()

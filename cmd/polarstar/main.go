@@ -34,6 +34,7 @@ func main() {
 	clusterCA := flag.String("cluster:ca", env("LIGHTSTAR_CLUSTER_CA", ""), "CA file used to verify node certificates.")
 	clusterInsecure := flag.Bool("cluster:insecure", false, "skip TLS verification for remote nodes (lab only).")
 	clusterProbe := flag.Duration("cluster:probe", 30*time.Second, "interval between node probes.")
+	janitorInterval := flag.Duration("janitor", 30*time.Second, "interval between expiry sweeps for managed environments; 0 disables the janitor.")
 	flag.Parse()
 
 	libstar.Init("", *level)
@@ -54,6 +55,9 @@ func main() {
 	if _, err := os.Stat(*crtDir); err == nil {
 		server.SetCert(*crtDir+"/key", *crtDir+"/crt")
 	}
+	// Reclaim managed environments whose TTL passed; a zero interval keeps it
+	// off. The manager owns the environment lifetime, the node owns the guest.
+	api.StartClusterJanitor(*janitorInterval)
 	go api.StartClusterProbe()
 	go server.Start()
 	libstar.SdNotify()

@@ -59,6 +59,10 @@ type Environment struct {
 	Instance     string `json:"instance,omitempty"`     // guest UUID
 	InstanceName string `json:"instanceName,omitempty"` // guest name
 	CreatedAt    string `json:"createdAt,omitempty"`
+	// TTL is a creation hint ("2h") resolved into ExpiresAt; only ExpiresAt is
+	// persisted. The janitor reclaims the whole environment when it passes.
+	TTL       string `json:"ttl,omitempty"`
+	ExpiresAt string `json:"expiresAt,omitempty"`
 }
 
 // ListEnvironment is the API list envelope for environments.

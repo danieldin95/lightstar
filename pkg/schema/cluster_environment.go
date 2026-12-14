@@ -29,6 +29,10 @@ type ClusterEnvironmentRecord struct {
 	Members   []ClusterEnvironmentMember `json:"members,omitempty"`
 	CreatedAt string                     `json:"createdAt,omitempty"`
 	UpdatedAt string                     `json:"updatedAt,omitempty"`
+	// ExpiresAt is the manager-owned lifetime of the whole environment. The
+	// node's environment record does not carry it, so only one janitor
+	// reclaims a cluster environment.
+	ExpiresAt string `json:"expiresAt,omitempty"`
 }
 
 // ClusterEnvironmentCreate is the Phase A request. Flat fields are accepted
@@ -44,4 +48,8 @@ type ClusterEnvironmentCreate struct {
 	SSHKeys   []string                   `json:"sshKeys,omitempty"`
 	Resources EnvironmentResources       `json:"resources,omitempty"`
 	Members   []ClusterEnvironmentMember `json:"members,omitempty"`
+	// TTL ("2h") or an absolute ExpiresAt bounds the environment; setting both
+	// is rejected. The janitor reclaims the whole environment when it passes.
+	TTL       string `json:"ttl,omitempty"`
+	ExpiresAt string `json:"expiresAt,omitempty"`
 }

@@ -122,6 +122,10 @@ func prepareClusterEnvironment(req schema.ClusterEnvironmentCreate, user schema.
 		return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "invalid_project",
 			fmt.Errorf("project.url is required")
 	}
+	expiresAt, err := schema.ResolveExpiry(time.Now(), req.TTL, req.ExpiresAt)
+	if err != nil {
+		return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "invalid_ttl", err
+	}
 	nodeName := strings.TrimSpace(req.Node)
 	if nodeName == "" {
 		name, status, code, err := pickClusterEnvironmentNode(req.Template, req.Image)
@@ -173,6 +177,7 @@ func prepareClusterEnvironment(req schema.ClusterEnvironmentCreate, user schema.
 		Members:   []schema.ClusterEnvironmentMember{member},
 		CreatedAt: now,
 		UpdatedAt: now,
+		ExpiresAt: expiresAt,
 	}, 0, "", nil
 }
 
@@ -331,6 +336,40 @@ func (Cluster) ClusterEnvironment(w http.ResponseWriter, r *http.Request) {
 	ResponseJson(w, managedClusterEnvironmentItem(record))
 }
 
+// errEnvironmentBusy and errEnvironmentNodeMissing let the delete handler map
+// the shared removal onto stable error codes.
+var (
+	errEnvironmentBusy        = errors.New("environment operation is still running")
+	errEnvironmentNodeMissing = errors.New("member node is not registered; re-register it or clean the guest manually")
+)
+
+// deleteClusterEnvironmentRecord removes the node-local member and the manager
+// record. It is shared by the HTTP handler and the janitor, so an expired
+// environment is reclaimed exactly like a manual delete.
+func deleteClusterEnvironmentRecord(record schema.ClusterEnvironmentRecord) error {
+	if record.State == "creating" || record.State == "deleting" {
+		return errEnvironmentBusy
+	}
+	if len(record.Members) > 0 {
+		node, found := service.SERVICE.Cluster.Get(record.Members[0].Node)
+		if !found {
+			return errEnvironmentNodeMissing
+		}
+		var ignored interface{}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		err := nodeRequestJSONLongContext(ctx, node, http.MethodDelete,
+			"/api/v1/node/automation/environments/"+record.Name, nil, &ignored, 5*time.Minute)
+		if err != nil {
+			if probe := asProbeError(err); probe.status != http.StatusNotFound {
+				return err
+			}
+		}
+	}
+	_, err := clusterEnvironmentStore().Del(record.Name)
+	return err
+}
+
 // DeleteClusterEnvironment removes the node-local member and the manager
 // record. A record that is still creating is rejected instead of racing the
 // create goroutine.
@@ -344,31 +383,16 @@ func (Cluster) DeleteClusterEnvironment(w http.ResponseWriter, r *http.Request) 
 		ErrorJson(w, http.StatusNotFound, "not_found", "cluster environment not found")
 		return
 	}
-	if record.State == "creating" || record.State == "deleting" {
-		ErrorJson(w, http.StatusConflict, "environment_busy", "environment operation is still running")
+	switch err := deleteClusterEnvironmentRecord(record); {
+	case err == nil:
+	case errors.Is(err, errEnvironmentBusy):
+		ErrorJson(w, http.StatusConflict, "environment_busy", err.Error())
 		return
-	}
-	if len(record.Members) > 0 {
-		node, found := service.SERVICE.Cluster.Get(record.Members[0].Node)
-		if !found {
-			ErrorJson(w, http.StatusConflict, "node_not_found",
-				"member node is not registered; re-register it or clean the guest manually")
-			return
-		}
-		var ignored interface{}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		err := nodeRequestJSONLongContext(ctx, node, http.MethodDelete,
-			"/api/v1/node/automation/environments/"+name, nil, &ignored, 5*time.Minute)
-		if err != nil {
-			if probe := asProbeError(err); probe.status != http.StatusNotFound {
-				writeClusterOpError(w, err)
-				return
-			}
-		}
-	}
-	if _, err := clusterEnvironmentStore().Del(name); err != nil {
-		ErrorJson(w, http.StatusInternalServerError, "environment_store", err.Error())
+	case errors.Is(err, errEnvironmentNodeMissing):
+		ErrorJson(w, http.StatusConflict, "node_not_found", err.Error())
+		return
+	default:
+		writeClusterOpError(w, err)
 		return
 	}
 	ResponseMsg(w, 0, "success")
@@ -465,6 +489,7 @@ func managedClusterEnvironmentItem(record schema.ClusterEnvironmentRecord) schem
 	if env.CreatedAt == "" {
 		env.CreatedAt = record.CreatedAt
 	}
+	env.ExpiresAt = record.ExpiresAt
 	node := ""
 	if len(record.Members) > 0 {
 		node = record.Members[0].Node

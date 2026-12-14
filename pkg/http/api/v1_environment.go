@@ -15,6 +15,7 @@ import (
 	"github.com/danieldin95/lightstar/pkg/bootstrap"
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/event"
+	"github.com/danieldin95/lightstar/pkg/janitor"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/task"
@@ -44,9 +45,11 @@ func (EnvV1) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/secret/import", EnvV1{}.SecretImport).Methods("POST")
 	router.HandleFunc("/api/v1/environment", EnvV1{}.Environments).Methods("GET")
 	router.HandleFunc("/api/v1/environment", EnvV1{}.EnvironmentCreate).Methods("POST")
+	router.HandleFunc("/api/v1/environment/gc", EnvV1{}.EnvironmentGC).Methods("POST")
 	router.HandleFunc("/api/v1/environment/{name}/clone", EnvV1{}.EnvironmentClone).Methods("POST")
 	router.HandleFunc("/api/v1/environment/preflight", EnvV1{}.EnvironmentPreflight).Methods("POST")
 	router.HandleFunc("/api/v1/environment/{name}", EnvV1{}.EnvironmentGet).Methods("GET")
+	router.HandleFunc("/api/v1/environment/{name}/renew", EnvV1{}.EnvironmentRenew).Methods("POST")
 	router.HandleFunc("/api/v1/environment/{name}", EnvV1{}.EnvironmentDelete).Methods("DELETE")
 	router.HandleFunc("/api/v1/environment/{name}/ssh", EnvV1{}.EnvironmentSSH).Methods("GET")
 	router.HandleFunc("/api/v1/environment/{name}/log", EnvV1{}.EnvironmentLog).Methods("GET")
@@ -398,6 +401,11 @@ func prepareEnvironmentPlan(req schema.Environment) (environmentPlan, int, strin
 		return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_clone", fmt.Errorf("clone must be linked or full")
 	}
 	req.Clone = clone
+	expiresAt, err := schema.ResolveExpiry(time.Now(), req.TTL, req.ExpiresAt)
+	if err != nil {
+		return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_ttl", err
+	}
+	req.ExpiresAt = expiresAt
 	privateKey := ""
 	authType := strings.TrimSpace(req.Project.Auth.Type)
 	if authType != "" && authType != "ssh_deploy_key" {
@@ -949,4 +957,102 @@ func deleteEnvironmentResources(environment schema.Environment) (int, string, er
 		return http.StatusInternalServerError, "environment_store", err
 	}
 	return 0, "", nil
+}
+
+// EnvironmentRenew extends the lifetime of an environment and its guest. The
+// new expiry is resolved from the body's ttl/expiresAt with the same rules the
+// create path uses.
+func (EnvV1) EnvironmentRenew(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if !HasScope(user, service.ScopeInstanceRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+		return
+	}
+	if service.SERVICE.Environments == nil {
+		ErrorJson(w, http.StatusServiceUnavailable, "environment_store", "environment store is not available")
+		return
+	}
+	name, _ := GetArg(r, "name")
+	environment, ok := service.SERVICE.Environments.Get(name)
+	if !ok {
+		ErrorJson(w, http.StatusNotFound, "not_found", "environment not found")
+		return
+	}
+	if !ownerOrAdmin(user, environment) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "environment belongs to another user")
+		return
+	}
+	req := struct {
+		TTL       string `json:"ttl"`
+		ExpiresAt string `json:"expiresAt"`
+	}{}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req)
+	}
+	if strings.TrimSpace(req.TTL) == "" {
+		req.TTL = strings.TrimSpace(GetQueryOne(r, "ttl"))
+	}
+	if strings.TrimSpace(req.ExpiresAt) == "" {
+		req.ExpiresAt = strings.TrimSpace(GetQueryOne(r, "expiresAt"))
+	}
+	if strings.TrimSpace(req.TTL) == "" && strings.TrimSpace(req.ExpiresAt) == "" {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_ttl", "ttl or expiresAt is required")
+		return
+	}
+	expiresAt, err := schema.ResolveExpiry(time.Now(), req.TTL, req.ExpiresAt)
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_ttl", err.Error())
+		return
+	}
+	environment.ExpiresAt = expiresAt
+	if err := service.SERVICE.Environments.Set(environment); err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "environment_store", err.Error())
+		return
+	}
+	ResponseJson(w, map[string]string{"name": environment.Name, "expiresAt": expiresAt})
+}
+
+// EnvironmentGC runs one expiry sweep over environments. It reports the due
+// environments without touching them unless ?confirm=true is passed.
+func (EnvV1) EnvironmentGC(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if !HasScope(user, service.ScopeInstanceRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+		return
+	}
+	now := time.Now()
+	if !queryBool(r, "confirm") {
+		due := janitor.Plan(now, environmentJanitorItems())
+		list := make([]map[string]string, 0, len(due))
+		for _, item := range due {
+			list = append(list, map[string]string{
+				"name": item.Name, "expiresAt": item.ExpiresAt.UTC().Format(time.RFC3339),
+			})
+		}
+		ResponseJson(w, map[string]interface{}{
+			"dryRun": true, "expired": list, "count": len(list),
+			"hint": "pass confirm=true to reclaim these environments",
+		})
+		return
+	}
+	result := sweepExpiredEnvironments(now)
+	reclaimed := make([]string, 0, len(result.Reclaimed))
+	for _, item := range result.Reclaimed {
+		reclaimed = append(reclaimed, item.Name)
+	}
+	failed := make([]map[string]string, 0, len(result.Failed))
+	for _, failure := range result.Failed {
+		failed = append(failed, map[string]string{"name": failure.Item.Name, "error": failure.Err.Error()})
+	}
+	ResponseJson(w, map[string]interface{}{
+		"dryRun": false, "reclaimed": reclaimed, "failed": failed,
+	})
 }

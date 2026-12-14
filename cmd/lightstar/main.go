@@ -130,7 +130,7 @@ func main() {
 	}
 	_, _ = network.SetHyper(cfg.Hyper)
 	// Reclaim guests whose TTL passed; a zero interval keeps it off.
-	api.StartInstanceJanitor(cfg.Janitor)
+	api.StartNodeJanitor(cfg.Janitor)
 	api.SetClusterTLS(cfg.ClusterCA, cfg.ClusterInsecure)
 	api.SetClusterProbeInterval(cfg.ClusterProbe)
 	// Configure cert and auth.

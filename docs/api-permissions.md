@@ -216,7 +216,7 @@ secret:r/rw
 | 镜像 | `GET/POST /api/v1/image`、`POST /api/v1/image/upload`、`POST /api/v1/image/download`、`POST /api/v1/image/preflight`、`DELETE /api/v1/image/{name}` |
 | deploy key | `GET/POST /api/v1/secret`、`GET /api/v1/secret/{name}/public-key`、`GET /api/v1/secret/{name}/private-key`（catalog sync 导出，`secret:rw`）、`POST /api/v1/secret/import`（catalog sync 导入，`secret:rw`）、`DELETE /api/v1/secret/{name}` |
 | 实例 | `GET/POST /api/v1/instance`、`POST /api/v1/instance/batch`、`GET /api/v1/instance/{id}`（UUID 或名称）、`POST /api/v1/instance/{id}/action`（`start`/`stop`/`force-stop`/`suspend`/`resume`/`reset`，`instance:rw`）、`POST /api/v1/instance/{id}/renew`（续期）、`DELETE /api/v1/instance/{id}`（`?force=true` 先关机）、`DELETE /api/v1/instance?label=...&confirm=true`（按 label 批量回收，默认 dry-run）、`POST /api/v1/instance/gc`（立即跑一次到期回收，默认 dry-run）、`PUT /api/v1/instance/{id}/owner` |
-| 项目环境 | `/api/v1/environment`、`/api/v1/environment/{name}/...`（含 preflight、ssh、clone、bundle、log、diagnostics、bootstrap/rerun） |
+| 项目环境 | `/api/v1/environment`、`/api/v1/environment/{name}/...`（含 preflight、ssh、clone、bundle、log、diagnostics、bootstrap/rerun、renew）、`POST /api/v1/environment/gc`（到期回收，默认 dry-run） |
 | 任务 | `/api/v1/task`、`/api/v1/task/{id}` |
 | 事件/证据 | `/api/v1/events`、`/api/v1/bundle/...` |
 | token | `/api/v1/token`、`/api/v1/token/self`、`/api/v1/token/{id}` |
@@ -230,7 +230,10 @@ secret:r/rw
 生命周期（`lifecycle`）：实例创建（`POST /api/v1/instance`、`batch`、PolarStar 集群创建）接受 `lifecycle` 字段，取值 `ephemeral`（默认，一次性测试机）或 `persistent`（开发机，跨空闲期保留、连接时唤醒）；非法值 422 `invalid_lifecycle`。该字段保存在节点 `instances.json`（不是 domain XML），并在 `GET /api/v1/instance`、`/by-name/{name}`、`/{id}` 以及 `action` 响应里回填（无记录的旧实例读作 `ephemeral`）。`POST /api/v1/instance/{id}/action` 返回 `{message,action,name,uuid,lifecycle}`，调用方随后用 `GET /api/v1/instance/{id}` 轮询状态；`stop` 为 ACPI 关机、`force-stop` 为强制断电、`suspend`/`resume` 对应 libvirt 挂起/恢复，失败返回 500 `action_failed`、未知动作 400 `invalid_action`。
 
 TTL 与回收（LS-1a/1b）：创建/批量/集群创建接受 `ttl`（如 `30m`）或绝对 `expiresAt`（两者只能取其一，最大 30 天；非法 422 `invalid_ttl`），解析成 RFC3339 写入 `instances.json` 的 `expiresAt`，并在实例读接口回填。`POST /api/v1/instance/{id}/renew` 用同样的 `ttl`/`expiresAt` 续期（也可用查询参数），返回 `{name,expiresAt}`。节点上 `pkg/janitor` 按 `-janitor`（默认 30s，0 关闭）周期扫描：到期实例先关机再走 Dashboard 同款删除（磁盘、快照、autostart、端口映射、seed/console 目录），随后删除 `instances.json` 元数据与指向它的环境记录，并发出 `instance.expired` 事件；单个实例失败不影响其余，失败项记日志。`DELETE /api/v1/instance?label=k=v&confirm=true` 是批量回收：默认 dry-run 返回 `matched[]`，`confirm=true` 后返回 `deleted[]`/`failed[]`；`all=true` 才允许不带 label。`POST /api/v1/instance/gc` 立即跑一次到期回收，同样默认 dry-run（`confirm=true` 执行）。以上写操作都要求 `instance:rw`，批量回收只覆盖调用者可访问的实例。
+
 批量创建的失败补偿：`POST /api/v1/instance/batch` 在某个成员创建失败时默认回滚已创建的成员（关机 → Dashboard 同款删除 → 清元数据/环境记录），任务 `error` 里记录回滚数量；`partialOk: true` 保留已创建成员，`keep: true` 保留现场供排查。实例创建成功但元数据落盘失败时同样补偿删除该 guest，避免留下"清单里不存在"的机器。
+
+环境 TTL：`POST /api/v1/environment`（以及 clone / 节点联邦创建）接受 `ttl` 或 `expiresAt`，规则与实例相同（非法 422 `invalid_ttl`），落在环境记录的 `expiresAt` 上；`POST /api/v1/environment/{name}/renew` 续期。环境的有效期由**环境记录**拥有，其 guest 不再单独带 TTL，避免两个 janitor 抢同一台机器。节点 janitor 同时扫描环境：到期后按 `deleteEnvironmentResources` 回收（关机 → 删除 guest/磁盘 → 清元数据 → 删环境记录）并发 `environment.expired`；`POST /api/v1/environment/gc` 可立即跑一次（默认 dry-run，`confirm=true` 执行）。PolarStar 侧的托管环境由 manager 拥有 TTL：`POST /api/v1/cluster/environments` 接受 `ttl`/`expiresAt` 写入 `cluster/environments.json` 记录的 `expiresAt`（不写进节点侧环境，保证只有一个 janitor），`POST /api/v1/cluster/environments/{name}/renew` 续期；manager 的 `-janitor`（默认 30s，0 关闭）到期后走与手动删除相同的路径（删除节点成员 + 管理面记录）并发 `environment.expired`。
 
 ### 4.4 Federation v1
 

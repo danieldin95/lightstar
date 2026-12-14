@@ -103,44 +103,114 @@ func instanceJanitorItems() []janitor.Item {
 	return items
 }
 
-// instanceReaper builds the guest sweep shared by the background janitor and
-// the on-demand GC endpoint.
-func instanceReaper(interval time.Duration) janitor.Reaper {
+// environmentJanitorItems lists the environments with an expiry. A guest that
+// belongs to an environment is reclaimed with it, so it must not carry its own
+// expiry; the environment record is the single owner of that lifetime.
+func environmentJanitorItems() []janitor.Item {
+	if service.SERVICE.Environments == nil {
+		return nil
+	}
+	items := make([]janitor.Item, 0, 8)
+	for _, environment := range service.SERVICE.Environments.List("") {
+		if strings.TrimSpace(environment.ExpiresAt) == "" {
+			continue
+		}
+		expires, err := time.Parse(time.RFC3339, environment.ExpiresAt)
+		if err != nil {
+			libstar.Warn("janitor: environment %s has an invalid expiresAt %q", environment.Name, environment.ExpiresAt)
+			continue
+		}
+		items = append(items, janitor.Item{Kind: "environment", Name: environment.Name, ExpiresAt: expires})
+	}
+	return items
+}
+
+// nodeJanitorItems is what the background sweep sees: guests and environments.
+func nodeJanitorItems() []janitor.Item {
+	items := instanceJanitorItems()
+	return append(items, environmentJanitorItems()...)
+}
+
+// reclaimEnvironment removes an expired environment: its guest, metadata and
+// record, through the same path the environment API uses.
+func reclaimEnvironment(name string) error {
+	if service.SERVICE.Environments == nil {
+		return nil
+	}
+	environment, ok := service.SERVICE.Environments.Get(name)
+	if !ok {
+		return nil
+	}
+	if status, code, err := deleteEnvironmentResources(environment); err != nil {
+		return fmt.Errorf("%s (%d %s): %w", name, status, code, err)
+	}
+	return nil
+}
+
+// removeJanitorItem dispatches one due item to its reclaim path and publishes
+// the expiry event.
+func removeJanitorItem(item janitor.Item) error {
+	switch item.Kind {
+	case "environment":
+		if err := reclaimEnvironment(item.Name); err != nil {
+			return err
+		}
+		event.Publish(event.Event{
+			Type: "environment.expired", Node: "localhost",
+			Data: map[string]interface{}{
+				"name":      item.Name,
+				"expiresAt": item.ExpiresAt.UTC().Format(time.RFC3339),
+			},
+		})
+		return nil
+	}
+	if _, err := reclaimGuest(item.Name, true); err != nil {
+		return err
+	}
+	event.Publish(event.Event{
+		Type: "instance.expired", Node: "localhost",
+		Data: map[string]interface{}{
+			"name":      item.Name,
+			"labels":    item.Labels,
+			"expiresAt": item.ExpiresAt.UTC().Format(time.RFC3339),
+		},
+	})
+	return nil
+}
+
+// instanceReaper builds the sweep shared by the background janitor and the
+// on-demand GC endpoints. items decides which resource kinds it looks at.
+func instanceReaper(interval time.Duration, items func() []janitor.Item) janitor.Reaper {
 	return janitor.Reaper{
 		Interval: interval,
-		Items:    instanceJanitorItems,
-		Remove: func(item janitor.Item) error {
-			if _, err := reclaimGuest(item.Name, true); err != nil {
-				return err
-			}
-			event.Publish(event.Event{
-				Type: "instance.expired", Node: "localhost",
-				Data: map[string]interface{}{
-					"name":      item.Name,
-					"labels":    item.Labels,
-					"expiresAt": item.ExpiresAt.UTC().Format(time.RFC3339),
-				},
-			})
-			return nil
-		},
+		Items:    items,
+		Remove:   removeJanitorItem,
 		OnResult: janitor.Log,
 	}
 }
 
 // sweepExpiredInstance is one janitor pass for the node's guests.
 func sweepExpiredInstance(now time.Time) janitor.Result {
-	reaper := instanceReaper(0)
+	reaper := instanceReaper(0, instanceJanitorItems)
 	reaper.Now = func() time.Time { return now }
 	return reaper.Sweep()
 }
 
-// StartInstanceJanitor starts the background sweep for expired guests. A zero
-// interval keeps it off, so the behaviour is opt-in per deployment.
-func StartInstanceJanitor(interval time.Duration) {
-	if interval <= 0 || service.SERVICE.Meta == nil {
+// sweepExpiredEnvironments is one janitor pass restricted to environments.
+func sweepExpiredEnvironments(now time.Time) janitor.Result {
+	reaper := instanceReaper(0, environmentJanitorItems)
+	reaper.Now = func() time.Time { return now }
+	return reaper.Sweep()
+}
+
+// StartNodeJanitor starts the background sweep for expired guests and
+// environments. A zero interval keeps it off, so the behaviour is opt-in per
+// deployment.
+func StartNodeJanitor(interval time.Duration) {
+	if interval <= 0 || (service.SERVICE.Meta == nil && service.SERVICE.Environments == nil) {
 		return
 	}
-	reaper := instanceReaper(interval)
+	reaper := instanceReaper(interval, nodeJanitorItems)
 	go reaper.Start(nil)
 }
 
