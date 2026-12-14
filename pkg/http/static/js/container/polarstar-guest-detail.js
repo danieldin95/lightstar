@@ -267,17 +267,20 @@ export class GuestDetail extends PolarStarPage {
         });
     }
 
-    // The datastore id in /lightstar/datastore/01/<file> maps to the manager's
-    // datastore name datastore@01; the source column links there instead of
-    // repeating the full host path the ID column already names the file for.
-    datastoreName(source) {
+    // The node dashboard renders a datastore disk as "datastore@01:/file":
+    // the store part is a link and the suffix keeps the file name. Mirror that
+    // here, deriving the store from /lightstar/datastore/01/<file>.
+    datastoreSource(source) {
         const value = String(source || "");
-        let match = value.match(/^\/lightstar\/datastore\/([^/]+)(?:\/|$)/);
+        let match = value.match(/^\/lightstar\/datastore\/([^/]+)(\/.*)?$/);
         if (match) {
-            return `datastore@${match[1]}`;
+            return {store: `datastore@${match[1]}`, suffix: `:${match[2] || "/"}`};
         }
-        match = value.match(/^(datastore@[^:/]+)/);
-        return match ? match[1] : "";
+        match = value.match(/^(datastore@[^:/]+)(:.*)?$/);
+        if (match) {
+            return {store: match[1], suffix: match[2] || ":/"};
+        }
+        return null;
     }
 
     networkNameFor(value) {
@@ -304,15 +307,17 @@ export class GuestDetail extends PolarStarPage {
         const path = String(disk.name || disk.source || "");
         const name = path ? path.split("/").filter(Boolean).pop() : (disk.seq || "");
         const source = String(disk.source || "");
-        const store = this.datastoreName(source);
+        const store = this.datastoreSource(source);
         return Object.assign({}, disk, {
             capacityText: disk.volume && disk.volume.capacity ? disk.volume.capacity : 0,
             allocationText: disk.volume && disk.volume.allocation ? disk.volume.allocation : 0,
             addressText: address,
-            sourceText: store || source || "—",
+            sourceText: store ? `${store.store}${store.suffix}` : (source || "—"),
             sourceTitle: source || "—",
+            sourceStore: store ? store.store : "",
+            sourceSuffix: store ? store.suffix : "",
             sourceHref: store && this.node
-                ? `#/datastores/${encodeURIComponent(this.node)}/${encodeURIComponent(store)}` : "",
+                ? `#/datastores/${encodeURIComponent(this.node)}/${encodeURIComponent(store.store)}` : "",
             nameText: name || "—",
         });
     }
@@ -485,7 +490,7 @@ export class GuestDetail extends PolarStarPage {
                                 <td>{{disk.bus}}</td>
                                 <td>{{disk.device}}</td>
                                 <td class="text-truncate" title="{{disk.sourceTitle}}">
-                                    {{if disk.sourceHref}}<a href="{{disk.sourceHref}}">{{disk.sourceText}}</a>{{else}}{{disk.sourceText}}{{/if}}
+                                    {{if disk.sourceHref}}<a href="{{disk.sourceHref}}">{{disk.sourceStore}}</a><span>{{disk.sourceSuffix}}</span>{{else}}{{disk.sourceText}}{{/if}}
                                 </td>
                                 <td>{{disk.format}}</td>
                                 <td>{{if disk.capacityText}}{{disk.capacityText | prettyByte}}{{else}}—{{/if}}</td>
