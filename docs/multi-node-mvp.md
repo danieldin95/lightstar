@@ -709,3 +709,13 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 构建/部署：`git archive HEAD`（`9c6eab31`）到 `/root/lightstar-build-20261214-065215/`，`Dockerfile.deploy` + `--build-arg COMMIT=9c6eab31`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
 - 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.0.2`/`9c6eab31`，`/ui/login` 200；镜像内 `sshy/index.html` 与 `ls-authkey.js` 均含 `PolarStar WebSSH` 和 `polarstar-favicon.svg`；`node tests/sshy-auth.mjs` 115 项检查通过；`cluster probe node-250/node-254 recovered`（06:53:15）。`/static/sshy/*` 需要登录态，未做未授权 curl 内容校验。
 - 备份/回滚：`/root/polarstar-deploy/20261214-065215/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-064758 lightstar:2.0.2`，再 force-recreate `polarstar`。
+
+### 11.28 2026-12-14 修复记录：PolarStar 磁盘 Capacity/Allocation 为空（254/250 节点 → `...-20261214-065751`）
+
+- 现象：PolarStar 客户机详情 → 虚拟磁盘的 **Capacity** 与 **Allocation** 两列都是 `—`；节点 Dashboard 的旧磁盘表正常。
+- 根因：旧 `/api/instance/{id}/disk` 会逐行 `storage.FileVolumeInfo` 填 `volume.capacity/allocation`，但 PolarStar 走的是 `/api/v1/node/instances/{id}`（节点联邦详情）→ `localInstanceGet`，以及 v1 详情；这些路径只把 libvirt XML 转成 disk，没有回填 `Volume`，所以 JSON 里 `volume` 全为 0。
+- 修复：提交 `55104742` 新增 `fillInstanceDiskVolumes`，在 `localInstanceGet` 和 v1 详情（Get/GetByName/SetOwner 的响应）里对每个 `disk.source` 做 `stat`（qcow2 走 `InspectImage`）并写入 `schema.Volume`；无法 stat 的块设备/已删除文件保留零值，界面继续显示 `—`。新增 `TestFillInstanceDiskVolumes` 覆盖正常文件与缺失文件。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-065751`（254 id `ef3e37d55c5d`；250 经 `docker save | gzip -1 | ssh 250 'gunzip | docker load'`；版本 `2.0.2`，commit `55104742`）。管理面仍是 `...-065215`/`9c6eab31`，未重启；上一节点 `...-20261214-061324` 保留回滚。
+- 部署：254 `docker-compose.yml`、250 `docker-compose.autotest.yml` 的节点 image 指到新 tag，分别 `docker compose ... up -d --force-recreate lightstar`；`lightstar-libvirtd` 未动。
+- 验证：两节点 healthy，10010 `/api/health` 均返回 `2.0.2`/`55104742`；254 的 `dpdk-es9.01`、`ub24.2` 与 250 的 `ub01` 升级前后保持 `running`；管理面 10011 仍为 `9c6eab31`；`GOCACHE=$PWD/.gocache go test -mod=vendor -run TestFillInstanceDiskVolumes ./pkg/http/api` 通过。
+- 备份/回滚：254 `/root/lightstar-upgrade-20261214-065751/`、250 同路径（compose、容器/镜像 inspect、`virsh-before.txt`）；回滚把节点 image 指回 `...-20261214-061324` 后 force-recreate `lightstar`。
