@@ -47,7 +47,7 @@ func FileVolumeInfo(path, format string) (VolumeInfo, error) {
 	if err != nil {
 		return VolumeInfo{}, err
 	}
-	info := VolumeInfo{Name: stat.Name()}
+	info := VolumeInfo{Name: stat.Name(), ModifiedAt: stat.ModTime()}
 	if stat.IsDir() {
 		info.Type = "dir"
 		return info, nil

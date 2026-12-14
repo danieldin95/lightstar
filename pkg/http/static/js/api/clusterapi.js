@@ -157,8 +157,11 @@ export class ClusterApi extends V1Api {
         this.getJSON(`/cluster/networks/${segment(name)}/leases?node=${segment(node)}`, done, fail);
     }
 
-    networkStats(node, name, done, fail) {
-        this.getJSON(`/cluster/networks/${segment(name)}/stats?node=${segment(node)}`, done, fail);
+    // range selects the chart window: 1h (default) for the sparkline, 6h or
+    // 24h for the zoom dialog. The node downsamples the series per range.
+    networkStats(node, name, range, done, fail) {
+        const query = `node=${segment(node)}` + (range ? `&range=${segment(range)}` : "");
+        this.getJSON(`/cluster/networks/${segment(name)}/stats?${query}`, done, fail);
     }
 
     networkAction(name, node, action, done, fail) {
@@ -196,8 +199,11 @@ export class ClusterApi extends V1Api {
         this.getJSON(`/cluster/datastores/${segment(name)}/volumes?${params.toString()}`, done, fail);
     }
 
-    datastoreStats(node, name, done, fail) {
-        this.getJSON(`/cluster/datastores/${segment(name)}/stats?node=${segment(node)}`, done, fail);
+    // range selects the chart window: 1h (default) for the sparkline, 6h or
+    // 24h for the zoom dialog. The node downsamples the series per range.
+    datastoreStats(node, name, range, done, fail) {
+        const query = `node=${segment(node)}` + (range ? `&range=${segment(range)}` : "");
+        this.getJSON(`/cluster/datastores/${segment(name)}/stats?${query}`, done, fail);
     }
 
     // Removal is routed by the manager to the node that owns the pool; the
@@ -263,7 +269,10 @@ export class ClusterApi extends V1Api {
         this.getJSON("/cluster/node-tasks" + this.limitQuery(options), done, fail);
     }
 
-    // Copies deploy keys, images and guest templates from one node to another.
+    // Copies (replicates) deploy keys, images and guest templates from one node
+    // to another. The PolarStar Catalog calls it per item: the row's node is the
+    // source and only that resource (plus the image a template references) is
+    // listed in resources/names.
     // The body is {source, target, resources: ["secrets","images","templates"],
     // names: {secrets: [], images: [], templates: []}, datastore: ""}.
     // resources/names are optional (empty = every resource); datastore only
@@ -271,8 +280,8 @@ export class ClusterApi extends V1Api {
     // node's same-name datastore, else its first available one. The manager
     // answers 202 {taskId, source, target, state:"pending"}; follow the task
     // with task(id) until its state is done or failed.
-    syncCatalog(body, done, fail) {
-        this.postJSON("/cluster/catalog/sync", body, done, fail);
+    copyCatalog(body, done, fail) {
+        this.postJSON("/cluster/catalog/copy", body, done, fail);
     }
 
     limitQuery(options) {

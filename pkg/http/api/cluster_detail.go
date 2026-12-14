@@ -180,7 +180,8 @@ func (Cluster) DatastoreVolumes(w http.ResponseWriter, r *http.Request) {
 	ResponseJson(w, list)
 }
 
-// DatastoreStats returns current usage and the last-hour trend.
+// DatastoreStats returns current usage and the trend for the requested range
+// (?range=1h|6h|24h, default 1h).
 func (Cluster) DatastoreStats(w http.ResponseWriter, r *http.Request) {
 	if !clusterAccessAllowed(w, r) {
 		return
@@ -190,12 +191,21 @@ func (Cluster) DatastoreStats(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	rangeValue := strings.TrimSpace(r.URL.Query().Get("range"))
+	window, err := parseStatsWindow(rangeValue)
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_range", err.Error())
+		return
+	}
 	stats := dataStoreStats{}
-	var err error
 	if node.Name == schema.LocalNodeName {
-		stats, err = localDatastoreStats(name)
+		stats, err = localDatastoreStats(name, window)
 	} else {
-		err = nodeGetJSON(node, "/api/v1/node/datastores/"+url.PathEscape(name)+"/stats", &stats)
+		path := "/api/v1/node/datastores/" + url.PathEscape(name) + "/stats"
+		if rangeValue != "" {
+			path += "?range=" + url.QueryEscape(rangeValue)
+		}
+		err = nodeGetJSON(node, path, &stats)
 	}
 	if err != nil {
 		writeDetailError(w, err)
@@ -252,7 +262,8 @@ func (Cluster) NetworkLeases(w http.ResponseWriter, r *http.Request) {
 	ResponseJson(w, list)
 }
 
-// NetworkStats returns port/lease counts and last-hour bridge traffic.
+// NetworkStats returns port/lease counts and the bridge traffic trend for the
+// requested range (?range=1h|6h|24h, default 1h).
 func (Cluster) NetworkStats(w http.ResponseWriter, r *http.Request) {
 	if !clusterAccessAllowed(w, r) {
 		return
@@ -262,12 +273,21 @@ func (Cluster) NetworkStats(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	rangeValue := strings.TrimSpace(r.URL.Query().Get("range"))
+	window, err := parseStatsWindow(rangeValue)
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_range", err.Error())
+		return
+	}
 	stats := networkStats{}
-	var err error
 	if node.Name == schema.LocalNodeName {
-		stats, err = localNetworkStats(name)
+		stats, err = localNetworkStats(name, window)
 	} else {
-		err = nodeGetJSON(node, "/api/v1/node/networks/"+url.PathEscape(name)+"/stats", &stats)
+		path := "/api/v1/node/networks/" + url.PathEscape(name) + "/stats"
+		if rangeValue != "" {
+			path += "?range=" + url.QueryEscape(rangeValue)
+		}
+		err = nodeGetJSON(node, path, &stats)
 	}
 	if err != nil {
 		writeDetailError(w, err)

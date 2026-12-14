@@ -1671,6 +1671,40 @@ select {
     grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+/* The datastore and network overviews add a clickable trend tile. */
+.res-metrics-5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+/* A metric tile that opens the full monitoring chart: same card look as its
+   neighbours, with a zoom cursor and a compact sparkline. */
+.res-metric-button {
+    width: 100%;
+    border: 0;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: zoom-in;
+}
+
+.res-metric-button:hover {
+    background: rgba(156, 156, 156, .12);
+}
+
+.res-metric-button:focus {
+    outline: 0;
+}
+
+.res-metric-button:focus-visible {
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, .6);
+}
+
+.res-metric-button .line-spark,
+.res-metric-button .line-spark-empty {
+    height: 34px;
+    margin-top: .3rem;
+}
+
 .res-io {
     display: inline-flex;
     align-items: center;
@@ -1683,7 +1717,8 @@ select {
 }
 
 @media (max-width: 1200px) {
-    .res-metrics-4 {
+    .res-metrics-4,
+    .res-metrics-5 {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -110,7 +111,12 @@ func (Node) DatastoreStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "name")
-	stats, err := localDatastoreStats(name)
+	window, err := parseStatsWindow(r.URL.Query().Get("range"))
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_range", err.Error())
+		return
+	}
+	stats, err := localDatastoreStats(name, window)
 	if err != nil {
 		ErrorJson(w, http.StatusNotFound, "datastore_not_found", err.Error())
 		return
@@ -152,7 +158,12 @@ func (Node) NetworkStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "name")
-	stats, err := localNetworkStats(name)
+	window, err := parseStatsWindow(r.URL.Query().Get("range"))
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_range", err.Error())
+		return
+	}
+	stats, err := localNetworkStats(name, window)
 	if err != nil {
 		ErrorJson(w, http.StatusNotFound, "network_not_found", err.Error())
 		return
@@ -260,13 +271,17 @@ func localDatastoreVolumesAt(name, directory string) (schema.Volumes, error) {
 		return list, err
 	}
 	for _, info := range infos {
-		list.Items = append(list.Items, schema.Volume{
+		volume := schema.Volume{
 			Pool:       info.Pool,
 			Name:       info.Name,
 			Type:       info.Type,
 			Allocation: info.Allocation,
 			Capacity:   info.Capacity,
-		})
+		}
+		if !info.ModifiedAt.IsZero() {
+			volume.ModifiedAt = info.ModifiedAt.Format(time.RFC3339)
+		}
+		list.Items = append(list.Items, volume)
 	}
 	sort.Slice(list.Items, func(i, j int) bool { return list.Items[i].Name < list.Items[j].Name })
 	list.Metadata.Size = len(list.Items)
@@ -274,7 +289,30 @@ func localDatastoreVolumesAt(name, directory string) (schema.Volumes, error) {
 	return list, nil
 }
 
-func localDatastoreStats(name string) (dataStoreStats, error) {
+// statsWindow is the window one detail chart asks for. The one-hour default
+// feeds the sparkline tile; the zoom dialog can ask for 6h or 24h and the
+// samplers downsample so the series stays chart-sized.
+type statsWindow struct {
+	Window time.Duration
+	Step   time.Duration
+}
+
+// parseStatsWindow validates the ?range= value shared by the datastore and
+// network statistics endpoints.
+func parseStatsWindow(value string) (statsWindow, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "1h":
+		return statsWindow{Window: time.Hour, Step: metrics.Interval}, nil
+	case "6h":
+		return statsWindow{Window: 6 * time.Hour, Step: time.Minute}, nil
+	case "24h":
+		return statsWindow{Window: 24 * time.Hour, Step: 5 * time.Minute}, nil
+	default:
+		return statsWindow{}, fmt.Errorf("range must be 1h, 6h or 24h")
+	}
+}
+
+func localDatastoreStats(name string, window statsWindow) (dataStoreStats, error) {
 	pool, err := storage.LookupPoolByUUIDOrName(name)
 	if err != nil {
 		return dataStoreStats{}, err
@@ -300,11 +338,12 @@ func localDatastoreStats(name string) (dataStoreStats, error) {
 	if usage.Capacity > 0 {
 		pct = float64(usage.Allocation) / float64(usage.Capacity) * 100
 	}
-	start := now - 3600
+	start := now - int64(window.Window.Seconds())
+	step := int64(window.Step.Seconds())
 	return dataStoreStats{
 		Name: pool.Name, Capacity: usage.Capacity, Used: usage.Allocation,
 		Available: usage.Available, Pct: pct, At: now, Start: start, End: now,
-		Step: 30, Points: metrics.DATASTORES.History(pool.Name, start),
+		Step: int(step), Points: metrics.DATASTORES.HistoryRange(pool.Name, start, step),
 	}, nil
 }
 
@@ -373,14 +412,15 @@ func localNetworkLeases(name string) (schema.ListDHCPLease, error) {
 	return list, nil
 }
 
-func localNetworkStats(name string) (networkStats, error) {
+func localNetworkStats(name string, window statsWindow) (networkStats, error) {
 	item, leases, err := networkLeaseOf(name)
 	if err != nil {
 		return networkStats{}, err
 	}
 	end := time.Now().Unix()
-	start := end - int64(time.Hour.Seconds())
-	points := metrics.HISTORY.Bridge(item.Bridge, start)
+	start := end - int64(window.Window.Seconds())
+	step := int64(window.Step.Seconds())
+	points := metrics.HISTORY.BridgeRange(item.Bridge, start, step)
 	if points == nil {
 		points = []metrics.Point{}
 	}
@@ -395,7 +435,7 @@ func localNetworkStats(name string) (networkStats, error) {
 		Ports:  networkPortCount(&admin, item.Bridge),
 		Leases: networkLeaseStats{Used: len(leases), Pool: leasePoolSize(item.Range)},
 		RX:     rx, TX: tx, Start: start, End: end,
-		Step: int(metrics.Interval.Seconds()), Points: points,
+		Step: int(step), Points: points,
 	}, nil
 }
 

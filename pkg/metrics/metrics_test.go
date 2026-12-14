@@ -198,6 +198,32 @@ func TestBridgeSeries(t *testing.T) {
 	}
 }
 
+func TestBridgeRange(t *testing.T) {
+	// Two aligned buckets of two samples each: the coarse chart keeps one
+	// point per bucket with the mean rate, in the same bytes/s unit.
+	base := time.Now().Unix() / 120 * 120
+	s := &Sampler{samples: []sample{
+		{at: base, vrx: map[string]float64{"virbr0": 100}, vtx: map[string]float64{"virbr0": 20}},
+		{at: base + 30, vrx: map[string]float64{"virbr0": 300}, vtx: map[string]float64{"virbr0": 40}},
+		{at: base + 120, vrx: map[string]float64{"virbr0": 500}, vtx: map[string]float64{"virbr0": 60}},
+		{at: base + 150, vrx: map[string]float64{"virbr0": 700}, vtx: map[string]float64{"virbr0": 80}},
+	}}
+	points := s.BridgeRange("virbr0", base-1, 120)
+	if len(points) != 2 {
+		t.Fatalf("bridge range = %d points, want 2: %+v", len(points), points)
+	}
+	if points[0].Time != base || points[0].RX != 200 || points[0].TX != 30 {
+		t.Fatalf("first bucket = %+v, want rx 200 / tx 30", points[0])
+	}
+	if points[1].Time != base+120 || points[1].RX != 600 || points[1].TX != 70 {
+		t.Fatalf("second bucket = %+v, want rx 600 / tx 70", points[1])
+	}
+	// A step at the sampling period keeps the raw points.
+	if raw := s.BridgeRange("virbr0", base-1, 30); len(raw) != 4 {
+		t.Fatalf("raw bridge range = %d points, want 4", len(raw))
+	}
+}
+
 func TestQueryRejectsUnknownRange(t *testing.T) {
 	s := &Sampler{}
 	if _, err := s.Query("7d", ""); err == nil {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/virsh"
@@ -247,4 +248,8 @@ type VolumeInfo struct {
 	Type       string
 	Capacity   uint64
 	Allocation uint64
+	// ModifiedAt is the file's modification time. It stays zero for volumes
+	// whose path the host cannot stat (network/iscsi pools), so callers can
+	// render an empty date instead of inventing one.
+	ModifiedAt time.Time
 }

@@ -18,11 +18,6 @@ const escapeHtml = (value) => $("<div>").text(value == null ? "" : String(value)
 // Attribute values must also escape quotes; escapeHtml only covers text nodes.
 const escapeAttr = (value) => escapeHtml(value).replace(/"/g, "&quot;");
 
-// The manager copies the catalog in this fixed order (deploy keys, images,
-// templates) because a template references an image. The dialog keeps the
-// order visible but lets the operator select any subset.
-const SYNC_RESOURCES = ["secrets", "images", "templates"];
-
 // The three catalog tables that act on one row. The manager reaches each
 // resource through its node proxy, which addresses the node-local singular
 // name; the background tasks feed stays read-only even for a writer.
@@ -30,6 +25,17 @@ const CATALOG_ACTIONS = {
     templates: "template",
     images: "image",
     secrets: "secret",
+};
+
+// Distribute is a per-item action: every row copies itself from the node
+// that owns it to one other node. A guest template also carries the image it
+// references, which the manager creates first and skips when the target
+// already has it. The values are dialog title keys; the resource name is the
+// tab id.
+const CATALOG_DISTRIBUTE = {
+    templates: "distribute template",
+    images: "distribute image",
+    secrets: "distribute deploy key",
 };
 
 // One "add" action per resource tab; the header button follows the active tab.
@@ -50,12 +56,12 @@ const CATALOG_DETAIL = {
 
 // Task stages are the manager's resource pass names plus "done"; unknown
 // stages stay readable instead of showing the i18n key.
-function syncStageLabel(stage, state) {
+function distributeStageLabel(stage, state) {
     const value = String(stage || "").toLowerCase();
     if (!value) {
-        return state === "running" ? I18N.i("sync in progress") : "—";
+        return state === "running" ? I18N.i("distribute in progress") : "—";
     }
-    const key = `sync stage ${value}`;
+    const key = `distribute stage ${value}`;
     const label = I18N.i(key);
     return label === key ? value : label;
 }
@@ -63,7 +69,7 @@ function syncStageLabel(stage, state) {
 // One task item looks like "secret/deploy-a: created" or
 // "image/ubuntu: skipped (already exists)"; the status word after the first
 // colon is what the summary counts.
-function syncItemStatus(item) {
+function distributeItemStatus(item) {
     const match = String(item || "").match(/(?:^|:\s*)(created|skipped|failed)\b/i);
     return match ? match[1].toLowerCase() : "";
 }
@@ -74,8 +80,8 @@ export class Catalog extends Container {
     constructor(props) {
         super(props);
         this.current = "#index";
-        // Catalog sync is a cluster write: only a cluster:rw identity gets the
-        // page action and its dialog; a guest shell never renders either.
+        // Catalog distribute is a cluster write: only a cluster:rw identity
+        // gets the row action and its dialog; a guest never renders either.
         this.writer = Permission.canWriteCluster();
         this.api = new ClusterApi({silent: true});
         this.tab = this.queryTab();
@@ -86,16 +92,19 @@ export class Catalog extends Container {
         this.seq = 0;
         this.alive = true;
         this.onHash = () => this.syncRoute();
-        // Catalog sync dialog state: the node list, the followed task id and
-        // its poll timer. syncStarted marks that a task was submitted so the
-        // close handler refreshes the table and the rail counters.
-        this.syncNodes = [];
-        this.syncTaskId = "";
-        this.syncTimer = 0;
-        this.syncStarted = false;
-        // Row actions (download / delete) are cluster writes: only a writer on
-        // one of the three resource tabs renders them. removeTarget is the row
-        // waiting for the (possibly forced) delete confirmation.
+        // Catalog distribute dialog state: the row being copied, the node
+        // list, the followed task id and its poll timer. distributeStarted
+        // marks that a task was submitted so the close handler refreshes the
+        // table and the rail counters.
+        this.distributeTarget = null;
+        this.distributeNodes = [];
+        this.distributeTaskId = "";
+        this.distributeTimer = 0;
+        this.distributeStarted = false;
+        // Row actions (distribute / download / delete) are cluster writes:
+        // only a writer on one of the three resource tabs renders them.
+        // removeTarget is the row waiting for the (possibly forced) delete
+        // confirmation.
         this.removeTarget = null;
         this.removeBusy = false;
         // "Add" dialogs (image/template/deploy key) and the read-only detail
@@ -147,6 +156,11 @@ export class Catalog extends Container {
         $(this.id("#catalog-detail-host"))
             .off("click.polarstar", "#catalog-detail-close")
             .on("click.polarstar", "#catalog-detail-close", () => this.closeDetail())
+            .off("click.polarstar", "[data-detail-action=distribute]")
+            .on("click.polarstar", "[data-detail-action=distribute]", (e) => {
+                e.preventDefault();
+                this.onDetailAction("distribute");
+            })
             .off("click.polarstar", "[data-detail-action=delete]")
             .on("click.polarstar", "[data-detail-action=delete]", (e) => {
                 e.preventDefault();
@@ -164,18 +178,20 @@ export class Catalog extends Container {
             this.bindAddImage();
             this.bindAddTemplate();
             this.bindAddSecret();
-            $(this.id("#catalog-sync")).off("click.polarstar").on("click.polarstar", () => this.openSync());
-            $(this.id("#catalog-sync-source")).off("change.polarstar").on("change.polarstar", () => {
-                this.fillSyncTargets(String($(this.id("#catalog-sync-source")).val() || ""), "");
-            });
-            $(this.id("#catalog-sync-submit")).off("click.polarstar").on("click.polarstar", () => this.submitSync());
-            $(this.id("#catalog-sync-close")).off("click.polarstar").on("click.polarstar", () => this.closeSync());
-            $(this.id("#catalog-sync-modal"))
+            $(this.id("#catalog-distribute-submit")).off("click.polarstar").on("click.polarstar", () => this.submitDistribute());
+            $(this.id("#catalog-distribute-close")).off("click.polarstar").on("click.polarstar", () => this.closeDistribute());
+            $(this.id("#catalog-distribute-modal"))
                 .off("hidden.bs.modal.polarstar")
-                .on("hidden.bs.modal.polarstar", () => this.afterSyncClosed());
+                .on("hidden.bs.modal.polarstar", () => this.afterDistributeClosed());
             // Row actions are delegated: the table body is replaced on every
             // load and tab switch.
             $(this.id("#catalog-body"))
+                .off("click.polarstar", "[data-action=distribute]")
+                .on("click.polarstar", "[data-action=distribute]", (e) => {
+                    e.preventDefault();
+                    const row = $(e.currentTarget).closest("tr");
+                    this.openDistribute(String(row.attr("data-node") || ""), String(row.attr("data-name") || ""));
+                })
                 .off("click.polarstar", "[data-action=delete]")
                 .on("click.polarstar", "[data-action=delete]", (e) => {
                     e.preventDefault();
@@ -255,119 +271,130 @@ export class Catalog extends Container {
         }
     }
 
-    // ---- catalog sync ----------------------------------------------------
-    // The dialog copies deploy keys, images and templates from a source node to
-    // a target node. The manager starts a cluster task and the dialog follows
-    // it every second, showing the stage, the item list and the per-status
-    // summary until the task is done or failed.
+    // ---- catalog distribute ----------------------------------------------
+    // Distribute copies one row (the deploy key, image or template that was
+    // clicked) from the node that owns it to one other node. The manager
+    // starts a cluster task and the dialog follows it every second, showing
+    // the stage, the item list and the per-status summary until the task ends.
 
-    openSync() {
-        if (!this.writer) {
+    // openDistribute takes the row identity of the resource to copy; the
+    // row's node is the source and every other registered node is a target.
+    openDistribute(node, name) {
+        if (!this.writer || !node || !name || !CATALOG_DISTRIBUTE[this.tab]) {
             return;
         }
-        this.syncStarted = false;
-        this.syncTaskId = "";
-        this.syncNodes = [];
-        this.stopSyncPolling();
-        this.syncError("");
-        $(this.id("#catalog-sync-form")).removeClass("d-none");
-        $(this.id("#catalog-sync-progress")).addClass("d-none");
-        $(this.id("#catalog-sync-summary")).addClass("d-none").removeClass("alert-success alert-warning").text("");
-        $(this.id("#catalog-sync-items")).empty();
-        $(this.id("#catalog-sync-task")).text("—");
-        $(this.id("#catalog-sync-bar")).css("width", "0%").attr("aria-valuenow", "0")
+        const item = this.detailItemFor(node, name);
+        if (!item) {
+            return;
+        }
+        this.distributeTarget = {tab: this.tab, item: item};
+        this.distributeStarted = false;
+        this.distributeTaskId = "";
+        this.distributeNodes = [];
+        this.stopDistributePolling();
+        this.distributeError("");
+        $(this.id("#catalog-distribute-title")).text(I18N.i(CATALOG_DISTRIBUTE[this.tab]));
+        $(this.id("#catalog-distribute-item")).html(this.distributeItemHTML(item));
+        $(this.id("#catalog-distribute-datastore-group")).toggleClass("d-none", this.tab === "secrets");
+        $(this.id("#catalog-distribute-form")).removeClass("d-none");
+        $(this.id("#catalog-distribute-progress")).addClass("d-none");
+        $(this.id("#catalog-distribute-summary")).addClass("d-none").removeClass("alert-success alert-warning").text("");
+        $(this.id("#catalog-distribute-items")).empty();
+        $(this.id("#catalog-distribute-task")).text("—");
+        $(this.id("#catalog-distribute-bar")).css("width", "0%").attr("aria-valuenow", "0")
             .removeClass("bg-danger").addClass("bg-info");
-        $(this.id("#catalog-sync-stage")).text("—");
-        $(this.id("#catalog-sync-percent")).text("0%");
-        $(this.id("#catalog-sync-datastore")).val("");
-        $(this.id("#catalog-sync-submit")).removeClass("d-none").prop("disabled", true);
-        $(this.id("#catalog-sync-close")).prop("disabled", false);
-        $(this.id("#catalog-sync-modal")).find("[data-sync-resource]").prop("checked", true);
-        $(this.id("#catalog-sync-source, #catalog-sync-target")).empty()
+        $(this.id("#catalog-distribute-stage")).text("—");
+        $(this.id("#catalog-distribute-percent")).text("0%");
+        $(this.id("#catalog-distribute-datastore")).val("");
+        $(this.id("#catalog-distribute-submit")).removeClass("d-none").prop("disabled", true);
+        $(this.id("#catalog-distribute-close")).prop("disabled", false);
+        $(this.id("#catalog-distribute-target")).empty()
             .append(new Option(I18N.i("loading nodes"), ""));
-        $(this.id("#catalog-sync-modal")).modal("show");
-        this.loadSyncNodes();
+        this.showCatalogModal(this.id("#catalog-distribute-modal"), () => this.openDistribute(node, name));
+        this.loadDistributeNodes();
     }
 
-    // Source and target both come from the manager's node registry; the target
-    // list excludes whichever node is the source.
-    loadSyncNodes() {
+    // The source is fixed to the row's node, so the dialog only summarises the
+    // item; a guest template additionally names the image it carries over.
+    distributeItemHTML(item) {
+        const tab = this.distributeTarget ? this.distributeTarget.tab : this.tab;
+        const label = tab === "templates" ? "template"
+            : tab === "images" ? "image" : "deploy key";
+        const rows = [
+            [I18N.i(label), String(item.name || "")],
+            [I18N.i("source node"), String(item.node || "")],
+        ];
+        const html = rows.map(([key, value]) => `<dt class="col-sm-4">${escapeHtml(key)}</dt>
+            <dd class="col-sm-8" style="word-break:break-all">${escapeHtml(value)}</dd>`).join("");
+        const image = tab === "templates" ? String(item.image || "").trim() : "";
+        if (!image) {
+            return `<dl class="row small mb-0">${html}</dl>`;
+        }
+        const hint = I18N.i("distribute template dependency")
+            .replace("{name}", String(item.name || ""))
+            .replace("{image}", image);
+        return `<dl class="row small mb-1">${html}
+            <dt class="col-sm-4">${escapeHtml(I18N.i("image"))}</dt>
+            <dd class="col-sm-8" style="word-break:break-all">${escapeHtml(image)}</dd></dl>
+        <p class="text-muted small mb-0">${escapeHtml(hint)}</p>`;
+    }
+
+    // The target list comes from the manager's node registry and excludes the
+    // node that owns the item.
+    loadDistributeNodes() {
+        const source = this.distributeTarget ? String(this.distributeTarget.item.node || "") : "";
         this.api.nodes((resp) => {
-            if (!this.alive) {
+            if (!this.alive || !this.distributeTarget) {
                 return;
             }
             const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
-            this.syncNodes = items.filter((node) => node && node.name && node.disabled !== true)
+            this.distributeNodes = items.filter((node) => node && node.name && node.disabled !== true)
                 .map((node) => ({
                     name: String(node.name),
                     state: node.status && node.status.state ? String(node.status.state) : "",
                 }));
-            this.fillSyncSelects();
+            this.fillDistributeTargets(source, "");
         }, (err) => {
-            if (!this.alive) {
+            if (!this.alive || !this.distributeTarget) {
                 return;
             }
-            this.syncNodes = [];
-            this.fillSyncSelects();
-            this.syncError(ClusterApi.reason(err || {}));
+            this.distributeNodes = [];
+            this.fillDistributeTargets(source, "");
+            this.distributeError(ClusterApi.reason(err || {}));
         });
     }
 
-    syncNodeLabel(node) {
+    distributeNodeLabel(node) {
         return node.state ? `${node.name} · ${node.state}` : node.name;
     }
 
-    // fillSyncSelects keeps a previously picked pair when it is still valid and
-    // otherwise defaults to the first two nodes.
-    fillSyncSelects() {
-        const source = $(this.id("#catalog-sync-source"));
-        const target = $(this.id("#catalog-sync-target"));
-        const previousSource = String(source.val() || "");
-        const previousTarget = String(target.val() || "");
-        source.empty();
+    fillDistributeTargets(sourceName, preferred) {
+        const target = $(this.id("#catalog-distribute-target"));
         target.empty();
-        if (this.syncNodes.length === 0) {
-            source.append(new Option(I18N.i("no ready nodes"), ""));
-            target.append(new Option(I18N.i("sync wait nodes"), ""));
-            this.syncSubmitEnabled(false);
-            return;
-        }
-        for (const node of this.syncNodes) {
-            source.append(new Option(this.syncNodeLabel(node), node.name));
-        }
-        const names = this.syncNodes.map((node) => node.name);
-        const picked = names.indexOf(previousSource) >= 0 ? previousSource : names[0];
-        source.val(picked);
-        this.fillSyncTargets(picked, previousTarget);
-    }
-
-    fillSyncTargets(sourceName, preferred) {
-        const target = $(this.id("#catalog-sync-target"));
-        target.empty();
-        const others = this.syncNodes.filter((node) => node.name !== sourceName);
+        const others = this.distributeNodes.filter((node) => node.name !== sourceName);
         for (const node of others) {
-            target.append(new Option(this.syncNodeLabel(node), node.name));
+            target.append(new Option(this.distributeNodeLabel(node), node.name));
         }
         if (others.length === 0) {
-            target.append(new Option(I18N.i("sync wait nodes"), ""));
-            this.syncSubmitEnabled(false);
+            target.append(new Option(I18N.i("distribute wait nodes"), ""));
+            this.distributeSubmitEnabled(false);
             return;
         }
         const names = others.map((node) => node.name);
         target.val(names.indexOf(preferred) >= 0 ? preferred : names[0]);
-        this.syncSubmitEnabled(true);
+        this.distributeSubmitEnabled(true);
     }
 
-    syncSubmitEnabled(enabled) {
-        const submit = $(this.id("#catalog-sync-submit"));
+    distributeSubmitEnabled(enabled) {
+        const submit = $(this.id("#catalog-distribute-submit"));
         if (submit.hasClass("d-none")) {
             return;
         }
         submit.prop("disabled", !enabled);
     }
 
-    syncError(message) {
-        const box = $(this.id("#catalog-sync-error"));
+    distributeError(message) {
+        const box = $(this.id("#catalog-distribute-error"));
         if (!message) {
             box.addClass("d-none").text("");
             return;
@@ -375,144 +402,154 @@ export class Catalog extends Container {
         box.removeClass("d-none").text(String(message));
     }
 
-    syncResourceValue(kind) {
-        return $(this.id(`#catalog-sync-${kind}`)).prop("checked") === true;
+    // distributeRequestBody selects exactly the clicked row: the manager copies only
+    // the resources whose names are listed, and a template also lists its
+    // image so the target can create the template. The datastore only applies
+    // when image bytes are copied.
+    distributeRequestBody(item, target) {
+        const tab = this.distributeTarget ? this.distributeTarget.tab : "";
+        const name = String(item.name || "");
+        const names = {};
+        const resources = [];
+        const image = tab === "templates" ? String(item.image || "").trim() : "";
+        if (image) {
+            resources.push("images");
+            names.images = [image];
+        }
+        resources.push(tab);
+        names[tab] = [name];
+        const body = {source: String(item.node || ""), target: target, resources: resources, names: names};
+        if (tab === "images" || tab === "templates") {
+            const datastore = String($(this.id("#catalog-distribute-datastore")).val() || "").trim();
+            if (datastore) {
+                body.datastore = datastore;
+            }
+        }
+        return body;
     }
 
-    submitSync() {
-        if (!this.writer) {
+    submitDistribute() {
+        const item = this.distributeTarget ? this.distributeTarget.item : null;
+        if (!this.writer || !item) {
             return;
         }
-        const source = String($(this.id("#catalog-sync-source")).val() || "");
-        const target = String($(this.id("#catalog-sync-target")).val() || "");
+        const source = String(item.node || "");
+        const target = String($(this.id("#catalog-distribute-target")).val() || "");
         if (!source || !target || source === target) {
-            this.syncError(I18N.i("sync select nodes"));
+            this.distributeError(I18N.i("distribute select target"));
             return;
         }
-        const resources = SYNC_RESOURCES.filter((kind) => this.syncResourceValue(kind));
-        if (resources.length === 0) {
-            this.syncError(I18N.i("sync select resources"));
-            return;
-        }
-        const names = {};
-        for (const kind of SYNC_RESOURCES) {
-            names[kind] = [];
-        }
-        const body = {source: source, target: target, resources: resources, names: names};
-        const datastore = String($(this.id("#catalog-sync-datastore")).val() || "").trim();
-        if (datastore) {
-            body.datastore = datastore;
-        }
-        this.syncError("");
-        $(this.id("#catalog-sync-form")).addClass("d-none");
-        $(this.id("#catalog-sync-progress")).removeClass("d-none");
-        $(this.id("#catalog-sync-stage")).text(I18N.i("sync in progress"));
-        $(this.id("#catalog-sync-percent")).text("0%");
-        $(this.id("#catalog-sync-submit")).prop("disabled", true);
-        $(this.id("#catalog-sync-close")).prop("disabled", true);
-        $(this.id("#catalog-sync-items")).empty();
-        $(this.id("#catalog-sync-summary")).addClass("d-none").text("");
-        this.api.syncCatalog(body, (resp) => {
+        const body = this.distributeRequestBody(item, target);
+        this.distributeError("");
+        $(this.id("#catalog-distribute-form")).addClass("d-none");
+        $(this.id("#catalog-distribute-progress")).removeClass("d-none");
+        $(this.id("#catalog-distribute-stage")).text(I18N.i("distribute in progress"));
+        $(this.id("#catalog-distribute-percent")).text("0%");
+        $(this.id("#catalog-distribute-submit")).prop("disabled", true);
+        $(this.id("#catalog-distribute-close")).prop("disabled", true);
+        $(this.id("#catalog-distribute-items")).empty();
+        $(this.id("#catalog-distribute-summary")).addClass("d-none").text("");
+        this.api.copyCatalog(body, (resp) => {
             if (!this.alive) {
                 return;
             }
             resp = resp || {};
             const taskId = String(resp.taskId || "");
             if (!taskId) {
-                this.syncFormError(I18N.i("failed"));
+                this.distributeFormError(I18N.i("failed"));
                 return;
             }
-            this.syncStarted = true;
-            this.syncTaskId = taskId;
-            $(this.id("#catalog-sync-task")).text(taskId);
-            this.startSyncPolling(taskId);
+            this.distributeStarted = true;
+            this.distributeTaskId = taskId;
+            $(this.id("#catalog-distribute-task")).text(taskId);
+            this.startDistributePolling(taskId);
         }, (err) => {
             if (!this.alive) {
                 return;
             }
-            this.syncFormError(ClusterApi.reason(err || {}));
+            this.distributeFormError(ClusterApi.reason(err || {}));
         });
     }
 
     // A request failure happens before a task exists: put the form back so the
     // operator can fix the selection, and keep the server message visible.
-    syncFormError(message) {
-        $(this.id("#catalog-sync-progress")).addClass("d-none");
-        $(this.id("#catalog-sync-form")).removeClass("d-none");
-        $(this.id("#catalog-sync-submit")).prop("disabled", false);
-        $(this.id("#catalog-sync-close")).prop("disabled", false);
-        this.syncError(message);
+    distributeFormError(message) {
+        $(this.id("#catalog-distribute-progress")).addClass("d-none");
+        $(this.id("#catalog-distribute-form")).removeClass("d-none");
+        $(this.id("#catalog-distribute-submit")).prop("disabled", false);
+        $(this.id("#catalog-distribute-close")).prop("disabled", false);
+        this.distributeError(message);
     }
 
-    startSyncPolling(taskId) {
-        this.stopSyncPolling();
+    startDistributePolling(taskId) {
+        this.stopDistributePolling();
         const tick = () => {
-            if (!this.alive || this.syncTaskId !== taskId) {
+            if (!this.alive || this.distributeTaskId !== taskId) {
                 return;
             }
             this.api.task(taskId, (task) => {
-                if (!this.alive || this.syncTaskId !== taskId) {
+                if (!this.alive || this.distributeTaskId !== taskId) {
                     return;
                 }
                 task = task || {};
-                this.renderSyncTask(task);
+                this.renderDistributeTask(task);
                 const state = String(task.state || "").toLowerCase();
                 if (state === "done" || state === "failed") {
-                    this.stopSyncPolling();
-                    this.finishSync();
+                    this.stopDistributePolling();
+                    this.finishDistribute();
                 }
             }, (err) => {
                 if (!this.alive) {
                     return;
                 }
-                this.stopSyncPolling();
-                this.syncError(ClusterApi.reason(err || {}));
-                $(this.id("#catalog-sync-submit")).prop("disabled", false);
-                $(this.id("#catalog-sync-close")).prop("disabled", false);
+                this.stopDistributePolling();
+                this.distributeError(ClusterApi.reason(err || {}));
+                $(this.id("#catalog-distribute-submit")).prop("disabled", false);
+                $(this.id("#catalog-distribute-close")).prop("disabled", false);
             });
         };
-        this.syncTimer = window.setInterval(tick, 1000);
+        this.distributeTimer = window.setInterval(tick, 1000);
         tick();
     }
 
-    stopSyncPolling() {
-        if (this.syncTimer) {
-            window.clearInterval(this.syncTimer);
-            this.syncTimer = 0;
+    stopDistributePolling() {
+        if (this.distributeTimer) {
+            window.clearInterval(this.distributeTimer);
+            this.distributeTimer = 0;
         }
     }
 
-    renderSyncTask(task) {
+    renderDistributeTask(task) {
         const state = String(task.state || "").toLowerCase();
         const progress = Math.max(0, Math.min(100, Number(task.progress) || 0));
-        $(this.id("#catalog-sync-stage")).text(syncStageLabel(task.stage, state));
-        $(this.id("#catalog-sync-percent")).text(`${progress}%`);
-        $(this.id("#catalog-sync-bar"))
+        $(this.id("#catalog-distribute-stage")).text(distributeStageLabel(task.stage, state));
+        $(this.id("#catalog-distribute-percent")).text(`${progress}%`);
+        $(this.id("#catalog-distribute-bar"))
             .css("width", `${progress}%`)
             .attr("aria-valuenow", String(progress))
             .toggleClass("bg-danger", state === "failed")
             .toggleClass("bg-info", state !== "failed");
         if (task.target) {
-            $(this.id("#catalog-sync-task")).attr("title", String(task.target));
+            $(this.id("#catalog-distribute-task")).attr("title", String(task.target));
         }
         const items = Array.isArray(task.items) ? task.items : [];
-        this.renderSyncItems(items);
+        this.renderDistributeItems(items);
         if (state === "done" || state === "failed") {
-            this.renderSyncSummary(items, task);
+            this.renderDistributeSummary(items, task);
         }
     }
 
     // Items are data, not markup: escape before injecting and colour the status
     // badge from the same status word the summary counts.
-    renderSyncItems(items) {
-        const box = $(this.id("#catalog-sync-items"));
+    renderDistributeItems(items) {
+        const box = $(this.id("#catalog-distribute-items"));
         if (!items || items.length === 0) {
             box.empty();
             return;
         }
         box.html(items.map((item) => {
             const text = String(item == null ? "" : item);
-            const status = syncItemStatus(text);
+            const status = distributeItemStatus(text);
             const tone = status === "failed" ? "badge-danger"
                 : status === "skipped" ? "badge-secondary" : "badge-success";
             const badge = status ? `<span class="badge ${tone} mr-2">${escapeHtml(I18N.i(status))}</span>` : "";
@@ -521,10 +558,10 @@ export class Catalog extends Container {
         }).join(""));
     }
 
-    syncCounts(items) {
+    distributeCounts(items) {
         const counts = {created: 0, skipped: 0, failed: 0};
         for (const item of items || []) {
-            const status = syncItemStatus(item);
+            const status = distributeItemStatus(item);
             if (status) {
                 counts[status] += 1;
             }
@@ -532,15 +569,15 @@ export class Catalog extends Container {
         return counts;
     }
 
-    renderSyncSummary(items, task) {
-        const counts = this.syncCounts(items);
+    renderDistributeSummary(items, task) {
+        const counts = this.distributeCounts(items);
         const state = String(task.state || "").toLowerCase();
-        const text = I18N.i("sync result")
+        const text = I18N.i("distribute result")
             .replace("{created}", String(counts.created))
             .replace("{skipped}", String(counts.skipped))
             .replace("{failed}", String(counts.failed));
         const bad = state === "failed" || counts.failed > 0;
-        const box = $(this.id("#catalog-sync-summary"));
+        const box = $(this.id("#catalog-distribute-summary"));
         box.removeClass("d-none alert-success alert-warning")
             .addClass(bad ? "alert-warning" : "alert-success")
             .text(text);
@@ -551,27 +588,28 @@ export class Catalog extends Container {
         }
     }
 
-    finishSync() {
-        this.syncTaskId = "";
-        $(this.id("#catalog-sync-submit")).addClass("d-none").prop("disabled", false);
-        $(this.id("#catalog-sync-close")).prop("disabled", false);
+    finishDistribute() {
+        this.distributeTaskId = "";
+        $(this.id("#catalog-distribute-submit")).addClass("d-none").prop("disabled", false);
+        $(this.id("#catalog-distribute-close")).prop("disabled", false);
     }
 
-    closeSync() {
-        this.stopSyncPolling();
-        hideModal($(this.id("#catalog-sync-modal")));
+    closeDistribute() {
+        this.stopDistributePolling();
+        hideModal($(this.id("#catalog-distribute-modal")));
     }
 
     // Closing the dialog (Close button, X or programmatic hide) ends the poll
     // and, once a task was submitted, refreshes the aggregated table and the
     // rail counters so the new catalog state is visible everywhere.
-    afterSyncClosed() {
-        this.stopSyncPolling();
-        if (!this.syncStarted) {
+    afterDistributeClosed() {
+        this.stopDistributePolling();
+        this.distributeTarget = null;
+        if (!this.distributeStarted) {
             return;
         }
-        this.syncStarted = false;
-        this.syncTaskId = "";
+        this.distributeStarted = false;
+        this.distributeTaskId = "";
         document.dispatchEvent(new Event("polarstar:stats"));
         this.load();
     }
@@ -632,6 +670,9 @@ export class Catalog extends Container {
                 <i class="bi bi-key" aria-hidden="true"></i>${escapeHtml(I18N.i("download public key"))}
             </a>`);
         }
+        items.push(`<button type="button" class="dropdown-item" data-action="distribute">
+            <i class="bi bi-arrow-left-right" aria-hidden="true"></i>${escapeHtml(I18N.i("distribute"))}
+        </button>`);
         items.push(`<button type="button" class="dropdown-item text-danger" data-action="delete">
             <i class="bi bi-trash" aria-hidden="true"></i>${escapeHtml(I18N.i("delete"))}
         </button>`);
@@ -899,21 +940,27 @@ export class Catalog extends Container {
                 download="${escapeAttr(item.name + ".pub")}">
                 <i class="bi bi-key" aria-hidden="true"></i>${escapeHtml(I18N.i("download public key"))}</a>`);
         }
+        actions.push(`<button type="button" class="btn btn-outline-info btn-sm" data-detail-action="distribute">
+            <i class="bi bi-arrow-left-right" aria-hidden="true"></i>${escapeHtml(I18N.i("distribute"))}</button>`);
         actions.push(`<button type="button" class="btn btn-outline-danger btn-sm" data-detail-action="delete">
             <i class="bi bi-trash" aria-hidden="true"></i>${escapeHtml(I18N.i("delete"))}</button>`);
         return actions.join(" ");
     }
 
-    // Delete reuses the row-menu confirmation: close the read-only dialog first
-    // so the remove dialog is the only modal on screen.
+    // Distribute and delete both act on the row whose detail is open: close the
+    // read-only dialog first so the action dialog is the only modal on screen.
     onDetailAction(action) {
         const item = this.detailItem;
-        if (!this.writer || !item || action !== "delete") {
+        if (!this.writer || !item || (action !== "delete" && action !== "distribute")) {
             return;
         }
         const node = String(item.node || "");
         const name = String(item.name || "");
         this.closeDetail();
+        if (action === "distribute") {
+            this.openDistribute(node, name);
+            return;
+        }
         this.openRemove(node, name);
     }
 
@@ -1635,7 +1682,7 @@ export class Catalog extends Container {
     destroy() {
         this.alive = false;
         this.seq = 0;
-        this.stopSyncPolling();
+        this.stopDistributePolling();
         window.removeEventListener("hashchange", this.onHash);
     }
 
@@ -1653,10 +1700,6 @@ export class Catalog extends Container {
                         </span>
                     </div>
                     <span id="catalog-add" class="d-flex align-items-center flex-shrink-0"></span>
-                    ${this.writer ? `<button id="catalog-sync" type="button"
-                            class="btn btn-outline-info btn-sm flex-shrink-0 ml-2">
-                        <i class="bi bi-arrow-left-right" aria-hidden="true"></i>{{'sync' | i}}
-                    </button>` : ""}
                 </div>
             </div>
             <div class="card-body">
@@ -1684,77 +1727,54 @@ export class Catalog extends Container {
                 </div>
             </div>
         </div>
-        ${this.writer ? `<div id="catalog-sync-modal" class="modal fade" tabindex="-1" role="dialog"
-             aria-hidden="true" aria-labelledby="catalog-sync-title">
+        ${this.writer ? `<div id="catalog-distribute-modal" class="modal fade" tabindex="-1" role="dialog"
+             aria-hidden="true" aria-labelledby="catalog-distribute-title">
             <div class="modal-dialog modal-dialog-centered" role="document">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h5 class="modal-title" id="catalog-sync-title">{{'sync catalog' | i}}</h5>
+                        <h5 class="modal-title" id="catalog-distribute-title">{{'distribute' | i}}</h5>
                         <button type="button" class="close" data-dismiss="modal"
                                 aria-label="{{'close' | i}}"><span aria-hidden="true">&times;</span></button>
                     </div>
                     <div class="modal-body">
-                        <p class="text-muted small">{{'sync catalog description' | i}}</p>
-                        <div id="catalog-sync-error" class="alert alert-danger d-none py-2" role="alert"></div>
-                        <div id="catalog-sync-form">
-                            <div class="form-row">
-                                <div class="form-group col">
-                                    <label for="catalog-sync-source">{{'source node' | i}}</label>
-                                    <select id="catalog-sync-source" class="form-control form-control-sm"></select>
-                                </div>
-                                <div class="form-group col">
-                                    <label for="catalog-sync-target">{{'target node' | i}}</label>
-                                    <select id="catalog-sync-target" class="form-control form-control-sm"></select>
-                                </div>
-                            </div>
+                        <p class="text-muted small">{{'distribute item description' | i}}</p>
+                        <div id="catalog-distribute-error" class="alert alert-danger d-none py-2" role="alert"></div>
+                        <div id="catalog-distribute-form">
+                            <div id="catalog-distribute-item" class="mb-3"></div>
                             <div class="form-group">
-                                <label>{{'resources' | i}}</label>
-                                <div class="d-flex align-items-center mb-1">
-                                    <input id="catalog-sync-secrets" type="checkbox" class="mr-2"
-                                           data-sync-resource="secrets" checked>
-                                    <label class="mb-0" for="catalog-sync-secrets">{{'deploy keys' | i}}</label>
-                                </div>
-                                <div class="d-flex align-items-center mb-1">
-                                    <input id="catalog-sync-images" type="checkbox" class="mr-2"
-                                           data-sync-resource="images" checked>
-                                    <label class="mb-0" for="catalog-sync-images">{{'registered images' | i}}</label>
-                                </div>
-                                <div class="d-flex align-items-center">
-                                    <input id="catalog-sync-templates" type="checkbox" class="mr-2"
-                                           data-sync-resource="templates" checked>
-                                    <label class="mb-0" for="catalog-sync-templates">{{'guest templates' | i}}</label>
-                                </div>
-                                <small class="form-text text-muted">{{'sync catalog order hint' | i}}</small>
+                                <label for="catalog-distribute-target">{{'target node' | i}}</label>
+                                <select id="catalog-distribute-target" class="form-control form-control-sm"></select>
                             </div>
-                            <div class="form-group mb-0">
-                                <label for="catalog-sync-datastore">{{'target datastore' | i}}</label>
-                                <input id="catalog-sync-datastore" type="text"
+                            <div id="catalog-distribute-datastore-group" class="form-group mb-0">
+                                <label for="catalog-distribute-datastore">{{'target datastore' | i}}</label>
+                                <input id="catalog-distribute-datastore" type="text"
                                        class="form-control form-control-sm" autocomplete="off"
-                                       placeholder="{{'target datastore hint' | i}}">
+                                       placeholder="datastore@01">
+                                <small class="form-text text-muted">{{'target datastore hint' | i}}</small>
                             </div>
                         </div>
-                        <div id="catalog-sync-progress" class="d-none">
+                        <div id="catalog-distribute-progress" class="d-none">
                             <div class="progress" style="height:8px">
-                                <div id="catalog-sync-bar" class="progress-bar bg-info" role="progressbar"
+                                <div id="catalog-distribute-bar" class="progress-bar bg-info" role="progressbar"
                                      style="width:0%" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"></div>
                             </div>
                             <div class="d-flex justify-content-between align-items-center mt-1">
-                                <span id="catalog-sync-stage" class="text-muted small">—</span>
-                                <span id="catalog-sync-percent" class="text-muted small">0%</span>
+                                <span id="catalog-distribute-stage" class="text-muted small">—</span>
+                                <span id="catalog-distribute-percent" class="text-muted small">0%</span>
                             </div>
                             <div class="mt-2 small">
                                 <span class="text-muted">{{'task' | i}}</span>
-                                <span id="catalog-sync-task" class="res-code">—</span>
+                                <span id="catalog-distribute-task" class="res-code">—</span>
                             </div>
-                            <div id="catalog-sync-items" class="mt-2 small"></div>
-                            <div id="catalog-sync-summary" class="alert d-none mt-2 mb-0 py-2" role="status"></div>
+                            <div id="catalog-distribute-items" class="mt-2 small"></div>
+                            <div id="catalog-distribute-summary" class="alert d-none mt-2 mb-0 py-2" role="status"></div>
                         </div>
                     </div>
                     <div class="modal-footer">
-                        <button id="catalog-sync-close" type="button"
+                        <button id="catalog-distribute-close" type="button"
                                 class="btn btn-outline-dark btn-sm">{{'close' | i}}</button>
-                        <button id="catalog-sync-submit" type="button"
-                                class="btn btn-outline-info btn-sm">{{'sync' | i}}</button>
+                        <button id="catalog-distribute-submit" type="button"
+                                class="btn btn-outline-info btn-sm">{{'distribute' | i}}</button>
                     </div>
                 </div>
             </div>

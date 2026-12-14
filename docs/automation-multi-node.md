@@ -486,7 +486,7 @@ Phase B/C 目标：
 
 规则：目录/密钥**不做隐式复制**（放置时不会为创建环境自动搬镜像/密钥）。Phase A 的目录检查是**尽力而为**（选节点时优先命中 catalog，但最终以节点创建结果为准）；Phase B/C 收敛为「预检失败得早、错误可读」，任务错误里带 `node` 与缺失资源名，便于运维预置。
 
-显式复制由 **Catalog 同步**提供（2026-12-13）：`POST /api/v1/cluster/catalog/sync` 把 deploy key / image / template 从一个 node 复制到另一个 node，只补缺、不覆盖、幂等，作为「节点目录/密钥不一致」的运维手段；它不改变放置逻辑，也不做后台自动同步。需要源与目标节点都运行含该能力的版本（旧节点逐项返回 `capability_missing`）。
+显式复制由 **Catalog 分发**提供（2026-12-13 的 catalog sync，接口已更名为 `POST /api/v1/cluster/catalog/copy`）：把 deploy key / image / template 从一个 node 复制到另一个 node，只补缺、不覆盖、幂等，作为「节点目录/密钥不一致」的运维手段；它不改变放置逻辑，也不做后台自动同步。需要源与目标节点都运行含该能力的版本（旧节点逐项返回 `capability_missing`）。
 
 ## 9. 安全与审计
 

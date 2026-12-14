@@ -117,15 +117,15 @@ function auditRows(params) {
 
 const chromeFlags = process.env.LIGHTSTAR_TEST_CHROME_NO_SANDBOX ? ["--no-sandbox"] : [];
 const requests = [];
-// Catalog sync: the POST starts one cluster task and the dialog polls it. The
-// mock reports it running twice with a partial item list, then done, so both
+// Catalog distribute: the POST starts one cluster task and the dialog polls it.
+// The mock reports it running twice with a partial item list, then done, so both
 // the progress view and the final created/skipped/failed summary are exercised.
-let syncPolls = 0;
-const syncRunningItems = [
+let copyPolls = 0;
+const copyRunningItems = [
     "secret/deploy-a: created",
     "image/ubuntu: skipped (already exists)",
 ];
-const syncDoneItems = syncRunningItems.concat([
+const copyDoneItems = copyRunningItems.concat([
     "template/tpl: failed: image ubuntu not present on target",
 ]);
 const mime = {".js": "text/javascript", ".css": "text/css", ".json": "application/json",
@@ -172,12 +172,12 @@ const server = createServer(async (req, res) => {
     // audit badge).
     if (role === "guest" && (pathname === "/api/user" || pathname === "/api/v1/token" ||
             pathname === "/api/audit" || pathname.startsWith("/api/audit/") ||
-            pathname === "/api/v1/cluster/catalog/sync")) {
+            pathname === "/api/v1/cluster/catalog/copy")) {
         reply(res, {error: {code: "forbidden", message: "administrator access required"}}, 403);
         return;
     }
-    if (pathname === "/api/v1/cluster/catalog/sync" && req.method === "POST") {
-        syncPolls = 0;
+    if (pathname === "/api/v1/cluster/catalog/copy" && req.method === "POST") {
+        copyPolls = 0;
         const payload = JSON.parse(body || "{}");
         // An unknown target datastore is rejected before the task is created;
         // the dialog must show the manager message and keep the form usable.
@@ -186,7 +186,7 @@ const server = createServer(async (req, res) => {
                 message: "datastore bad-store does not exist on node-b"}}, 422);
             return;
         }
-        reply(res, {taskId: "ct-sync-1", source: payload.source, target: payload.target,
+        reply(res, {taskId: "ct-copy-1", source: payload.source, target: payload.target,
             state: "pending"}, 202);
         return;
     }
@@ -271,20 +271,32 @@ const server = createServer(async (req, res) => {
         return;
     }
     if (pathname === "/api/v1/cluster/datastores/store-a/stats") {
-        reply(res, {points: [], start: 0, end: 0, step: 30});
+        // The sparkline asks for 1h; the zoom dialog can ask for 6h/24h and
+        // gets a coarser series, exactly like the node's downsampling.
+        const range = url.searchParams.get("range") || "1h";
+        const step = range === "24h" ? 300 : range === "6h" ? 60 : 30;
+        const end = 1765600000;
+        reply(res, {name: "store-a", capacity: 1000, used: 600, available: 400, pct: 60,
+            start: end - 3600, end, step, points: [
+                {t: end - 2 * step, used: 550, pct: 55},
+                {t: end - step, used: 600, pct: 60},
+            ]});
         return;
     }
     if (pathname === "/api/v1/cluster/datastores/store-a/volumes") {
         if (url.searchParams.get("directory") === "dir-1") {
             reply(res, {metadata: meta(), items: [
-                {name: "nested.img", type: "file", capacity: 104857600, allocation: 52428800},
+                {name: "nested.img", type: "file", capacity: 104857600, allocation: 52428800,
+                    modifiedAt: "2026-12-13T08:30:00+08:00"},
             ]});
             return;
         }
         reply(res, {metadata: meta(), items: [
-            {name: "dir-1", type: "dir"},
-            {name: "vol-1", type: "file", capacity: 104857600, allocation: 52428800},
-            {name: "vol-2", type: "file", capacity: 209715200, allocation: 104857600},
+            {name: "dir-1", type: "dir", modifiedAt: "2026-12-12T09:00:00+08:00"},
+            {name: "vol-1", type: "file", capacity: 104857600, allocation: 52428800,
+                modifiedAt: "2026-12-13T10:00:00+08:00"},
+            {name: "vol-2", type: "file", capacity: 209715200, allocation: 104857600,
+                modifiedAt: "2026-12-13T11:15:00+08:00"},
         ]});
         return;
     }
@@ -361,10 +373,17 @@ const server = createServer(async (req, res) => {
             {ipAddr: "192.168.122.10", mac: "52:54:00:00:00:01", hostname: "db-1", prefix: 24, type: 0},
         ]});
         return;
-    case "/api/v1/cluster/networks/net-a/stats":
+    case "/api/v1/cluster/networks/net-a/stats": {
+        const range = url.searchParams.get("range") || "1h";
+        const step = range === "24h" ? 300 : range === "6h" ? 60 : 30;
+        const end = 1765600000;
         reply(res, {ports: {total: 1, active: 1}, leases: {used: 1, pool: 100},
-            rx: 1024, tx: 2048, points: [], start: 0, end: 0, step: 30});
+            rx: 1024, tx: 2048, start: end - 3600, end, step, points: [
+                {t: end - 2 * step, rx: 512, tx: 1024},
+                {t: end - step, rx: 1024, tx: 2048},
+            ]});
         return;
+    }
     case "/api/v1/cluster/environments/env-1":
         reply(res, {managed: true, name: "env-1", node: "node-a", owner: "alice",
             template: "ubuntu-24.04", state: "ready", taskId: "t-1", clone: "linked",
@@ -397,16 +416,16 @@ const server = createServer(async (req, res) => {
     case "/api/v1/cluster/tasks/t-1":
         reply(res, {id: "t-1", state: "done", progress: 100});
         return;
-    case "/api/v1/cluster/tasks/ct-sync-1": {
-        syncPolls += 1;
-        const done = syncPolls >= 3;
+    case "/api/v1/cluster/tasks/ct-copy-1": {
+        copyPolls += 1;
+        const done = copyPolls >= 3;
         reply(res, {
-            id: "ct-sync-1", op: "cluster.catalog.sync", target: "node-a -> node-b",
+            id: "ct-copy-1", op: "cluster.catalog.copy", target: "node-a -> node-b",
             state: done ? "done" : "running",
             stage: done ? "done" : "images",
             progress: done ? 100 : 40,
             errorCode: done ? "partial_failure" : "",
-            items: done ? syncDoneItems : syncRunningItems,
+            items: done ? copyDoneItems : copyRunningItems,
         });
         return;
     }
@@ -718,6 +737,32 @@ try {
     await evaluate("location.hash = '#/datastores/node-a/store-a'");
     await waitFor("$('#ds-volume-body tr[data-volume]').length === 3");
     await check("the volume batch bar starts hidden", `$('#ds-volume-batch').hasClass('d-none')`);
+    await check("the volume table shows a modified date per row", `
+        $('#ds-volume-head th').last().text() === 'Modified at' &&
+        $('#ds-volume-body tr[data-volume="vol-1"] td').length === 6 &&
+        $('#ds-volume-body tr[data-volume="vol-1"]').text().includes('2026-12-13') &&
+        $('#ds-volume-body tr[data-volume="dir-1"]').text().includes('2026-12-12')`);
+    // The search box narrows the loaded listing by name, type or date; a
+    // filtered repaint clears the selection so a hidden row cannot be deleted.
+    await evaluate("$('#ds-volume-filter').val('vol-2').trigger('input')");
+    await check("volume search narrows the listing by name", `
+        $('#ds-volume-body tr[data-volume]').length === 1 &&
+        $('#ds-volume-body tr[data-volume="vol-2"]').length === 1`);
+    await click("#ds-volume-all");
+    await check("select-all only covers the visible rows", `
+        $('#ds-volume-count').text() === '1 selected'`);
+    await evaluate("$('#ds-volume-filter').val('2026-12-12').trigger('input')");
+    await check("volume search matches the modified date and clears the selection", `
+        $('#ds-volume-body tr[data-volume]').length === 1 &&
+        $('#ds-volume-body tr').text().includes('dir-1') &&
+        $('#ds-volume-batch').hasClass('d-none')`);
+    await evaluate("$('#ds-volume-filter').val('nope').trigger('input')");
+    await check("volume search shows the empty state", `
+        $('#ds-volume-body tr[data-volume]').length === 0 &&
+        $('#ds-volume-body').text().includes('No matching entries')`);
+    await evaluate("$('#ds-volume-filter').val('').trigger('input')");
+    await waitFor("$('#ds-volume-body tr[data-volume]').length === 3 && $('#ds-volume-batch').hasClass('d-none')");
+    console.log("PASS volume search narrows by name and date and clears the selection");
     await click("#ds-volume-all");
     await check("volume select-all drives the batch bar", `
         $('#ds-volume-count').text() === '3 selected' &&
@@ -1054,7 +1099,7 @@ try {
     await waitFor("$('#net-title').text() === 'net-a' && " +
         "$('#net-port-body').text().includes('db-1') && " +
         "$('[data-net-rx]').text() === '1.00 KiB/s' && " +
-        "$('[data-net-spark-plot] .line-spark-empty').length === 1");
+        "$('[data-net-spark-plot] .line-spark').length === 1");
     await check("network detail renders the configuration and live counters", `
         $('#net-subtitle').text() === 'virbr0 · nat' &&
         $('#net-state').attr('data-state') === 'active' &&
@@ -1063,7 +1108,44 @@ try {
         $('[data-net-leases]').text() === '1' &&
         $('[data-net-rx]').text() === '1.00 KiB/s' &&
         $('[data-net-tx]').text() === '2.00 KiB/s' &&
-        $('[data-net-spark-plot] .line-spark-empty').length === 1`);
+        $('[data-net-spark-plot] .line-spark').length === 1`);
+    // The traffic tile is a card like the bridge tile and opens the full chart:
+    // axes, hover values and a 1h/6h/24h range switch that re-reads the node.
+    await check("the traffic summary is a clickable card", `
+        $('#net-traffic-tile').hasClass('res-metric') &&
+        $('#net-traffic-tile').hasClass('res-metric-button') &&
+        $('#net-traffic-tile').attr('title') === 'Click to enlarge' &&
+        $('#net-traffic-tile .line-spark').length === 1`);
+    await click("#net-traffic-tile");
+    await waitFor("$('#metric-zoom-modal').hasClass('show') && " +
+        "$('#metric-zoom-modal .line-chart-frame').length === 1");
+    await check("the traffic card opens the full monitoring chart", `
+        $('#metric-zoom-title').text().includes('Traffic') &&
+        $('#metric-zoom-title').text().includes('net-a') &&
+        $('#metric-zoom-modal .line-chart-frame svg').length === 1 &&
+        $('#metric-zoom-modal .line-chart-tick').length > 4 &&
+        $('#metric-zoom-modal .line-chart-line').length === 2 &&
+        $('#metric-zoom-modal .modal-dialog').outerWidth() > 900 &&
+        $('#metric-zoom-modal [data-metric-range]').length === 3 &&
+        $('#metric-zoom-modal [data-metric-range="1h"]').hasClass('active') &&
+        $('#metric-zoom-modal [data-metric-meta]').text().includes('1.00 KiB/s')`);
+    {
+        const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/cluster/networks/net-a/stats");
+        await click('#metric-zoom-modal [data-metric-range="24h"]');
+        const tally = await waitRequests((items) => count(items,
+            "GET", "/api/v1/cluster/networks/net-a/stats") > before, "24h traffic stats");
+        assert.ok(tally.some((item) => item.path.includes("/networks/net-a/stats?node=node-a&range=24h")),
+            JSON.stringify(tally.map((item) => item.path)));
+    }
+    await check("the range switch keeps the chart and marks the new range", `
+        $('#metric-zoom-modal [data-metric-range="24h"]').hasClass('active') &&
+        $('#metric-zoom-modal [data-metric-range="1h"]').hasClass('active') === false &&
+        $('#metric-zoom-modal .line-chart-frame').length === 1 &&
+        $('#metric-zoom-modal .line-chart-line').length === 2`);
+    await click('#metric-zoom-modal [data-metric-close]');
+    await waitFor("$('#metric-zoom-modal').length === 0");
+
     await click("#net-ports-tab");
     await waitFor("$('#net-ports').hasClass('show')");
     await check("network detail lists the ports", `
@@ -1116,7 +1198,7 @@ try {
     await evaluate("location.hash = '#/datastores/node-a/store-a'");
     await waitFor("$('#ds-title').text() === 'store-a' && " +
         "$('#ds-body').text().includes('Usage trend') && " +
-        "$('[data-ds-spark-plot] .line-spark-empty').length === 1");
+        "$('[data-ds-spark-plot] .line-spark').length === 1");
     await check("datastore detail shows capacity, usage and the trend placeholder", `
         $('#ds-subtitle').text() === 'dir · node-a' &&
         $('#ds-state').attr('data-state') === 'running' &&
@@ -1124,7 +1206,32 @@ try {
         $('#ds-overview').text().includes('600.00B') &&
         $('#ds-overview').text().includes('400.00B') &&
         $('#ds-overview').text().includes('60.0%') &&
-        $('[data-ds-spark-plot] .line-spark-empty').length === 1`);
+        $('[data-ds-spark-plot] .line-spark').length === 1`);
+    await check("the usage trend is a clickable card in the tile row", `
+        $('#ds-trend-tile').hasClass('res-metric') &&
+        $('#ds-trend-tile').hasClass('res-metric-button') &&
+        $('#ds-trend-tile .line-spark').length === 1 &&
+        $('#ds-trend-tile .res-metric-value').text() === '60.0%'`);
+    await click("#ds-trend-tile");
+    await waitFor("$('#metric-zoom-modal').hasClass('show') && " +
+        "$('#metric-zoom-modal .line-chart-frame').length === 1");
+    await check("the usage trend card opens the full chart with axes", `
+        $('#metric-zoom-title').text().includes('Usage trend') &&
+        $('#metric-zoom-title').text().includes('store-a') &&
+        $('#metric-zoom-modal .line-chart-frame svg').length === 1 &&
+        $('#metric-zoom-modal .line-chart-tick').length > 4 &&
+        $('#metric-zoom-modal [data-metric-meta]').text().includes('600 B')`);
+    {
+        const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/cluster/datastores/store-a/stats");
+        await click('#metric-zoom-modal [data-metric-range="6h"]');
+        const tally = await waitRequests((items) => count(items,
+            "GET", "/api/v1/cluster/datastores/store-a/stats") > before, "6h usage stats");
+        assert.ok(tally.some((item) => item.path.includes("/datastores/store-a/stats?node=node-a&range=6h")),
+            JSON.stringify(tally.map((item) => item.path)));
+    }
+    await click('#metric-zoom-modal [data-metric-close]');
+    await waitFor("$('#metric-zoom-modal').length === 0");
     {
         const statsBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
             "GET", "/api/v1/cluster/datastores/store-a/stats");
@@ -1270,110 +1377,165 @@ try {
         $('#catalog-body').text().includes('ci-key')`);
     console.log("PASS Catalog aggregates resources with node columns");
 
-    // ---- catalog sync (administrator) ------------------------------------
-    // A cluster writer copies deploy keys, images and templates from one node
-    // to another; the dialog follows the cluster task and summarises the
-    // per-item outcome before closing.
-    await check("Catalog shows the Sync action to a writer", `
-        $('#catalog-sync').length === 1 && $('#catalog-sync').text().includes('Sync')`);
-    await click("#catalog-sync");
-    await waitFor("$('#catalog-sync-modal').hasClass('show') && " +
-        "$('#catalog-sync-source option').length === 2 && $('#catalog-sync-target option').length === 1");
-    await check("Sync dialog offers source, target and every resource", `
-        $('#catalog-sync-source option').length === 2 &&
-        $('#catalog-sync-target option').length === 1 &&
-        $('#catalog-sync-source').val() === 'node-a' &&
-        $('#catalog-sync-target').val() === 'node-b' &&
-        $('#catalog-sync-secrets').prop('checked') === true &&
-        $('#catalog-sync-images').prop('checked') === true &&
-        $('#catalog-sync-templates').prop('checked') === true &&
-        $('#catalog-sync-datastore').length === 1 &&
-        $('#catalog-sync-submit').prop('disabled') === false`);
-    await evaluate("$('#catalog-sync-datastore').val('store-b')");
-    await click("#catalog-sync-submit");
+    // ---- catalog distribute (administrator) ------------------------------------
+    // Distribute is a per-row action: the deploy key, image or template that
+    // was clicked copies itself from the node that owns it to one other node,
+    // and a guest template also carries the image it references. The dialog
+    // follows the cluster task and summarises the per-item outcome before
+    // closing.
+    await check("the catalog page has no page-level Distribute action", `
+        $('#catalog-page-card .card-header').text().indexOf('Distribute') < 0 &&
+        $('#catalog-distribute-source').length === 0 &&
+        $('#catalog-distribute-secrets').length === 0`);
+    await click("#catalog-body tr:first-child .table-row-more");
+    await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
+    await check("a deploy key row offers Distribute next to download and delete", `
+        $('#catalog-body tr:first-child [data-action=distribute]').length === 1 &&
+        $('#catalog-body tr:first-child [data-action=download-public-key]').length === 1 &&
+        $('#catalog-body tr:first-child [data-action=delete]').length === 1 &&
+        $('#catalog-body tr:first-child [data-action=distribute]').text().includes('Distribute')`);
+    await click("#catalog-body tr:first-child [data-action=distribute]");
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') && " +
+        "$('#catalog-distribute-target option').length === 1");
+    await check("the distribute dialog names the clicked deploy key and its source node", `
+        $('#catalog-distribute-title').text() === 'Distribute deploy key' &&
+        $('#catalog-distribute-item').text().includes('ci-key') &&
+        $('#catalog-distribute-item').text().includes('node-a') &&
+        $('#catalog-distribute-target option').length === 1 &&
+        $('#catalog-distribute-target').val() === 'node-b' &&
+        $('#catalog-distribute-datastore-group').hasClass('d-none') &&
+        $('#catalog-distribute-submit').prop('disabled') === false`);
+    await click("#catalog-distribute-submit");
     {
         const tally = await waitRequests((items) => items.some((item) =>
-            item.method === "POST" && item.path === "/api/v1/cluster/catalog/sync"),
-            "catalog sync POST");
+            item.method === "POST" && item.path === "/api/v1/cluster/catalog/copy"),
+            "catalog copy POST");
         const post = tally.find((item) =>
-            item.method === "POST" && item.path === "/api/v1/cluster/catalog/sync");
+            item.method === "POST" && item.path === "/api/v1/cluster/catalog/copy");
         const payload = JSON.parse(post.body);
         assert.equal(payload.source, "node-a");
         assert.equal(payload.target, "node-b");
-        assert.deepEqual(payload.resources, ["secrets", "images", "templates"]);
-        assert.deepEqual(payload.names, {secrets: [], images: [], templates: []});
-        assert.equal(payload.datastore, "store-b");
+        assert.deepEqual(payload.resources, ["secrets"]);
+        assert.deepEqual(payload.names, {secrets: ["ci-key"]});
+        assert.equal(payload.datastore, undefined);
     }
-    console.log("PASS catalog sync posts the selected nodes and resources");
-    await waitFor("!$('#catalog-sync-progress').hasClass('d-none') && " +
-        "$('#catalog-sync-items').text().includes('image/ubuntu: skipped (already exists)')");
-    await check("Sync dialog follows the running task progress", `
-        $('#catalog-sync-form').hasClass('d-none') &&
-        $('#catalog-sync-task').text() === 'ct-sync-1' &&
-        $('#catalog-sync-bar').attr('aria-valuenow') === '40' &&
-        $('#catalog-sync-percent').text() === '40%' &&
-        $('#catalog-sync-stage').text() === 'Images' &&
-        $('#catalog-sync-items').text().includes('secret/deploy-a: created') &&
-        $('#catalog-sync-submit').prop('disabled') === true &&
-        $('#catalog-sync-close').prop('disabled') === true`);
-    await waitFor("!$('#catalog-sync-summary').hasClass('d-none') && " +
-        "$('#catalog-sync-summary').text().includes('1 created')");
-    await check("Sync dialog shows the final summary and re-enables Close", `
-        $('#catalog-sync-bar').attr('aria-valuenow') === '100' &&
-        $('#catalog-sync-percent').text() === '100%' &&
-        $('#catalog-sync-stage').text() === 'Done' &&
-        $('#catalog-sync-items').text().includes('template/tpl: failed') &&
-        $('#catalog-sync-summary').hasClass('alert-warning') &&
-        $('#catalog-sync-summary').text() === '1 created · 1 skipped · 1 failed' &&
-        $('#catalog-sync-submit').hasClass('d-none') &&
-        $('#catalog-sync-close').prop('disabled') === false`);
-    console.log("PASS catalog sync renders the task items and the created/skipped/failed summary");
+    console.log("PASS a row distribute posts only the clicked deploy key");
+    await waitFor("!$('#catalog-distribute-progress').hasClass('d-none') && " +
+        "$('#catalog-distribute-items').text().includes('image/ubuntu: skipped (already exists)')");
+    await check("Distribute dialog follows the running task progress", `
+        $('#catalog-distribute-form').hasClass('d-none') &&
+        $('#catalog-distribute-task').text() === 'ct-copy-1' &&
+        $('#catalog-distribute-bar').attr('aria-valuenow') === '40' &&
+        $('#catalog-distribute-percent').text() === '40%' &&
+        $('#catalog-distribute-stage').text() === 'Images' &&
+        $('#catalog-distribute-items').text().includes('secret/deploy-a: created') &&
+        $('#catalog-distribute-submit').prop('disabled') === true &&
+        $('#catalog-distribute-close').prop('disabled') === true`);
+    await waitFor("!$('#catalog-distribute-summary').hasClass('d-none') && " +
+        "$('#catalog-distribute-summary').text().includes('1 created')");
+    await check("Distribute dialog shows the final summary and re-enables Close", `
+        $('#catalog-distribute-bar').attr('aria-valuenow') === '100' &&
+        $('#catalog-distribute-percent').text() === '100%' &&
+        $('#catalog-distribute-stage').text() === 'Done' &&
+        $('#catalog-distribute-items').text().includes('template/tpl: failed') &&
+        $('#catalog-distribute-summary').hasClass('alert-warning') &&
+        $('#catalog-distribute-summary').text() === '1 created · 1 skipped · 1 failed' &&
+        $('#catalog-distribute-submit').hasClass('d-none') &&
+        $('#catalog-distribute-close').prop('disabled') === false`);
+    console.log("PASS catalog distribute renders the task items and the created/skipped/failed summary");
     await evaluate(`(() => {
         window.__catalogStats = 0;
         document.addEventListener('polarstar:stats', () => { window.__catalogStats += 1; });
         return true;
     })()`);
-    const syncCloseSnapshot = await evaluate("fetch('/__requests').then((r) => r.json())");
-    const secretsBeforeClose = count(syncCloseSnapshot, "GET", "/api/v1/cluster/secrets");
-    await click("#catalog-sync-close");
-    await waitFor("$('#catalog-sync-modal').hasClass('show') === false");
+    const copyCloseSnapshot = await evaluate("fetch('/__requests').then((r) => r.json())");
+    const secretsBeforeClose = count(copyCloseSnapshot, "GET", "/api/v1/cluster/secrets");
+    await click("#catalog-distribute-close");
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') === false");
     await waitRequests((tally) => count(tally, "GET", "/api/v1/cluster/secrets") > secretsBeforeClose,
-        "catalog reload after the sync dialog closed");
-    await check("Closing the sync dialog refreshes the catalog and the rail counters", `
+        "catalog reload after the distribute dialog closed");
+    await check("Closing the distribute dialog refreshes the catalog and the rail counters", `
         window.__catalogStats >= 1 && $('#catalog-body').length === 1`);
-    console.log("PASS closing the sync dialog reloads the catalog");
+    console.log("PASS closing the distribute dialog reloads the catalog");
 
-    // A rejected request (422 invalid datastore, 409 source==target, ...) puts
-    // the form back with the manager's message so the operator can fix it.
-    await click("#catalog-sync");
-    await waitFor("$('#catalog-sync-modal').hasClass('show') && $('#catalog-sync-source option').length === 2");
-    await evaluate("$('#catalog-sync-datastore').val('bad-store')");
-    await click("#catalog-sync-submit");
-    await waitFor("!$('#catalog-sync-error').hasClass('d-none') && " +
-        "$('#catalog-sync-error').text().includes('bad-store does not exist')");
-    await check("Sync dialog reports a rejected request and restores the form", `
-        $('#catalog-sync-form').hasClass('d-none') === false &&
-        $('#catalog-sync-progress').hasClass('d-none') &&
-        $('#catalog-sync-submit').prop('disabled') === false &&
-        $('#catalog-sync-close').prop('disabled') === false &&
-        $('#catalog-sync-error').hasClass('alert-danger')`);
-    await click("#catalog-sync-close");
-    await waitFor("$('#catalog-sync-modal').hasClass('show') === false");
-    console.log("PASS catalog sync surfaces the server validation error in the dialog");
+    // A template distribute carries the image the template references: the manager
+    // creates images before templates, so the target can create the template.
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=templates]').click()");
+    await waitFor("$('#catalog-tabs .devices-tab[data-tab=templates]').hasClass('is-active') && " +
+        "$('#catalog-body').text().includes('ubuntu-24.04')");
+    await click("#catalog-body tr:first-child .table-row-more");
+    await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
+    await click("#catalog-body tr:first-child [data-action=distribute]");
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') && $('#catalog-distribute-target option').length === 1");
+    await check("a template distribute names the image it carries over", `
+        $('#catalog-distribute-title').text() === 'Distribute template' &&
+        $('#catalog-distribute-item').text().includes('ubuntu-24.04') &&
+        $('#catalog-distribute-item').text().includes('ubuntu') &&
+        $('#catalog-distribute-item').text().includes('copied first') &&
+        $('#catalog-distribute-datastore-group').hasClass('d-none') === false &&
+        $('#catalog-distribute-target').val() === 'node-b'`);
+    await click("#catalog-distribute-submit");
+    {
+        const wanted = (item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/catalog/copy" && item.body.includes('"templates":["ubuntu-24.04"]');
+        const tally = await waitRequests((items) => items.some(wanted), "template copy POST");
+        const post = tally.filter(wanted).pop();
+        const payload = JSON.parse(post.body);
+        assert.equal(payload.source, "node-a");
+        assert.equal(payload.target, "node-b");
+        assert.deepEqual(payload.resources, ["images", "templates"]);
+        assert.deepEqual(payload.names, {images: ["ubuntu"], templates: ["ubuntu-24.04"]});
+        assert.equal(payload.datastore, undefined);
+    }
+    await waitFor("!$('#catalog-distribute-summary').hasClass('d-none') && $('#catalog-distribute-submit').hasClass('d-none')");
+    await click("#catalog-distribute-close");
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') === false");
+    console.log("PASS a template distribute also copies the image it references");
+
+    // A rejected request (here 422 invalid_datastore) puts the form back with
+    // the manager's message so the operator can fix the selection.
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=images]').click()");
+    await waitFor("$('#catalog-tabs .devices-tab[data-tab=images]').hasClass('is-active') && " +
+        "$('#catalog-body').text().includes('ubuntu.img')");
+    await click("#catalog-body tr:first-child .table-row-more");
+    await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
+    await click("#catalog-body tr:first-child [data-action=distribute]");
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') && $('#catalog-distribute-target option').length === 1");
+    await check("an image distribute offers the target datastore", `
+        $('#catalog-distribute-title').text() === 'Distribute image' &&
+        $('#catalog-distribute-item').text().includes('ubuntu') &&
+        $('#catalog-distribute-datastore-group').hasClass('d-none') === false`);
+    await evaluate("$('#catalog-distribute-datastore').val('bad-store')");
+    await click("#catalog-distribute-submit");
+    await waitFor("!$('#catalog-distribute-error').hasClass('d-none') && " +
+        "$('#catalog-distribute-error').text().includes('bad-store does not exist')");
+    await check("Distribute dialog reports a rejected request and restores the form", `
+        $('#catalog-distribute-form').hasClass('d-none') === false &&
+        $('#catalog-distribute-progress').hasClass('d-none') &&
+        $('#catalog-distribute-submit').prop('disabled') === false &&
+        $('#catalog-distribute-close').prop('disabled') === false &&
+        $('#catalog-distribute-error').hasClass('alert-danger')`);
+    await click("#catalog-distribute-close");
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') === false");
+    console.log("PASS catalog distribute surfaces the server validation error in the dialog");
 
     // ---- catalog row actions (administrator) -----------------------------
     // Deploy keys, images and templates can be downloaded or removed one row
     // at a time through the manager's node proxy. Deletes that the node refuses
     // (protected template, in-use image) require a second, forced confirmation.
-    await waitFor("$('#catalog-head th').last().text() === 'Actions'");
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=secrets]').click()");
+    await waitFor("$('#catalog-tabs .devices-tab[data-tab=secrets]').hasClass('is-active') && " +
+        "$('#catalog-head th').last().text() === 'Actions' && " +
+        "$('#catalog-body').text().includes('ci-key')");
     await check("deploy key rows offer download and delete", `
         $('#catalog-head th').last().text() === 'Actions' &&
         $('#catalog-body tr').first().find('.table-row-more').length === 1`);
     await click("#catalog-body tr:first-child .table-row-more");
     await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
-    await check("deploy key menu offers download and delete", `
+    await check("deploy key menu offers distribute, download and delete", `
         $('#catalog-body tr:first-child [data-action=download-public-key]').length === 1 &&
         $('#catalog-body tr:first-child [data-action=download]').length === 0 &&
+        $('#catalog-body tr:first-child [data-action=distribute]').length === 1 &&
         $('#catalog-body tr:first-child [data-action=delete]').length === 1 &&
         $('#catalog-body tr:first-child [data-action=download-public-key]').text().includes('Download public key')`);
     await check("deploy key download points at the node public-key route", `
@@ -1408,8 +1570,9 @@ try {
     await waitFor("$('#catalog-body').text().includes('rocky-9') && $('#catalog-head th').last().text() === 'Actions'");
     await click("#catalog-body tr:nth-child(2) .table-row-more");
     await waitFor("$('#catalog-body tr:nth-child(2) .table-row-menu').hasClass('show')");
-    await check("template menu offers delete only", `
+    await check("template menu offers distribute and delete", `
         $('#catalog-body tr:nth-child(2)').text().includes('rocky-9') &&
+        $('#catalog-body tr:nth-child(2) [data-action=distribute]').length === 1 &&
         $('#catalog-body tr:nth-child(2) [data-action=delete]').length === 1 &&
         $('#catalog-body tr:nth-child(2) [data-action=download]').length === 0 &&
         $('#catalog-body tr:nth-child(2) [data-action=download-public-key]').length === 0`);
@@ -1443,8 +1606,9 @@ try {
     await waitFor("$('#catalog-body').text().includes('ubuntu.img') && $('#catalog-head th').last().text() === 'Actions'");
     await click("#catalog-body tr:first-child .table-row-more");
     await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
-    await check("image menu offers download and delete", `
+    await check("image menu offers download, distribute and delete", `
         $('#catalog-body tr:first-child [data-action=download]').length === 1 &&
+        $('#catalog-body tr:first-child [data-action=distribute]').length === 1 &&
         $('#catalog-body tr:first-child [data-action=delete]').length === 1 &&
         $('#catalog-body tr:first-child [data-action=download-public-key]').length === 0`);
     await check("image download points at the node image data route", `
@@ -2130,7 +2294,10 @@ try {
     await check("guest volume list has no selection column or batch bar", `
         $('#ds-volume-batch').length === 0 && $('#ds-volume-all').length === 0 &&
         $('#ds-volume-body .js-volume-select').length === 0 &&
-        $('#ds-volume-body').text().includes('vol-1')`);
+        $('#ds-volume-body').text().includes('vol-1') &&
+        $('#ds-volume-body tr[data-volume="vol-1"] td').length === 5 &&
+        $('#ds-volume-body tr[data-volume="vol-1"]').text().includes('2026-12-13') &&
+        $('#ds-volume-filter').length === 1`);
     await click('#ds-volume-body .js-volume-open[data-dir="dir-1"]');
     await waitFor("$('#ds-volume-body tr[data-volume]').length === 1 && $('#ds-volume-body').text().includes('nested.img')");
     console.log("PASS guest datastore/volume views stay browsable without deletes");
@@ -2171,12 +2338,12 @@ try {
 
     await evaluate("location.hash = '#/catalog'");
     await waitFor("$('#catalog-body tr').length > 0 && $('#catalog-body').text().includes('ubuntu-24.04')");
-    await check("guest catalog still renders aggregated rows without Sync", `
+    await check("guest catalog still renders aggregated rows without Distribute", `
         $('#catalog-body tr').length > 0 &&
         $('#catalog-body').text().includes('node-a') &&
         $('#catalog-refresh').length === 1 &&
-        $('#catalog-sync').length === 0 &&
-        $('#catalog-sync-modal').length === 0 &&
+        $('#catalog-distribute').length === 0 &&
+        $('#catalog-distribute-modal').length === 0 &&
         $('#catalog-remove-modal').length === 0 &&
         $('#catalog-add-button').length === 0 &&
         $('#catalog-add-image-modal').length === 0 &&
@@ -2233,8 +2400,8 @@ try {
         const forbidden = audit.filter((item) => item.role === "guest" &&
             (item.path.startsWith("/api/user") || item.path.startsWith("/api/v1/token") ||
                 item.path.startsWith("/api/audit") ||
-                item.path.startsWith("/api/v1/cluster/catalog/sync") ||
-                item.path.startsWith("/api/v1/cluster/tasks/ct-sync-1") ||
+                item.path.startsWith("/api/v1/cluster/catalog/copy") ||
+                item.path.startsWith("/api/v1/cluster/tasks/ct-copy-1") ||
                 item.path.includes("/proxy/")));
         assert.equal(forbidden.length, 0,
             "guest shell must not call admin-only endpoints: " + JSON.stringify(forbidden));

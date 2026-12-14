@@ -18,24 +18,25 @@ import (
 	"github.com/danieldin95/lightstar/pkg/task"
 )
 
-// Catalog sync copies catalog resources (deploy keys, images and templates)
-// from one managed node to another. The manager orchestrates the copy: the
-// source node exports the bytes/key material through its automation API, the
-// manager streams them to the target node, and every resource is created with
-// the target node's own service token. Nothing is copied when a same-named
-// resource already exists, so a sync is idempotent and safe to repeat.
+// Catalog copy replicates catalog resources (deploy keys, images and
+// templates) from one managed node to another. The manager orchestrates the
+// copy: the source node exports the bytes/key material through its automation
+// API, the manager streams them to the target node, and every resource is
+// created with the target node's own service token. Nothing is copied when a
+// same-named resource already exists, so a copy is idempotent and safe to
+// repeat.
 
 const (
-	catalogSyncSecrets   = "secrets"
-	catalogSyncImages    = "images"
-	catalogSyncTemplates = "templates"
+	catalogCopySecrets   = "secrets"
+	catalogCopyImages    = "images"
+	catalogCopyTemplates = "templates"
 )
 
-// catalogSyncOrder is the dependency order: images must exist before their
+// catalogCopyOrder is the dependency order: images must exist before their
 // templates can be created on the target node.
-var catalogSyncOrder = []string{catalogSyncSecrets, catalogSyncImages, catalogSyncTemplates}
+var catalogCopyOrder = []string{catalogCopySecrets, catalogCopyImages, catalogCopyTemplates}
 
-type clusterCatalogSyncRequest struct {
+type clusterCatalogCopyRequest struct {
 	Source    string              `json:"source"`
 	Target    string              `json:"target"`
 	Resources []string            `json:"resources"`
@@ -43,53 +44,53 @@ type clusterCatalogSyncRequest struct {
 	Datastore string              `json:"datastore"`
 }
 
-type clusterCatalogSyncResponse struct {
+type clusterCatalogCopyResponse struct {
 	TaskID string `json:"taskId"`
 	Source string `json:"source"`
 	Target string `json:"target"`
 	State  string `json:"state"`
 }
 
-type catalogSyncGateError struct {
+type catalogCopyGateError struct {
 	status  int
 	code    string
 	message string
 }
 
-func (e *catalogSyncGateError) Error() string { return e.message }
+func (e *catalogCopyGateError) Error() string { return e.message }
 
-func catalogSyncNodeGate(node schema.ClusterNode, write bool) *catalogSyncGateError {
+func catalogCopyNodeGate(node schema.ClusterNode, write bool) *catalogCopyGateError {
 	if node.Disabled {
-		return &catalogSyncGateError{http.StatusConflict, "node_disabled", "node is disabled"}
+		return &catalogCopyGateError{http.StatusConflict, "node_disabled", "node is disabled"}
 	}
 	if node.Status.Quarantined || node.Status.State == schema.NodeStateQuarantined {
-		return &catalogSyncGateError{http.StatusConflict, "node_quarantined", "node is quarantined"}
+		return &catalogCopyGateError{http.StatusConflict, "node_quarantined", "node is quarantined"}
 	}
 	if node.Status.State == schema.NodeStateUnreachable {
-		return &catalogSyncGateError{http.StatusServiceUnavailable, "node_unavailable", "node is unreachable"}
+		return &catalogCopyGateError{http.StatusServiceUnavailable, "node_unavailable", "node is unreachable"}
 	}
 	if write && node.Status.Maintenance {
-		return &catalogSyncGateError{http.StatusConflict, "node_maintenance",
-			"node is in maintenance; catalog sync writes are refused"}
+		return &catalogCopyGateError{http.StatusConflict, "node_maintenance",
+			"node is in maintenance; catalog copy writes are refused"}
 	}
 	if node.AuthType == schema.NodeAuthLegacyBasic {
-		return &catalogSyncGateError{http.StatusConflict, "node_read_only",
-			"legacy_basic nodes do not support catalog sync; upgrade the node"}
+		return &catalogCopyGateError{http.StatusConflict, "node_read_only",
+			"legacy_basic nodes do not support catalog copy; upgrade the node"}
 	}
 	return nil
 }
 
-// normalizeCatalogSyncResources validates the requested resource list and
+// normalizeCatalogCopyResources validates the requested resource list and
 // returns it in dependency order.
-func normalizeCatalogSyncResources(resources []string) ([]string, error) {
+func normalizeCatalogCopyResources(resources []string) ([]string, error) {
 	if len(resources) == 0 {
-		return append([]string{}, catalogSyncOrder...), nil
+		return append([]string{}, catalogCopyOrder...), nil
 	}
 	seen := make(map[string]bool, len(resources))
 	for _, resource := range resources {
 		name := strings.ToLower(strings.TrimSpace(resource))
 		switch name {
-		case catalogSyncSecrets, catalogSyncImages, catalogSyncTemplates:
+		case catalogCopySecrets, catalogCopyImages, catalogCopyTemplates:
 			seen[name] = true
 		case "":
 			continue
@@ -98,7 +99,7 @@ func normalizeCatalogSyncResources(resources []string) ([]string, error) {
 		}
 	}
 	out := make([]string, 0, len(seen))
-	for _, name := range catalogSyncOrder {
+	for _, name := range catalogCopyOrder {
 		if seen[name] {
 			out = append(out, name)
 		}
@@ -109,7 +110,7 @@ func normalizeCatalogSyncResources(resources []string) ([]string, error) {
 	return out, nil
 }
 
-func catalogSyncSelected(selection map[string][]string, resource, name string) bool {
+func catalogCopySelected(selection map[string][]string, resource, name string) bool {
 	names := selection[resource]
 	if len(names) == 0 {
 		return true
@@ -122,14 +123,14 @@ func catalogSyncSelected(selection map[string][]string, resource, name string) b
 	return false
 }
 
-// CatalogSync starts a manager-side copy of deploy keys, images and templates
+// CatalogCopy starts a manager-side copy of deploy keys, images and templates
 // from one node's catalog to another. The copy runs as a cluster task; the
 // response carries its id for polling.
-func (Cluster) CatalogSync(w http.ResponseWriter, r *http.Request) {
+func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
 	if !clusterAccessAllowed(w, r) {
 		return
 	}
-	req := clusterCatalogSyncRequest{}
+	req := clusterCatalogCopyRequest{}
 	if err := GetData(r, &req); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
 		return
@@ -145,7 +146,7 @@ func (Cluster) CatalogSync(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusConflict, "source_equals_target", "source and target nodes must differ")
 		return
 	}
-	resources, err := normalizeCatalogSyncResources(req.Resources)
+	resources, err := normalizeCatalogCopyResources(req.Resources)
 	if err != nil {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_resources", err.Error())
 		return
@@ -166,7 +167,7 @@ func (Cluster) CatalogSync(w http.ResponseWriter, r *http.Request) {
 		node  schema.ClusterNode
 		write bool
 	}{{source, false}, {target, true}} {
-		if err := catalogSyncNodeGate(gate.node, gate.write); err != nil {
+		if err := catalogCopyNodeGate(gate.node, gate.write); err != nil {
 			ErrorJson(w, err.status, err.code, err.message)
 			return
 		}
@@ -174,12 +175,12 @@ func (Cluster) CatalogSync(w http.ResponseWriter, r *http.Request) {
 	// Validate a caller-chosen target datastore before starting the task so a
 	// typo fails fast instead of after the images are already being copied.
 	if req.Datastore != "" {
-		datastores, err := catalogSyncTargetDatastores(target)
+		datastores, err := catalogCopyTargetDatastores(target)
 		if err != nil {
-			ErrorJson(w, http.StatusBadGateway, "node_error", catalogSyncErrorText(err))
+			ErrorJson(w, http.StatusBadGateway, "node_error", catalogCopyErrorText(err))
 			return
 		}
-		if !catalogSyncHasDatastore(datastores, req.Datastore) {
+		if !catalogCopyHasDatastore(datastores, req.Datastore) {
 			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_datastore",
 				"datastore "+req.Datastore+" does not exist on "+target.Name)
 			return
@@ -187,24 +188,24 @@ func (Cluster) CatalogSync(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, _ := GetUser(r)
-	created := task.CreatePrefix("ct-", "cluster.catalog.sync", user.Name)
+	created := task.CreatePrefix("ct-", "cluster.catalog.copy", user.Name)
 	task.Update(created.Id, func(item *task.Task) {
 		item.Target = source.Name + " -> " + target.Name
 		item.Stage = "pending"
 	})
-	go runClusterCatalogSync(created.Id, source, target, req)
+	go runClusterCatalogCopy(created.Id, source, target, req)
 	w.WriteHeader(http.StatusAccepted)
-	ResponseJson(w, clusterCatalogSyncResponse{
+	ResponseJson(w, clusterCatalogCopyResponse{
 		TaskID: created.Id, Source: source.Name, Target: target.Name, State: task.StatePending,
 	})
 }
 
-// catalogSyncRun accumulates the per-item results of one sync.
-type catalogSyncRun struct {
+// catalogCopyRun accumulates the per-item results of one copy.
+type catalogCopyRun struct {
 	id         string
 	source     schema.ClusterNode
 	target     schema.ClusterNode
-	req        clusterCatalogSyncRequest
+	req        clusterCatalogCopyRequest
 	items      []string
 	created    int
 	skipped    int
@@ -213,22 +214,22 @@ type catalogSyncRun struct {
 	datastores []schema.DataStore
 }
 
-func (r *catalogSyncRun) result(format string, args ...interface{}) {
+func (r *catalogCopyRun) result(format string, args ...interface{}) {
 	line := fmt.Sprintf(format, args...)
 	r.items = append(r.items, line)
 	task.Update(r.id, func(item *task.Task) {
 		item.Items = append([]string{}, r.items...)
 		item.Stage = r.stage
 	})
-	libstar.Info("cluster.catalog.sync %s: %s", r.id, line)
+	libstar.Info("cluster.catalog.copy %s: %s", r.id, line)
 }
 
-func (r *catalogSyncRun) setStage(stage string) {
+func (r *catalogCopyRun) setStage(stage string) {
 	r.stage = stage
 	task.Update(r.id, func(item *task.Task) { item.Stage = stage })
 }
 
-func (r *catalogSyncRun) setProgress(percent int) {
+func (r *catalogCopyRun) setProgress(percent int) {
 	if percent < 0 {
 		percent = 0
 	}
@@ -238,8 +239,8 @@ func (r *catalogSyncRun) setProgress(percent int) {
 	task.Update(r.id, func(item *task.Task) { item.Progress = percent })
 }
 
-func runClusterCatalogSync(id string, source, target schema.ClusterNode, req clusterCatalogSyncRequest) {
-	run := &catalogSyncRun{id: id, source: source, target: target, req: req}
+func runClusterCatalogCopy(id string, source, target schema.ClusterNode, req clusterCatalogCopyRequest) {
+	run := &catalogCopyRun{id: id, source: source, target: target, req: req}
 	task.Update(id, func(item *task.Task) {
 		item.State = task.StateRunning
 		item.StartedAt = time.Now().Format(time.RFC3339)
@@ -250,12 +251,12 @@ func runClusterCatalogSync(id string, source, target schema.ClusterNode, req clu
 		base := index * span
 		next := base + span
 		switch resource {
-		case catalogSyncSecrets:
-			run.syncSecrets(base, next)
-		case catalogSyncImages:
-			run.syncImages(base, next)
-		case catalogSyncTemplates:
-			run.syncTemplates(base, next)
+		case catalogCopySecrets:
+			run.copySecrets(base, next)
+		case catalogCopyImages:
+			run.copyImages(base, next)
+		case catalogCopyTemplates:
+			run.copyTemplates(base, next)
 		}
 	}
 	finished := time.Now().Format(time.RFC3339)
@@ -279,15 +280,15 @@ func runClusterCatalogSync(id string, source, target schema.ClusterNode, req clu
 	})
 }
 
-func (r *catalogSyncRun) syncSecrets(base, next int) {
+func (r *catalogCopyRun) copySecrets(base, next int) {
 	sourceList := schema.ListSecret{}
 	if err := nodeGetJSON(r.source, "/api/v1/secret", &sourceList); err != nil {
-		r.failAll(catalogSyncSecrets, len(sourceList.Items), fmt.Errorf("list source secrets: %w", err))
+		r.failAll(catalogCopySecrets, len(sourceList.Items), fmt.Errorf("list source secrets: %w", err))
 		return
 	}
 	targetList := schema.ListSecret{}
 	if err := nodeGetJSON(r.target, "/api/v1/secret", &targetList); err != nil {
-		r.failAll(catalogSyncSecrets, len(sourceList.Items), fmt.Errorf("list target secrets: %w", err))
+		r.failAll(catalogCopySecrets, len(sourceList.Items), fmt.Errorf("list target secrets: %w", err))
 		return
 	}
 	existing := make(map[string]bool, len(targetList.Items))
@@ -304,7 +305,7 @@ func (r *catalogSyncRun) syncSecrets(base, next int) {
 		}
 		if err := r.copySecret(item); err != nil {
 			r.failed++
-			r.result("secret/%s: failed: %s", item.Name, catalogSyncErrorText(err))
+			r.result("secret/%s: failed: %s", item.Name, catalogCopyErrorText(err))
 			continue
 		}
 		r.created++
@@ -312,17 +313,17 @@ func (r *catalogSyncRun) syncSecrets(base, next int) {
 	}
 }
 
-func filteredSecrets(items []schema.Secret, req clusterCatalogSyncRequest) []schema.Secret {
+func filteredSecrets(items []schema.Secret, req clusterCatalogCopyRequest) []schema.Secret {
 	out := make([]schema.Secret, 0, len(items))
 	for _, item := range items {
-		if catalogSyncSelected(req.Names, catalogSyncSecrets, item.Name) {
+		if catalogCopySelected(req.Names, catalogCopySecrets, item.Name) {
 			out = append(out, item)
 		}
 	}
 	return out
 }
 
-func (r *catalogSyncRun) copySecret(secret schema.Secret) error {
+func (r *catalogCopyRun) copySecret(secret schema.Secret) error {
 	body := map[string]interface{}{
 		"name": secret.Name,
 		"type": secret.Type,
@@ -346,15 +347,15 @@ func (r *catalogSyncRun) copySecret(secret schema.Secret) error {
 	return nodeRequestJSON(r.target, http.MethodPost, "/api/v1/secret/import", body, nil)
 }
 
-func (r *catalogSyncRun) syncImages(base, next int) {
+func (r *catalogCopyRun) copyImages(base, next int) {
 	sourceList := schema.ListImage{}
 	if err := nodeGetJSON(r.source, "/api/v1/image", &sourceList); err != nil {
-		r.failAll(catalogSyncImages, 0, fmt.Errorf("list source images: %w", err))
+		r.failAll(catalogCopyImages, 0, fmt.Errorf("list source images: %w", err))
 		return
 	}
 	targetList := schema.ListImage{}
 	if err := nodeGetJSON(r.target, "/api/v1/image", &targetList); err != nil {
-		r.failAll(catalogSyncImages, len(sourceList.Items), fmt.Errorf("list target images: %w", err))
+		r.failAll(catalogCopyImages, len(sourceList.Items), fmt.Errorf("list target images: %w", err))
 		return
 	}
 	existing := make(map[string]bool, len(targetList.Items))
@@ -363,7 +364,7 @@ func (r *catalogSyncRun) syncImages(base, next int) {
 	}
 	selected := make([]schema.Image, 0, len(sourceList.Items))
 	for _, item := range sourceList.Items {
-		if catalogSyncSelected(r.req.Names, catalogSyncImages, item.Name) {
+		if catalogCopySelected(r.req.Names, catalogCopyImages, item.Name) {
 			selected = append(selected, item)
 		}
 	}
@@ -376,7 +377,7 @@ func (r *catalogSyncRun) syncImages(base, next int) {
 		}
 		if err := r.copyImage(item); err != nil {
 			r.failed++
-			r.result("image/%s: failed: %s", item.Name, catalogSyncErrorText(err))
+			r.result("image/%s: failed: %s", item.Name, catalogCopyErrorText(err))
 			continue
 		}
 		r.created++
@@ -384,7 +385,7 @@ func (r *catalogSyncRun) syncImages(base, next int) {
 	}
 }
 
-func (r *catalogSyncRun) copyImage(image schema.Image) error {
+func (r *catalogCopyRun) copyImage(image schema.Image) error {
 	datastore, err := r.resolveTargetDatastore(image)
 	if err != nil {
 		return err
@@ -393,7 +394,7 @@ func (r *catalogSyncRun) copyImage(image schema.Image) error {
 	if filename == "." || filename == "/" || filename == "" {
 		return fmt.Errorf("image %s has no usable file name", image.Name)
 	}
-	resp, err := catalogSyncOpenNodeStream(r.source, "/api/v1/node/images/"+url.PathEscape(image.Name)+"/data")
+	resp, err := catalogCopyOpenNodeStream(r.source, "/api/v1/node/images/"+url.PathEscape(image.Name)+"/data")
 	if err != nil {
 		return err
 	}
@@ -411,10 +412,10 @@ func (r *catalogSyncRun) copyImage(image schema.Image) error {
 	if image.Sha256 != "" {
 		query.Set("sha256", image.Sha256)
 	}
-	return catalogSyncUploadNode(r.target, "/api/v1/image/upload?"+query.Encode(), filename, resp.Body)
+	return catalogCopyUploadNode(r.target, "/api/v1/image/upload?"+query.Encode(), filename, resp.Body)
 }
 
-func (r *catalogSyncRun) resolveTargetDatastore(image schema.Image) (string, error) {
+func (r *catalogCopyRun) resolveTargetDatastore(image schema.Image) (string, error) {
 	datastores, err := r.targetDatastoreList()
 	if err != nil {
 		return "", err
@@ -438,18 +439,18 @@ func (r *catalogSyncRun) resolveTargetDatastore(image schema.Image) (string, err
 		}
 	}
 	for _, item := range datastores {
-		if catalogSyncDatastoreReady(item) {
+		if catalogCopyDatastoreReady(item) {
 			return item.Name, nil
 		}
 	}
 	return datastores[0].Name, nil
 }
 
-func (r *catalogSyncRun) targetDatastoreList() ([]schema.DataStore, error) {
+func (r *catalogCopyRun) targetDatastoreList() ([]schema.DataStore, error) {
 	if r.datastores != nil {
 		return r.datastores, nil
 	}
-	list, err := catalogSyncTargetDatastores(r.target)
+	list, err := catalogCopyTargetDatastores(r.target)
 	if err != nil {
 		return nil, err
 	}
@@ -457,15 +458,15 @@ func (r *catalogSyncRun) targetDatastoreList() ([]schema.DataStore, error) {
 	return list, nil
 }
 
-func (r *catalogSyncRun) syncTemplates(base, next int) {
+func (r *catalogCopyRun) copyTemplates(base, next int) {
 	sourceList := schema.ListTemplate{}
 	if err := nodeGetJSON(r.source, "/api/v1/template", &sourceList); err != nil {
-		r.failAll(catalogSyncTemplates, 0, fmt.Errorf("list source templates: %w", err))
+		r.failAll(catalogCopyTemplates, 0, fmt.Errorf("list source templates: %w", err))
 		return
 	}
 	targetList := schema.ListTemplate{}
 	if err := nodeGetJSON(r.target, "/api/v1/template", &targetList); err != nil {
-		r.failAll(catalogSyncTemplates, len(sourceList.Items), fmt.Errorf("list target templates: %w", err))
+		r.failAll(catalogCopyTemplates, len(sourceList.Items), fmt.Errorf("list target templates: %w", err))
 		return
 	}
 	existing := make(map[string]bool, len(targetList.Items))
@@ -474,7 +475,7 @@ func (r *catalogSyncRun) syncTemplates(base, next int) {
 	}
 	selected := make([]schema.Template, 0, len(sourceList.Items))
 	for _, item := range sourceList.Items {
-		if catalogSyncSelected(r.req.Names, catalogSyncTemplates, item.Name) {
+		if catalogCopySelected(r.req.Names, catalogCopyTemplates, item.Name) {
 			selected = append(selected, item)
 		}
 	}
@@ -487,7 +488,7 @@ func (r *catalogSyncRun) syncTemplates(base, next int) {
 		}
 		if err := r.copyTemplate(item); err != nil {
 			r.failed++
-			r.result("template/%s: failed: %s", item.Name, catalogSyncErrorText(err))
+			r.result("template/%s: failed: %s", item.Name, catalogCopyErrorText(err))
 			continue
 		}
 		r.created++
@@ -495,7 +496,7 @@ func (r *catalogSyncRun) syncTemplates(base, next int) {
 	}
 }
 
-func (r *catalogSyncRun) copyTemplate(template schema.Template) error {
+func (r *catalogCopyRun) copyTemplate(template schema.Template) error {
 	body := struct {
 		Name        string             `json:"name"`
 		Version     string             `json:"version"`
@@ -517,17 +518,17 @@ func (r *catalogSyncRun) copyTemplate(template schema.Template) error {
 
 // failAll records one failure covering every selected item of a resource when
 // its list could not be read.
-func (r *catalogSyncRun) failAll(resource string, count int, err error) {
+func (r *catalogCopyRun) failAll(resource string, count int, err error) {
 	if count < 1 {
 		count = 1
 	}
 	r.failed += count
 	for i := 0; i < count; i++ {
-		r.result("%s: failed: %s", resource, catalogSyncErrorText(err))
+		r.result("%s: failed: %s", resource, catalogCopyErrorText(err))
 	}
 }
 
-func catalogSyncErrorText(err error) string {
+func catalogCopyErrorText(err error) string {
 	if err == nil {
 		return ""
 	}
@@ -541,7 +542,7 @@ func catalogSyncErrorText(err error) string {
 	return err.Error()
 }
 
-func catalogSyncTargetDatastores(node schema.ClusterNode) ([]schema.DataStore, error) {
+func catalogCopyTargetDatastores(node schema.ClusterNode) ([]schema.DataStore, error) {
 	list := schema.ListDataStore{}
 	if err := nodeGetJSON(node, "/api/v1/node/datastores", &list); err != nil {
 		return nil, err
@@ -555,7 +556,7 @@ func catalogSyncTargetDatastores(node schema.ClusterNode) ([]schema.DataStore, e
 	return items, nil
 }
 
-func catalogSyncHasDatastore(items []schema.DataStore, name string) bool {
+func catalogCopyHasDatastore(items []schema.DataStore, name string) bool {
 	for _, item := range items {
 		if item.Name == name {
 			return true
@@ -564,7 +565,7 @@ func catalogSyncHasDatastore(items []schema.DataStore, name string) bool {
 	return false
 }
 
-func catalogSyncDatastoreReady(item schema.DataStore) bool {
+func catalogCopyDatastoreReady(item schema.DataStore) bool {
 	switch strings.ToLower(strings.TrimSpace(item.State)) {
 	case "", "active", "running", "online":
 		return true
@@ -573,9 +574,9 @@ func catalogSyncDatastoreReady(item schema.DataStore) bool {
 	}
 }
 
-// catalogSyncOpenNodeStream opens one node endpoint and returns the unread
+// catalogCopyOpenNodeStream opens one node endpoint and returns the unread
 // response so the manager can stream a large image body without buffering it.
-func catalogSyncOpenNodeStream(node schema.ClusterNode, path string) (*http.Response, error) {
+func catalogCopyOpenNodeStream(node schema.ClusterNode, path string) (*http.Response, error) {
 	client, err := clusterHTTPClientLongFor(node)
 	if err != nil {
 		return nil, &probeError{code: "node_unavailable", message: err.Error()}
@@ -594,15 +595,15 @@ func catalogSyncOpenNodeStream(node schema.ClusterNode, path string) (*http.Resp
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		defer resp.Body.Close()
 		reply, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, catalogSyncHTTPError("source node", resp.StatusCode, string(reply))
+		return nil, catalogCopyHTTPError("source node", resp.StatusCode, string(reply))
 	}
 	return resp, nil
 }
 
-// catalogSyncUploadNode streams body to the target node as a multipart file.
+// catalogCopyUploadNode streams body to the target node as a multipart file.
 // The long client is used because the response headers only arrive after the
 // whole disk image has been received and registered.
-func catalogSyncUploadNode(node schema.ClusterNode, path, filename string, body io.Reader) error {
+func catalogCopyUploadNode(node schema.ClusterNode, path, filename string, body io.Reader) error {
 	client, err := clusterHTTPClientLongFor(node)
 	if err != nil {
 		return &probeError{code: "node_unavailable", message: err.Error()}
@@ -642,12 +643,12 @@ func catalogSyncUploadNode(node schema.ClusterNode, path, filename string, body 
 	defer resp.Body.Close()
 	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return catalogSyncHTTPError("target node", resp.StatusCode, string(reply))
+		return catalogCopyHTTPError("target node", resp.StatusCode, string(reply))
 	}
 	return nil
 }
 
-func catalogSyncHTTPError(role string, status int, reply string) error {
+func catalogCopyHTTPError(role string, status int, reply string) error {
 	message := fmt.Sprintf("%s returned HTTP %d: %.300s", role, status, strings.TrimSpace(reply))
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:

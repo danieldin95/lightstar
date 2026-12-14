@@ -13,7 +13,7 @@ import (
 	"github.com/danieldin95/lightstar/pkg/task"
 )
 
-func catalogSyncTaskWait(t *testing.T, id string) task.Task {
+func catalogCopyTaskWait(t *testing.T, id string) task.Task {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -24,7 +24,7 @@ func catalogSyncTaskWait(t *testing.T, id string) task.Task {
 		time.Sleep(20 * time.Millisecond)
 	}
 	item, _ := task.Get(id)
-	t.Fatalf("catalog sync task %s did not finish: %+v", id, item)
+	t.Fatalf("catalog copy task %s did not finish: %+v", id, item)
 	return task.Task{}
 }
 
@@ -40,7 +40,7 @@ func drainCapturedRequests(ch <-chan capturedRequest) []capturedRequest {
 	}
 }
 
-func catalogSyncRoutes(requests []capturedRequest) map[string]capturedRequest {
+func catalogCopyRoutes(requests []capturedRequest) map[string]capturedRequest {
 	out := make(map[string]capturedRequest, len(requests))
 	for _, item := range requests {
 		out[item.Method+" "+item.Path] = item
@@ -55,9 +55,9 @@ type fakeNode struct {
 	templates []schema.Template
 }
 
-// TestClusterCatalogSync copies the three catalog resources to another node and
-// proves a repeat run skips them instead of duplicating work.
-func TestClusterCatalogSync(t *testing.T) {
+// TestClusterCatalogCopy replicates the three catalog resources to another
+// node and proves a repeat run skips them instead of duplicating work.
+func TestClusterCatalogCopy(t *testing.T) {
 	password := v1Fixture(t)
 	cluster := clusterApiFixture(t)
 	task.Reset()
@@ -167,20 +167,20 @@ func TestClusterCatalogSync(t *testing.T) {
 	router := federationRouter()
 	call := func(body string) *http.Response {
 		w := serveAPI(router, basicRequest(http.MethodPost,
-			"http://lightstar/api/v1/cluster/catalog/sync", "admin", password, body))
+			"http://lightstar/api/v1/cluster/catalog/copy", "admin", password, body))
 		return w.Result()
 	}
 
 	resp := call(`{"source":"node-src","target":"node-dst"}`)
 	if resp.StatusCode != http.StatusAccepted {
 		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("sync = %d %s", resp.StatusCode, body)
+		t.Fatalf("copy = %d %s", resp.StatusCode, body)
 	}
-	var accepted clusterCatalogSyncResponse
+	var accepted clusterCatalogCopyResponse
 	if err := json.NewDecoder(resp.Body).Decode(&accepted); err != nil {
 		t.Fatal(err)
 	}
-	item := catalogSyncTaskWait(t, accepted.TaskID)
+	item := catalogCopyTaskWait(t, accepted.TaskID)
 	if item.State != task.StateDone || item.Progress != 100 || item.Stage != "done" {
 		t.Fatalf("task = %+v", item)
 	}
@@ -190,7 +190,7 @@ func TestClusterCatalogSync(t *testing.T) {
 			t.Fatalf("task items = %v, want %q", item.Items, line)
 		}
 	}
-	srcCalls := catalogSyncRoutes(drainCapturedRequests(srcCaptured))
+	srcCalls := catalogCopyRoutes(drainCapturedRequests(srcCaptured))
 	if _, ok := srcCalls["GET /api/v1/secret/deploy-a/private-key"]; !ok {
 		t.Fatalf("source requests = %+v", srcCalls)
 	}
@@ -198,7 +198,7 @@ func TestClusterCatalogSync(t *testing.T) {
 		t.Fatalf("source image data was not read: %+v", srcCalls)
 	}
 	tgtCalls := drainCapturedRequests(tgtCaptured)
-	tgt := catalogSyncRoutes(tgtCalls)
+	tgt := catalogCopyRoutes(tgtCalls)
 	if captured, ok := tgt["POST /api/v1/secret/import"]; !ok ||
 		!strings.Contains(captured.Body, "BEGIN OPENSSH PRIVATE KEY") ||
 		!strings.Contains(captured.Body, "deploy-a") {
@@ -221,12 +221,12 @@ func TestClusterCatalogSync(t *testing.T) {
 	// A second run is a no-op: the target now knows all three names.
 	resp = call(`{"source":"node-src","target":"node-dst"}`)
 	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("second sync = %d", resp.StatusCode)
+		t.Fatalf("second copy = %d", resp.StatusCode)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&accepted); err != nil {
 		t.Fatal(err)
 	}
-	item = catalogSyncTaskWait(t, accepted.TaskID)
+	item = catalogCopyTaskWait(t, accepted.TaskID)
 	if item.State != task.StateDone {
 		t.Fatalf("second task = %+v", item)
 	}
@@ -237,12 +237,12 @@ func TestClusterCatalogSync(t *testing.T) {
 	}
 	for _, request := range drainCapturedRequests(tgtCaptured) {
 		if request.Method != http.MethodGet {
-			t.Fatalf("second sync wrote to the target: %+v", request)
+			t.Fatalf("second copy wrote to the target: %+v", request)
 		}
 	}
 }
 
-func TestClusterCatalogSyncValidation(t *testing.T) {
+func TestClusterCatalogCopyValidation(t *testing.T) {
 	password := v1Fixture(t)
 	cluster := clusterApiFixture(t)
 	source, _ := fakeFederationNode(t, map[string]http.HandlerFunc{})
@@ -270,7 +270,7 @@ func TestClusterCatalogSyncValidation(t *testing.T) {
 	}
 	for _, c := range cases {
 		w := serveAPI(router, basicRequest(http.MethodPost,
-			"http://lightstar/api/v1/cluster/catalog/sync", c.user, c.pass, c.body))
+			"http://lightstar/api/v1/cluster/catalog/copy", c.user, c.pass, c.body))
 		if w.Code != c.status {
 			t.Fatalf("%s = %d %s", c.name, w.Code, w.Body.String())
 		}

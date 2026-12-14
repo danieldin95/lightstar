@@ -1,6 +1,9 @@
 import {I18N} from "../lib/i18n.js";
 import {ClusterApi} from "../api/clusterapi.js";
 import {sparkline, formatRate} from "../lib/linechart.js";
+import {escapeHtml} from "../widget/datastore/usagecard.js";
+import {formatTime} from "../lib/time.js";
+import {openMetricZoom} from "../widget/common/metriczoom.js";
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 
 // One virtual network on one node. The manager forwards the node's federation
@@ -189,7 +192,7 @@ export class NetworkDetail extends PolarStarPage {
                             <span class="res-name">{{name}}</span>
                             <span class="res-state {{stateClass}}" data-state="{{state}}">{{stateLabel}}</span>
                         </div>
-                        <div class="res-metrics res-metrics-4">
+                        <div class="res-metrics res-metrics-5">
                             <div class="res-metric">
                                 <span class="res-metric-label">{{'bridge' | i}}</span>
                                 <span class="res-metric-value">{{bridgeText}}</span>
@@ -210,6 +213,13 @@ export class NetworkDetail extends PolarStarPage {
                                 <span class="res-metric-value" data-net-leases>--</span>
                                 <span class="res-metric-sub" data-net-leases-sub>--</span>
                             </div>
+                            <button type="button" id="net-traffic-tile" class="res-metric res-metric-button"
+                                    title="{{'click to enlarge' | i}}">
+                                <span class="res-metric-label">{{'traffic' | i}}</span>
+                                <span class="res-metric-value">RX <b data-net-rx>--</b></span>
+                                <span class="res-metric-sub">TX <b data-net-tx>--</b></span>
+                                <span class="d-block" data-net-spark-plot></span>
+                            </button>
                         </div>
                         <dl class="res-facts">
                             <div class="res-fact"><dt>{{'uuid' | i}}</dt><dd class="res-code">{{uuidText}}</dd></div>
@@ -219,13 +229,6 @@ export class NetworkDetail extends PolarStarPage {
                             <div class="res-fact"><dt>{{'domain' | i}}</dt><dd>{{domainText}}</dd></div>
                             <div class="res-fact"><dt>{{'autostart' | i}}</dt><dd>{{autostartText}}</dd></div>
                         </dl>
-                        <div class="mt-2">
-                            <span class="res-metric-label">{{'traffic' | i}}</span>
-                            <span class="text-muted small ml-2">
-                                RX <b data-net-rx>--</b> · TX <b data-net-tx>--</b>
-                            </span>
-                            <div data-net-spark-plot></div>
-                        </div>
                     </div>
                 </div>
                 <div class="tab-pane fade" id="net-ports" role="tabpanel">
@@ -271,7 +274,7 @@ export class NetworkDetail extends PolarStarPage {
     }
 
     loadStats() {
-        this.api.networkStats(this.node, this.name, (resp) => {
+        this.api.networkStats(this.node, this.name, "1h", (resp) => {
             if (!this.alive) {
                 return;
             }
@@ -295,6 +298,43 @@ export class NetworkDetail extends PolarStarPage {
             }));
         }, () => {
             // Stats are best-effort; the config view remains useful.
+        });
+    }
+
+    // The traffic tile opens the bridge chart: the same RX/TX rates with axes,
+    // hover values and a 1h/6h/24h switch that re-reads the node history.
+    openTrafficZoom() {
+        const name = String((this.network && this.network.name) || this.name);
+        const series = () => [
+            {key: "rx", color: "#34d399", axis: "left", label: I18N.i("receive")},
+            {key: "tx", color: "#fbbf24", axis: "left", label: I18N.i("transmit"), dash: "5 4"},
+        ];
+        openMetricZoom({
+            title: I18N.i("traffic"),
+            subtitle: name,
+            load: (range, done, fail) => this.api.networkStats(this.node, this.name, range, done, fail),
+            draw: (stats) => ({
+                points: Array.isArray(stats.points) ? stats.points : [],
+                series: series(),
+                opts: {
+                    width: 1080, height: 430,
+                    start: stats.start, end: stats.end,
+                    yFormat: formatRate, yNice: "rate",
+                    xTicks: 12, hover: true,
+                    tip: (point) => `<div class="line-chart-tip-time">${escapeHtml(formatTime(point.t))}</div>` +
+                        `<div class="line-chart-tip-row"><i style="background:#34d399"></i>` +
+                        `<span>${escapeHtml(I18N.i("receive"))}</span>` +
+                        `<b>${escapeHtml(formatRate(point.rx))}</b></div>` +
+                        `<div class="line-chart-tip-row"><i style="background:#fbbf24"></i>` +
+                        `<span>${escapeHtml(I18N.i("transmit"))}</span>` +
+                        `<b>${escapeHtml(formatRate(point.tx))}</b></div>`,
+                },
+            }),
+            meta: (stats) => `<span><i class="perf-dot rx"></i>${escapeHtml(I18N.i("receive"))} ` +
+                `<b>${escapeHtml(formatRate(stats.rx))}</b></span>` +
+                `<span><i class="perf-dot tx"></i>${escapeHtml(I18N.i("transmit"))} ` +
+                `<b>${escapeHtml(formatRate(stats.tx))}</b></span>` +
+                `<span>${escapeHtml(stats.bridge || "—")}</span>`,
         });
     }
 
@@ -361,6 +401,10 @@ export class NetworkDetail extends PolarStarPage {
                 e.preventDefault();
                 this.onAction($(e.currentTarget));
             });
+        // The traffic tile opens the full bridge chart.
+        $(this.id("#net-body"))
+            .off("click.polarstar", "#net-traffic-tile")
+            .on("click.polarstar", "#net-traffic-tile", () => this.openTrafficZoom());
     }
 
     onAction(button) {

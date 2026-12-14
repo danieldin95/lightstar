@@ -2,6 +2,9 @@ import {I18N} from "../lib/i18n.js";
 import {Alert} from "../lib/alert.js";
 import {ClusterApi} from "../api/clusterapi.js";
 import {sparkline} from "../lib/linechart.js";
+import {formatTime} from "../lib/time.js";
+import {formatBytes, escapeHtml} from "../widget/datastore/usagecard.js";
+import {openMetricZoom} from "../widget/common/metriczoom.js";
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 
 // One datastore on one node: configuration and capacity in the overview, the
@@ -36,6 +39,12 @@ export class DataStoreDetail extends PolarStarPage {
         // Relative directory currently shown in the Volumes tab; "" is the
         // datastore root. Directory rows are navigable.
         this.volumeDirectory = "";
+        // Volume search: the table is filtered client-side over the loaded
+        // directory listing (name, type, date). volumeQuery keeps the typed
+        // text, volumeNeedle its normalised matching form.
+        this.volumes = [];
+        this.volumeQuery = "";
+        this.volumeNeedle = "";
         this.render();
         this.loading();
     }
@@ -78,8 +87,14 @@ export class DataStoreDetail extends PolarStarPage {
                 e.preventDefault();
                 this.openVolumeDirectory($(e.currentTarget).attr("data-dir") || "");
             })
+            .off("click.polarstar", "#ds-trend-tile")
+            .on("click.polarstar", "#ds-trend-tile", () => this.openTrendZoom())
             .off("click.polarstar", "#ds-volume-up")
-            .on("click.polarstar", "#ds-volume-up", () => this.openVolumeParent());
+            .on("click.polarstar", "#ds-volume-up", () => this.openVolumeParent())
+            .off("input.polarstar", "#ds-volume-filter")
+            .on("input.polarstar", "#ds-volume-filter", (e) => {
+                this.volumeFilter($(e.currentTarget).val() || "");
+            });
         this.refresh();
     }
 
@@ -186,8 +201,9 @@ export class DataStoreDetail extends PolarStarPage {
 
     // A read-only session browses the volume list (including directories) but
     // gets no selection column or batch bar, so the colspan shrinks by one.
+    // Columns: [select], name, type, capacity, allocation, modified.
     volumeColumnCount() {
-        return this.writer ? 5 : 4;
+        return this.writer ? 6 : 5;
     }
 
     get detailTemplate() {
@@ -214,7 +230,7 @@ export class DataStoreDetail extends PolarStarPage {
                             <span class="res-name">{{name}}</span>
                             <span class="res-state {{stateClass}}" data-state="{{state}}">{{stateLabel}}</span>
                         </div>
-                        <div class="res-metrics res-metrics-4">
+                        <div class="res-metrics res-metrics-5">
                             <div class="res-metric">
                                 <span class="res-metric-label">{{'capacity' | i}}</span>
                                 <span class="res-metric-value">{{capacityText | prettyByte}}</span>
@@ -233,6 +249,14 @@ export class DataStoreDetail extends PolarStarPage {
                                 <span class="res-metric-value">{{typeText}}</span>
                                 <span class="res-metric-sub">{{formatText}}</span>
                             </div>
+                            <button type="button" id="ds-trend-tile" class="res-metric res-metric-button"
+                                    title="{{'click to enlarge' | i}}"
+                                    aria-label="{{'usage trend' | i}} — {{'click to enlarge' | i}}">
+                                <span class="res-metric-label">{{'usage trend' | i}}</span>
+                                <span class="res-metric-value">{{usedPctText}}</span>
+                                <span class="res-metric-sub">{{'last hour' | i}}</span>
+                                <span class="d-block" data-ds-spark-plot></span>
+                            </button>
                         </div>
                         <div class="res-meter" style="height:6px">
                             <span class="res-meter-fill {{usedTone}}" style="width:{{usedPct}}%"></span>
@@ -243,10 +267,6 @@ export class DataStoreDetail extends PolarStarPage {
                             <div class="res-fact"><dt>{{'source' | i}}</dt><dd class="res-code">{{sourceText}}</dd></div>
                             <div class="res-fact"><dt>{{'autostart' | i}}</dt><dd>{{autostartText}}</dd></div>
                         </dl>
-                        <div class="mt-2">
-                            <span class="res-metric-label">{{'usage trend' | i}}</span>
-                            <div data-ds-spark-plot></div>
-                        </div>
                     </div>
                 </div>
                 <div class="tab-pane fade" id="ds-volumes" role="tabpanel">
@@ -267,16 +287,24 @@ export class DataStoreDetail extends PolarStarPage {
                             </button>
                             <nav id="ds-volume-path" class="small text-muted"
                                  aria-label="{{'volume path' | i}}"></nav>
+                            <div class="list-filter ml-auto">
+                                <i class="bi bi-search" aria-hidden="true"></i>
+                                <input id="ds-volume-filter" type="search"
+                                       class="form-control form-control-sm" autocomplete="off"
+                                       placeholder="{{'filter volumes' | i}}"
+                                       aria-label="{{'filter volumes' | i}}">
+                            </div>
                         </div>
                         <table class="table table-striped">
                             <thead>
-                            <tr>
+                            <tr id="ds-volume-head">
                                 ${this.writer ? `<th class="cell-select"><input id="ds-volume-all" type="checkbox"
                                         aria-label="{{'select all rows' | i}}"></th>` : ""}
                                 <th>{{'name' | i}}</th>
                                 <th>{{'type' | i}}</th>
                                 <th>{{'capacity' | i}}</th>
                                 <th>{{'allocation' | i}}</th>
+                                <th>{{'modified at' | i}}</th>
                             </tr>
                             </thead>
                             <tbody id="ds-volume-body">
@@ -290,7 +318,7 @@ export class DataStoreDetail extends PolarStarPage {
     }
 
     loadStats() {
-        this.api.datastoreStats(this.node, this.name, (resp) => {
+        this.api.datastoreStats(this.node, this.name, "1h", (resp) => {
             if (!this.alive) {
                 return;
             }
@@ -307,6 +335,36 @@ export class DataStoreDetail extends PolarStarPage {
         });
     }
 
+    // The usage trend tile opens the full chart: the same percentage series
+    // with axes, hover values and a 1h/6h/24h switch that re-reads the node.
+    openTrendZoom() {
+        const name = String((this.store && this.store.name) || this.name);
+        openMetricZoom({
+            title: I18N.i("usage trend"),
+            subtitle: name,
+            load: (range, done, fail) => this.api.datastoreStats(this.node, this.name, range, done, fail),
+            draw: (stats) => ({
+                points: Array.isArray(stats.points) ? stats.points : [],
+                series: [{key: "pct", color: "#38bdf8", axis: "left", label: I18N.i("used")}],
+                opts: {
+                    width: 1080, height: 430, yMax: 100,
+                    start: stats.start, end: stats.end,
+                    yFormat: (v) => `${Math.round(v)}%`,
+                    xTicks: 12, hover: true,
+                    tip: (point) => `<div class="line-chart-tip-time">${escapeHtml(formatTime(point.t))}</div>` +
+                        `<div class="line-chart-tip-row"><i style="background:#38bdf8"></i>` +
+                        `<span>${escapeHtml(I18N.i("used"))}</span>` +
+                        `<b>${escapeHtml(formatBytes(point.used))} · ${(Number(point.pct) || 0).toFixed(1)}%</b></div>`,
+                },
+            }),
+            meta: (stats) => `<span><i class="perf-dot rx"></i>${escapeHtml(I18N.i("capacity"))} ` +
+                `<b>${escapeHtml(formatBytes(stats.capacity))}</b></span>` +
+                `<span><i class="perf-dot tx"></i>${escapeHtml(I18N.i("used"))} ` +
+                `<b>${escapeHtml(formatBytes(stats.used))}</b></span>` +
+                `<span>${escapeHtml(name)}</span>`,
+        });
+    }
+
     loadVolumes() {
         this.renderVolumePath();
         this.api.datastoreVolumes(this.node, this.name, this.volumeDirectory, (resp) => {
@@ -314,32 +372,23 @@ export class DataStoreDetail extends PolarStarPage {
                 return;
             }
             const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
-            $(this.id("#ds-volume-body")).html(this.compile(`
-                {{if (items.length === 0)}}
-                <tr><td colspan="${this.volumeColumnCount()}" class="text-center text-muted">{{'no volumes' | i}}</td></tr>
-                {{/if}}
-                {{each items vol}}
-                <tr data-volume="{{vol.name}}" data-type="{{vol.type}}" data-dir="{{vol.name}}">
-                    ${this.writer ? `<td class="cell-select"><input class="js-volume-select" type="checkbox"
-                            aria-label="{{'select row' | i}}"></td>` : ""}
-                    <td class="text-truncate" title="{{vol.name}}">
-                        {{if vol.type === 'dir'}}
-                        <button type="button" class="btn btn-link btn-sm p-0 js-volume-open"
-                                data-dir="{{vol.name}}" title="{{'open directory' | i}}">
-                            <i class="bi bi-folder2-open" aria-hidden="true"></i>{{vol.name}}
-                        </button>
-                        {{else}}
-                        {{vol.name}}
-                        {{/if}}
-                    </td>
-                    <td>{{vol.type || '—'}}</td>
-                    <td>{{if vol.capacity}}{{vol.capacity | prettyByte}}{{else}}—{{/if}}</td>
-                    <td>{{if vol.allocation}}{{vol.allocation | prettyByte}}{{else}}—{{/if}}</td>
-                </tr>
-                {{/each}}`, {items: items}));
-            this.renderVolumePath();
-            this.volumeClear();
+            this.volumes = items.map((vol) => {
+                const type = String((vol && vol.type) || "");
+                const modifiedText = vol && vol.modifiedAt ? formatTime(vol.modifiedAt) : "—";
+                // The search box matches the name, the type, the rendered date
+                // and the raw RFC3339 value, so a pasted timestamp also hits
+                // regardless of the browser zone.
+                return Object.assign({}, vol, {
+                    modifiedText,
+                    search: `${(vol && vol.name) || ""} ${type} ${vol && vol.modifiedAt ? vol.modifiedAt : ""} ${modifiedText}`
+                        .toLowerCase(),
+                });
+            });
+            this.renderVolumes();
         }, () => {
+            // A failed listing keeps the pre-existing message instead of
+            // pretending the filter matched nothing.
+            this.volumes = [];
             $(this.id("#ds-volume-body")).html(
                 `<tr><td colspan="${this.volumeColumnCount()}" class="text-center text-muted">${I18N.i("no volumes")}</td></tr>`);
             this.renderVolumePath();
@@ -347,9 +396,65 @@ export class DataStoreDetail extends PolarStarPage {
         });
     }
 
+    // renderVolumes paints the loaded listing after applying the search box.
+    // A filtered repaint clears the batch selection, like the other tables, so
+    // a row the operator can no longer see is never deleted by accident.
+    renderVolumes() {
+        const needle = this.volumeNeedle;
+        const items = needle
+            ? this.volumes.filter((vol) => String(vol.search || "").indexOf(needle) >= 0)
+            : this.volumes;
+        const emptyText = needle ? I18N.i("no matching entries") : I18N.i("no volumes");
+        $(this.id("#ds-volume-body")).html(this.compile(`
+            {{if (items.length === 0)}}
+            <tr><td colspan="${this.volumeColumnCount()}" class="text-center text-muted">{{emptyText}}</td></tr>
+            {{/if}}
+            {{each items vol}}
+            <tr data-volume="{{vol.name}}" data-type="{{vol.type}}" data-dir="{{vol.name}}">
+                ${this.writer ? `<td class="cell-select"><input class="js-volume-select" type="checkbox"
+                        aria-label="{{'select row' | i}}"></td>` : ""}
+                <td class="text-truncate" title="{{vol.name}}">
+                    {{if vol.type === 'dir'}}
+                    <button type="button" class="btn btn-link btn-sm p-0 js-volume-open"
+                            data-dir="{{vol.name}}" title="{{'open directory' | i}}">
+                        <i class="bi bi-folder2-open" aria-hidden="true"></i>{{vol.name}}
+                    </button>
+                    {{else}}
+                    {{vol.name}}
+                    {{/if}}
+                </td>
+                <td>{{vol.type || '—'}}</td>
+                <td>{{if vol.capacity}}{{vol.capacity | prettyByte}}{{else}}—{{/if}}</td>
+                <td>{{if vol.allocation}}{{vol.allocation | prettyByte}}{{else}}—{{/if}}</td>
+                <td class="text-nowrap" title="{{vol.modifiedAt}}">{{vol.modifiedText}}</td>
+            </tr>
+            {{/each}}`, {items, emptyText}));
+        // Keep the box in sync when the body is repainted (refresh, tab
+        // switch); the typed text is compared as-is, so the caret and the
+        // operator's casing survive while they are typing.
+        const box = $(this.id("#ds-volume-filter"));
+        if (box.length && String(box.val() || "") !== this.volumeQuery) {
+            box.val(this.volumeQuery);
+        }
+        this.renderVolumePath();
+        this.volumeClear();
+    }
+
+    // volumeFilter re-paints the current listing with the new needle.
+    volumeFilter(value) {
+        this.volumeQuery = String(value || "");
+        this.volumeNeedle = this.volumeQuery.trim().toLowerCase();
+        this.renderVolumes();
+    }
+
     // ---- directory navigation -------------------------------------------
+    // Entering or leaving a directory starts a fresh listing: the filter is
+    // cleared so a needle from the parent does not hide the child's contents.
     openVolumeDirectory(directory) {
         this.volumeDirectory = String(directory || "");
+        this.volumeQuery = "";
+        this.volumeNeedle = "";
+        $(this.id("#ds-volume-filter")).val("");
         this.volumeClear();
         this.loadVolumes();
     }

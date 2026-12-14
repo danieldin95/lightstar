@@ -239,9 +239,9 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/cluster/images", Cluster{}.Images).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/secrets", Cluster{}.Secrets).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/node-tasks", Cluster{}.NodeTasks).Methods("GET")
-	// Catalog sync copies deploy keys, images and templates from one node to
-	// another; it runs as a ct- cluster task.
-	router.HandleFunc("/api/v1/cluster/catalog/sync", Cluster{}.CatalogSync).Methods("POST")
+	// Catalog copy replicates deploy keys, images and templates from one node
+	// to another; it runs as a ct- cluster task.
+	router.HandleFunc("/api/v1/cluster/catalog/copy", Cluster{}.CatalogCopy).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/instances", Cluster{}.CreateInstance).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/networks", Cluster{}.CreateNetwork).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/health", Cluster{}.Health).Methods("GET")

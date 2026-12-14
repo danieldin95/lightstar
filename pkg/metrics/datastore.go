@@ -26,7 +26,10 @@ type DatastorePoint struct {
 }
 
 const (
-	datastoreWindow   = time.Hour
+	// datastoreWindow keeps a day of samples so the zoom chart can show 24h;
+	// readers ask for the range they need (HistoryRange) and the sampler only
+	// trims what fell out of Retention.
+	datastoreWindow   = Retention
 	datastoreInterval = 30 * time.Second
 )
 
@@ -140,4 +143,42 @@ func (s *datastoreSampler) History(name string, since int64) []DatastorePoint {
 		i++
 	}
 	return append([]DatastorePoint(nil), points[i:]...)
+}
+
+// HistoryRange returns the samples of one datastore at or after since, averaged
+// into step-sized buckets. A step at or below the sampling period returns the
+// raw samples, which is what the one-hour sparkline wants; the 6h/24h zoom
+// charts pass a wider step so the series stays chart-sized.
+func (s *datastoreSampler) HistoryRange(name string, since int64, step int64) []DatastorePoint {
+	points := s.History(name, since)
+	if step <= int64(datastoreInterval.Seconds()) || len(points) == 0 {
+		return points
+	}
+	out := make([]DatastorePoint, 0, len(points))
+	bucket := int64(-1)
+	used, pct := 0.0, 0.0
+	count := 0
+	flush := func() {
+		if count == 0 {
+			return
+		}
+		out = append(out, DatastorePoint{
+			Time: bucket,
+			Used: uint64(used/float64(count) + 0.5),
+			Pct:  pct / float64(count),
+		})
+		used, pct, count = 0, 0, 0
+	}
+	for _, point := range points {
+		key := point.Time - point.Time%step
+		if key != bucket {
+			flush()
+			bucket = key
+		}
+		used += float64(point.Used)
+		pct += point.Pct
+		count++
+	}
+	flush()
+	return out
 }

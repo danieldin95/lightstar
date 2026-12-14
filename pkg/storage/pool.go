@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -288,13 +289,20 @@ func (pol *Pool) list() (map[string]VolumeInfo, error) {
 			continue
 		}
 		kv := virsh.ParseKV(infoOut)
-		infos[path] = VolumeInfo{
+		info := VolumeInfo{
 			Pool:       pol.Name,
 			Name:       name,
 			Type:       strings.ToLower(kv["type"]),
 			Allocation: virsh.ParseBytes(kv["allocation"]),
 			Capacity:   virsh.ParseBytes(kv["capacity"]),
 		}
+		// vol-info carries no timestamps; the volume path is file-backed for
+		// directory pools and for libvirt's default storage, so stat it. A
+		// path the host cannot see (iscsi/rbd) simply keeps a zero time.
+		if stat, err := os.Lstat(path); err == nil {
+			info.ModifiedAt = stat.ModTime()
+		}
+		infos[path] = info
 	}
 	return infos, nil
 }

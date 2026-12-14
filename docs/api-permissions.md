@@ -253,6 +253,8 @@ secret:r/rw
 /api/v1/node/automation/environments/{name}
 ```
 
+`.../stats`（datastore 与 network）接受 `?range=1h|6h|24h`，默认 `1h`：1h 返回 30s 原始采样点，6h 按 1min、24h 按 5min 聚合（保留 24h 历史）；非法值返回 422 `invalid_range`，manager 的 `/api/v1/cluster/.../stats` 校验后把 `range` 原样透传给节点。
+
 授权：
 
 - admin 会话：允许；
@@ -354,7 +356,7 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
 | 目录 | `GET /api/v1/cluster/templates`、`GET /api/v1/cluster/images` |
 | 集群环境 | `GET/POST /api/v1/cluster/environments`、`GET/DELETE .../environments/{name}`、`POST .../clone` |
 | 集群任务 | `GET /api/v1/cluster/tasks`、`GET /api/v1/cluster/tasks/{id}` |
-| Catalog 同步 | `POST /api/v1/cluster/catalog/sync`（202 + `ct-` 任务） |
+| Catalog 分发 | `POST /api/v1/cluster/catalog/copy`（202 + `ct-` 任务，op `cluster.catalog.copy`） |
 | 健康 | `GET /api/v1/cluster/health` |
 
 授权：
@@ -363,9 +365,9 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
 - 写操作还要求具体节点可用（disabled/quarantine/maintenance 门禁）；
 - manager 的聚合读返回 `nodes[]`、`errors[]`、`partial`、`metadata`，不因一个节点失败而整体失败。
 
-### 5.4.1 Catalog 跨节点同步
+### 5.4.1 Catalog 跨节点分发（copy）
 
-`POST /api/v1/cluster/catalog/sync` 把一个 node 的 deploy key / image / template 复制到另一个 node：
+`POST /api/v1/cluster/catalog/copy` 把一个 node 的 deploy key / image / template 复制到另一个 node（旧路径 `/catalog/sync` 已更名为 `/catalog/copy`）：
 
 ```json
 {"source":"node-a","target":"node-b","resources":["secrets","images","templates"],
@@ -374,11 +376,12 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
 
 - 只复制目标节点不存在的同名资源，重复执行幂等（已有项记为 skipped，不覆盖、不删除）；
 - 固定依赖顺序 `secrets → images → templates`（模板引用镜像）；`names` 为空表示全量；
+- PolarStar Catalog 的分发入口**按条目触发**：行 Actions 的 Distribute（或详情弹窗的 Distribute）只提交该条目的 `names`，模板会一并提交它引用的镜像（`resources:["images","templates"]`），源节点固定为该行所属节点；
 - `datastore` 仅用于 image：为空时优先目标节点同名 datastore，否则第一个可用 datastore；
 - 返回 `202 {"taskId":"ct-...","source","target","state":"pending"}`，任务可通过 `GET /api/v1/cluster/tasks/{id}` 轮询；`items` 逐项记录 `secret/x: created|skipped|failed: ...`，`stage` 为 `secrets|images|templates|done`；
 - 实现路径：manager 用节点 service token 读源节点 automation API（secret 列表/私钥导出、image 列表、template 列表），把 image 字节从 `GET /api/v1/node/images/{name}/data` 流式转发到目标节点 `POST /api/v1/image/upload`，再用目标节点 automation API 创建 secret/template；
 - 授权：`cluster:rw` token 或 admin 会话；源/目标节点需为 `service_token` 接入的新版本节点（旧节点缺 automation/新端点会逐项失败并提示 `capability_missing`），目标节点处于 disabled/quarantine/maintenance/legacy_basic 时直接拒绝；
-- 安全：私钥导出/导入只允许 `secret:rw`（manager 的 node service token），私钥不写 manager 磁盘、不入日志；所有目标写操作由节点审计（`token:<name>`）。该接口适合受信节点之间同步，不用于跨租户复制凭据。
+- 安全：私钥导出/导入只允许 `secret:rw`（manager 的 node service token），私钥不写 manager 磁盘、不入日志；所有目标写操作由节点审计（`token:<name>`）。该接口适合受信节点之间分发，不用于跨租户复制凭据。
 
 ### 5.5 通用代理
 

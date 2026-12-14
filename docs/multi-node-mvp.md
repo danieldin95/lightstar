@@ -501,7 +501,7 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 ### 11.12 2026-12-13 第四批升级记录（Catalog 跨节点同步）
 
 - 镜像与节点：`lightstar:2.0.2-polarstar-20261213-130913`（同时打 `lightstar:2.0.2`，版本 `2.0.2`，commit `c5259dcd-local`）。254（node+manager）由本批升级；250 由并行部署升级到同一 tag（见 §11.11），因此 250/254 均具备本批新增端点。
-- 新功能：**Catalog 跨节点同步**（`POST /api/v1/cluster/catalog/sync`，202 + `ct-` 任务）。manager 读取源节点 automation API，把 deploy key / image / template 复制到目标节点：
+- 新功能：**Catalog 跨节点同步**（`POST /api/v1/cluster/catalog/sync`，202 + `ct-` 任务；接口后来更名为 `/catalog/copy`，见 §11.16）。manager 读取源节点 automation API，把 deploy key / image / template 复制到目标节点：
   - 只补目标节点缺失的同名资源，重复执行返回 skipped，不覆盖/不删除；
   - 固定顺序 `secrets → images → templates`；image 走字节流（源节点 `GET /api/v1/node/images/{name}/data` → 目标节点 `POST /api/v1/image/upload`），deploy key 通过 `GET /api/v1/secret/{name}/private-key` 与 `POST /api/v1/secret/import`（均需 `secret:rw`）保留同一密钥对；
   - 目标 datastore 可选：留空时优先同名 datastore，否则第一个可用；目标节点处于 disabled/quarantine/maintenance/legacy_basic 时直接拒绝；`datastore=不存在的名字` → 422 `invalid_datastore`；
@@ -553,3 +553,29 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 修复：在 `main.css` 增加仅作用于 Catalog 的规则 `#catalog-page-card .devices-subnav { padding-left: 0; padding-right: 0; }`；修复后 tab 左缘 251 与表格左缘 251 对齐，其他页面（Automation/Users 等仍直接挂在卡片下）不受影响。
 - 验证：本地 headless Chrome 用 `getBoundingClientRect` 对修复前后取数（267→251），截图核对 tab 条、表格边框左缘一致；`tests/dashboard-polarstar.mjs` 154 项全 PASS（无回归）。254 部署后容器 healthy、10010/10011 health 200、probe node-250/node-254 recovered，容器内静态 CSS 已包含该规则。
 - 备份/回滚：`/root/polarstar-deploy/20261213-142529/`；回滚到 `...-141319`。
+
+### 11.16 Catalog 分发：逐条触发 + 接口更名为 copy（代码；部署见 §11.17）
+
+- 产品反馈两点：① 该能力应是每个 item 上的动作，而不是页头的统一入口；② 命名上"同步"容易被理解成持续对账，界面改叫 **Distribute / 分发**，后端接口由 `/catalog/sync` 更名为 `/catalog/copy`。
+- 前端（`pkg/http/static/js/container/polarstar-catalog.js`、`js/api/clusterapi.js`）：
+  - 移除 Catalog 页头 writer-only 的 Sync 按钮和弹窗里的 source/资源勾选；入口改到三张表的**行 Actions**（`data-action=distribute`）与**详情弹窗**的 Distribute 按钮（均只对 writer 渲染，guest 既无按钮也无弹窗）；
+  - 弹窗固定源节点为该行所属节点，只允许选择目标节点（排除源）；deploy key 不显示 datastore 字段，image/template 可指定目标 datastore；
+  - 请求只带该条目：`resources:["secrets"]` / `["images"]` 加 `names:{secrets|images:[name]}`；模板额外带上它引用的镜像（`resources:["images","templates"]`、`names.images:[image]`），manager 仍按 `secrets → images → templates` 执行，镜像在目标已存在时记为 skipped，弹窗显式提示这一点；
+  - 进度条/逐项结果/created-skipped-failed 汇总沿用原弹窗；关闭后仍刷新当前 tab 与侧栏计数；`ClusterApi.copyCatalog` 改打 `/cluster/catalog/copy`。
+- 后端：`pkg/http/api/cluster.go` 路由改为 `POST /api/v1/cluster/catalog/copy`（`Cluster.CatalogCopy`，旧 `/catalog/sync` 不再保留）；实现移到 `cluster_catalog_copy.go`，`catalogCopy*` 系列重命名，任务 op 改为 `cluster.catalog.copy`；`names` 过滤语义不变（空数组=全量，逐条分发只填一个名字）。
+- i18n：`sync*` 词条全部改为 `distribute*`（`distribute` / `distribute image|template|deploy key` / `distribute item description` / `distribute template dependency` / `distribute select target` / `distribute wait nodes` / `distribute in progress|result` / `distribute stage *`），英文入口文案 Distribute、中文「分发」。
+- 验证：`go test -mod=vendor ./pkg/http/api/` 通过；`tests/dashboard-polarstar.mjs` 全 PASS（逐条 payload 断言、模板带镜像的 payload、422 回填、guest 无 Actions/无弹窗），`browserErrors=0`。
+- 部署：manager 静态前端 + 一个新端点，需重建并升级 manager 镜像；纯节点无需跟随。
+
+### 11.17 2026-12-14 升级记录：254 → `...-20261214-024415`（Catalog 分发）
+
+- 主机：254（`100.100.5.254`，同时跑节点 10010 与管理面 10011）。250（`...-20261213-130913`，纯节点，不加载 Catalog 页面）本批不跟随。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-024415`（同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `4ef70273-local`，含工作区 §11.16 的未提交改动）。上一镜像 `...-20261213-142529` 保留回滚。
+- 部署：源码 rsync 到 `/root/lightstar-build-20261214-024415/`，用 `sed "/^# syntax=/d" docker/Dockerfile > Dockerfile.deploy` 构建（`--build-arg COMMIT=4ef70273-local`）；`docker tag ... lightstar:2.0.2`；把 `/opt/lightstar/docker-compose.yml` 的节点镜像指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`。配置未改动（`POLARSTAR_INSECURE=0`、`/opt/lightstar/cert`、`auth.json`/`session.json`/`nodes.json`/`owners.json` 原样）。
+- 验证（254 实测）：
+  - 两容器 `healthy`；`https://127.0.0.1:10010/api/health` 与 `:10011/api/health` 均 200；manager 日志 `cluster probe node-250 recovered` / `cluster probe node-254 recovered`；
+  - 镜像内 `/usr/bin/polarstar` 含 `catalog/copy` 路由（1 处），**不含** `catalog/sync`（0 处），内嵌 `commit=4ef70273-local`、`version=2.0.2`；
+  - 10011 提供的 `/static/js/container/polarstar-catalog.js` 含 150 处 `distribute`，`/static/js/api/clusterapi.js` 指向 `/cluster/catalog/copy`，`i18n/en-US.json` 含 `distribute stage done`；`/ui/login` 200；
+  - 未授权 `POST /api/v1/cluster/catalog/{copy,sync,nope}` 均返回 401——`/cluster/*` 前缀先鉴权再路由，因此这一步不能区分新旧路由；线上未做带管理员凭据的功能调用，逐条 payload/guest 隔离由本机 mock 的浏览器套件覆盖（203 项 PASS，`browserErrors=0`）。
+- 备份/回滚：`/root/polarstar-deploy/20261214-024415/`（升级前 `docker-compose.yml`(节点镜像 142529)、`docker-compose.polarstar.yml`、`env`、`auth.json`、`session.json`、`nodes.json`、`owners.json`、`containers-before.json`、`images-before.json`、`DEPLOY`）。回滚：恢复该目录 `docker-compose.yml`，`docker tag lightstar:2.0.2-polarstar-20261213-142529 lightstar:2.0.2`，再 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`。
+- 已知边界：旧路径 `/api/v1/cluster/catalog/sync` 不再提供，外部脚本需改到 `/catalog/copy`；`docker compose` 重启瞬间 10010/10011 各中断数秒（VM 不受影响）。

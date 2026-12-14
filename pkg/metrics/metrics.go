@@ -226,6 +226,47 @@ func (s *Sampler) Bridge(name string, since int64) []Point {
 	return points
 }
 
+// BridgeRange returns the bridge rates since the given unix time, averaged into
+// step-sized buckets. Rates are averaged, not summed, so a 24h point keeps the
+// same bytes/s unit as the one-hour sparkline.
+func (s *Sampler) BridgeRange(name string, since int64, step int64) []Point {
+	if step <= int64(Interval.Seconds()) {
+		return s.Bridge(name, since)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	points := make([]Point, 0, 128)
+	bucket := int64(-1)
+	rx, tx := 0.0, 0.0
+	count := 0
+	flush := func() {
+		if count == 0 {
+			return
+		}
+		points = append(points, Point{
+			Time: bucket,
+			RX:   rx / float64(count),
+			TX:   tx / float64(count),
+		})
+		rx, tx, count = 0, 0, 0
+	}
+	for _, sm := range s.samples {
+		if sm.at < since {
+			continue
+		}
+		key := sm.at - sm.at%step
+		if key != bucket {
+			flush()
+			bucket = key
+		}
+		rx += sm.vrx[name]
+		tx += sm.vtx[name]
+		count++
+	}
+	flush()
+	return points
+}
+
 // Query returns the chart series for range ("2h" or "24h") and interface
 // (empty or "all" aggregates every physical interface).
 func (s *Sampler) Query(rng, nic string) (Result, error) {

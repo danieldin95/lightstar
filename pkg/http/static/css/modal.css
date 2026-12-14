@@ -33,6 +33,14 @@
     min-height: 200px;
 }
 
+/* The enlarged chart dialog is wider than a form dialog: the plot keeps its
+   full coordinate detail instead of shrinking to the form width. It still
+   carries modal-lg, so this rule has to come after the cap above. */
+.gu-zoom-dialog {
+    width: min(94vw, 1160px);
+    max-width: min(94vw, 1160px);
+}
+
 /* The SSH access panel keeps a stable width. */
 #sshModal .modal-lg {
     width: 640px;
