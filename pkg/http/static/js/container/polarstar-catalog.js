@@ -1699,7 +1699,6 @@ export class Catalog extends Container {
                             <span class="page-head-desc">{{'catalog description' | i}}</span>
                         </span>
                     </div>
-                    <span id="catalog-add" class="d-flex align-items-center flex-shrink-0"></span>
                 </div>
             </div>
             <div class="card-body">
@@ -1716,6 +1715,7 @@ export class Catalog extends Container {
                         <button id="catalog-refresh" type="button" class="btn btn-outline-dark btn-sm">
                             <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
                         </button>
+                        <span id="catalog-add" class="d-flex align-items-center flex-shrink-0 ml-2"></span>
                     </div>
                 </div>
                 <div id="catalog-banner" class="d-none"></div>

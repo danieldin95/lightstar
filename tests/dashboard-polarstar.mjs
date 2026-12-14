@@ -1662,6 +1662,14 @@ try {
     await check("templates tab shows Add template", `
         $('#catalog-add-button').length === 1 &&
         $('#catalog-add-button').text().includes('Add template')`);
+    // The create entry sits on the toolbar row, next to the search box and
+    // Refresh, instead of under the page title.
+    await check("the Add action shares the row with search and refresh", `
+        $('#catalog-add').closest('.card-body-hdl').length === 1 &&
+        $('#catalog-add').parent().find('#catalog-refresh').length === 1 &&
+        $('#catalog-add').parent().find('#catalog-filter').length === 1 &&
+        $('#catalog-page-card .card-header #catalog-add').length === 0 &&
+        $('#catalog-add').prev().attr('id') === 'catalog-refresh'`);
     await click("#catalog-add-button");
     await waitFor("$('#catalog-add-template-modal').hasClass('show') && " +
         "$('#catalog-add-template-node option').length === 2 && " +
