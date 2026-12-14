@@ -100,7 +100,35 @@ func localInstanceGet(id string) (schema.Instance, error) {
 		return schema.Instance{}, err
 	}
 	defer dom.Free()
-	return compute.NewInstance(*dom), nil
+	inst := compute.NewInstance(*dom)
+	fillInstanceDiskVolumes(&inst)
+	return inst, nil
+}
+
+// fillInstanceDiskVolumes stats every disk source so the instance detail
+// carries the capacity/allocation the dashboard and the manager read. The
+// legacy /api/instance/{id}/disk handler did this per row; the v1/node detail
+// responses used by PolarStar did not. A source the node cannot stat (a block
+// device, a removed file) keeps the zero Volume and is shown as "-".
+func fillInstanceDiskVolumes(inst *schema.Instance) {
+	if inst == nil {
+		return
+	}
+	for i := range inst.Disks {
+		disk := &inst.Disks[i]
+		if strings.TrimSpace(disk.Source) == "" {
+			continue
+		}
+		vol, err := storage.FileVolumeInfo(disk.Source, disk.Format)
+		if err != nil {
+			continue
+		}
+		disk.Volume = schema.Volume{
+			Type:       vol.Type,
+			Capacity:   vol.Capacity,
+			Allocation: vol.Allocation,
+		}
+	}
 }
 
 // localInstanceDelete removes an inactive guest and its owned disks.

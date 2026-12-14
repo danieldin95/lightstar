@@ -164,6 +164,7 @@ func (InstanceV1) GetByName(w http.ResponseWriter, r *http.Request) {
 	}
 	inst := compute.NewInstance(*dom)
 	loadInstanceMeta(&inst)
+	fillInstanceDiskVolumes(&inst)
 	ResponseJson(w, inst)
 }
 
@@ -228,6 +229,7 @@ func (InstanceV1) SetOwner(w http.ResponseWriter, r *http.Request) {
 	}
 	inst := compute.NewInstance(*dom)
 	loadInstanceMeta(&inst)
+	fillInstanceDiskVolumes(&inst)
 	ResponseJson(w, inst)
 }
 
@@ -754,6 +756,7 @@ func (InstanceV1) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	inst := compute.NewInstance(*dom)
 	loadInstanceMeta(&inst)
+	fillInstanceDiskVolumes(&inst)
 	ResponseJson(w, inst)
 }
 
