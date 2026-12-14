@@ -785,3 +785,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 构建/部署：工作区 Dashboard 仍未提交，继续用 `git ls-files` 同步已跟踪文件到 `/root/lightstar-build-20261214-111137/` 构建；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
 - 验证：`polarstar` healthy，`/api/health` 返回该构建串，`/ui/login` 200；镜像内 `main.css` 已无 `348667` 健康边框颜色，`is-healthy` 只作用于数值/图标/标题；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过。
 - 备份/回滚：`/root/polarstar-deploy/20261214-111137/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-110608 lightstar:2.0.2`，再 force-recreate `polarstar`。
+
+### 11.36 2026-12-14 升级记录：254 管理面 → `...-20261214-111635`（利用率四档配色）
+
+- 主机：254 的**管理面容器**（10011）；节点未动（仍为 `...-093738`）。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-111635`（id `a69508b88318`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，构建串 `287f0407-dashboard-colors4`）。上一管理面 `...-20261214-111137`（id `5507374f96e1`）保留回滚。
+- 内容：Dashboard 利用率配色改为四档——`<50%` 绿色、`50–70%` 蓝色、`70–90%` 黄色、`>90%` 红色；覆盖节点健康表的 CPU/内存/磁盘、运行客户机行的 CPU/内存，以及数据存储进度条。健康卡不再有绿色边框。
+- 构建/部署：工作区 Dashboard 仍未提交，继续用 `git ls-files` 同步已跟踪文件到 `/root/lightstar-build-20261214-111635/` 构建；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
+- 验证：`polarstar` healthy，`/api/health` 返回该构建串，`/ui/login` 200；镜像内 `polarstar-dashboard.js` 的四档判定为 `>90 is-crit / >=70 is-warn / >=50 is-info / else is-ok`；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含 28.7% 绿、62.5% 蓝等 class 断言）。
+- 备份/回滚：`/root/polarstar-deploy/20261214-111635/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-111137 lightstar:2.0.2`，再 force-recreate `polarstar`。
