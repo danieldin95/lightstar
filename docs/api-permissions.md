@@ -215,7 +215,7 @@ secret:r/rw
 | 模板 | `GET/POST /api/v1/template`、`DELETE /api/v1/template/{name}` |
 | 镜像 | `GET/POST /api/v1/image`、`POST /api/v1/image/upload`、`POST /api/v1/image/download`、`POST /api/v1/image/preflight`、`DELETE /api/v1/image/{name}` |
 | deploy key | `GET/POST /api/v1/secret`、`GET /api/v1/secret/{name}/public-key`、`GET /api/v1/secret/{name}/private-key`（catalog sync 导出，`secret:rw`）、`POST /api/v1/secret/import`（catalog sync 导入，`secret:rw`）、`DELETE /api/v1/secret/{name}` |
-| 实例 | `/api/v1/instance`、`/api/v1/instance/batch`、`/api/v1/instance/{id}/owner`、`/api/v1/instance/{id}/...` |
+| 实例 | `GET/POST /api/v1/instance`、`POST /api/v1/instance/batch`、`GET /api/v1/instance/{id}`（UUID 或名称）、`POST /api/v1/instance/{id}/action`（`start`/`stop`/`force-stop`/`suspend`/`resume`/`reset`，`instance:rw`）、`PUT /api/v1/instance/{id}/owner` |
 | 项目环境 | `/api/v1/environment`、`/api/v1/environment/{name}/...`（含 preflight、ssh、clone、bundle、log、diagnostics、bootstrap/rerun） |
 | 任务 | `/api/v1/task`、`/api/v1/task/{id}` |
 | 事件/证据 | `/api/v1/events`、`/api/v1/bundle/...` |
@@ -226,6 +226,8 @@ secret:r/rw
 - `requireScope`：匿名 401；token 需要命中 scope；密码/会话身份还要求 admin 角色；
 - 实例/环境等资源 handler 还会调用 `CanAccessInstance` / 环境归属检查；
 - 默认对读取宽松，写入严格；`template:r`、`image:r` 的读取在很多 handler 中对已认证身份开放，但写操作要求 RW scope。
+
+生命周期（`lifecycle`）：实例创建（`POST /api/v1/instance`、`batch`、PolarStar 集群创建）接受 `lifecycle` 字段，取值 `ephemeral`（默认，一次性测试机）或 `persistent`（开发机，跨空闲期保留、连接时唤醒）；非法值 422 `invalid_lifecycle`。该字段保存在节点 `instances.json`（不是 domain XML），并在 `GET /api/v1/instance`、`/by-name/{name}`、`/{id}` 以及 `action` 响应里回填（无记录的旧实例读作 `ephemeral`）。`POST /api/v1/instance/{id}/action` 返回 `{message,action,name,uuid,lifecycle}`，调用方随后用 `GET /api/v1/instance/{id}` 轮询状态；`stop` 为 ACPI 关机、`force-stop` 为强制断电、`suspend`/`resume` 对应 libvirt 挂起/恢复，失败返回 500 `action_failed`、未知动作 400 `invalid_action`。
 
 ### 4.4 Federation v1
 

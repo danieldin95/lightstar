@@ -31,6 +31,10 @@ func (InstanceV1) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/instance/by-name/{name}", InstanceV1{}.GetByName).Methods("GET")
 	router.HandleFunc("/api/v1/instance/batch", InstanceV1{}.Batch).Methods("POST")
 	router.HandleFunc("/api/v1/instance/{id}/owner", InstanceV1{}.SetOwner).Methods("PUT")
+	// One guest by UUID or name, and the power actions a development or test
+	// controller drives: start/stop/suspend/resume (plus reset and force-stop).
+	router.HandleFunc("/api/v1/instance/{id}", InstanceV1{}.Get).Methods("GET")
+	router.HandleFunc("/api/v1/instance/{id}/action", InstanceV1{}.Action).Methods("POST")
 }
 
 // automationUser is the audit identity for tokens.
@@ -67,15 +71,16 @@ func loadInstanceMeta(inst *schema.Instance) {
 	}
 }
 
-// saveInstanceMeta persists labels and ownership for a new guest.
-func saveInstanceMeta(inst *schema.Instance, owner string, labels map[string]string) {
+// saveInstanceMeta persists labels, ownership and lifecycle for a new guest.
+func saveInstanceMeta(inst *schema.Instance, owner string, labels map[string]string, lifecycle string) {
 	if service.SERVICE.Meta == nil || inst == nil {
 		return
 	}
 	_ = service.SERVICE.Meta.Set(service.InstanceMeta{
-		Name:   inst.Name,
-		Labels: labels,
-		Owner:  owner,
+		Name:      inst.Name,
+		Labels:    labels,
+		Owner:     owner,
+		Lifecycle: lifecycle,
 	})
 	if meta, ok := service.SERVICE.Meta.Get(inst.Name); ok {
 		meta.Apply(inst)
@@ -241,6 +246,12 @@ func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_labels", err.Error())
 		return
 	}
+	lifecycle, err := schema.NormalizeLifecycle(conf.Lifecycle)
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_lifecycle", err.Error())
+		return
+	}
+	conf.Lifecycle = lifecycle
 	if conf.Template != "" {
 		if status, code, err := applyTemplate(conf); err != nil {
 			ErrorJson(w, status, code, err.Error())
@@ -319,7 +330,7 @@ func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	defer dom.Free()
 	inst := compute.NewInstance(*dom)
-	saveInstanceMeta(&inst, owner, conf.Labels)
+	saveInstanceMeta(&inst, owner, conf.Labels, conf.Lifecycle)
 	publishInstanceEvent("instance.created", auditUser, inst)
 	payload := writeJSON(w, http.StatusCreated, inst)
 	if idemKey != "" && payload != nil {
@@ -376,7 +387,7 @@ func runInstanceCreate(id, auditUser, owner string, conf *schema.Instance) {
 	}
 	defer dom.Free()
 	inst := compute.NewInstance(*dom)
-	saveInstanceMeta(&inst, owner, conf.Labels)
+	saveInstanceMeta(&inst, owner, conf.Labels, conf.Lifecycle)
 	publishInstanceEvent("instance.created", auditUser, inst)
 	task.Update(id, func(item *task.Task) {
 		item.State, item.Stage, item.Progress = task.StateDone, "created", 100
@@ -445,6 +456,11 @@ func (InstanceV1) Batch(w http.ResponseWriter, r *http.Request) {
 // Resolve catalogue templates before starting the task, so invalid input does
 // not create a background task or silently fall back to an empty guest.
 func prepareBatchTemplate(req *batchRequest) (int, string, error) {
+	lifecycle, err := schema.NormalizeLifecycle(req.Template.Lifecycle)
+	if err != nil {
+		return http.StatusUnprocessableEntity, "invalid_lifecycle", err
+	}
+	req.Template.Lifecycle = lifecycle
 	req.Template.Labels = make(map[string]string, len(req.Labels)+1)
 	for key, value := range req.Labels {
 		req.Template.Labels[key] = value
@@ -498,7 +514,7 @@ func runBatch(id, auditUser, owner string, req batchRequest, names []string) {
 		}
 		inst := compute.NewInstance(*dom)
 		dom.Free()
-		saveInstanceMeta(&inst, owner, req.Labels)
+		saveInstanceMeta(&inst, owner, req.Labels, req.Template.Lifecycle)
 		publishInstanceEvent("instance.created", auditUser, inst)
 		task.Update(id, func(t *task.Task) {
 			t.Items = append(t.Items, inst.Name)
@@ -621,4 +637,101 @@ func validSSHPublicKey(key string) bool {
 		}
 	}
 	return false
+}
+
+// Get returns one guest by UUID or name, with its automation metadata applied.
+// Automation clients poll it after an action to read the resulting state.
+func (InstanceV1) Get(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	id, _ := GetArg(r, "id")
+	dom, err := lookupGuest(id)
+	if err != nil {
+		ErrorJson(w, http.StatusNotFound, "not_found", "guest not found")
+		return
+	}
+	defer dom.Free()
+	if !CanAccessInstance(&user, dom.UUID, dom.Name) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "access to instance denied")
+		return
+	}
+	inst := compute.NewInstance(*dom)
+	loadInstanceMeta(&inst)
+	ResponseJson(w, inst)
+}
+
+// v1InstanceAction maps the automation action names onto the libvirt actions
+// shared with the node dashboard. "stop" is the graceful shutdown an
+// automation client expects; "force-stop" powers the guest off.
+func v1InstanceAction(name string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "start", "suspend", "resume", "reset":
+		return strings.ToLower(strings.TrimSpace(name)), nil
+	case "stop", "shutdown":
+		return "shutdown", nil
+	case "force-stop", "force-off", "poweroff", "destroy":
+		return "destroy", nil
+	}
+	return "", fmt.Errorf("unsupported action %q (use start, stop, force-stop, suspend, resume or reset)", name)
+}
+
+// runInstanceAction is the power action executor; tests substitute it so the
+// handler can be exercised without a hypervisor.
+var runInstanceAction = applyInstanceAction
+
+// Action runs one power action on a guest: start, stop (graceful shutdown),
+// force-stop (power off), suspend, resume or reset. It needs instance:rw and
+// answers with the guest identity, the executed action and its lifecycle so a
+// controller can decide whether to wait for the guest or wake it later.
+func (InstanceV1) Action(w http.ResponseWriter, r *http.Request) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if !HasScope(user, service.ScopeInstanceRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+		return
+	}
+	id, _ := GetArg(r, "id")
+	var req struct {
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	action, err := v1InstanceAction(req.Action)
+	if err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_action", err.Error())
+		return
+	}
+
+	storageChanges.Lock()
+	defer storageChanges.Unlock()
+	dom := AccessInstance(w, r, id)
+	if dom == nil {
+		return
+	}
+	defer dom.Free()
+	if err := runInstanceAction(dom, action); err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "action_failed", err.Error())
+		return
+	}
+	lifecycle := schema.LifecycleEphemeral
+	if service.SERVICE.Meta != nil {
+		if meta, exists := service.SERVICE.Meta.Get(dom.Name); exists && meta.Lifecycle != "" {
+			lifecycle = meta.Lifecycle
+		}
+	}
+	ResponseJson(w, map[string]string{
+		"message":   "success",
+		"action":    action,
+		"name":      dom.Name,
+		"uuid":      dom.UUID,
+		"lifecycle": lifecycle,
+	})
 }

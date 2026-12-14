@@ -1,5 +1,30 @@
 package schema
 
+import (
+	"fmt"
+	"strings"
+)
+
+// Guest lifecycle. An ephemeral guest is a one-shot machine that the node may
+// reclaim once it is idle or expired; a persistent guest is a development
+// machine kept across idle periods and woken again on connect.
+const (
+	LifecycleEphemeral  = "ephemeral"
+	LifecyclePersistent = "persistent"
+)
+
+// NormalizeLifecycle validates a guest lifecycle request. An empty value means
+// the default one-shot guest.
+func NormalizeLifecycle(value string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", LifecycleEphemeral:
+		return LifecycleEphemeral, nil
+	case LifecyclePersistent:
+		return LifecyclePersistent, nil
+	}
+	return "", fmt.Errorf("lifecycle must be %q or %q", LifecycleEphemeral, LifecyclePersistent)
+}
+
 type Channel struct {
 	Type          string `json:"type"`
 	TargetType    string `json:"targetType"`
@@ -59,6 +84,9 @@ type Instance struct {
 	Labels    map[string]string `json:"labels,omitempty"`
 	Owner     string            `json:"owner,omitempty"`
 	CreatedAt string            `json:"createdAt,omitempty"`
+	// Lifecycle is LifecycleEphemeral (default) or LifecyclePersistent; see
+	// NormalizeLifecycle. It is not part of the domain XML.
+	Lifecycle string `json:"lifecycle,omitempty"`
 
 	// Creation hints used by the v1 API; they are not desired state.
 	Template string `json:"template,omitempty"`

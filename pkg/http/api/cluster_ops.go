@@ -269,6 +269,11 @@ func localCreateInstance(conf *schema.Instance, owner string) (schema.Instance, 
 	if err := ValidateLabels(conf.Labels); err != nil {
 		return schema.Instance{}, http.StatusUnprocessableEntity, err
 	}
+	lifecycle, err := schema.NormalizeLifecycle(conf.Lifecycle)
+	if err != nil {
+		return schema.Instance{}, http.StatusUnprocessableEntity, err
+	}
+	conf.Lifecycle = lifecycle
 	if conf.Template != "" {
 		if status, code, err := applyTemplate(conf); err != nil {
 			return schema.Instance{}, status, fmt.Errorf("%s: %w", code, err)
@@ -286,7 +291,7 @@ func localCreateInstance(conf *schema.Instance, owner string) (schema.Instance, 
 	}
 	defer dom.Free()
 	inst := compute.NewInstance(*dom)
-	saveInstanceMeta(&inst, owner, conf.Labels)
+	saveInstanceMeta(&inst, owner, conf.Labels, conf.Lifecycle)
 	publishInstanceEvent("instance.created", owner, inst)
 	return inst, http.StatusCreated, nil
 }

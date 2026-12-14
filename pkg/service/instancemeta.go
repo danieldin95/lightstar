@@ -20,6 +20,9 @@ type InstanceMeta struct {
 	CreatedAt  string             `json:"createdAt,omitempty"`
 	UpdatedAt  string             `json:"updatedAt,omitempty"`
 	SSHAddress *schema.SSHAddress `json:"sshAddress,omitempty"`
+	// Lifecycle is schema.LifecycleEphemeral or LifecyclePersistent. Older
+	// records leave it empty, which reads as the default ephemeral guest.
+	Lifecycle string `json:"lifecycle,omitempty"`
 }
 
 func (m InstanceMeta) Clone() InstanceMeta {
@@ -149,4 +152,8 @@ func (m InstanceMeta) Apply(inst *schema.Instance) {
 	}
 	inst.Owner = m.Owner
 	inst.CreatedAt = m.CreatedAt
+	inst.Lifecycle = m.Lifecycle
+	if inst.Lifecycle == "" {
+		inst.Lifecycle = schema.LifecycleEphemeral
+	}
 }
