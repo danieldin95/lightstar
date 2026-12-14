@@ -803,3 +803,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 构建/部署：工作区 Dashboard 仍未提交，继续用 `git ls-files` 同步已跟踪文件到 `/root/lightstar-build-20261214-111909/` 构建；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
 - 验证：`polarstar` healthy，`/api/health` 返回该构建串，`/ui/login` 200；镜像内 CSS 不再有健康卡标题着色规则；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过。
 - 备份/回滚：`/root/polarstar-deploy/20261214-111909/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-111635 lightstar:2.0.2`，再 force-recreate `polarstar`。
+
+### 11.38 2026-12-14 发布 2.1.0：254（管理面+节点）与 250（节点）→ `v2.1.0`
+
+- 主机：254（管理面 10011 + 节点 10010）、250（节点 10010；`lightstar-libvirtd` 未动）。
+- 镜像：`lightstar:2.1.0-polarstar-20261214-112735`（254 id `26dad1d8b8e7`，同时打 `lightstar:2.1.0`；250 经 `docker save | gzip -1 | ssh 250 'gunzip | docker load'`，本地 id `51f29d8635ab`；版本 `2.1.0`，commit `e5593981`）。上一管理面 `lightstar:2.0.2`（id `af549f2c97bf`）、上一 254 节点 `...-20261214-093738`、上一 250 节点 `...-20261214-065751` 保留回滚。
+- 构建：用干净的 `git archive v2.1.0`（commit `e5593981`）导出到 `/root/lightstar-build-20261214-112735/`，`Dockerfile.deploy` + `--build-arg COMMIT=e5593981`；镜像内包含 `starctl`、Dashboard 健康/四档配色、无 Automation inventory。
+- 部署：254 的 `docker-compose.yml` 节点镜像指到新 tag、`docker-compose.polarstar.yml` 的 `lightstar:2.0.2` 改为 `lightstar:2.1.0` 后 force-recreate `lightstar polarstar`；250 的 `docker-compose.autotest.yml` 指到新 tag 后只重建 `lightstar`。
+- 验证：254 `polarstar`/`lightstar`、250 `lightstar` 均 healthy；10010/10011 `/api/health` 返回 `2.1.0`/`e5593981`；`/ui/login` 200；254 的 `dpdk-es9.01`、`ub24.2` 与 250 的 `ub01`/`lt-cli-env-1213132530` 保持 `running`；manager 日志 `cluster probe node-250/node-254 recovered`（11:28:45）。
+- 备份/回滚：254 `/root/polarstar-deploy/20261214-112735/`（compose/env/conf、容器与旧镜像 inspect、`virsh-before.txt`）；250 `/root/lightstar-upgrade-20261214-112735/`。回滚：254 管理面 compose image 指回 `lightstar:2.0.2`、节点指回 `...-093738` 并 force-recreate 两容器；250 指回 `...-065751` 并 force-recreate `lightstar`。
