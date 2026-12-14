@@ -57,6 +57,7 @@ export class Cluster extends Container {
         // server allows their GET/HEAD requests, so the page renders the same
         // data without any write entry (add, edit, token, lifecycle, remove).
         this.writer = Permission.canWriteCluster();
+        this.alive = true;
         this.current = "#index";
         this.api = new ClusterApi({silent: true});
         this.nodes = [];
@@ -67,6 +68,12 @@ export class Cluster extends Container {
         this.nodesLoaded = false;
         this.editNodeName = "";
         this.removeNodeName = "";
+        // Batch selection by node name; only a writer renders the column.
+        this.selection = new Set();
+        this.batchBusy = false;
+        this.removeNodes = [];
+        this.confirmNodeName = "";
+        this.confirmNodes = [];
         // Any in-flight refresh older than this sequence number is discarded.
         this.seq = 0;
 
@@ -77,7 +84,8 @@ export class Cluster extends Container {
     // The actions column only exists for a cluster writer; a read-only shell
     // renders the same registry without the per-node action menu.
     columnCount() {
-        return this.writer ? 9 : 8;
+        // select + node/auth/id/state/version/instances/capacity/last seen + actions
+        return this.writer ? 10 : 8;
     }
 
     loading() {
@@ -96,6 +104,27 @@ export class Cluster extends Container {
             .on("click.polarstar", "[data-action]", (e) => {
                 e.preventDefault();
                 this.onNodeAction($(e.currentTarget));
+            });
+        // Selection and the batch bar are delegated from the stable card: the
+        // table head and body are replaced on every refresh.
+        $(this.id("#cluster-nodes"))
+            .off("change.polarstar", "#node-select-all")
+            .on("change.polarstar", "#node-select-all", (e) => {
+                this.selectPage($(e.currentTarget).prop("checked"));
+            })
+            .off("change.polarstar", ".js-select")
+            .on("change.polarstar", ".js-select", (e) => {
+                this.toggleSelect($(e.currentTarget));
+            })
+            .off("click.polarstar", "#node-batch-buttons [data-batch-action]")
+            .on("click.polarstar", "#node-batch-buttons [data-batch-action]", (e) => {
+                e.preventDefault();
+                this.startBatch(String($(e.currentTarget).attr("data-batch-action") || ""));
+            })
+            .off("click.polarstar", "#node-batch-clear")
+            .on("click.polarstar", "#node-batch-clear", (e) => {
+                e.preventDefault();
+                this.clearSelection();
             });
 
         this.refresh();
@@ -179,12 +208,14 @@ export class Cluster extends Container {
     }
 
     destroy() {
+        this.alive = false;
         this.seq = 0;
     }
 
     refresh() {
         const seq = ++this.seq;
         this.nodesLoaded = false;
+        this.clearSelection();
         this.updatedAt = "";
         $(this.id("#cluster-updated")).text("").removeAttr("title");
         $(this.id("#node-body")).html(
@@ -328,6 +359,216 @@ export class Cluster extends Container {
         };
     }
 
+    // ---- node selection and batch actions --------------------------------
+    selectedNodes() {
+        return this.nodes.filter((node) => this.selection.has(node.name));
+    }
+
+    batchDefinitions() {
+        return [
+            {
+                action: "enable", label: "enable", icon: "bi-play-circle",
+                filter: (node) => node.disabled,
+            },
+            {
+                action: "disable", label: "disable", icon: "bi-pause-circle",
+                filter: (node) => !node.disabled,
+            },
+            {
+                action: "undrain", label: "undrain node", icon: "bi-box-arrow-up",
+                filter: (node) => node.drain,
+            },
+            {
+                action: "drain", label: "drain node", icon: "bi-box-arrow-down",
+                filter: (node) => !node.drain && !node.maintenance && !node.quarantined && !node.disabled,
+            },
+            {
+                action: "maintenance-enter", label: "enter maintenance", icon: "bi-tools",
+                filter: (node) => !node.maintenance,
+            },
+            {
+                action: "maintenance-exit", label: "exit maintenance", icon: "bi-check2-circle",
+                filter: (node) => node.maintenance,
+            },
+            {
+                action: "quarantine", label: "quarantine", icon: "bi-shield-exclamation",
+                filter: (node) => !node.quarantined,
+            },
+            {
+                action: "release", label: "release", icon: "bi-shield-check",
+                filter: (node) => node.quarantined,
+            },
+            {
+                action: "remove", label: "remove node", icon: "bi-trash", danger: true,
+                filter: () => true,
+            },
+        ];
+    }
+
+    batchDefinition(action) {
+        return this.batchDefinitions().find((def) => def.action === action) || null;
+    }
+
+    batchButtonsHTML() {
+        return this.batchDefinitions().map((def) => {
+            const tone = def.danger ? "btn-outline-danger" : "btn-outline-dark";
+            return `<button type="button" class="btn ${tone} btn-sm" data-batch-action="${def.action}" disabled>
+                        <i class="bi ${def.icon}" aria-hidden="true"></i>${I18N.i(def.label)}
+                    </button>`;
+        }).join("");
+    }
+
+    toggleSelect(input) {
+        const name = String(input.attr("data-name") || "");
+        if (!name) {
+            return;
+        }
+        if (input.prop("checked")) {
+            this.selection.add(name);
+        } else {
+            this.selection.delete(name);
+        }
+        this.updateBatchBar();
+    }
+
+    selectPage(checked) {
+        $(this.id("#node-body")).find(".js-select").each((_, element) => {
+            const input = $(element);
+            const name = String(input.attr("data-name") || "");
+            if (!name) {
+                return;
+            }
+            input.prop("checked", !!checked);
+            if (checked) {
+                this.selection.add(name);
+            } else {
+                this.selection.delete(name);
+            }
+        });
+        this.updateBatchBar();
+    }
+
+    clearSelection() {
+        this.selection.clear();
+        $(this.id("#node-select-all")).prop({checked: false, indeterminate: false});
+        $(this.id("#node-body")).find(".js-select").prop("checked", false);
+        this.updateBatchBar();
+    }
+
+    eligibleBatchNodes(def) {
+        const nodes = this.selectedNodes();
+        if (!def || typeof def.filter !== "function") {
+            return {nodes, skipped: 0};
+        }
+        const eligible = nodes.filter((node) => def.filter(node));
+        return {nodes: eligible, skipped: nodes.length - eligible.length};
+    }
+
+    updateBatchBar() {
+        const box = $(this.id("#node-batch-bar"));
+        if (box.length === 0) {
+            return;
+        }
+        const count = this.selection.size;
+        box.toggleClass("d-none", count === 0);
+        $(this.id("#node-batch-count")).text(
+            I18N.i("selected count").replace("{count}", String(count)));
+        $(this.id("#node-batch-buttons")).find("[data-batch-action]").each((_, element) => {
+            const button = $(element);
+            const def = this.batchDefinition(String(button.attr("data-batch-action") || ""));
+            const eligible = this.eligibleBatchNodes(def).nodes.length;
+            button.prop("disabled", this.batchBusy || count === 0 || eligible === 0);
+        });
+        const boxes = $(this.id("#node-body")).find(".js-select");
+        const checked = boxes.filter(":checked");
+        const all = $(this.id("#node-select-all"));
+        if (all.length > 0) {
+            all.prop({
+                checked: boxes.length > 0 && checked.length === boxes.length,
+                indeterminate: checked.length > 0 && checked.length < boxes.length,
+            });
+        }
+    }
+
+    batchName(nodes) {
+        const names = nodes.map((node) => node.name);
+        const shown = names.slice(0, 3).join(", ");
+        return `${names.length} × ${shown}${names.length > 3 ? ` +${names.length - 3}` : ""}`;
+    }
+
+    startBatch(action) {
+        const def = this.batchDefinition(action);
+        if (!def || this.batchBusy || this.selection.size === 0) {
+            return;
+        }
+        const {nodes, skipped} = this.eligibleBatchNodes(def);
+        if (nodes.length === 0) {
+            Alert.warn("tasks", I18N.i("no eligible rows selected"));
+            return;
+        }
+        if (action === "remove") {
+            this.openRemoveBatch(nodes);
+            return;
+        }
+        if (NODE_LIFECYCLE_ACTIONS[action]) {
+            this.openNodeBatchConfirm(nodes, action);
+            return;
+        }
+        this.runNodeBatch(nodes, (node) => this.nodeActionRequest(node.name, action), skipped);
+    }
+
+    // A batch asks once, then runs sequentially; a partial failure keeps the
+    // successful operations and reports the counts with the first error.
+    runNodeBatch(nodes, requestFor, skipped) {
+        this.batchBusy = true;
+        this.updateBatchBar();
+        let ok = 0;
+        let failed = 0;
+        let firstError = "";
+        const next = (index) => {
+            if (!this.alive) {
+                return;
+            }
+            if (index >= nodes.length) {
+                this.batchBusy = false;
+                let message = I18N.i("batch result")
+                    .replace("{ok}", String(ok))
+                    .replace("{failed}", String(failed));
+                if (skipped > 0) {
+                    message += ` · ${I18N.i("batch skipped").replace("{count}", String(skipped))}`;
+                }
+                if (failed === 0) {
+                    Alert.success("tasks", message);
+                } else {
+                    Alert.warn("tasks", `${message}${firstError ? `: ${firstError}` : ""}`);
+                }
+                if (ok > 0) {
+                    document.dispatchEvent(new Event("polarstar:stats"));
+                }
+                this.clearSelection();
+                this.refresh();
+                return;
+            }
+            const request = requestFor(nodes[index]);
+            if (typeof request !== "function") {
+                failed += 1;
+                next(index + 1);
+                return;
+            }
+            request(() => {
+                ok += 1;
+                next(index + 1);
+            }, (err) => {
+                failed += 1;
+                if (!firstError) {
+                    firstError = ClusterApi.reason(err || {});
+                }
+                next(index + 1);
+            });
+        };
+        next(0);
+    }
+
     renderNodes() {
         if (this.nodes.length === 0) {
             $(this.id("#node-body")).html(this.compile(`
@@ -341,6 +582,8 @@ export class Cluster extends Container {
         $(this.id("#node-body")).html(this.compile(`
             {{each items v}}
             <tr class="js-node-row" data-name="{{v.name}}">
+                ${this.writer ? `<td class="cell-select"><input type="checkbox" class="js-select"
+                        data-name="{{v.name}}" aria-label="{{'select row' | i}}"></td>` : ""}
                 <td class="cell-node-name">
                     <span class="node-name">{{v.name}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
@@ -429,6 +672,7 @@ export class Cluster extends Container {
                 {{/if}}
             </tr>
             {{/each}}`, {items: items, writer: this.writer}));
+        this.updateBatchBar();
     }
 
     renderUpdated() {
@@ -524,6 +768,7 @@ export class Cluster extends Container {
             return;
         }
         this.confirmNodeName = name;
+        this.confirmNodes = [];
         this.confirmNodeAction = action;
         $(this.id("#node-confirm-prompt")).text(I18N.i(NODE_LIFECYCLE_ACTIONS[action]));
         $(this.id("#node-confirm-name")).text(name);
@@ -532,14 +777,35 @@ export class Cluster extends Container {
         $(this.id("#node-confirm-modal")).modal("show");
     }
 
+    // The batch lifecycle action names the count and the first few nodes; the
+    // same dialog and confirmation wording is reused.
+    openNodeBatchConfirm(nodes, action) {
+        if (!NODE_LIFECYCLE_ACTIONS[action]) {
+            return;
+        }
+        this.confirmNodeName = "";
+        this.confirmNodes = nodes.slice();
+        this.confirmNodeAction = action;
+        $(this.id("#node-confirm-prompt")).text(I18N.i(NODE_LIFECYCLE_ACTIONS[action]));
+        $(this.id("#node-confirm-name")).text(this.batchName(nodes));
+        $(this.id("#node-confirm-hint")).text(I18N.i("node lifecycle hint"));
+        $(this.id("#node-confirm-submit")).prop("disabled", false);
+        $(this.id("#node-confirm-modal")).modal("show");
+    }
+
     submitNodeConfirm() {
-        const name = this.confirmNodeName;
         const action = this.confirmNodeAction;
-        if (!name || !action) {
+        const batch = this.confirmNodes.slice();
+        const name = this.confirmNodeName;
+        if (!action || (!name && batch.length === 0)) {
             return;
         }
         $(this.id("#node-confirm-submit")).prop("disabled", true);
         $(this.id("#node-confirm-modal")).modal("hide");
+        if (batch.length > 0) {
+            this.runNodeBatch(batch, (node) => this.nodeActionRequest(node.name, action), 0);
+            return;
+        }
         this.runNodeAction(name, action);
     }
 
@@ -710,16 +976,39 @@ export class Cluster extends Container {
             return;
         }
         this.removeNodeName = name;
+        this.removeNodes = [];
         $(this.id("#remove-node-name")).text(name);
         $(this.id("#remove-node-force")).prop("checked", false);
         $(this.id("#remove-node-submit")).prop("disabled", false);
         $(this.id("#remove-node-modal")).modal("show");
     }
 
+    openRemoveBatch(nodes) {
+        if (!this.writer || nodes.length === 0) {
+            return;
+        }
+        this.removeNodeName = "";
+        this.removeNodes = nodes.slice();
+        $(this.id("#remove-node-name")).text(this.batchName(nodes));
+        $(this.id("#remove-node-force")).prop("checked", false);
+        $(this.id("#remove-node-submit")).prop("disabled", false);
+        $(this.id("#remove-node-modal")).modal("show");
+    }
+
     submitRemoveNode() {
+        const batch = this.removeNodes.slice();
         const name = this.removeNodeName;
+        if (!name && batch.length === 0) {
+            return;
+        }
         $(this.id("#remove-node-submit")).prop("disabled", true);
         const force = $(this.id("#remove-node-force")).prop("checked") === true;
+        if (batch.length > 0) {
+            $(this.id("#remove-node-modal")).modal("hide");
+            this.runNodeBatch(batch, (node) => (done, fail) =>
+                this.api.deleteNode(node.name, force, done, fail), 0);
+            return;
+        }
         this.api.deleteNode(name, force, () => {
             $(this.id("#remove-node-modal")).modal("hide");
             Alert.success("tasks", I18N.i("node removed"));
@@ -803,10 +1092,22 @@ export class Cluster extends Container {
                         </button>
                     </div>
                 </div>
+                ${this.writer ? `<div id="node-batch-bar" class="polarstar-batch d-none" role="region"
+                     aria-label="{{'batch actions' | i}}">
+                    <span id="node-batch-count" class="polarstar-batch-count">0</span>
+                    <span id="node-batch-buttons" class="btn-group btn-group-sm">
+                        ${this.batchButtonsHTML()}
+                    </span>
+                    <button id="node-batch-clear" type="button" class="btn btn-link btn-sm">
+                        {{'clear selection' | i}}
+                    </button>
+                </div>` : ""}
                 <div class="card-body-tbl">
                         <table class="table table-striped">
                         <thead>
                         <tr>
+                            ${this.writer ? `<th class="cell-select"><input id="node-select-all" type="checkbox"
+                                    aria-label="{{'select all rows' | i}}" disabled></th>` : ""}
                             <th>{{'node name' | i}}</th>
                             <th>{{'auth type' | i}}</th>
                             <th>{{'node id' | i}}</th>

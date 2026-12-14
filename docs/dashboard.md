@@ -661,10 +661,16 @@ The actions menu offers **Edit**, **Token permissions**, lifecycle actions,
 - **Remove** unregisters the node. **Force unregister** also removes a node that
   still reports instances.
 
+A write session also gets a selection column and a batch bar: enable/disable,
+drain/undrain, enter/exit maintenance, quarantine/release and remove. The
+lifecycle actions ask once for the whole batch, remove reuses its dialog with a
+batch name and the optional **Force unregister** switch, and the operations run
+sequentially with a `succeeded/failed` summary.
+
 Legacy 2.0.1 nodes use HTTP Basic and stay read-only: they are probed for
 health and version but do not take part in aggregated reads or writes. A
-read-only session sees the same registry without **Add node**, the actions
-column or any lifecycle entry.
+read-only session sees the same registry without **Add node**, the selection
+column, the batch bar, the actions column or any lifecycle entry.
 
 ### Guests page
 
