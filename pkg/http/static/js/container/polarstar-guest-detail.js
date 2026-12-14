@@ -33,6 +33,10 @@ export class GuestDetail extends PolarStarPage {
         this.node = String(props.node || "");
         this.uuid = String(props.uuid || "");
         this.instance = null;
+        // Bridge/name -> network name for this node. The instance interface
+        // only carries the bridge (for a virtual network) or a host device, so
+        // the source cell needs the manager's network list to build its link.
+        this.networkIndex = new Map();
         this.render();
         this.loading();
     }
@@ -81,6 +85,7 @@ export class GuestDetail extends PolarStarPage {
 
     refresh() {
         const seq = ++this.seq;
+        this.networkIndex = new Map();
         $(this.id("#guest-state")).attr("class", "res-state st-unknown").text("—");
         $(this.id("#guest-subtitle")).text(I18N.i("guest details"));
         $(this.id("#guest-body")).html(`
@@ -93,15 +98,53 @@ export class GuestDetail extends PolarStarPage {
                 return;
             }
             this.instance = resp || {};
-            this.apply(this.instance);
-            this.loadUsage();
-            this.loadSnapshots();
+            // Resolve the interface bridges against this node's networks first
+            // so the device table renders a link the first time, without a
+            // second full render that would drop the usage/snapshot panes.
+            this.loadNetworkIndex(seq, () => {
+                if (!this.alive || seq !== this.seq) {
+                    return;
+                }
+                this.apply(this.instance);
+                this.loadUsage();
+                this.loadSnapshots();
+            });
         }, (err) => {
             if (!this.alive || seq !== this.seq) {
                 return;
             }
             this.renderError(err);
         });
+    }
+
+    // loadNetworkIndex builds a bridge/name -> network-name map for this node.
+    // The manager serves the aggregate to every signed-in viewer; a failed
+    // lookup only leaves the source cells as plain text.
+    loadNetworkIndex(seq, done) {
+        this.api.networks((resp) => {
+            if (!this.alive || seq !== this.seq) {
+                done();
+                return;
+            }
+            const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+            const index = new Map();
+            for (const item of items) {
+                if (String((item && item.node) || "") !== this.node) {
+                    continue;
+                }
+                const name = String((item && item.name) || "").trim();
+                if (!name) {
+                    continue;
+                }
+                index.set(`name\u0000${name}`, name);
+                const bridge = String((item && item.bridge) || "").trim();
+                if (bridge) {
+                    index.set(`bridge\u0000${bridge}`, name);
+                }
+            }
+            this.networkIndex = index;
+            done();
+        }, () => done());
     }
 
     // renderError keeps the header and back link; only the body becomes the
@@ -224,6 +267,28 @@ export class GuestDetail extends PolarStarPage {
         });
     }
 
+    // The datastore id in /lightstar/datastore/01/<file> maps to the manager's
+    // datastore name datastore@01; the source column links there instead of
+    // repeating the full host path the ID column already names the file for.
+    datastoreName(source) {
+        const value = String(source || "");
+        let match = value.match(/^\/lightstar\/datastore\/([^/]+)(?:\/|$)/);
+        if (match) {
+            return `datastore@${match[1]}`;
+        }
+        match = value.match(/^(datastore@[^:/]+)/);
+        return match ? match[1] : "";
+    }
+
+    networkNameFor(value) {
+        const key = String(value || "").trim();
+        if (!key) {
+            return "";
+        }
+        return this.networkIndex.get(`name\u0000${key}`) ||
+            this.networkIndex.get(`bridge\u0000${key}`) || "";
+    }
+
     // diskRow formats the address the same way the node dashboard shows it:
     // PCI uses bus:slot.func, while drives use bus:target:unit.
     diskRow(disk) {
@@ -235,24 +300,37 @@ export class GuestDetail extends PolarStarPage {
         }
         // The federation instance detail carries the disk path as its name, so
         // show the file name in the narrow ID column and keep the full path in
-        // the source column (and the title attribute).
+        // the source cell only as its title.
         const path = String(disk.name || disk.source || "");
         const name = path ? path.split("/").filter(Boolean).pop() : (disk.seq || "");
+        const source = String(disk.source || "");
+        const store = this.datastoreName(source);
         return Object.assign({}, disk, {
             capacityText: disk.volume && disk.volume.capacity ? disk.volume.capacity : 0,
             allocationText: disk.volume && disk.volume.allocation ? disk.volume.allocation : 0,
             addressText: address,
-            sourceText: disk.source || "—",
+            sourceText: store || source || "—",
+            sourceTitle: source || "—",
+            sourceHref: store && this.node
+                ? `#/datastores/${encodeURIComponent(this.node)}/${encodeURIComponent(store)}` : "",
             nameText: name || "—",
         });
     }
 
     interfaceRow(item) {
+        const source = String(item.source || item.network || "");
+        // A virtual network interface carries the bridge in source, so resolve
+        // it to the network name the detail route addresses. A host device is
+        // not a manager network and stays plain text.
+        const network = this.networkNameFor(item.network) || this.networkNameFor(source);
         return Object.assign({}, item, {
             idText: item.seq || item.name || item.device || "—",
             macText: item.address || "—",
             ipText: item.ipAddr || "—",
-            sourceText: item.source || item.network || "—",
+            sourceText: source || "—",
+            sourceTitle: network && network !== source ? `${source} · ${network}` : (source || "—"),
+            sourceHref: network && this.node
+                ? `#/networks/${encodeURIComponent(this.node)}/${encodeURIComponent(network)}` : "",
             typeText: item.type || "—",
             modelText: item.model || "—",
             deviceText: item.device || "—",
@@ -406,7 +484,9 @@ export class GuestDetail extends PolarStarPage {
                                 <td class="text-truncate" title="{{disk.nameText}}">{{disk.nameText}}</td>
                                 <td>{{disk.bus}}</td>
                                 <td>{{disk.device}}</td>
-                                <td class="text-truncate" title="{{disk.sourceText}}">{{disk.sourceText}}</td>
+                                <td class="text-truncate" title="{{disk.sourceTitle}}">
+                                    {{if disk.sourceHref}}<a href="{{disk.sourceHref}}">{{disk.sourceText}}</a>{{else}}{{disk.sourceText}}{{/if}}
+                                </td>
                                 <td>{{disk.format}}</td>
                                 <td>{{if disk.capacityText}}{{disk.capacityText | prettyByte}}{{else}}—{{/if}}</td>
                                 <td>{{if disk.allocationText}}{{disk.allocationText | prettyByte}}{{else}}—{{/if}}</td>
@@ -443,7 +523,9 @@ export class GuestDetail extends PolarStarPage {
                                 <td>{{item.deviceText}}</td>
                                 <td class="res-code">{{item.macText}}</td>
                                 <td>{{item.ipText}}</td>
-                                <td title="{{item.sourceText}}">{{item.sourceText}}</td>
+                                <td title="{{item.sourceTitle}}">
+                                    {{if item.sourceHref}}<a href="{{item.sourceHref}}">{{item.sourceText}}</a>{{else}}{{item.sourceText}}{{/if}}
+                                </td>
                                 <td>{{item.typeText}}</td>
                             </tr>
                             {{/each}}
