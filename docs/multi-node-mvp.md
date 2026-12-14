@@ -606,3 +606,13 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
   - manager（254）日志此前已有 `cluster probe node-250 recovered`，升级后 254 → 250 的 HTTPS 健康检查 200。
 - 备份/回滚：`/root/lightstar-upgrade-20261214-034623/`（升级前 `docker-compose.yml`、`docker-compose.autotest.yml`、容器/镜像 inspect、`DEPLOY`；该主机无 `.env`）。回滚：恢复该目录 `docker-compose.autotest.yml`（镜像指回 130913），再 `docker compose -f docker-compose.yml -f docker-compose.autotest.yml up -d --force-recreate lightstar`（旧镜像仍在本机）。
 - 结果：254/250 现为同一 `0d56cd0e` 构建，Catalog 分发与两端监控弹窗的 1h/6h/24h 都拿得到真实窗口；§11.18 里"250 只回 1h"的边界解除。
+
+### 11.20 2026-12-14 升级记录：254 管理面 → `...-20261214-054239`（Catalog 新建入口换行）
+
+- 主机：254 的**管理面容器**（10011）；节点容器 `lightstar` 未动。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-054239`（id `fd3d44296cc2`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，commit `cfae2db2`）。上一管理面镜像 `...-20261214-034358`（id `2b47ea573912`）保留回滚。
+- 内容：Catalog 页的新建入口（Add template / Add image / Add deploy key）从页头移到搜索框与 Refresh 同一行的右侧（之前因 `.card-header .page-head{width:100%}` 被挤到标题下一行）；纯 manager 静态改动。
+- 部署（只动管理面）：`docker tag lightstar:2.0.2-polarstar-20261214-054239 lightstar:2.0.2`，`docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`——节点容器保持 `...-034358`（Up 2h+），VM/网络/存储不受影响。
+- 验证：`polarstar` healthy；10011 `/api/health` 与 `/ui/login` 200；10010 `/api/health` 200；manager 日志 `cluster probe node-250/node-254 recovered`（05:43:57）；线上 `/static/js/container/polarstar-catalog.js` 里 `id="catalog-add"` 只剩一处且带 `... flex-shrink-0 ml-2`（工具栏行）；镜像内嵌 `cfae2db2`。
+- 备份/回滚：`/root/polarstar-deploy/20261214-054239/`（升级前 compose/env/conf、polarstar 容器 inspect、`lightstar:2.0.2` 镜像 inspect、`DEPLOY`）。回滚：`docker tag lightstar:2.0.2-polarstar-20261214-034358 lightstar:2.0.2`，再 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate polarstar`。
+- 说明：管理面与节点容器现在指向不同 tag（`...-054239` / `...-034358`），两者代码只差这一处静态改动，节点侧页面不加载 Catalog，无需跟随；下次节点升级会自动对齐。
