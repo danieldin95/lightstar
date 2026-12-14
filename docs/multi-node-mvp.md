@@ -767,3 +767,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 构建/部署：由于 Dashboard 的重写仍在工作区未提交，本次用 `git ls-files` 把当前工作区的已跟踪文件（含未提交的 Dashboard/CSS/API 改动）同步到 `/root/lightstar-build-20261214-110332/` 构建，`--build-arg COMMIT=bf18a95b-dashboard-green`；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
 - 验证：`polarstar` healthy，10011 `/api/health` 返回该构建串，`/ui/login` 200；镜像内 `polarstar-dashboard.js` 含 `is-healthy`/`utilizationTone`，`main.css` 含健康与 `is-ok/is-warn/is-crit` 规则；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含"只有两个节点卡显示健康边框"和"节点降级清除健康边框"）；`cluster probe node-250/node-254 recovered`（11:04:30/31）。
 - 备份/回滚：`/root/polarstar-deploy/20261214-110332/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-093738 lightstar:2.0.2`，再 force-recreate `polarstar`。
+
+### 11.34 2026-12-14 升级记录：254 管理面 → `...-20261214-110608`（Dashboard 去掉 Automation inventory）
+
+- 主机：254 的**管理面容器**（10011）；节点未动（仍为 `...-093738`）。
+- 镜像：`lightstar:2.0.2-polarstar-20261214-110608`（id `c0dd96698aeb`，同时打 `lightstar:2.0.2`；版本 `2.0.2`，构建串 `a5e8269d-dashboard-no-inventory`）。上一管理面 `...-110332`（id `5fcb0a9b3dfe`）保留回滚。
+- 内容：Dashboard 移除 **Automation inventory** 面板及其 `deploy keys`/`environments` 数据请求；模板/镜像 KPI 卡与健康标绿保持不变。
+- 构建/部署：工作区 Dashboard 仍为未提交状态，继续用 `git ls-files` 同步当前已跟踪文件到 `/root/lightstar-build-20261214-110608/` 构建；`docker tag ... lightstar:2.0.2` 后 force-recreate `polarstar`。
+- 验证：`polarstar` healthy，10011 `/api/health` 返回该构建串，`/ui/login` 200；镜像内 Dashboard 不再含 `dashboard-inventory`/`automation inventory`，`is-healthy` 仍在；`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（面板断言已改为无 inventory）。
+- 备份/回滚：`/root/polarstar-deploy/20261214-110608/`；回滚：`docker tag lightstar:2.0.2-polarstar-20261214-110332 lightstar:2.0.2`，再 force-recreate `polarstar`。
