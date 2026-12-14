@@ -134,6 +134,18 @@ func TestV1TaskDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The manager's node-service token carries node:instances:rw, not the
+	// node-local instance:rw; task cleanup is proxied and must accept it.
+	_, nodeService, err := service.SERVICE.Tokens.Create("task-node-service", "admin",
+		[]string{service.ScopeNodeInstancesR, service.ScopeNodeInstancesRW}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, nodeReader, err := service.SERVICE.Tokens.Create("task-node-reader", "admin",
+		[]string{service.ScopeNodeInstancesR}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, user, password, owner, state, token, code string
 		status                                          int
@@ -142,6 +154,8 @@ func TestV1TaskDelete(t *testing.T) {
 		{"bad password", "bob", "wrong", "bob", task.StateDone, "", "unauthorized", 401},
 		{"foreign task", "bob", "bob-secret", "admin", task.StateDone, "", "forbidden", 403},
 		{"read only token", "", "", "admin", task.StateDone, readOnly, "forbidden", 403},
+		{"node service token", "", "", "admin", task.StateDone, nodeService, "", 200},
+		{"node read only token", "", "", "admin", task.StateDone, nodeReader, "forbidden", 403},
 		{"pending owner", "bob", "bob-secret", "bob", task.StatePending, "", "task_active", 409},
 		{"running admin", "admin", password, "bob", task.StateRunning, "", "task_active", 409},
 		{"done owner", "bob", "bob-secret", "bob", task.StateDone, "", "", 200},

@@ -51,14 +51,20 @@ func (Automation) Task(w http.ResponseWriter, r *http.Request) {
 // TaskDelete removes a finished task record. With ?withInstances=true the
 // guests the task created (and their owned disks) are removed as well; an
 // environment task also removes its environment record.
+//
+// The manager reaches this route through its node proxy, whose service token
+// carries node:instances:rw rather than the node-local instance:rw. Both are
+// accepted so the Catalog task batch can remove finished records without
+// minting a second token; the owner check below still keeps a node-service
+// token from deleting another user's task unless its owner is an administrator.
 func (Automation) TaskDelete(w http.ResponseWriter, r *http.Request) {
 	user, ok := GetUser(r)
 	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
-	if !HasScope(user, service.ScopeInstanceRW) {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+	if !HasScope(user, service.ScopeInstanceRW) && !HasScope(user, service.ScopeNodeInstancesRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw or node:instances:rw scope required")
 		return
 	}
 	id, _ := GetArg(r, "id")
