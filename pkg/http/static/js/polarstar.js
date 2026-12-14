@@ -1,17 +1,18 @@
 // PolarStar dashboard entry: a standalone shell that renders the cluster
-// overview and the guest/network/datastore/environment management pages. It
-// shares the static assets with the node dashboard but not its navigation or
-// page graph. The section lives in the hash (#/cluster, #/guests, #/networks,
-// #/datastores, #/environments, #/catalog, #/audit, #/users) so a reload keeps
-// it and a link can point at a page. Guests
-// also have a detail view at #/guests/<node>/<uuid>; the sidebar is rendered by
-// polarstar.html, this module only marks the active entry and translates its
-// label.
+// monitoring overview and the guest/network/datastore/environment management
+// pages. It shares the static assets with the node dashboard but not its
+// navigation or page graph. The section lives in the hash (#/dashboard,
+// #/cluster, #/guests, #/networks, #/datastores, #/environments, #/catalog,
+// #/audit, #/users) so a reload keeps it and a link can point at a page.
+// Guests also have a detail view at #/guests/<node>/<uuid>; the sidebar is
+// rendered by polarstar.html, this module only marks the active entry and
+// translates its label.
 import {I18N} from "./lib/i18n.js";
 import {Template} from "./lib/template.js";
 import {Permission} from "./lib/permission.js";
 import {Role} from "./lib/role.js";
 import {Container} from "./container/container.js";
+import {Dashboard} from "./container/polarstar-dashboard.js";
 import {Cluster} from "./container/cluster.js";
 import {Guests} from "./container/polarstar-guests.js";
 import {GuestDetail} from "./container/polarstar-guest-detail.js";
@@ -27,6 +28,7 @@ import {initPolarStarMenu, restorePolarStarMenu} from "./widget/polarstar-menu.j
 import {bindRowActionMenus} from "./widget/common/rowactions.js";
 
 const PAGES = {
+    dashboard: Dashboard,
     cluster: Cluster,
     guests: Guests,
     networks: Networks,
@@ -37,11 +39,12 @@ const PAGES = {
     users: Users,
 };
 
-const DEFAULT_PAGE = "cluster";
+const DEFAULT_PAGE = "dashboard";
 
 // Navigation labels reuse the page names where the catalog already has them
 // and the short form otherwise.
 const TAB_LABELS = {
+    dashboard: "dashboard",
     cluster: "cluster",
     guests: "guests",
     networks: "tab networks",

@@ -1049,6 +1049,15 @@
   "root directory": "Root",
   "open directory": "Open directory",
   "catalog": "Catalog",
+  "cluster dashboard description": "Aggregated health, guest and storage statistics across the cluster",
+  "node health": "Node health",
+  "node health hint": "Probe state and guest count per node",
+  "guest states": "Guest states",
+  "guest states hint": "Distribution across every node",
+  "datastore usage": "Datastore usage",
+  "datastore usage hint": "Capacity and allocation per datastore",
+  "automation inventory": "Automation inventory",
+  "automation inventory hint": "Templates, images, deploy keys and environments",
   "catalog description": "Guest templates, images, deploy keys and background tasks",
   "distribute": "Distribute",
   "distribute item description": "Distribute this resource to another node. A resource that already exists on the target is skipped, so repeating the operation is safe.",
@@ -1089,5 +1098,6 @@
   "import public key": "Import public key",
   "image created": "Image created",
   "deploy key created": "Deploy key created",
-  "template needs image": "Add an image to this node first."
+  "template needs image": "Add an image to this node first.",
+  "distribute async hint": "The copy runs as a manager task; closing this dialog does not stop it."
 }

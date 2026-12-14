@@ -1049,6 +1049,15 @@
   "root directory": "根目录",
   "open directory": "打开目录",
   "catalog": "资源目录",
+  "cluster dashboard description": "集群健康、客户机与存储的聚合监控统计",
+  "node health": "节点健康",
+  "node health hint": "每个节点的探测状态与客户机数量",
+  "guest states": "客户机状态",
+  "guest states hint": "所有节点的客户机状态分布",
+  "datastore usage": "数据存储用量",
+  "datastore usage hint": "各数据存储的容量与分配",
+  "automation inventory": "自动化资产",
+  "automation inventory hint": "模板、镜像、部署密钥与环境",
   "catalog description": "客户机模板、镜像、部署密钥与后台任务",
   "distribute": "分发",
   "distribute item description": "把该资源分发到另一个节点。目标节点已存在的资源会自动跳过，重复操作是安全的。",
@@ -1089,5 +1098,6 @@
   "import public key": "导入公钥",
   "image created": "镜像已创建",
   "deploy key created": "部署密钥已创建",
-  "template needs image": "请先为该节点添加镜像。"
+  "template needs image": "请先为该节点添加镜像。",
+  "distribute async hint": "分发在管理面的后台任务中执行，关闭此对话框不会中断。"
 }
