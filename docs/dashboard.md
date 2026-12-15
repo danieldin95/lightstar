@@ -733,7 +733,13 @@ the same proxy, so the browser never reaches the node listener directly.
 **SSH access** resolves the address and port the node computed (it needs
 cloud-init or the guest agent to report one). Both interactive channels are
 administrator-only: a `cluster:rw` token session sees the buttons, but the
-console and proxy endpoints reject non-administrator roles.
+console and proxy endpoints reject non-administrator roles. A writer also gets
+**Export Image** for a shut-off guest: it reuses the same dialog as the node
+Dashboard, lists only the owning node's datastores and the guest's disks, and
+posts through the manager node proxy to `POST /api/v1/instance/{uuid}/export`
+(the long conversion uses the long-write proxy client). The exported image is
+registered on that node's image library; an active guest is rejected with
+`409 guest_active`.
 
 ### Networks page
 

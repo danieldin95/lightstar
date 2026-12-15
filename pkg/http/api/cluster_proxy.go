@@ -262,5 +262,5 @@ func proxyLongWrite(method, target string) bool {
 	case "/api/v1/image", "/api/v1/image/upload", "/api/v1/image/download":
 		return true
 	}
-	return false
+	return strings.HasPrefix(target, "/api/v1/instance/") && strings.HasSuffix(target, "/export")
 }

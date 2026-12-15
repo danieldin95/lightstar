@@ -99,8 +99,8 @@ func (InstanceV1) ExportImage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !HasScope(user, service.ScopeInstanceRW) {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+	if !HasScope(user, service.ScopeInstanceRW) && !HasScope(user, service.ScopeNodeInstancesRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw or node:instances:rw scope required")
 		return
 	}
 	req := imageExportRequest{}

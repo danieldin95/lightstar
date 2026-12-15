@@ -3,6 +3,7 @@ import {Alert} from "../lib/alert.js";
 import {Role} from "../lib/role.js";
 import {Permission} from "../lib/permission.js";
 import {DiagnosticsWid} from "../widget/instance/diagnostics.js";
+import {ImageExportWid} from "../widget/instance/imageexport.js";
 import {ClusterGuestFactsApi, ClusterBundleApi} from "../api/clusterapi.js";
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 
@@ -90,6 +91,8 @@ export class GuestDetail extends PolarStarPage {
         </div>
         <div id="confirm-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
         <div id="guest-diagnostics-modal" class="modal fade detail-modal" tabindex="-1" role="dialog"
+             aria-hidden="true"></div>
+        <div id="guest-export-modal" class="modal fade detail-modal" tabindex="-1" role="dialog"
              aria-hidden="true"></div>
         ${this.ownerModal()}
         </div>`, {uuid: this.uuid});
@@ -223,7 +226,55 @@ export class GuestDetail extends PolarStarPage {
         if (this.diagnosticsWid) {
             this.diagnosticsWid.setTarget({uuid: this.uuid, name});
         }
+        this.setupExport(disks, state, name);
         this.bindActions();
+    }
+
+    // setupExport builds the shared export dialog for this guest. The datastore
+    // list is the manager aggregate filtered to the owning node, so the dialog
+    // never posts a node-local datastore name to the wrong node.
+    setupExport(disks, state, name) {
+        if (!this.writer) {
+            this.exportWid = null;
+            return;
+        }
+        const wid = new ImageExportWid({
+            id: this.id("#guest-export-modal"),
+            name: name,
+            state: state,
+            disks: disks,
+            datastoresLoader: (done, fail) => {
+                this.api.datastores((resp) => {
+                    const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+                    done(items.filter((item) => String((item && item.node) || "") === this.node));
+                }, fail);
+            },
+        });
+        wid.onsubmit(() => {
+            const payload = wid.data();
+            if (!payload.name) {
+                wid.failed(I18N.i("image name required"));
+                return false;
+            }
+            wid.busy(true);
+            this.api.exportInstanceImage(this.uuid, this.node, payload, (image) => {
+                if (!this.alive) {
+                    return;
+                }
+                wid.busy(false);
+                wid.hide();
+                const exported = image && image.name ? String(image.name) : payload.name;
+                Alert.success(this.api.tasks, `${I18N.i("image exported")}: ${exported}`);
+                document.dispatchEvent(new Event("polarstar:stats"));
+            }, (err) => {
+                if (!this.alive) {
+                    return;
+                }
+                wid.failed(this.reason(err));
+            });
+            return false;
+        });
+        this.exportWid = wid;
     }
 
     // loadUsage fills the overview CPU/memory meters from the newest sample of
@@ -384,6 +435,9 @@ export class GuestDetail extends PolarStarPage {
                 <button data-action="destroy" type="button" class="btn btn-outline-danger btn-sm"
                         {{if !canDestroy}}disabled{{/if}}>
                     <i class="bi bi-x-octagon" aria-hidden="true"></i>{{'force off' | i}}
+                </button>
+                <button data-action="export" type="button" class="btn btn-outline-dark btn-sm">
+                    <i class="bi bi-box-arrow-up" aria-hidden="true"></i>{{'export image' | i}}
                 </button>
                 <button data-action="delete" type="button" class="btn btn-outline-danger btn-sm"
                         {{if !canDelete}}disabled{{/if}}>
@@ -647,19 +701,30 @@ export class GuestDetail extends PolarStarPage {
         });
     }
 
+    openExport() {
+        if (!this.exportWid) {
+            return;
+        }
+        this.openModal($(this.id("#guest-export-modal")));
+    }
+
     onAction(button) {
         const action = String(button.attr("data-action") || "");
         if (!action || button.prop("disabled")) {
             return;
         }
         // Console and SSH are the only actions a read-only owner account may
-        // use; lifecycle and ownership stay writer-only even if a stale page
-        // still shows the buttons.
-        const writeActions = ["start", "shutdown", "reset", "destroy", "delete", "owner"];
+        // use; lifecycle, export and ownership stay writer-only even if a stale
+        // page still shows the buttons.
+        const writeActions = ["start", "shutdown", "reset", "destroy", "delete", "owner", "export"];
         if (!this.writer && writeActions.indexOf(action) >= 0) {
             return;
         }
         const name = this.instance && this.instance.name ? String(this.instance.name) : this.uuid;
+        if (action === "export") {
+            this.openExport();
+            return;
+        }
         if (action === "owner") {
             const inst = this.instance || {};
             this.openOwnerModal({

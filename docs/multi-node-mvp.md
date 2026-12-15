@@ -1137,3 +1137,16 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 主机：254 管理面（10011）+ 节点（10010）；250 未动。镜像：`lightstar:2.1.0-polarstar-20261215-170555`（id `c37a26ece6b3`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `59fd744a-rerun-error`）。上一镜像 `lightstar:2.1.0-polarstar-20261215-165746`（id `4cc73d414bc4`）保留回滚。
 - 构建/部署：`git ls-files` 打包当前工作区到 `/root/lightstar-build-20261215-170555/`；`Dockerfile.deploy` + `--build-arg COMMIT=59fd744a-rerun-error`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`（升级前 manager 无 pending/running 任务）。
 - 备份/回滚：`/root/polarstar-deploy/20261215-170555/`，另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-170555`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-165746`，`docker tag lightstar:2.1.0-polarstar-20261215-165746 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.71 2026-12-15 升级记录：254 管理面+节点（PolarStar Guest Image Export）
+
+- 内容：PolarStar Guest 详情页（`#/guests/<node>/<uuid>`）新增写权限可见的 **Export Image** 按钮，复用节点 Dashboard 的共享 `ImageExportWid`：
+  - `ImageExportWid` 支持可选 `datastores`/`datastoresLoader`，PolarStar 传入管理面聚合数据存储中过滤到该客户机所属节点的列表；磁盘下拉来自客户机详情 `disks`，仍过滤 CD-ROM 并默认第一块硬盘；
+  - 提交经 manager 节点代理 `POST /api/v1/nodes/{node}/proxy/api/v1/instance/{uuid}/export`，成功后提示 `Image exported: <name>` 并刷新 PolarStar stats；运行中客户的返回 409 `guest_active` 显示在导出对话框。
+  - `ClusterApi.exportInstanceImage` 走 manager 代理；`proxyLongWrite` 将 `/api/v1/instance/{id}/export` 识别为长写请求，使用无响应头超时的长客户端以支持 qemu-img 转换。
+  - 节点导出权限修正：`v1_image_export.go` 同时接受 `instance:rw` 或 `node:instances:rw`（manager node-service token 持有后者），测试覆盖 node-instances token 成功导出；没有前者会导致 manager 代理导出报 `node rejected the service token`（实测日志为节点 403 `instance:rw scope required`）。
+  - 管理面节点服务 token 已确认含 `image:rw` 与 `node:instances:rw`。
+- 验证：`node --check`、`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全通过（含导出按钮、仅列出 node-a 的 store-a、磁盘下拉、提交 payload 与 `Image exported` 提示）；`go test ./pkg/http/api -run 'TestProxyLongWrite|TestImageExport' -count=1` 通过。
+- 管理面镜像：`lightstar:2.1.0-polarstar-20261215-171018`（id `cca671f61f25`，构建串 `44d4a26c-polar-image-export`），只 force-recreate `polarstar`。
+- 节点镜像：`lightstar:2.1.0-polarstar-20261215-171255`（id `02b2f87b18fa`，同时打 `lightstar:2.1.0`，构建串 `44d4a26c-node-export-scope`），更新节点 compose 后只 force-recreate `lightstar`。两容器 healthy；10011 代理实测运行中客户机导出返回节点 409 `guest_active`（权限已通过），不再报 `node rejected the service token`。
+- 备份/回滚：`/root/polarstar-deploy/20261215-171018/` 与 `/root/polarstar-deploy/20261215-171255/`。管理面回滚 `docker tag lightstar:2.1.0-polarstar-20261215-170555 lightstar:2.1.0` 再 force-recreate `polarstar`；节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-170555` 再 force-recreate `lightstar`。

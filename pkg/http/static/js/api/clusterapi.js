@@ -137,6 +137,13 @@ export class ClusterApi extends V1Api {
         this.deleteJSON(`/cluster/instances/${segment(uuid)}?node=${segment(node)}`, done, fail);
     }
 
+    // Exports one shut-off guest disk as a new image on the guest's node. The
+    // manager proxies the long qemu-img conversion to the owning node.
+    exportInstanceImage(uuid, node, body, done, fail) {
+        this.postJSON(`/nodes/${segment(node)}/proxy/api/v1/instance/${segment(uuid)}/export`,
+            body, done, fail);
+    }
+
     // Updates the owner recorded in the guest's node-side automation metadata.
     // The owner is what guest-scoped access control uses; an empty value clears
     // it. The manager performs the node lifecycle checks and forwards to the

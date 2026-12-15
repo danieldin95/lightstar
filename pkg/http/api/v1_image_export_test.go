@@ -333,6 +333,22 @@ func TestImageExportRequiresBothScopes(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Fatalf("instance+image token = %d: %s (admin=%q)", w.Code, w.Body.String(), password)
 	}
+
+	// The cluster manager reaches this endpoint with its node-service token,
+	// which carries node:instances:rw rather than the node-local instance:rw.
+	_, nodeToken, err := service.SERVICE.Tokens.Create("node-ci", "admin",
+		[]string{service.ScopeNodeInstancesRW, service.ScopeImageRW}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest("POST", "http://lightstar/api/v1/instance/uuid-1/export",
+		strings.NewReader(`{"name":"token-node"}`))
+	req.Header.Set("Authorization", "Bearer "+nodeToken)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("node-instance+image token = %d: %s", w.Code, w.Body.String())
+	}
 }
 
 func TestImageExportDeniesOtherOwner(t *testing.T) {

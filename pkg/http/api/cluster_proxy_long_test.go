@@ -14,6 +14,7 @@ func TestProxyLongWrite(t *testing.T) {
 		{http.MethodPost, "/api/v1/image/upload", true},
 		{http.MethodPost, "/api/v1/image", true},
 		{http.MethodPost, "/api/v1/image/download", true},
+		{http.MethodPost, "/api/v1/instance/g-1/export", true},
 		{http.MethodPost, "/api/v1/template", false},
 		{http.MethodPost, "/api/v1/secret", false},
 		{http.MethodGet, "/api/v1/image/upload", false},

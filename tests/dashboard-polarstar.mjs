@@ -262,6 +262,14 @@ const server = createServer(async (req, res) => {
         reply(res, {taskId: "ct-clone-1", name: payload.name, source, state: "pending"}, 202);
         return;
     }
+    if (req.method === "POST" && pathname === "/api/v1/nodes/node-a/proxy/api/v1/instance/g-1/export") {
+        const payload = JSON.parse(body || "{}");
+        reply(res, {
+            name: payload.name, datastore: payload.datastore,
+            file: payload.file || `${payload.name}.img`, format: "qcow2",
+        }, 201);
+        return;
+    }
     if (req.method === "POST" && pathname.startsWith("/api/v1/nodes/") &&
         pathname.endsWith("/proxy/api/v1/environment/preflight")) {
         const node = decodeURIComponent(pathname.split("/")[4] || "");
@@ -1242,6 +1250,34 @@ try {
     }
     await waitFor(`${toastText}.includes('Action completed')`);
     console.log("PASS guest detail renders the facts, device tabs and lifecycle actions");
+
+    await check("guest detail offers export image for a shutoff guest", `
+        $('#guest-actions [data-action=export]').length === 1`);
+    await click("#guest-actions [data-action=export]");
+    await waitFor("$('#guest-export-modal').hasClass('show') && " +
+        "$('#exportImageDatastore option').length === 2 && " +
+        "$('#exportImageDisk option').length === 1");
+    await check("export dialog lists the node datastore and guest disk", `
+        $('#exportImageName').val() === 'db-1' &&
+        $('#exportImageDatastore option').map((i, el) => el.value).get().join(',') === ',store-a' &&
+        $('#exportImageDisk option').val() === 'disk' &&
+        $('#exportImageDisk option').text().includes('db-1.img')`);
+    await evaluate(`$('#exportImageName').val('db-image');
+        $('#exportImageDatastore').val('store-a')`);
+    await click("#guest-export-modal [name=finish-btn]");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/instance/g-1/export"), "image export");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/instance/g-1/export");
+        assert.deepEqual(JSON.parse(post.body), {
+            name: "db-image", datastore: "store-a", file: "", disk: "disk",
+            osFamily: "linux", defaultUser: "",
+        });
+    }
+    await waitFor("$('#guest-export-modal').hasClass('show') === false");
+    await waitFor(`${toastText}.includes('Image exported: db-image')`);
+    console.log("PASS guest detail exports a disk as a node image");
 
     // A running guest with graphics gets the console and SSH entries; both open
     // the manager's shared pages with the proxied WebSocket path.

@@ -11,6 +11,9 @@ export class ImageExportWid extends FormModalWid {
         this.guestName = props.name || "";
         this.guestState = props.state || "";
         this.disks = Array.isArray(props.disks) ? props.disks : [];
+        this.datastores = Array.isArray(props.datastores) ? props.datastores : null;
+        this.datastoresLoader = typeof props.datastoresLoader === "function"
+            ? props.datastoresLoader : null;
         this.render();
         this.loading();
         this.view.find("input[name='name']").val(this.guestName);
@@ -56,15 +59,35 @@ export class ImageExportWid extends FormModalWid {
         }
     }
 
+    fillDatastores(items) {
+        const selector = this.view.find("select[name='datastore']");
+        for (const store of Array.isArray(items) ? items : []) {
+            if (store && store.name) {
+                this.addOption(selector, store.name, store.name);
+            }
+        }
+    }
+
     refresh() {
         const selector = this.view.find("select[name='datastore']");
         selector.empty();
         this.addOption(selector, I18N.i("guest datastore default"), "");
+        if (this.datastores) {
+            this.fillDatastores(this.datastores);
+            return;
+        }
+        if (this.datastoresLoader) {
+            this.datastoresLoader((items) => {
+                selector.find("option").not(":first").remove();
+                this.fillDatastores(items);
+            }, () => {
+                // Keep the guest-datastore default when the list cannot be loaded.
+            });
+            return;
+        }
         new DataStoreApi({silent: true}).list((data) => {
             const items = (data.resp && data.resp.items) || [];
-            for (const store of items) {
-                this.addOption(selector, store.name, store.name);
-            }
+            this.fillDatastores(items);
         }, () => {
             // Keep the guest-datastore default when the list cannot be loaded.
         });
