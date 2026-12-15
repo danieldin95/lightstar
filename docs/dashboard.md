@@ -850,7 +850,10 @@ unselectable.
 A read-only session sees the same rows without the selection column, batch bar
 or per-row action menu. Creating, uploading and downloading individual files
 remain available to a writer from the row menu (and the owning node's
-**Automation Center**).
+**Automation Center**). **Add template** accepts one or more network interfaces:
+each row is a bridge name (default `virbr0`) and submits an interface with model
+`virtio`; use **Add network interface** to add rows (up to 8) and the row's
+remove button to drop one.
 
 ### Audit page
 

@@ -2257,7 +2257,9 @@ try {
         $('#catalog-add-template-cpu').val() === '2' &&
         $('#catalog-add-template-mem').val() === '2048' &&
         $('#catalog-add-template-mindisk-unit').val() === 'GiB' &&
-        $('#catalog-add-template-bridge').val() === 'virbr0' &&
+        $('#catalog-add-template-networks [data-template-network-row]').length === 1 &&
+        $('#catalog-add-template-networks input').val() === 'virbr0' &&
+        $('#catalog-add-template-networks [data-remove-template-network]').prop('disabled') === true &&
         $('#catalog-add-template-submit').prop('disabled') === false`);
     // The image dropdown is node-local: a node without images cannot be used
     // as a template target until an image is registered there.
@@ -2269,9 +2271,14 @@ try {
     await evaluate("$('#catalog-add-template-node').val('node-a').trigger('change')");
     await waitFor("$('#catalog-add-template-image option').length === 2 && " +
         "$('#catalog-add-template-image').val() === 'ubuntu'");
+    await click("#catalog-add-template-add-network");
     await evaluate(`$('#catalog-add-template-name').val('tpl-new');
         $('#catalog-add-template-os').val('linux');
-        $('#catalog-add-template-mindisk').val('10')`);
+        $('#catalog-add-template-mindisk').val('10');
+        $('#catalog-add-template-networks [data-template-network-row]').eq(1).find('input').val('br1')`);
+    await check("Add template accepts multiple network interfaces", `
+        $('#catalog-add-template-networks [data-template-network-row]').length === 2 &&
+        $('#catalog-add-template-networks [data-remove-template-network]').prop('disabled') === false`);
     await click("#catalog-add-template-submit");
     {
         const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
@@ -2281,7 +2288,10 @@ try {
         assert.deepEqual(JSON.parse(post.body), {
             name: "tpl-new", version: "v1", image: "ubuntu", osFamily: "linux",
             defaultUser: "root", defaultCpu: 2, defaultMem: 2048, minDisk: "10GiB",
-            interfaces: [{source: "virbr0", model: "virtio"}],
+            interfaces: [
+                {source: "virbr0", model: "virtio"},
+                {source: "br1", model: "virtio"},
+            ],
         });
     }
     await waitFor("$('#catalog-add-template-modal').hasClass('show') === false");

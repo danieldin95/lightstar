@@ -22,6 +22,8 @@ const escapeAttr = (value) => escapeHtml(value).replace(/"/g, "&quot;");
 // label and deletes them through /api/v1/cluster/tasks/{id}.
 const TASK_MANAGER_NODE = "PolarStar";
 
+const MAX_TEMPLATE_INTERFACES = 8;
+
 // Unique non-empty values in their original order; used to fold the selected
 // rows into one group per source node for a single copy request.
 const uniqueValues = (values) => {
@@ -1940,6 +1942,52 @@ export class Catalog extends Container {
             .on("click.polarstar", () => this.closeAdd("template"));
         $(this.id("#catalog-add-template-submit")).off("click.polarstar")
             .on("click.polarstar", () => this.submitAddTemplate());
+        $(this.id("#catalog-add-template-add-network")).off("click.polarstar")
+            .on("click.polarstar", () => this.addTemplateNetwork().focus());
+        $(this.id("#catalog-add-template-networks"))
+            .off("click.polarstar", "[data-remove-template-network]")
+            .on("click.polarstar", "[data-remove-template-network]", (e) => {
+                const row = $(e.currentTarget).closest("[data-template-network-row]");
+                const next = row.next().length ? row.next() : row.prev();
+                row.remove();
+                this.updateTemplateNetworkActions();
+                if (next.length) {
+                    next.find("input").focus();
+                }
+            });
+    }
+
+    addTemplateNetwork(source) {
+        const rows = $(this.id("#catalog-add-template-networks"));
+        const row = $(`<div class="col-12 col-md-6 mb-2" data-template-network-row>
+                <div class="input-group input-group-sm">
+                    <input type="text" class="form-control" name="bridge"
+                           autocomplete="off" placeholder="virbr0">
+                    <div class="input-group-append">
+                        <button type="button" class="btn btn-outline-danger" data-remove-template-network
+                                title="${escapeAttr(I18N.i("remove network interface"))}"
+                                aria-label="${escapeAttr(I18N.i("remove network interface"))}">
+                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>`);
+        row.find("input").val(source || "");
+        rows.append(row);
+        this.updateTemplateNetworkActions();
+        return row.find("input");
+    }
+
+    resetTemplateNetworks() {
+        $(this.id("#catalog-add-template-networks")).empty();
+        this.addTemplateNetwork("virbr0");
+    }
+
+    updateTemplateNetworkActions() {
+        const rows = $(this.id("#catalog-add-template-networks")).children();
+        $(this.id("#catalog-add-template-add-network"))
+            .prop("disabled", rows.length >= MAX_TEMPLATE_INTERFACES);
+        rows.find("[data-remove-template-network]").prop("disabled", rows.length <= 1);
     }
 
     openAddTemplate() {
@@ -1954,7 +2002,7 @@ export class Catalog extends Container {
         $(this.id("#catalog-add-template-user")).val("root");
         $(this.id("#catalog-add-template-cpu")).val("2");
         $(this.id("#catalog-add-template-mem")).val("2048");
-        $(this.id("#catalog-add-template-bridge")).val("virbr0");
+        this.resetTemplateNetworks();
         $(this.id("#catalog-add-template-submit")).prop("disabled", true);
         $(this.id("#catalog-add-template-node")).empty().append(new Option(I18N.i("loading nodes"), ""));
         $(this.id("#catalog-add-template-image")).empty()
@@ -2038,9 +2086,17 @@ export class Catalog extends Container {
         if (minDisk) {
             body.minDisk = `${minDisk}${minDiskUnit}`;
         }
-        const bridge = String($(this.id("#catalog-add-template-bridge")).val() || "").trim();
-        if (bridge) {
-            body.interfaces = [{source: bridge, model: "virtio"}];
+        const interfaces = [];
+        $(this.id("#catalog-add-template-networks"))
+            .find("[data-template-network-row] input[name=bridge]")
+            .each((index, element) => {
+                const source = String($(element).val() || "").trim();
+                if (source) {
+                    interfaces.push({source: source, model: "virtio"});
+                }
+            });
+        if (interfaces.length > 0) {
+            body.interfaces = interfaces;
         }
         this.addBusy = true;
         $(this.id("#catalog-add-template-submit")).prop("disabled", true);
@@ -2678,12 +2734,17 @@ export class Catalog extends Container {
                                     </select>
                                 </div>
                             </div>
-                            <div class="form-group col-md-6">
-                                <label for="catalog-add-template-bridge">{{'bridge' | i}}</label>
-                                <input id="catalog-add-template-bridge" type="text"
-                                       class="form-control form-control-sm" autocomplete="off"
-                                       placeholder="virbr0">
+                        </div>
+                        <div class="form-group">
+                            <div class="d-flex align-items-center justify-content-between mb-1">
+                                <label class="mb-0">{{'network interfaces' | i}}</label>
+                                <button id="catalog-add-template-add-network" type="button"
+                                        class="btn btn-outline-info btn-sm">
+                                    <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'add network interface' | i}}
+                                </button>
                             </div>
+                            <div id="catalog-add-template-networks" class="form-row"
+                                 role="group" aria-label="{{'network interfaces' | i}}"></div>
                         </div>
                     </div>
                     <div class="modal-footer">

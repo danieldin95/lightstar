@@ -1086,3 +1086,13 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 构建/部署：`git ls-files` 打包当前工作区到 `/root/lightstar-build-20261215-161656/`，`Dockerfile.deploy` + `--build-arg COMMIT=05aa6ac8-env-clone-template`；`docker tag ... lightstar:2.1.0` 后只 force-recreate `polarstar`；升级前 manager 无 pending/running 任务。
 - 验证：两容器 healthy；10010 `/api/health` 返回 `3a08791e-cpu-compat`，10011 返回 `05aa6ac8-env-clone-template`；manager 日志 `cluster probe node-250/node-254 recovered`。
 - 备份/回滚：`/root/polarstar-deploy/20261215-161656/`。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-155938 lightstar:2.1.0`，再 force-recreate `polarstar`。
+
+### 11.66 2026-12-15 升级记录：254 管理面 → `...-20261215-162030`（PolarStar 模板多网卡）
+
+- 主机：254 管理面（10011）；节点 `lightstar` 仍为 `lightstar:2.1.0-polarstar-20261215-145021`（构建串 `3a08791e-cpu-compat`），本次未重启；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-162030`（id `efe19e8644bf`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `fc614299-template-multi-nic`）。上一管理面 `lightstar:2.1.0-polarstar-20261215-161656`（id `bc0521a3a7ab`）保留回滚。
+- 内容：PolarStar Catalog 的 **添加模板** 弹窗把单个 bridge 输入替换为多网络接口列表：默认一行 `virbr0`，每行填写网桥名并携带删除按钮，**添加网络接口** 可增行（最多 8 个），提交时把每个非空行转成 `{source, model:"virtio"}` 的 `interfaces` 数组；只有一行时删除按钮禁用，空行不提交。节点 Dashboard 创建模板此前已支持多网卡，管理器侧与之对齐。
+- 构建：`git ls-files` 打包当前工作区到 `/root/lightstar-build-20261215-162030/`，`Dockerfile.deploy` + `--build-arg COMMIT=fc614299-template-multi-nic`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-162030 lightstar:2.1.0`；只 force-recreate `polarstar`，节点 compose 未改；升级前 manager 无 pending/running 任务。
+- 验证：两容器 healthy；10010 `/api/health` 返回 `3a08791e-cpu-compat`，10011 返回 `fc614299-template-multi-nic`；10011 线上 `polarstar-catalog.js` sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含默认单网卡行、添加第二行 `br1` 与提交两个 `virtio` 接口断言）。
+- 备份/回滚：`/root/polarstar-deploy/20261215-162030/`。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-161656 lightstar:2.1.0`，再 force-recreate `polarstar`。
