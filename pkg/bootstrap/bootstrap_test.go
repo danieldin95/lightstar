@@ -506,13 +506,17 @@ func TestPreflightRealGit(t *testing.T) {
 }
 
 // TestRerunCommandStagesCredentialsAndRunsScript checks the guest side of a
-// bootstrap rerun: cloud-init is not there to stage the deploy key, so the
-// command restores it and runs the same setup script as the first boot.
+// bootstrap rerun: cloud-init is not there to stage the deploy keys, so the
+// command restores them and runs the same setup script as the first boot.
 func TestRerunCommandStagesCredentialsAndRunsScript(t *testing.T) {
 	command, err := RerunCommand(Config{
 		User: "ubuntu", RepoURL: "https://example.com/repo.git", RepoPath: "/home/ubuntu/repo",
 		PostCreate: "make setup", DeployKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n-----END OPENSSH PRIVATE KEY-----",
 		KnownHosts: "github.com ssh-ed25519 AAAA",
+		Auto: &AutoRepo{
+			URL: "https://example.com/auto.git", Path: "/home/ubuntu/star-auto",
+			DeployKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nauto-secret\n-----END OPENSSH PRIVATE KEY-----",
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -520,6 +524,8 @@ func TestRerunCommandStagesCredentialsAndRunsScript(t *testing.T) {
 	for _, want := range []string{
 		"cat > '/var/lib/lightstar-bootstrap/deploy_key' <<'LIGHTSTAR_DEPLOY_KEY'",
 		"secret\n-----END OPENSSH PRIVATE KEY-----",
+		"cat > '/var/lib/lightstar-bootstrap/auto_deploy_key' <<'LIGHTSTAR_AUTO_DEPLOY_KEY'",
+		"auto-secret\n-----END OPENSSH PRIVATE KEY-----",
 		"cat > '/var/lib/lightstar-bootstrap/known_hosts' <<'LIGHTSTAR_KNOWN_HOSTS'",
 		"cat > '/var/lib/lightstar-bootstrap/bootstrap.sh' <<'LIGHTSTAR_BOOTSTRAP'",
 		"re-running the project setup",
@@ -619,4 +625,222 @@ su() { case "$4" in *"git clone"*) return 0;; *) /bin/sh -c "$4";; esac; }
 		t.Fatalf("bootstrap script: %v\n%s", err, out)
 	}
 	return string(out)
+}
+
+// TestUserDataSeparateAutoRepo checks that a dedicated automation repository
+// is cloned beside the project, its deploy key is staged independently, and
+// the stage scripts run with the project checkout as the working directory
+// while AUTO points at the automation repository.
+func TestUserDataSeparateAutoRepo(t *testing.T) {
+	for _, tc := range []struct {
+		name, layout, dir string
+	}{
+		{name: "scripts at repo root"},
+		{name: "scripts in star/auto", layout: ".star/auto"},
+		{name: "explicit script dir", layout: "scripts", dir: "scripts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			project := filepath.Join(dir, "project")
+			autoRepo := filepath.Join(dir, "star-auto")
+			bin := filepath.Join(dir, "bin")
+			scripts := filepath.Join(autoRepo, tc.layout)
+			for _, path := range []string{project, scripts, bin} {
+				if err := os.MkdirAll(path, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(bin, "timeout"), []byte("#!/bin/sh\nshift\nexec \"$@\"\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(scripts, "10-prepare.sh"),
+				[]byte("#!/bin/sh\npwd > prepared-cwd\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(scripts, "30-case.sh"),
+				[]byte("#!/bin/sh\necho auto-dir=$AUTO\necho case-ran\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("AUTO", "")
+			t.Setenv("LIGHTSTAR_JOB", "test-auto")
+			t.Setenv("LIGHTSTAR_LOG", filepath.Join(dir, "star-auto.log"))
+			logPath := filepath.Join(dir, "bootstrap.log")
+			data, err := UserData(Config{
+				User: "ubuntu", RepoURL: "https://example.com/project.git", RepoPath: project,
+				DeployKey: "project-key", KnownHosts: "github.com ssh-ed25519 PROJECT\n",
+				Auto: &AutoRepo{
+					URL: "https://example.com/auto.git", Path: autoRepo, Dir: tc.dir,
+					DeployKey: "auto-key", KnownHosts: "github.com ssh-ed25519 AUTO\n",
+				},
+				LogPath: logPath,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			flat := flatten(t, data)
+			for _, want := range []string{
+				"https://example.com/auto.git", autoRepo, "lightstar_auto_deploy_key",
+				"auto_deploy_key", "clone-auto", "GIT_SSH_COMMAND",
+				"github.com ssh-ed25519 PROJECT", "github.com ssh-ed25519 AUTO",
+			} {
+				if !strings.Contains(flat, want) {
+					t.Fatalf("user-data missing %q:\n%s", want, flat)
+				}
+			}
+			runScript(t, data, dir, `install() { return 0; }
+su() { case "$4" in *"git clone"*) return 0;; *) bash -c "$4";; esac; }
+`)
+			text, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, transcript, cut := ParseConsole(string(text))
+			if cut || status.State != "done" || status.Stage != "post-create" {
+				t.Fatalf("status = %+v truncated=%v transcript = %q", status, cut, transcript)
+			}
+			for _, want := range []string{
+				ConsoleMarker + " stage=clone-auto state=done", "auto-dir=" + scripts, "case-ran",
+			} {
+				if !strings.Contains(transcript, want) {
+					t.Fatalf("transcript missing %q: %q", want, transcript)
+				}
+			}
+			cwd, err := os.ReadFile(filepath.Join(project, "prepared-cwd"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(string(cwd)) != project {
+				t.Fatalf("stage scripts ran in %q, want project checkout %q", strings.TrimSpace(string(cwd)), project)
+			}
+		})
+	}
+}
+
+func TestUserDataSeparateAutoRepoValidation(t *testing.T) {
+	base := Config{User: "ubuntu", RepoURL: "https://example.com/project.git", RepoPath: "/home/ubuntu/repo"}
+	for name, auto := range map[string]*AutoRepo{
+		"relative path": {URL: "https://example.com/auto.git", Path: "star-auto"},
+		"same path":     {URL: "https://example.com/auto.git", Path: "/home/ubuntu/repo"},
+		"absolute dir":  {URL: "https://example.com/auto.git", Path: "/home/ubuntu/star-auto", Dir: "/etc"},
+		"escaping dir":  {URL: "https://example.com/auto.git", Path: "/home/ubuntu/star-auto", Dir: "../other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := base
+			cfg.Auto = auto
+			if _, err := UserData(cfg); err == nil {
+				t.Fatalf("accepted invalid automation repository: %+v", auto)
+			}
+		})
+	}
+}
+
+// TestUserDataAutoRepoInheritsProjectKey checks that an automation repository
+// without its own deploy key clones with the project deploy key and does not
+// stage a second credential file.
+func TestUserDataAutoRepoInheritsProjectKey(t *testing.T) {
+	data, err := UserData(Config{
+		User:       "ubuntu",
+		RepoURL:    "https://example.com/project.git",
+		DeployKey:  "project-key",
+		KnownHosts: "github.com ssh-ed25519 AAAA\n",
+		Auto:       &AutoRepo{URL: "https://example.com/auto.git"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := flatten(t, data)
+	for _, unwanted := range []string{"lightstar_auto_deploy_key", "auto_deploy_key"} {
+		if strings.Contains(flat, unwanted) {
+			t.Fatalf("auto repository staged its own credential %q:\n%s", unwanted, flat)
+		}
+	}
+	if strings.Count(flat, "GIT_SSH_COMMAND=") != 2 ||
+		strings.Count(flat, "-i /home/ubuntu/.ssh/lightstar_deploy_key") != 2 {
+		t.Fatalf("both repositories must use the project key:\n%s", flat)
+	}
+	for _, want := range []string{"https://example.com/auto.git", "clone-auto", "mark clone-auto running"} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("user-data missing %q:\n%s", want, flat)
+		}
+	}
+}
+
+// TestUserDataAutoTemplateWorksInBothModes checks the same template expression
+// used by the postCreate and stage-starter docs: without project.auto it
+// resolves the project's .star/auto, and with project.auto it sees the AUTO
+// exported by the bootstrap pointing at the automation repository.
+func TestUserDataAutoTemplateWorksInBothModes(t *testing.T) {
+	for _, tc := range []struct {
+		name, autoLayout string
+		separate         bool
+	}{
+		{name: "inline project scripts"},
+		{name: "separate repo scripts at root", separate: true},
+		{name: "separate repo in star/auto", separate: true, autoLayout: ".star/auto"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			project := filepath.Join(dir, "project")
+			autoRepo := filepath.Join(dir, "star-auto")
+			if err := os.MkdirAll(project, 0755); err != nil {
+				t.Fatal(err)
+			}
+			want := filepath.Join(project, ".star", "auto")
+			cfg := Config{
+				User: "ubuntu", RepoURL: "https://example.com/project.git", RepoPath: project,
+				PostCreate: "printf '%s\\n' \"${AUTO:-$PWD/.star/auto}\" > auto-seen",
+				LogPath:    filepath.Join(dir, "bootstrap.log"),
+			}
+			if tc.separate {
+				want = filepath.Join(autoRepo, tc.autoLayout)
+				// Create the selected script directory so the bootstrap's
+				// auto-detect resolves it the same way the runner would.
+				if err := os.MkdirAll(want, 0755); err != nil {
+					t.Fatal(err)
+				}
+				cfg.Auto = &AutoRepo{URL: "https://example.com/auto.git", Path: autoRepo}
+			} else {
+				if err := os.MkdirAll(want, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data, err := UserData(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runScript(t, data, dir, `install() { return 0; }
+su() { case "$4" in *"git clone"*) return 0;; *) bash -c "$4";; esac; }
+`)
+			// The postCreate runs after `cd project`, so relative output lands here.
+			seen, err := os.ReadFile(filepath.Join(project, "auto-seen"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(string(seen)) != want {
+				t.Fatalf("AUTO = %q, want %q", strings.TrimSpace(string(seen)), want)
+			}
+		})
+	}
+}
+
+func TestPreflightWithBranches(t *testing.T) {
+	old := runGit
+	defer func() { runGit = old }()
+	var gotArgs []string
+	runGit = func(dir string, env []string, args ...string) ([]byte, error) {
+		gotArgs = append([]string{}, args...)
+		return []byte("deadbeef\trefs/heads/main\ncafe\trefs/heads/dev\nbeef\trefs/tags/v1\n"), nil
+	}
+	result, err := PreflightWithBranches("https://example.com/repo.git", "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(result.Branches, ",") != "dev,main" {
+		t.Fatalf("branches = %v", result.Branches)
+	}
+	joined := strings.Join(gotArgs, " ")
+	if joined != "ls-remote --heads https://example.com/repo.git" {
+		t.Fatalf("args = %v", gotArgs)
+	}
 }

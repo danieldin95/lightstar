@@ -1,6 +1,6 @@
 # <项目> 自动化档案
 
-> 模板：复制到被测项目仓库的 `.star/PROJECT.md` 后逐项填写。
+> 模板：复制到项目仓库或独立自动化仓库的 `.star/PROJECT.md` 后逐项填写（平台不读取档案，位置只影响随哪个仓库评审）。
 > 只写**项目相关**的事实；平台契约（接口、bootstrap 语义、postCreate 六条要求）见
 > [../SKILL.md](../SKILL.md)，不要在这里重复。
 
@@ -9,6 +9,9 @@
 | 项 | 值 |
 | --- | --- |
 | 项目 / 仓库 | `git@github.com:<org>/<repo>.git` |
+| 自动化仓库（可选） | `<git@github.com:<org>/<star-auto>.git，留空表示脚本在项目仓库 .star/auto/>` |
+| 自动化脚本目录 | `<.star/auto/ 或仓库根目录>` |
+| 自动化仓库 deploy key | `<独立 secret 名；留空表示沿用项目 deploy key>` |
 | 默认 ref | `master`（留空 = 默认分支） |
 | 环境名 | `<env-name>` |
 | 模板 | `<template>`：`<N>C / <N>GiB / <N>GiB / <user> / <network>` |
@@ -28,9 +31,9 @@
 
 ## 3. postCreate 与 auto 脚本
 
-- 模式：`<默认（postCreate 留空，平台扫描 .star/auto/） / 自定义命令>`。
+- 模式：`<默认（postCreate 留空，平台扫描项目或自动化仓库的 .star/auto/） / 自定义命令>`。
 - 自定义时：`<仓库内 .star/postcreate.sh>`，基线来自 `docs/automation/templates/postcreate-debian.sh`（Debian/Ubuntu）或 `postcreate-centos.sh`（CentOS/RHEL）；与基线的差异：`<无 / 列出>`。
-- 项目阶段脚本（`.star/auto/`，`<NN>-<stage>.sh`，按文件名排序执行）：
+- 项目阶段脚本（`.star/auto/` 或 `project.auto` 指向的自动化仓库，`<NN>-<stage>.sh`，按文件名排序执行）：
 
 | 文件 | 阶段 | 命令 | 超时（秒） |
 | --- | --- | --- | --- |

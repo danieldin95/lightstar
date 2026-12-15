@@ -34,11 +34,30 @@ class EnvironmentCreateWid extends FormModalWid {
         this.pathTouched = false;
         this.authTouched = false;
         this.providerTouched = false;
+        this.step = 0;
         this.render();
         this.loading();
         const input = this.view.find("textarea[name=sshKeys]");
         this.sshKeyPicker = new SavedSSHKeysWid({parent: input.parent(), input, items: []});
-        this.view.find("input[name='projectUrl']").on("input", () => this.updateRepositoryHints());
+        this.view.find("input[name='projectUrl']").on("input", (e) => {
+            const input = $(e.currentTarget);
+            const value = String(input.val() || "").trim();
+            const normalized = Utils.repositoryURL(value);
+            if (normalized !== value) {
+                input.val(normalized);
+            }
+            this.resetBranchSelect(this.view.find("select[name='ref']"));
+            this.updateRepositoryHints();
+        });
+        this.view.find("input[name='autoUrl']").on("input", (e) => {
+            const input = $(e.currentTarget);
+            const value = String(input.val() || "").trim();
+            const normalized = Utils.repositoryURL(value);
+            if (normalized !== value) {
+                input.val(normalized);
+            }
+            this.resetBranchSelect(this.view.find("select[name='autoRef']"));
+        });
         this.view.find("select[name='provider']").on("change", () => {
             this.providerTouched = true;
             this.applyProviderPlaceholder();
@@ -53,6 +72,62 @@ class EnvironmentCreateWid extends FormModalWid {
             this.updateRepositoryHints();
         });
         this.view.find("[data-test-project]").on("click", () => this.testProject());
+        this.view.find("[data-test-auto]").on("click", () => this.testAutoRepository());
+        this.view.find("#envCreateSteps a").on("click", (e) => {
+            e.preventDefault();
+            this.showStep(Number($(e.currentTarget).attr("data-step")) || 0);
+        });
+        this.view.find("#envCreatePrev").on("click", () => this.showStep(this.step - 1));
+        this.view.find("#envCreateNext").on("click", () => {
+            if (this.validateStep(this.step)) {
+                this.showStep(this.step + 1);
+            }
+        });
+        this.showStep(0);
+    }
+
+    // showStep switches the create dialog in place between its four cards.
+    // Next and Submit swap on the last step so the form reads as a wizard
+    // instead of one long column of inputs.
+    showStep(pos) {
+        const links = this.view.find("#envCreateSteps a");
+        if (links.length === 0) {
+            return;
+        }
+        const last = links.length - 1;
+        pos = Math.max(0, Math.min(last, Number(pos) || 0));
+        this.step = pos;
+        links.each((i, el) => {
+            const link = $(el);
+            const active = i === pos;
+            link.toggleClass("active", active).attr("aria-selected", active ? "true" : "false");
+            this.view.find(link.attr("data-target")).toggleClass("d-none", !active);
+        });
+        this.view.find("#envCreatePrev").prop("disabled", pos === 0);
+        this.view.find("#envCreateNext").toggleClass("d-none", pos === last);
+        this.view.find("#envCreateSubmit").toggleClass("d-none", pos !== last);
+        this.showError("");
+    }
+
+    validateStep(pos) {
+        const value = (name) => String(this.view.find(`[name='${name}']`).val() || "").trim();
+        if (pos === 0) {
+            if (value("name") === "") {
+                this.showError(I18N.i("environment name required"));
+                this.view.find("[name='name']").focus();
+                return false;
+            }
+            if (value("template") === "") {
+                this.showError(I18N.i("template required"));
+                return false;
+            }
+        } else if (pos === 1 && value("projectUrl") === "") {
+            this.showError(I18N.i("project url required"));
+            this.view.find("[name='projectUrl']").focus();
+            return false;
+        }
+        this.showError("");
+        return true;
     }
 
     reset(templates, keys) {
@@ -75,10 +150,18 @@ class EnvironmentCreateWid extends FormModalWid {
         for (const key of this.keys.filter((key) => key.type !== "ssh_public_key")) {
             keySelector.append(Option(key.name, key.name));
         }
+        const autoSelector = this.view.find("select[name='autoSecretRef']");
+        autoSelector.empty();
+        autoSelector.append(Option(I18N.i("inherit project deploy key"), ""));
+        for (const key of this.keys.filter((key) => key.type !== "ssh_public_key")) {
+            autoSelector.append(Option(key.name, key.name));
+        }
         const form = this.view.find("form")[0];
         if (form && typeof form.reset === "function") {
             form.reset();
         }
+        this.resetBranchSelect(this.view.find("select[name='ref']"));
+        this.resetBranchSelect(this.view.find("select[name='autoRef']"));
         this.renderSummary();
         this.applyProviderPlaceholder();
         this.updateRepositoryHints();
@@ -100,10 +183,16 @@ class EnvironmentCreateWid extends FormModalWid {
         view.find("select[name='clone']").val(source.clone || "linked");
         view.find("input[name='name']").val("").attr("placeholder", `${source.name || "environment"}-copy`);
         view.find("input[name='projectUrl']").val(project.url || "").trigger("input");
-        view.find("input[name='ref']").val(project.ref || "");
+        this.setBranchValue(view.find("select[name='ref']"), project.ref || "");
         view.find("input[name='path']").val(project.path || "");
         view.find("select[name='secretRef']").val(project.auth && project.auth.secretRef || "");
         view.find("textarea[name='postCreate']").val(project.postCreate || "");
+        const auto = project.auto || {};
+        view.find("input[name='autoUrl']").val(auto.url || "").trigger("input");
+        this.setBranchValue(view.find("select[name='autoRef']"), auto.ref || "");
+        view.find("input[name='autoPath']").val(auto.path || "");
+        view.find("input[name='autoDir']").val(auto.dir || "");
+        view.find("select[name='autoSecretRef']").val(auto.auth && auto.auth.secretRef || "");
         const keys = Array.isArray(source.sshKeys) ? source.sshKeys : [];
         view.find("textarea[name='sshKeys']").val(keys.join("\n"));
         // Keep the recorded values instead of letting the URL hint overwrite
@@ -254,6 +343,36 @@ class EnvironmentCreateWid extends FormModalWid {
         }
     }
 
+    resetBranchSelect(select) {
+        select.empty().append(new Option(I18N.i("default branch"), ""));
+    }
+
+    setBranchValue(select, value) {
+        const ref = String(value || "");
+        if (ref !== "" && !select.find("option").filter((i, el) => el.value === ref).length) {
+            select.append(new Option(ref, ref));
+        }
+        select.val(ref);
+    }
+
+    applyBranches(select, branches) {
+        const current = String(select.val() || "");
+        this.resetBranchSelect(select);
+        const seen = new Set([""]);
+        for (const branch of Array.isArray(branches) ? branches : []) {
+            const value = String(branch || "").trim();
+            if (value === "" || seen.has(value)) {
+                continue;
+            }
+            seen.add(value);
+            select.append(new Option(value, value));
+        }
+        if (current !== "" && !seen.has(current)) {
+            select.append(new Option(current, current));
+        }
+        select.val(current);
+    }
+
     showPreflight(ok, message) {
         const result = this.view.find("[data-preflight-result]");
         result.removeClass("text-muted text-success text-danger").text(message || "");
@@ -277,7 +396,7 @@ class EnvironmentCreateWid extends FormModalWid {
         if (this.pending) {
             return;
         }
-        const url = String(this.view.find("input[name='projectUrl']").val() || "").trim();
+        const url = Utils.repositoryURL(this.view.find("input[name='projectUrl']").val());
         if (!url) {
             this.showPreflight(false, I18N.i("project url required"));
             return;
@@ -285,19 +404,74 @@ class EnvironmentCreateWid extends FormModalWid {
         const button = this.view.find("[data-test-project]");
         button.prop("disabled", true);
         this.showPreflight(null, I18N.i("testing"));
-        new EnvironmentPreflightApi().test({
+        const payload = {
             url: url,
-            ref: String(this.view.find("input[name='ref']").val() || "").trim(),
+            ref: String(this.view.find("select[name='ref']").val() || "").trim(),
             secretRef: this.view.find("select[name='secretRef']").val() || "",
-        }, () => {
+            branches: true,
+        };
+        const autoUrl = Utils.repositoryURL(this.view.find("input[name='autoUrl']").val());
+        if (autoUrl) {
+            payload.auto = {
+                url: autoUrl,
+                ref: String(this.view.find("select[name='autoRef']").val() || "").trim(),
+                secretRef: this.view.find("select[name='autoSecretRef']").val() || "",
+            };
+        }
+        new EnvironmentPreflightApi().test(payload, (resp) => {
             button.prop("disabled", false);
             if (this.view[0].isConnected) {
+                this.applyBranches(this.view.find("select[name='ref']"), resp && resp.branches);
+                if (payload.auto) {
+                    this.applyBranches(this.view.find("select[name='autoRef']"), resp && resp.autoBranches);
+                }
                 this.showPreflight(true, I18N.i("project reachable"));
             }
         }, (e, reason) => {
             button.prop("disabled", false);
             if (this.view[0].isConnected) {
                 this.showPreflight(false, `${I18N.i("project unreachable")}: ${reason || I18N.i("request failed")}`);
+            }
+        });
+    }
+
+    testAutoRepository() {
+        if (this.pending) {
+            return;
+        }
+        const url = Utils.repositoryURL(this.view.find("input[name='autoUrl']").val());
+        const result = this.view.find("[data-auto-preflight-result]");
+        const show = (state, text) => {
+            result.removeClass("d-none text-muted text-success text-danger")
+                .addClass(state === true ? "text-success" : state === false ? "text-danger" : "text-muted")
+                .text(text || "");
+        };
+        if (!url) {
+            show(false, I18N.i("repository url required"));
+            return;
+        }
+        let secretRef = String(this.view.find("select[name='autoSecretRef']").val() || "").trim();
+        if (!secretRef) {
+            secretRef = String(this.view.find("select[name='secretRef']").val() || "").trim();
+        }
+        const button = this.view.find("[data-test-auto]");
+        button.prop("disabled", true);
+        show(null, I18N.i("testing"));
+        new EnvironmentPreflightApi().test({
+            url: url,
+            ref: String(this.view.find("select[name='autoRef']").val() || "").trim(),
+            secretRef: secretRef,
+            branches: true,
+        }, (resp) => {
+            button.prop("disabled", false);
+            if (this.view[0].isConnected) {
+                this.applyBranches(this.view.find("select[name='autoRef']"), resp && resp.branches);
+                show(true, I18N.i("project reachable"));
+            }
+        }, (e, reason) => {
+            button.prop("disabled", false);
+            if (this.view[0].isConnected) {
+                show(false, `${I18N.i("project unreachable")}: ${reason || I18N.i("request failed")}`);
             }
         });
     }
@@ -312,13 +486,24 @@ class EnvironmentCreateWid extends FormModalWid {
             .map((key) => key.trim())
             .filter(Boolean);
         const project = {
-            url: (values.projectUrl || "").trim(),
+            url: Utils.repositoryURL(values.projectUrl),
             ref: (values.ref || "").trim(),
             path: (values.path || "").trim(),
             postCreate: (values.postCreate || "").replace(/\r\n?/g, "\n").trim(),
         };
         if (values.secretRef) {
             project.auth = {type: "ssh_deploy_key", secretRef: values.secretRef};
+        }
+        const autoUrl = Utils.repositoryURL(values.autoUrl);
+        if (autoUrl) {
+            const auto = {url: autoUrl};
+            if ((values.autoRef || "").trim()) auto.ref = values.autoRef.trim();
+            if ((values.autoPath || "").trim()) auto.path = values.autoPath.trim();
+            if ((values.autoDir || "").trim()) auto.dir = values.autoDir.trim();
+            if (values.autoSecretRef) {
+                auto.auth = {type: "ssh_deploy_key", secretRef: values.autoSecretRef};
+            }
+            project.auto = auto;
         }
         return {
             name: (values.name || "").trim(),
@@ -343,8 +528,26 @@ class EnvironmentCreateWid extends FormModalWid {
             </div>
             <div class="alert alert-danger mx-3 mt-3 mb-0 d-none" data-environment-error role="alert"></div>
             <div class="modal-body">
+                <div class="row env-wizard-layout">
+                    <div class="col-3 border-right">
+                        <ul id="envCreateSteps" class="nav flex-column nav-pills env-wizard-steps" role="tablist">
+                    <li class="nav-item">
+                        <a class="nav-link" href="#" data-step="0" data-target="#env-pane-basics">1. {{'environment basics' | i}}</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="#" data-step="1" data-target="#env-pane-repository">2. {{'git repository' | i}}</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="#" data-step="2" data-target="#env-pane-automation">3. {{'automation repository' | i}}</a>
+                    </li>
+                            <li class="nav-item">
+                                <a class="nav-link" href="#" data-step="3" data-target="#env-pane-guest">4. {{'guest configuration' | i}}</a>
+                            </li>
+                        </ul>
+                    </div>
+                    <div class="col-9">
                 <form>
-                    <section class="card" aria-labelledby="envBasicsHeading">
+                    <section id="env-pane-basics" class="card env-step-pane" aria-labelledby="envBasicsHeading">
                         <h2 class="card-header" id="envBasicsHeading">{{'environment basics' | i}}</h2>
                         <div class="card-body">
                             <div class="form-row">
@@ -369,7 +572,7 @@ class EnvironmentCreateWid extends FormModalWid {
                             </div>
                         </div>
                     </section>
-                    <section class="card" aria-labelledby="envRepositoryHeading">
+                    <section id="env-pane-repository" class="card env-step-pane d-none" aria-labelledby="envRepositoryHeading">
                         <h2 class="card-header" id="envRepositoryHeading">{{'git repository' | i}}</h2>
                         <div class="card-body">
                             <div class="form-row">
@@ -406,14 +609,57 @@ class EnvironmentCreateWid extends FormModalWid {
                                 </div>
                                 <div class="form-group col-12 col-md-6">
                                     <label for="envRef" class="col-form-label-sm">{{'git ref' | i}}</label>
-                                    <input type="text" class="form-control form-control-sm" id="envRef"
-                                           name="ref" value="" placeholder="main"/>
+                                    <select class="form-control form-control-sm" id="envRef" name="ref">
+                                        <option value="">{{'default branch' | i}}</option>
+                                    </select>
                                     <small class="form-text text-muted mb-0">{{'git ref hint' | i}}</small>
                                 </div>
                             </div>
                         </div>
                     </section>
-                    <section class="card" aria-labelledby="envGuestHeading">
+                    <section id="env-pane-automation" class="card env-step-pane d-none" aria-labelledby="envAutoHeading">
+                        <h2 class="card-header" id="envAutoHeading">{{'automation repository' | i}}</h2>
+                        <div class="card-body">
+                            <p class="form-text text-muted mt-0">{{'automation repository hint' | i}}</p>
+                            <div class="form-row">
+                                <div class="form-group col-12 col-md-8">
+                                    <label for="envAutoUrl" class="col-form-label-sm">{{'automation repo url' | i}}</label>
+                                    <div class="input-group input-group-sm">
+                                        <input type="text" class="form-control form-control-sm" id="envAutoUrl"
+                                               name="autoUrl" value="" placeholder="git@github.com:acme/star-auto.git"/>
+                                        <div class="input-group-append">
+                                            <button type="button" class="btn btn-outline-info" data-test-auto>
+                                                <i class="bi bi-plug" aria-hidden="true"></i>{{'test access' | i}}
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="form-text mb-0 d-none" data-auto-preflight-result role="status" aria-live="polite"></div>
+                                </div>
+                                <div class="form-group col-12 col-md-4">
+                                    <label for="envAutoSecret" class="col-form-label-sm">{{'automation deploy key' | i}}</label>
+                                    <select class="select-lg" id="envAutoSecret" name="autoSecretRef"></select>
+                                    <small class="form-text text-muted mb-0">{{'automation deploy key hint' | i}}</small>
+                                </div>
+                                <div class="form-group col-12 col-md-5">
+                                    <label for="envAutoRef" class="col-form-label-sm">{{'automation git ref' | i}}</label>
+                                    <select class="form-control form-control-sm" id="envAutoRef" name="autoRef">
+                                        <option value="">{{'default branch' | i}}</option>
+                                    </select>
+                                </div>
+                                <div class="form-group col-12 col-md-7">
+                                    <label for="envAutoPath" class="col-form-label-sm">{{'automation guest path' | i}}</label>
+                                    <input type="text" class="form-control form-control-sm" id="envAutoPath"
+                                           name="autoPath" value="" placeholder="/home/ubuntu/star-auto"/>
+                                </div>
+                                <div class="form-group col-12 col-md-5 mb-0">
+                                    <label for="envAutoDir" class="col-form-label-sm">{{'automation scripts dir' | i}}</label>
+                                    <input type="text" class="form-control form-control-sm" id="envAutoDir"
+                                           name="autoDir" value="" placeholder=".star/auto"/>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                    <section id="env-pane-guest" class="card env-step-pane d-none" aria-labelledby="envGuestHeading">
                         <h2 class="card-header" id="envGuestHeading">{{'guest configuration' | i}}</h2>
                         <div class="card-body">
                             <div class="form-group">
@@ -436,12 +682,20 @@ class EnvironmentCreateWid extends FormModalWid {
                         </div>
                     </section>
                 </form>
+                    </div>
+                </div>
             </div>
             <div class="modal-footer">
                 <button type="button" name="cancel-btn" class="btn btn-outline-dark btn-sm">
                     <i class="bi bi-x-lg" aria-hidden="true"></i>{{'cancel' | i}}
                 </button>
-                <button type="button" name="finish-btn" class="btn btn-outline-success btn-sm">
+                <button type="button" id="envCreatePrev" class="btn btn-outline-dark btn-sm">
+                    <i class="bi bi-chevron-left" aria-hidden="true"></i>{{'previous' | i}}
+                </button>
+                <button type="button" id="envCreateNext" class="btn btn-outline-info btn-sm">
+                    {{'next' | i}}<i class="bi bi-chevron-right" aria-hidden="true"></i>
+                </button>
+                <button type="button" name="finish-btn" id="envCreateSubmit" class="btn btn-outline-success btn-sm">
                     <i class="bi bi-check-lg" aria-hidden="true"></i>{{'create' | i}}
                 </button>
             </div>
@@ -664,6 +918,7 @@ export class EnvironmentsPage extends AutomationPage {
         this.createWid.onsubmit(() => { this.create(); return false; });
         this.q("#createDialogModal").attr("aria-labelledby", "envCreateTitle")
             .on("shown.bs.modal.environment", () => {
+                this.createWid.showStep(0);
                 this.createWid.view.find(".modal-body").scrollTop(0);
             })
             .on("hide.bs.modal.environment", (event) => {
@@ -753,6 +1008,16 @@ export class EnvironmentsPage extends AutomationPage {
         ];
         if (project.postCreate) {
             fields.push(["post create command", `<pre class="mb-0">${this.esc(project.postCreate)}</pre>`]);
+        }
+        if (project.auto) {
+            const auto = project.auto || {};
+            fields.push(["automation repository",
+                auto.url ? `<code class="text-break">${this.esc(auto.url)}</code>` : "-"]);
+            if (auto.ref) fields.push(["automation git ref", this.esc(auto.ref)]);
+            if (auto.path) fields.push(["automation guest path", this.esc(auto.path)]);
+            if (auto.dir) fields.push(["automation scripts dir", this.esc(auto.dir)]);
+            const autoAuth = auto.auth && auto.auth.secretRef ? auto.auth.secretRef : "";
+            if (autoAuth) fields.push(["automation deploy key", this.esc(autoAuth)]);
         }
         fields.push(["ssh public keys", keys.length
             ? `<ol class="pl-3 mb-0">${keys.map((key) => `<li><code class="text-break">${this.esc(key)}</code></li>`).join("")}</ol>`

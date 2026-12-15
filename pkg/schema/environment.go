@@ -18,16 +18,31 @@ type ListSecret struct {
 	Total int      `json:"total"`
 }
 
-// EnvironmentProject describes the git project cloned into a guest.
+// EnvironmentProject describes the git project cloned into a guest. Auto is an
+// optional separate repository holding the .star/auto stage scripts, so the
+// automation definition can be versioned independently from the project code.
 type EnvironmentProject struct {
-	Url        string          `json:"url"`
-	Ref        string          `json:"ref,omitempty"`
-	Path       string          `json:"path,omitempty"`
-	PostCreate string          `json:"postCreate,omitempty"`
-	Auth       EnvironmentAuth `json:"auth,omitempty"`
+	Url        string           `json:"url"`
+	Ref        string           `json:"ref,omitempty"`
+	Path       string           `json:"path,omitempty"`
+	PostCreate string           `json:"postCreate,omitempty"`
+	Auth       EnvironmentAuth  `json:"auth,omitempty"`
+	Auto       *EnvironmentAuto `json:"auto,omitempty"`
 }
 
-// EnvironmentAuth selects the credential used to clone the project.
+// EnvironmentAuto describes the optional automation repository cloned beside
+// the project. Dir selects the stage-script directory inside the repository;
+// when empty the guest looks for .star/auto first and then the repository root.
+type EnvironmentAuto struct {
+	Url  string          `json:"url"`
+	Ref  string          `json:"ref,omitempty"`
+	Path string          `json:"path,omitempty"`
+	Dir  string          `json:"dir,omitempty"`
+	Auth EnvironmentAuth `json:"auth,omitempty"`
+}
+
+// EnvironmentAuth selects the credential used to clone the project or the
+// automation repository.
 type EnvironmentAuth struct {
 	Type      string `json:"type,omitempty"`      // ssh_deploy_key or empty (public)
 	SecretRef string `json:"secretRef,omitempty"` // secret name

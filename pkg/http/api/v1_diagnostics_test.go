@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/danieldin95/lightstar/pkg/bootstrap"
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/diagnostics"
 	"github.com/danieldin95/lightstar/pkg/event"
@@ -31,11 +32,18 @@ func TestEnvironmentBootstrapConfig(t *testing.T) {
 	if _, err := service.SERVICE.Secrets.CreateDeployKey("deploy"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := service.SERVICE.Secrets.CreateDeployKey("auto-deploy"); err != nil {
+		t.Fatal(err)
+	}
 	environment := schema.Environment{
 		Name: "app", Template: "lab", Image: "ubuntu-24.04", LoginUser: "dev",
 		Project: schema.EnvironmentProject{
 			Url: "git@github.com:acme/app.git", Ref: "main", PostCreate: "make setup",
 			Auth: schema.EnvironmentAuth{Type: "ssh_deploy_key", SecretRef: "deploy"},
+			Auto: &schema.EnvironmentAuto{
+				Url: "git@github.com:acme/star-auto.git", Ref: "auto-main", Dir: ".star/auto",
+				Auth: schema.EnvironmentAuth{Type: "ssh_deploy_key", SecretRef: "auto-deploy"},
+			},
 		},
 	}
 	cfg, err := environmentBootstrapConfig(environment)
@@ -46,6 +54,12 @@ func TestEnvironmentBootstrapConfig(t *testing.T) {
 		cfg.RepoURL != "git@github.com:acme/app.git" || cfg.Ref != "main" ||
 		cfg.PostCreate != "make setup" || cfg.DeployKey == "" {
 		t.Fatalf("config = %+v", cfg)
+	}
+	if cfg.Auto == nil || cfg.Auto.URL != "git@github.com:acme/star-auto.git" ||
+		cfg.Auto.Ref != "auto-main" || cfg.Auto.Path != "/home/dev/star-auto" ||
+		cfg.Auto.Dir != ".star/auto" || cfg.Auto.DeployKey == "" ||
+		cfg.Auto.DeployKey == cfg.DeployKey {
+		t.Fatalf("auto config = %+v", cfg.Auto)
 	}
 	// An explicit project path wins over the default checkout location.
 	environment.Project.Path = "/srv/app"
@@ -66,6 +80,47 @@ func TestEnvironmentBootstrapConfig(t *testing.T) {
 	environment.Project.Url = ""
 	if _, err = environmentBootstrapConfig(environment); err == nil {
 		t.Fatal("environment without a project url was accepted")
+	}
+}
+
+// TestRerunKnownHostsSeparateAuto checks that a rerun re-verifies both
+// repositories and keeps both known hosts entries for strict host checking.
+func TestRerunKnownHostsSeparateAuto(t *testing.T) {
+	old := preflightProject
+	t.Cleanup(func() { preflightProject = old })
+	preflightProject = func(url, ref, key string) (string, error) {
+		if url == "git@github.com:acme/star-auto.git" {
+			return "github.com ssh-ed25519 AUTO\n", nil
+		}
+		return "github.com ssh-ed25519 PROJECT\n", nil
+	}
+	known, err := rerunKnownHosts(bootstrap.Config{
+		RepoURL: "git@github.com:acme/app.git", Ref: "main", DeployKey: "project-key",
+		Auto: &bootstrap.AutoRepo{URL: "git@github.com:acme/star-auto.git", Ref: "auto-main", DeployKey: "auto-key"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"github.com ssh-ed25519 PROJECT", "github.com ssh-ed25519 AUTO"} {
+		if !strings.Contains(known, want) {
+			t.Fatalf("known hosts missing %q: %q", want, known)
+		}
+	}
+	// Without an automation credential the rerun preflights both repositories
+	// with the project deploy key.
+	var keys []string
+	preflightProject = func(url, ref, key string) (string, error) {
+		keys = append(keys, key)
+		return "github.com ssh-ed25519 AAAA\n", nil
+	}
+	if _, err := rerunKnownHosts(bootstrap.Config{
+		RepoURL: "git@github.com:acme/app.git", DeployKey: "project-key",
+		Auto: &bootstrap.AutoRepo{URL: "git@github.com:acme/star-auto.git"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys[0] != "project-key" || keys[1] != "project-key" {
+		t.Fatalf("rerun preflight keys = %v", keys)
 	}
 }
 

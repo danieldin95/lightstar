@@ -4,3 +4,6 @@
 [submodule "dist/resource/cert"]
 	path = dist/resource/cert
 	url = https://github.com/danieldin95/openca
+[submodule "docs/automation/ovs-auto"]
+	path = docs/automation/ovs-auto
+	url = git@github.com:danieldin95/ovs-auto.git

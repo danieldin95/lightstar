@@ -1418,6 +1418,37 @@ select {
     font-variant-numeric: tabular-nums;
 }
 
+/* Cluster node capacity: three compact rows with a fixed icon column and
+   even vertical rhythm so CPU, memory and disk do not read as one block. */
+.cell-capacity {
+    min-width: 9rem;
+}
+
+.cell-capacity .capacity-line {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    line-height: 1.25;
+}
+
+.cell-capacity .capacity-line + .capacity-line {
+    margin-top: .22rem;
+}
+
+.cell-capacity .capacity-line i {
+    flex: none;
+    width: .9rem;
+    color: #8f8f8f;
+    font-size: .72rem;
+    text-align: center;
+}
+
+.cell-capacity .capacity-value {
+    color: #d8d8d8;
+    font-size: .76rem;
+    font-variant-numeric: tabular-nums;
+}
+
 .cell-bool {
     text-align: left;
 }

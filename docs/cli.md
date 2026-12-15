@@ -644,6 +644,13 @@ starctl environment create app-dev --template ubuntu --clone full \
   --secret gh-deploy --ssh-key ~/.ssh/id_ed25519.pub \
   --path /home/ubuntu/app --post-create "make setup" --wait
 
+# 2a) 自动化脚本放独立仓库（项目仓库与 star/auto 仓库分离）
+starctl environment create app-dev --template ubuntu \
+  --project-url git@github.com:acme/app.git --ref main --secret gh-deploy \
+  --auto-url git@github.com:acme/star-auto.git --auto-ref main \
+  --auto-secret auto-deploy --auto-path /home/ubuntu/star-auto \
+  --auto-dir .star/auto --ssh-key ~/.ssh/id_ed25519.pub --wait
+
 # 2b) 复制已有环境：沿用模板、项目、Deploy Key、SSH 公钥与克隆方式，只换名字
 starctl environment clone app-dev app-dev-2 --wait
 
@@ -666,7 +673,7 @@ starctl environment delete app-dev
 - `environment clone <source> <new-name>` 调用 `POST /api/v1/environment/{name}/clone`：复制源环境的模板/镜像、clone 方式、项目（URL/ref/path/postCreate/auth）与 SSH 公钥，新环境重新 clone 仓库并跑引导；客户机磁盘不复制，源环境保持不变。
 - deploy key 由服务端生成并以 AES-GCM 加密保存在 `secrets.json`（主密钥为 `secret.key`）；API 只返回公钥，私钥不外泄。
 - Deploy Key 的读（列表/下载公钥）需要 `secret:r`，创建/删除需要 `secret:rw`；`admin` scope 覆盖两者。这样 CI Token 不必拿 `admin` 也能管理自己的 deploy key。
-- cloud-init 在首次启动时写入 deployment key、`known_hosts` 并克隆仓库，随后删除私钥；`--post-create` 在仓库目录内执行。
+- cloud-init 在首次启动时写入 deployment key、`known_hosts` 并克隆项目仓库；配置 `--auto-url` 时再克隆独立自动化仓库（`--auto-ref/--auto-path/--auto-dir/--auto-secret`，路径默认 `/home/<user>/star-auto`，脚本目录默认先找 `.star/auto` 再回退仓库根目录；**省略 `--auto-secret` 时沿用 `--secret` 的项目部署密钥**），随后删除私钥；`--post-create` 在项目仓库目录内执行，此时 `AUTO` 指向自动化脚本目录。
 - `--post-create` 支持多行，Bash/zsh 示例：`--post-create $'sudo apt install -y make\nmake test'`。各行在同一 shell 中以初始用户依次执行，失败即停止；临时 Deploy Key 在成功或失败退出时都会清理。
 - `environment ... --wait` / `environment wait` 以 SSH 可达为就绪标准；克隆完成与否不在 ready 中体现，用 `environment log` 查看克隆与 `--post-create` 的实际输出（`GET /api/v1/environment/{name}/log`）。
 - `environment log` 从宿主侧串口控制台日志读取：每个客户机在数据存储目录下保留 `<guest>/console.log`（实例 XML 中的 `<serial><log .../></serial>`），引导脚本把 clone/创建后命令的输出和阶段标记写进串口，因此不依赖客户机内的 agent 或 SSH。客户机尚无输出时返回 `state=pending`；早期创建、没有串口日志的客户机返回 409 `console_log_unavailable`，重建环境即可。

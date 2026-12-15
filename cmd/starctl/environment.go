@@ -164,6 +164,12 @@ func (c *commands) environment(args []string) int {
 					Ref        string `json:"ref"`
 					Path       string `json:"path"`
 					PostCreate string `json:"postCreate"`
+					Auto       *struct {
+						Url  string `json:"url"`
+						Ref  string `json:"ref"`
+						Path string `json:"path"`
+						Dir  string `json:"dir"`
+					} `json:"auto"`
 				} `json:"project"`
 			} `json:"environment"`
 			SSH struct {
@@ -190,6 +196,18 @@ func (c *commands) environment(args []string) int {
 		}
 		if env.Project.PostCreate != "" {
 			fmt.Printf("post     %s\n", env.Project.PostCreate)
+		}
+		if env.Project.Auto != nil {
+			fmt.Printf("auto     %s\n", env.Project.Auto.Url)
+			if env.Project.Auto.Ref != "" {
+				fmt.Printf("auto-ref %s\n", env.Project.Auto.Ref)
+			}
+			if env.Project.Auto.Path != "" {
+				fmt.Printf("auto-path %s\n", env.Project.Auto.Path)
+			}
+			if env.Project.Auto.Dir != "" {
+				fmt.Printf("auto-dir %s\n", env.Project.Auto.Dir)
+			}
 		}
 		if resp.SSH.State != "" {
 			fmt.Printf("state    %s\n", resp.SSH.State)
@@ -278,6 +296,11 @@ func (c *commands) environmentCreate(args []string) int {
 	sshKey := fs.String("ssh-key", "", "")
 	repoPath := fs.String("path", "", "")
 	postCreate := fs.String("post-create", "", "")
+	autoURL := fs.String("auto-url", "", "")
+	autoRef := fs.String("auto-ref", "", "")
+	autoPath := fs.String("auto-path", "", "")
+	autoDir := fs.String("auto-dir", "", "")
+	autoSecret := fs.String("auto-secret", "", "")
 	cpu := fs.Uint("cpu", 2, "")
 	mem := fs.Uint("mem", 2048, "")
 	clone := fs.String("clone", "", "")
@@ -308,6 +331,20 @@ func (c *commands) environmentCreate(args []string) int {
 		body["project"].(map[string]interface{})["auth"] = map[string]string{
 			"type": "ssh_deploy_key", "secretRef": *secretRef,
 		}
+	}
+	if *autoURL != "" {
+		auto := map[string]interface{}{
+			"url":  *autoURL,
+			"ref":  *autoRef,
+			"path": *autoPath,
+			"dir":  *autoDir,
+		}
+		if *autoSecret != "" {
+			auto["auth"] = map[string]string{
+				"type": "ssh_deploy_key", "secretRef": *autoSecret,
+			}
+		}
+		body["project"].(map[string]interface{})["auto"] = auto
 	}
 	if *clone != "" {
 		body["clone"] = *clone

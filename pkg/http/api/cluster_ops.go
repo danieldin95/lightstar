@@ -102,7 +102,50 @@ func localInstanceGet(id string) (schema.Instance, error) {
 	defer dom.Free()
 	inst := compute.NewInstance(*dom)
 	fillInstanceDiskVolumes(&inst)
+	fillInstanceInterfaceIPs(&inst)
 	return inst, nil
+}
+
+// listInstanceLeases is injectable so tests do not touch libvirtd or DHCP.
+var listInstanceLeases = func() (schema.DHCPLeases, error) {
+	leases := make(schema.DHCPLeases, 64)
+	err := (DHCPLease{}).Getx(leases)
+	return leases, err
+}
+
+// fillInstanceInterfaceIPs assigns each interface the DHCP lease IP matching
+// its MAC. The v1/node instance detail paths build the instance from libvirt
+// XML only, so the IP address column stayed empty after federation; existing
+// explicit IPs are kept and unmatched interfaces stay empty ("—").
+func fillInstanceInterfaceIPs(inst *schema.Instance) {
+	if inst == nil || len(inst.Interfaces) == 0 {
+		return
+	}
+	leases, err := listInstanceLeases()
+	if err != nil || len(leases) == 0 {
+		return
+	}
+	byMac := make(map[string]string, len(leases))
+	for _, lease := range leases {
+		mac := strings.ToLower(strings.TrimSpace(lease.Mac))
+		if mac == "" || strings.TrimSpace(lease.IPAddr) == "" {
+			continue
+		}
+		if _, ok := byMac[mac]; !ok {
+			byMac[mac] = lease.IPAddr
+		}
+	}
+	for i := range inst.Interfaces {
+		if strings.TrimSpace(inst.Interfaces[i].IpAddr) != "" {
+			continue
+		}
+		mac := strings.ToLower(strings.TrimSpace(inst.Interfaces[i].Address))
+		if mac != "" {
+			if ip := byMac[mac]; ip != "" {
+				inst.Interfaces[i].IpAddr = ip
+			}
+		}
+	}
 }
 
 // fillInstanceDiskVolumes stats every disk source so the instance detail

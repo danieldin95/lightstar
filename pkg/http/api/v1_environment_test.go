@@ -281,6 +281,7 @@ func TestEnvironmentClone(t *testing.T) {
 		Project: schema.EnvironmentProject{
 			Url: "git@github.com:acme/app.git", Ref: "main", Path: "/home/ubuntu/app",
 			PostCreate: "make setup", Auth: schema.EnvironmentAuth{Type: "ssh_deploy_key", SecretRef: "deploy"},
+			Auto: &schema.EnvironmentAuto{Url: "git@github.com:acme/star-auto.git", Ref: "auto-main"},
 		},
 		SSHKeys: []string{"ssh-ed25519 AAAA app@test"},
 	})
@@ -298,12 +299,15 @@ func TestEnvironmentClone(t *testing.T) {
 	if copied.Template != "ubuntu" || copied.Image != "ubuntu-24.04" || copied.Clone != "full" ||
 		copied.Project.Url != "git@github.com:acme/app.git" || copied.Project.Ref != "main" ||
 		copied.Project.Path != "/home/ubuntu/app" || copied.Project.PostCreate != "make setup" ||
-		copied.Project.Auth.SecretRef != "deploy" || len(copied.SSHKeys) != 1 || copied.Owner != "admin" {
+		copied.Project.Auth.SecretRef != "deploy" ||
+		copied.Project.Auto == nil || copied.Project.Auto.Url != "git@github.com:acme/star-auto.git" ||
+		copied.Project.Auto.Ref != "auto-main" || len(copied.SSHKeys) != 1 || copied.Owner != "admin" {
 		t.Fatalf("cloned environment = %+v", copied)
 	}
 	if len(created) != 1 || created[0].Name != "app-copy" || created[0].Template != "ubuntu" ||
 		created[0].Clone != "full" || len(created[0].Disks) != 1 || created[0].Disks[0].Clone != "full" ||
-		!strings.Contains(created[0].CloudInit.UserData, "git@github.com:acme/app.git") {
+		!strings.Contains(created[0].CloudInit.UserData, "git@github.com:acme/app.git") ||
+		!strings.Contains(created[0].CloudInit.UserData, "git@github.com:acme/star-auto.git") {
 		t.Fatalf("cloned guest = %+v", created)
 	}
 	// A legacy image environment carries its image and resources, defaulting
@@ -381,5 +385,196 @@ func TestEnvironmentDuplicate(t *testing.T) {
 		`{"name":"env1","image":"ubuntu-24.04","project":{"url":"https://github.com/acme/app.git"}}`))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("duplicate environment = %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestEnvironmentSeparateAutoRepository checks that a separate automation
+// repository is preflighted with its own deploy key, cloned next to the
+// project through its own stage, and persisted with the environment spec.
+func TestEnvironmentSeparateAutoRepository(t *testing.T) {
+	password := automationFixture(t)
+	seedImage(t, "ubuntu-24.04")
+	seedTemplate(t, "ubuntu", "ubuntu-24.04", false)
+	if _, err := service.SERVICE.Secrets.CreateDeployKey("project-key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SERVICE.Secrets.CreateDeployKey("auto-key"); err != nil {
+		t.Fatal(err)
+	}
+	type preflightCall struct{ url, ref, key string }
+	var calls []preflightCall
+	withPreflight(t, func(url, ref, key string) (string, error) {
+		calls = append(calls, preflightCall{url: url, ref: ref, key: key})
+		if strings.Contains(url, "star-auto") {
+			return "github.com ssh-ed25519 AUTO\n", nil
+		}
+		return "github.com ssh-ed25519 PROJECT\n", nil
+	})
+	withGuestAddress(t, func(*compute.Domain) (string, bool, error) { return "", false, fmt.Errorf("not ready") })
+	oldCreate := createEnvironmentGuest
+	t.Cleanup(func() { createEnvironmentGuest = oldCreate })
+	var created *schema.Instance
+	createEnvironmentGuest = func(conf *schema.Instance) (*compute.Domain, compute.DomainXML, int, error) {
+		created = conf
+		return &compute.Domain{Name: conf.Name, UUID: "uuid-" + conf.Name}, compute.DomainXML{}, 0, nil
+	}
+	body := `{"name":"env-auto","template":"ubuntu","project":{
+		"url":"git@github.com:acme/project.git","ref":"main",
+		"auth":{"type":"ssh_deploy_key","secretRef":"project-key"},
+		"auto":{"url":"git@github.com:acme/star-auto.git","ref":"auto-main",
+			"auth":{"type":"ssh_deploy_key","secretRef":"auto-key"}}}}`
+	w := httptest.NewRecorder()
+	v1Router().ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/environment", "admin", password, body))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", w.Code, w.Body.String())
+	}
+	if len(calls) != 2 || calls[0].url != "git@github.com:acme/project.git" ||
+		calls[1].url != "git@github.com:acme/star-auto.git" ||
+		calls[1].ref != "auto-main" ||
+		!strings.HasPrefix(calls[0].key, "-----BEGIN OPENSSH PRIVATE KEY-----") ||
+		!strings.HasPrefix(calls[1].key, "-----BEGIN OPENSSH PRIVATE KEY-----") ||
+		calls[0].key == calls[1].key {
+		t.Fatalf("preflight calls = %+v", calls)
+	}
+	environment, ok := service.SERVICE.Environments.Get("env-auto")
+	if !ok || environment.Project.Auto == nil ||
+		environment.Project.Auto.Url != "git@github.com:acme/star-auto.git" ||
+		environment.Project.Auto.Ref != "auto-main" ||
+		environment.Project.Auto.Auth.SecretRef != "auto-key" {
+		t.Fatalf("environment record = %+v", environment)
+	}
+	if created == nil || created.CloudInit == nil {
+		t.Fatal("guest configuration was not created")
+	}
+	userData := created.CloudInit.UserData
+	for _, want := range []string{
+		"git@github.com:acme/star-auto.git", "--branch", "auto-main",
+		"clone-auto", "lightstar_auto_deploy_key", "auto_deploy_key",
+		"/home/ubuntu/star-auto/.star/auto", "export AUTO",
+		"github.com ssh-ed25519 PROJECT", "github.com ssh-ed25519 AUTO",
+	} {
+		if !strings.Contains(userData, want) {
+			t.Fatalf("user-data missing %q:\n%s", want, userData)
+		}
+	}
+}
+
+func TestEnvironmentAutoValidation(t *testing.T) {
+	password := automationFixture(t)
+	seedImage(t, "ubuntu-24.04")
+	seedTemplate(t, "ubuntu", "ubuntu-24.04", false)
+	router := v1Router()
+	for name, tc := range map[string]struct {
+		body, want string
+	}{
+		"missing url": {
+			`{"name":"env-bad","template":"ubuntu","project":{"url":"https://x/y.git","auto":{"ref":"main"}}}`,
+			"project.auto.url is required",
+		},
+		"relative path": {
+			`{"name":"env-bad","template":"ubuntu","project":{"url":"https://x/y.git","auto":{"url":"https://x/auto.git","path":"auto"}}}`,
+			"project.auto.path must be absolute",
+		},
+		"absolute dir": {
+			`{"name":"env-bad","template":"ubuntu","project":{"url":"https://x/y.git","auto":{"url":"https://x/auto.git","path":"/home/ubuntu/auto","dir":"/etc"}}}`,
+			"project.auto.dir",
+		},
+		"same path": {
+			`{"name":"env-bad","template":"ubuntu","project":{"url":"https://x/y.git","path":"/home/ubuntu/repo","auto":{"url":"https://x/auto.git","path":"/home/ubuntu/repo"}}}`,
+			"must differ",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/environment", "admin", password, tc.body))
+			if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), tc.want) {
+				t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+			}
+		})
+	}
+	if _, err := service.SERVICE.Secrets.CreateDeployKey("auto-key"); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/environment", "admin", password,
+		`{"name":"env-bad","template":"ubuntu","project":{"url":"https://x/y.git","auto":{
+			"url":"https://x/auto.git","auth":{"type":"ssh_deploy_key","secretRef":"missing"}}}}`))
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "invalid_auth") {
+		t.Fatalf("missing auto auth = %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestEnvironmentAutoPreflightFailure checks that an unreachable automation
+// repository fails creation and names the repository in the error.
+func TestEnvironmentAutoPreflightFailure(t *testing.T) {
+	password := automationFixture(t)
+	seedImage(t, "ubuntu-24.04")
+	seedTemplate(t, "ubuntu", "ubuntu-24.04", false)
+	withPreflight(t, func(url, ref, key string) (string, error) {
+		if strings.Contains(url, "star-auto") {
+			return "", fmt.Errorf("Permission denied (publickey)")
+		}
+		return "", nil
+	})
+	w := httptest.NewRecorder()
+	v1Router().ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/environment", "admin", password,
+		`{"name":"env-bad","template":"ubuntu","project":{"url":"https://x/y.git",
+			"auto":{"url":"https://x/star-auto.git"}}}`))
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "project_unreachable") ||
+		!strings.Contains(w.Body.String(), "automation repository") {
+		t.Fatalf("auto preflight failure = %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestEnvironmentAutoRepositoryInheritsProjectKey checks that omitting
+// project.auto.auth reuses the project deploy key for preflight and clone
+// instead of treating the automation repository as public.
+func TestEnvironmentAutoRepositoryInheritsProjectKey(t *testing.T) {
+	password := automationFixture(t)
+	seedImage(t, "ubuntu-24.04")
+	seedTemplate(t, "ubuntu", "ubuntu-24.04", false)
+	if _, err := service.SERVICE.Secrets.CreateDeployKey("project-key"); err != nil {
+		t.Fatal(err)
+	}
+	type preflightCall struct{ url, key string }
+	var calls []preflightCall
+	withPreflight(t, func(url, ref, key string) (string, error) {
+		calls = append(calls, preflightCall{url: url, key: key})
+		return "github.com ssh-ed25519 AAAA\n", nil
+	})
+	withGuestAddress(t, func(*compute.Domain) (string, bool, error) { return "", false, fmt.Errorf("not ready") })
+	oldCreate := createEnvironmentGuest
+	t.Cleanup(func() { createEnvironmentGuest = oldCreate })
+	var created *schema.Instance
+	createEnvironmentGuest = func(conf *schema.Instance) (*compute.Domain, compute.DomainXML, int, error) {
+		created = conf
+		return &compute.Domain{Name: conf.Name, UUID: "uuid-" + conf.Name}, compute.DomainXML{}, 0, nil
+	}
+	body := `{"name":"env-auto-inherit","template":"ubuntu","project":{
+		"url":"git@github.com:acme/project.git",
+		"auth":{"type":"ssh_deploy_key","secretRef":"project-key"},
+		"auto":{"url":"git@github.com:acme/star-auto.git"}}}`
+	w := httptest.NewRecorder()
+	v1Router().ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/environment", "admin", password, body))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", w.Code, w.Body.String())
+	}
+	if len(calls) != 2 || calls[0].key == "" || calls[0].key != calls[1].key {
+		t.Fatalf("preflight calls = %+v", calls)
+	}
+	environment, ok := service.SERVICE.Environments.Get("env-auto-inherit")
+	if !ok || environment.Project.Auto == nil ||
+		environment.Project.Auto.Auth.Type != "" || environment.Project.Auto.Auth.SecretRef != "" {
+		t.Fatalf("environment record = %+v", environment)
+	}
+	if created == nil || created.CloudInit == nil {
+		t.Fatal("guest configuration was not created")
+	}
+	userData := created.CloudInit.UserData
+	if strings.Contains(userData, "lightstar_auto_deploy_key") ||
+		strings.Count(userData, "lightstar_deploy_key") < 2 ||
+		!strings.Contains(userData, "clone-auto") ||
+		!strings.Contains(userData, "git@github.com:acme/star-auto.git") {
+		t.Fatalf("user-data did not reuse the project key:\n%s", userData)
 	}
 }

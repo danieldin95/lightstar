@@ -85,16 +85,40 @@ var rerunPreflightTimeout = 20 * time.Second
 // errRerunPreflightTimeout reports that the repository access test hit the bound.
 var errRerunPreflightTimeout = errors.New("repository access test timed out")
 
-// rerunKnownHosts re-verifies the project on the server and captures the known
-// hosts entry the rerun needs for strict host checking.
+// rerunKnownHosts re-verifies the project (and the optional automation
+// repository) on the server and captures the known hosts entries the rerun
+// needs for strict host checking.
 func rerunKnownHosts(cfg bootstrap.Config) (string, error) {
+	known, err := rerunPreflight(cfg.RepoURL, cfg.Ref, cfg.DeployKey)
+	if err != nil {
+		return "", err
+	}
+	if cfg.Auto == nil || strings.TrimSpace(cfg.Auto.URL) == "" {
+		return known, nil
+	}
+	autoKey := cfg.Auto.DeployKey
+	if strings.TrimSpace(autoKey) == "" {
+		// The automation repository reuses the project deploy key when it has
+		// no credential of its own.
+		autoKey = cfg.DeployKey
+	}
+	autoKnown, err := rerunPreflight(cfg.Auto.URL, cfg.Auto.Ref, autoKey)
+	if err != nil {
+		return "", fmt.Errorf("automation repository: %w", err)
+	}
+	return bootstrap.JoinKnownHosts(known, autoKnown), nil
+}
+
+// rerunPreflight bounds one repository access test so an unreachable git host
+// cannot pin the diagnostics dialog.
+func rerunPreflight(repoURL, ref, privateKey string) (string, error) {
 	type result struct {
 		known string
 		err   error
 	}
 	done := make(chan result, 1)
 	go func() {
-		known, err := preflightProject(cfg.RepoURL, cfg.Ref, cfg.DeployKey)
+		known, err := preflightProject(repoURL, ref, privateKey)
 		done <- result{known: known, err: err}
 	}()
 	select {
@@ -180,15 +204,28 @@ func environmentBootstrapConfig(environment schema.Environment) (bootstrap.Confi
 		PostCreate: environment.Project.PostCreate,
 		Rerun:      true,
 	}
-	if strings.TrimSpace(environment.Project.Auth.Type) == "ssh_deploy_key" {
-		if service.SERVICE.Secrets == nil {
-			return bootstrap.Config{}, fmt.Errorf("secret store is not available")
+	key, err := resolveEnvironmentAuth(environment.Project.Auth, "auth")
+	if err != nil {
+		return bootstrap.Config{}, err
+	}
+	cfg.DeployKey = key
+	if environment.Project.Auto != nil && strings.TrimSpace(environment.Project.Auto.Url) != "" {
+		auto := environment.Project.Auto
+		autoPath := strings.TrimSpace(auto.Path)
+		if autoPath == "" {
+			autoPath = "/home/" + user + "/star-auto"
 		}
-		key, err := service.SERVICE.Secrets.PrivateKey(environment.Project.Auth.SecretRef)
+		autoKey, err := resolveEnvironmentAuth(auto.Auth, "project.auto.auth")
 		if err != nil {
 			return bootstrap.Config{}, err
 		}
-		cfg.DeployKey = key
+		cfg.Auto = &bootstrap.AutoRepo{
+			URL:       strings.TrimSpace(auto.Url),
+			Ref:       strings.TrimSpace(auto.Ref),
+			Path:      autoPath,
+			Dir:       strings.TrimSpace(auto.Dir),
+			DeployKey: autoKey,
+		}
 	}
 	return cfg, nil
 }

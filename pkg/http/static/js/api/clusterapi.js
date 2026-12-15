@@ -1,4 +1,5 @@
 import {V1Api} from "./v1api.js";
+import {GuestFactsApi, BundleApi} from "./automationapi.js";
 
 // Cluster reads and operations are manager-local: the aggregated node view is
 // always served by the dashboard that rendered the page, so these URLs must
@@ -336,6 +337,12 @@ export class ClusterApi extends V1Api {
         this.postJSON("/cluster/environments", body, done, fail);
     }
 
+    // Repository reachability test on one node. The manager proxies the node's
+    // preflight endpoint so the node resolves its own deploy key.
+    environmentPreflight(node, body, done, fail) {
+        this.postJSON(`/nodes/${segment(node)}/proxy/api/v1/environment/preflight`, body, done, fail);
+    }
+
     // One managed environment: the list item shape plus managed, state,
     // taskId and members. A node-local environment, if any, is not resolved
     // here; the aggregated list keeps those rows.
@@ -383,5 +390,32 @@ export class ClusterApi extends V1Api {
     // "updated" timestamp.
     health(done, fail) {
         this.getJSON("/cluster/health", done, fail);
+    }
+}
+
+// Guest diagnostics are node-local. The manager has no copy of the guest's
+// console transcript or evidence bundles, so PolarStar reads them through the
+// node proxy with the node's own service token.
+export class ClusterGuestFactsApi extends GuestFactsApi {
+    constructor(node) {
+        super({silent: true});
+        this.node = String(node || "");
+    }
+
+    url(suffix) {
+        return `/api/v1/nodes/${segment(this.node)}/proxy/api/v1${suffix || ""}`;
+    }
+}
+
+// Evidence bundles are stored on the node that captured them; keep bundle
+// looks/downloads/deletes on the same node proxy.
+export class ClusterBundleApi extends BundleApi {
+    constructor(node) {
+        super({silent: true});
+        this.node = String(node || "");
+    }
+
+    url(suffix) {
+        return `/api/v1/nodes/${segment(this.node)}/proxy/api/v1${suffix || ""}`;
     }
 }

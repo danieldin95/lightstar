@@ -14,10 +14,10 @@ LightStar 的“项目环境”就是一台按模板创建的客户机：云初�
 | 层 | 内容 | 位置 | 变更频率 |
 | --- | --- | --- | --- |
 | 平台契约（本文件） | 鉴权、接口、bootstrap 语义、postCreate 接口规范、监控、证据、清理 | `docs/automation/SKILL.md` | 随平台变，很少 |
-| 项目定制 | 仓库/模板/构建命令/用例范围/超时预算/网络特化/产物路径 | 被测项目仓库里的 `.star/postcreate.sh` 与 `.star/PROJECT.md` | 随项目变，每个项目一份 |
+| 项目定制 | 仓库/模板/构建命令/用例范围/超时预算/网络特化/产物路径 | 项目仓库或独立自动化仓库里的 `.star/postcreate.sh`、`.star/PROJECT.md` 与 `.star/auto/` 阶段脚本；两种模式共用 `templates/` 模板 | 随项目变，每个项目一份 |
 | 骨架 | 可直接复制的 postCreate 骨架与项目档案模板 | `docs/automation/templates/` | 平台维护 |
 
-换一个项目时**不要改本文件**：复制 `templates/`，写项目自己的 `postCreate` 即可。项目脚本建议放在被测项目仓库内（`.star/`），跟代码一起评审、一起回滚。
+换一个项目时**不要改本文件**：复制 `templates/`，写项目自己的 `postCreate` 即可。项目脚本默认放在被测项目仓库内（`.star/`），跟代码一起评审、一起回滚；也可以把 `.star/auto/` 放进独立自动化仓库，用 `project.auto` 引用。
 
 ## 适用
 
@@ -87,8 +87,8 @@ Bearer 与 CI 用法不变，Token 吊销或过期后相关会话立即失效。
 
 `postCreate` **可选**，两种模式：
 
-- **留空**：仓库有 `.star/auto/` 时，平台使用内置 runner 按阶段执行脚本（见下文“项目 hook”）。仓库没有该目录时，bootstrap 在克隆完成后结束。
-- **提供**：整段命令原样提交，平台不再扫描 auto 目录（用户命令优先）。需要自定义基础依赖/生命周期时使用，通常来自项目仓库的 `.star/postcreate.sh`。
+- **留空**：仓库有 `.star/auto/` 时，平台使用内置 runner 按阶段执行脚本（见下文“项目 hook”）。配置了 `project.auto`（独立自动化仓库）时也会使用内置 runner，脚本目录取自该仓库。两者都没有时，bootstrap 在克隆完成后结束。
+- **提供**：整段命令原样提交，平台不再运行内置 runner（用户命令优先）。需要自定义基础依赖/生命周期时使用，通常来自项目仓库的 `.star/postcreate.sh`；配置了 `project.auto` 时自动化仓库仍会克隆并导出 `AUTO`，命令可自行调用阶段脚本。
 
 提供自定义命令时，创建时把脚本内容整体提交（不是路径）：
 
@@ -111,6 +111,14 @@ body = {
         "path": "/home/ubuntu/<repo>",
         "postCreate": open(script).read() if script else "",   # 留空 = 平台扫描 .star/auto/
         "auth": {"type": "ssh_deploy_key", "secretRef": "<deploy-key 名>"},
+        # 可选：独立自动化仓库；省略时只在项目仓库内找 .star/auto/
+        "auto": {
+            "url": "git@github.com:<org>/<star-auto repo>.git",
+            "ref": "",                       # 可选分支/tag
+            "path": "/home/ubuntu/star-auto",# 可省略，默认 /home/<user>/star-auto
+            "dir": "",                       # 可省略：先找 .star/auto，再回退到仓库根目录；也可显式写 .star/auto 或 .
+            "auth": {"type": "ssh_deploy_key", "secretRef": "<auto-deploy-key 名>"},  # 省略 = 沿用项目 deploy key
+        },
     },
     "sshKeys": [pub],
 }
@@ -129,12 +137,13 @@ curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application
 - 常见错误：409 `already_exists`（同名环境/创建中）、422 `invalid_template`/`project_unreachable`/`invalid_auth`。
 - 同名环境不覆盖：重跑必须先 `DELETE`。
 - 内置 runner 启动后，`.star/auto/` 中缺少 `*-case.sh` 会导致 bootstrap 以配置错误结束。
+- 独立自动化仓库使用 `project.auto`：它会被单独预检、克隆到 `project.auto.path`，凭据与项目仓库分开配置；克隆失败会把 bootstrap 标在 `clone-auto` 阶段。`project.auto` 与 `project.postCreate` 可同时使用，此时 `AUTO` 环境变量指向自动化脚本目录，自定义命令可自行调用它。
 
 ## bootstrap 契约
 
-- 服务端生成 cloud-init：写 deploy key/known_hosts → `git clone --depth 1` → `su - <user> -c 'set -e; cd <path>; <postCreate>'`。
+- 服务端生成 cloud-init：写 deploy key/known_hosts → `git clone --depth 1` 项目仓库 →（配置 `project.auto` 时）`git clone --depth 1` 自动化仓库 → `su - <user> -c 'set -e; cd <项目路径>; <postCreate>'`。两个仓库各自有独立的 deploy key 与 `GIT_SSH_COMMAND`，`known_hosts` 合并后共用。
 - `postCreate` 的 stdout 会同时写入 `/var/log/star-bootstrap.log` 和串口控制台（`<guest dir>/console.log`）；**只把进度打一行，详细输出重定向到文件**，否则串口会被海量日志拖慢。
-- transcript 标记：`== star-bootstrap start|stage=clone|stage=post-create|end`；`GET /environment/{name}/log` 返回 `bootstrap.stage/state/exitCode/at` + `log`。
+- transcript 标记：`== star-bootstrap start|stage=clone|stage=clone-auto|stage=post-create|end`（`clone-auto` 仅在配置了 `project.auto` 时出现）；`GET /environment/{name}/log` 返回 `bootstrap.stage/state/exitCode/at` + `log`。
 - 内置 runner 按 `*-<stage>.sh` 的**自身退出码**判定成败：失败日志是 `auto <stage> failed rc=<rc>: <脚本名>`（rc=124 表示超时），并停止后续 stage；串口/日志镜像失败不算 stage 失败。
 - 任何一行失败（`set -e`）→ `stage=post-create state=failed exitCode=N`；`postCreate` 最后 `exit 0` 表示环境“就绪”，业务失败请写进日志与摘要而不是让环境变 failed（除非你想让平台标红）。
 - **状态有两个来源**：控制台标记（主）与客户机 `/var/lib/lightstar-bootstrap/status.json`（兜底）。环境日志/diagnostics 合并两者，取 `at` 更新的那个；状态文件由 cloud-init 在每个 stage 写入，平台经 qemu-guest-agent 读取，不依赖串口。
@@ -145,15 +154,15 @@ curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application
 
 ## 项目 hook：`.star/auto/`
 
-平台 postCreate 是固定的（基础依赖 + 扫描执行），项目只在仓库里提供阶段脚本，不改平台逻辑。
+平台 postCreate 是固定的（基础依赖 + 扫描执行），项目只在项目仓库或独立自动化仓库里提供阶段脚本，不改平台逻辑；两种模式使用同一套模板。
 
 | 项 | 约定 |
 | --- | --- |
-| 目录 | `<repo>/.star/auto/`（可用 `AUTO` 环境变量覆盖） |
+| 目录 | `<repo>/.star/auto/`，或独立自动化仓库的脚本目录（`project.auto`）；runner 读取 `AUTO` 环境变量，平台已按项目/自动化仓库设置好 |
 | 命名 | `<NN>-<stage>.sh`：`NN` 决定执行顺序（自然排序），`stage ∈ prepare\|build\|case\|post` |
 | 示例 | `10-prepare.sh`、`20-build.sh`、`30-case.sh`、`90-post.sh` |
 | 可执行 | 不需要 `chmod +x`；平台用 `bash <file>` 执行 |
-| 工作目录 | clone 后的仓库根目录 |
+| 工作目录 | clone 后的项目仓库根目录（自动化仓库与项目仓库分离时仍是项目目录） |
 | 脚本接口 | **无**：普通项目脚本，不读平台变量、不写平台文件；平台只负责 cwd、超时和输出收集 |
 | 输出 | stdout/stderr 由平台重定向进 `$LOG`；脚本不要往控制台刷屏 |
 | 退出码 | 0 = 该阶段成功；非 0 = 该阶段失败（语义见下表） |
@@ -171,6 +180,22 @@ curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application
 - 同一环境可重跑；清理只删自己标签的资源，不做全局 prune。
 
 可直接复制的平台骨架：[`templates/postcreate-debian.sh`](templates/postcreate-debian.sh)（Debian/Ubuntu）、[`templates/postcreate-centos.sh`](templates/postcreate-centos.sh)（CentOS/RHEL）。它们已经实现上述生命周期、`die` 双通道标记与超时，项目只需补 `.star/auto/` 脚本。
+
+### 独立自动化仓库（project.auto）
+
+项目仓库与自动化脚本仓库可以分开：项目仓库只放被测代码，`.star/auto/` 放到单独的 git 仓库，随自动化仓库独立评审和回滚。创建环境时在 `project.auto` 里给出仓库地址即可。
+
+| 字段 | 说明 |
+| --- | --- |
+| `url` | 自动化仓库地址，必填 |
+| `ref` | 分支/tag，留空用默认分支 |
+| `path` | 客户机内检出路径，默认 `/home/<user>/star-auto`；必须与 `project.path` 不同 |
+| `dir` | 仓库内的脚本目录；留空时先找 `<path>/.star/auto`，不存在则用仓库根目录，可显式写 `.star/auto` 或 `.` |
+| `auth` | 与 `project.auth` 相同格式的凭据；**省略时沿用 `project.auth` 的 deploy key**（项目也未配置时视为公开仓库）。配置后预检与克隆使用独立凭据 |
+
+布局两种都可以：仓库根目录直接放 `10-prepare.sh` 等脚本，或保持与项目仓库相同的 `.star/auto/` 目录。阶段脚本的工作目录仍是**项目仓库**，`$AUTO` 指向自动化脚本目录；脚本引用的项目文件路径不变，引用同仓库的辅助文件请基于 `$AUTO`/`dirname "$0"`，不要假设在当前目录。`project.postCreate` 留空时平台自动运行内置 runner；提供自定义命令时自动化仓库仍会克隆并导出 `AUTO`，命令可自行决定是否调用阶段脚本。
+
+`project.auto` 已持久化在环境记录中，环境克隆会一并复制；`bootstrap/rerun` 会重新预检两个仓库并复用已有检出（缺哪个克隆哪个）。
 
 实现约定（推荐但非强制）：固定 `$LOG` 路径、固定产物目录、最后一行汇总 `${JOB}_RESULT rc=...`、阶段前缀 `step N/M: ...`。
 
@@ -232,9 +257,9 @@ sudo docker network ls -q --filter label=<your-label> | xargs -r sudo docker net
 
 ## 新增一个项目
 
-1. 在被测项目仓库建 `.star/postcreate.sh`，按客户机发行版从 [`templates/postcreate-debian.sh`](templates/postcreate-debian.sh)（Debian/Ubuntu）或 [`templates/postcreate-centos.sh`](templates/postcreate-centos.sh)（CentOS/RHEL）复制，一般不需要改。
-2. 建 `.star/auto/`，按阶段放脚本：`10-prepare.sh`、`20-build.sh`、`30-case.sh`、`90-post.sh`（可多个，按文件名排序执行；`chmod +x`）。可从 [`templates/star-auto/`](templates/star-auto/) 复制示例。
-3. 同目录写 `.star/PROJECT.md`，按 [`templates/PROJECT.md`](templates/PROJECT.md) 记录仓库、模板、auto 脚本与超时预算、产物路径、成功判据、已知坑。
+1. 在项目仓库（或独立自动化仓库）建 `.star/postcreate.sh`，按客户机发行版从 [`templates/postcreate-debian.sh`](templates/postcreate-debian.sh)（Debian/Ubuntu）或 [`templates/postcreate-centos.sh`](templates/postcreate-centos.sh)（CentOS/RHEL）复制，一般不需要改；创建环境时把它的内容作为 `postCreate` 提交。
+2. 建 `.star/auto/`（或独立自动化仓库根目录），按阶段放脚本：`10-prepare.sh`、`20-build.sh`、`30-case.sh`、`90-post.sh`（可多个，按文件名排序执行；`chmod +x`）。可从 [`templates/star-auto/`](templates/star-auto/) 复制示例；分离模式在创建环境时用 `project.auto` 引用该仓库。
+3. 同目录写 `.star/PROJECT.md`，按 [`templates/PROJECT.md`](templates/PROJECT.md) 记录仓库、模板、auto 脚本与超时预算、产物路径、成功判据、已知坑。两种模式都使用同一套模板，模板脚本本身不需要为分离模式改写。
 4. 用本文件的“创建环境”跑一次；确认 `bootstrap.state=done`、控制台有最终摘要、产物已回收。
 4. 把这次的时间线、资源占用、踩过的坑写回 `.star/PROJECT.md`，随项目一起提交。
 5. **不要**把项目细节写进本文件；通用契约有变化才改本文件。

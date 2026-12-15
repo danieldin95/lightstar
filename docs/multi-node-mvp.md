@@ -823,3 +823,135 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署：254 的 `docker-compose.yml` 节点镜像指到新 tag（`docker-compose.polarstar.yml` 仍用 `lightstar:2.1.0`，该 tag 已重指新镜像）后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`；250 的 `docker-compose.autotest.yml` 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.autotest.yml up -d --force-recreate lightstar`。
 - 验证：254 `lightstar`/`polarstar`、250 `lightstar` 均 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`b7b27ed4-starfix`；254 的 `dpdk-es9.01`、`ub24.2` 与 250 的 `ub01`/`lt-cli-env-1213132530` 升级前后保持 `running`；manager 日志 `cluster probe node-250/node-254 recovered`（11:45:55/56）；升级后通过管理面重试 `DELETE /api/v1/cluster/instances/lt-batch-1213132530-1?node=node-250` 返回 200，guest 与 `/lightstar/datastore/01/lt-batch-1213132530-1` 已删除，而残留 `guest.01` 域仍在（证明不再阻塞其他删除）。
 - 备份/回滚：254 `/root/polarstar-deploy/20261214-114422/`（两份 compose、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`）；250 `/root/lightstar-upgrade/20261214-114422/`（compose、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`）。回滚：254 把节点 compose image 指回 `...-20261214-112735`、`docker tag lightstar:2.1.0-polarstar-20261214-112735 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`；250 把 override image 指回 `...-20261214-112735` 后 force-recreate `lightstar`。
+
+### 11.40 2026-12-14 升级记录：254（管理面+节点）→ `...-20261214-122834`（项目仓库与 star/auto 仓库分离）
+
+- 主机：254（管理面 10011 + 节点 10010）；250 未升级（仍为 `...-20261214-114422` 构建，纯节点）。
+- 镜像：`lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-autorepo`）。上一镜像 `lightstar:2.1.0-polarstar-20261214-114422`（id `4cc8481bd9da`）保留回滚。
+- 内容：项目环境新增可选 `project.auto` 独立自动化仓库——独立 URL/ref/path/dir/auth，单独预检并克隆（bootstrap 阶段 `clone-auto`）；自动化阶段脚本仍在项目目录中执行，`AUTO` 指向自动化脚本目录；未配置 `project.auto.auth` 时沿用项目 deploy key，预检、创建、rerun 均一致；`project.auto` 随环境持久化、克隆、节点联邦转发。Dashboard 与 PolarStar 创建/详情表单均支持自动化仓库字段，补充中英文文案；`starctl` 新增 `--auto-url/--auto-ref/--auto-path/--auto-dir/--auto-secret`，Python SDK 增加 `auto_*` 参数；文档同步。
+- 构建：用 `git ls-files` 把当前工作区已跟踪文件（含未提交的 star/auto 分离改动）打包到 `/root/lightstar-build-20261214-122834/`，`sed "/^# syntax=/d" docker/Dockerfile > Dockerfile.deploy`，`docker build --build-arg COMMIT=8104fe7e-autorepo`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261214-122834 lightstar:2.1.0`；`/opt/lightstar/docker-compose.yml` 节点镜像指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`。
+- 验证：`lightstar`/`polarstar` 均 healthy；`https://127.0.0.1:10010/api/health` 与 `:10011/api/health` 均返回 `2.1.0`/`8104fe7e-autorepo`，`/ui/login` 均 200；manager 日志 `cluster probe node-250 recovered`、`cluster probe node-254 recovered`；254 的 `dpdk-es9.01`、`ub24.2` 升级前后保持 `running`；镜像内两个 Dashboard JS 的 sha256 与工作区一致，10/11 二进制均含 `project.auto.url`。
+- 备份/回滚：`/root/polarstar-deploy/20261214-122834/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261214-122834`。回滚：把节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-114422`，`docker tag lightstar:2.1.0-polarstar-20261214-114422 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+- 注意：250 尚未升级到本构建；在 PolarStar 选择 `node-250` 创建环境时不会具备 `project.auto` 支持，需要时再升级 250 节点。
+
+### 11.41 2026-12-15 升级记录：254 管理面 → `...-20261215-011636`（Cluster Capacity 列排版）
+
+- 主机：254 的管理面容器（10011）；节点 254/250 未动（节点仍为 `...-20261214-122834` 构建）。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-011636`（id `3ba2522972ec`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-capacity-spacing`）。上一管理面 `lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`）保留回滚。
+- 内容：Cluster 节点表的 **Capacity** 列改为独立 `.cell-capacity` 布局——CPU/内存/磁盘三行使用 flex 行、固定图标列、行间距与等宽数字，列最小宽度 9rem；分配/总量格式改为 `4 / 8`、`4 / 16 GiB`，避免数值挤在一起。同步更新 `tests/dashboard-polarstar.mjs` 断言。
+- 构建：用 `git ls-files` 把当前工作区已跟踪文件打包到 `/root/lightstar-build-20261215-011636/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-capacity-spacing`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-011636 lightstar:2.1.0` 后只 force-recreate `polarstar`；节点 compose 仍指 `...-20261214-122834`，未重启。
+- 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.1.0`/`8104fe7e-capacity-spacing`，`/ui/login` 200；manager 日志 `cluster probe node-250/node-254 recovered`；镜像内 `cluster.js`、`main.css` 的 sha256 与工作区一致；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-011636/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`）。回滚：`docker tag lightstar:2.1.0-polarstar-20261214-122834 lightstar:2.1.0`，再 force-recreate `polarstar`。
+
+### 11.42 2026-12-15 升级记录：254 管理面 → `...-20261215-014805`（PolarStar 创建环境卡片分区与密钥下拉）
+
+- 主机：254 管理面（10011）；节点 254/250 未动（节点仍为 `...-20261214-122834` 构建）。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-014805`（id `aeb0bb377918`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-polarstar-cards`）。上一管理面 `lightstar:2.1.0-polarstar-20261215-011636`（id `3ba2522972ec`）保留回滚。
+- 内容：PolarStar **创建环境**对话框改为与 Dashboard 一致的卡片分区（环境基础信息、Git 仓库、自动化仓库、客户机配置）；项目 deploy key、自动化仓库 deploy key 改为下拉，选项来自 `/api/v1/cluster/secrets` 并按所选节点过滤；SSH 公钥在文本框下新增“已保存 SSH 公钥”下拉 + 添加按钮（复用 `SavedSSHKeysWid`），自动化仓库 deploy key 留空沿用项目 deploy key。
+- 构建：用 `git ls-files` 把当前工作区已跟踪文件打包到 `/root/lightstar-build-20261215-014805/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-polarstar-cards`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-014805 lightstar:2.1.0` 后只 force-recreate `polarstar`；节点未重启。
+- 验证：`polarstar` healthy，10011 `/api/health` 返回 `2.1.0`/`8104fe7e-polarstar-cards`，`/ui/login` 200；manager 日志 `cluster probe node-250/node-254 recovered`；镜像内 `polarstar-environments.js` 与 `savedsshkeys.js` 的 sha256 与工作区一致；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含卡片分区、deploy key 下拉、已保存 SSH 公钥下拉与添加断言）。
+- 备份/回滚：`/root/polarstar-deploy/20261215-014805/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`）。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-011636 lightstar:2.1.0`，再 force-recreate `polarstar`。
+
+### 11.43 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-015304`（创建环境 Step-by-step 向导）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-015304`（id `b2af76e479d3`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-env-wizard`）。上一节点 `lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`）、上一管理面 `lightstar:2.1.0-polarstar-20261215-014805`（id `aeb0bb377918`）保留回滚。
+- 内容：PolarStar 与主 Dashboard 的**创建环境**对话框改为四步向导（基础信息 → Git 仓库 → 自动化仓库 → 客户机配置），每步只显示一张卡片；底部 Previous/Next 逐步切换，最后一步把 Next 换成 Create；当前步骤校验必填项并跳到对应步骤提示错误。非必填但可选的仓库路径、自动化仓库字段分步展示，减少单屏输入；node/template/clone/deploy key/SSH 公钥/自动化 deploy key 均为下拉或选择器。
+- 构建：用 `git ls-files` 把当前工作区已跟踪文件打包到 `/root/lightstar-build-20261215-015304/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-env-wizard`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-015304 lightstar:2.1.0`；`/opt/lightstar/docker-compose.yml` 节点镜像指到新 tag 后 force-recreate `lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`8104fe7e-env-wizard`；`/ui/login` 均 200；manager 日志 `cluster probe node-250/node-254 recovered`；镜像内 `polarstar-environments.js`、`environmentspage.js`、`modal.css` 的 sha256 与工作区一致；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含四步向导、步骤校验、最后一步 Create 切换断言）。
+- 备份/回滚：`/root/polarstar-deploy/20261215-015304/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-015304`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-122834`，`docker tag lightstar:2.1.0-polarstar-20261215-014805 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.44 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-015608`（创建环境向导左侧导航）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-015608`（id `5f16b0c3ff5b`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-env-wizard-left`）。上一节点 `lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`）、上一管理面 `lightstar:2.1.0-polarstar-20261215-015304`（id `b2af76e479d3`）保留回滚。
+- 内容：PolarStar 与主 Dashboard 的创建环境四步向导把步骤导航从顶部横向 pill 改为**左侧竖向导航**（col-3 步骤列 + col-9 当前步骤卡片，步骤间保留竖线分割），仍保持 Previous/Next/Create 流程与逐步校验。
+- 构建：用 `git ls-files` 把当前工作区已跟踪文件打包到 `/root/lightstar-build-20261215-015608/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-env-wizard-left`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-015608 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`8104fe7e-env-wizard-left`；manager 日志 `cluster probe node-250/node-254 recovered`；镜像内 `polarstar-environments.js`、`environmentspage.js`、`modal.css` 的 sha256 与工作区一致；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-015608/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-015608`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-122834`，`docker tag lightstar:2.1.0-polarstar-20261215-015304 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.45 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-015934`（创建环境向导宽度调整）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-015934`（id `67b513119f98`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-env-wizard-wide`）。上一节点 `lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`）、上一管理面 `lightstar:2.1.0-polarstar-20261215-015608`（id `5f16b0c3ff5b`）保留回滚。
+- 内容：为带左侧步骤导航的创建环境向导放宽对话框宽度——`.modal-dialog.environment-create-modal` 使用 `min(94vw, 960px)`，避免左侧导航与右侧多列表单挤压；主 Dashboard 与 PolarStar 同步生效。
+- 构建：`git ls-files` 打包当前工作区已跟踪文件到 `/root/lightstar-build-20261215-015934/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-env-wizard-wide`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-015934 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`8104fe7e-env-wizard-wide`；镜像内 `modal.css` 的 sha256 与工作区一致；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-015934/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-015934`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-122834`，`docker tag lightstar:2.1.0-polarstar-20261215-015608 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.46 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-020338`（创建环境仓库可达性测试）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-020338`（id `baceca4da733`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-env-preflight`）。上一节点 `lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`）、上一管理面 `lightstar:2.1.0-polarstar-20261215-015934`（id `67b513119f98`）保留回滚。
+- 内容：PolarStar 创建环境向导的 Git 仓库、自动化仓库两步各提供 **Test access** 按钮，走 `/api/v1/nodes/{node}/proxy/api/v1/environment/preflight` 调节点预检，结果就地显示并标注节点；自动选择节点时取第一个拥有所选模板的 ready 节点。自动化仓库未选 deploy key 时按项目 deploy key 测试。主 Dashboard 的自动化仓库也补了自动仓库 Test access 按钮。节点 `EnvironmentPreflight` 允许 `node:instances:rw` service token 调用，供管理面 proxy 使用。
+- 构建：`git ls-files` 打包当前工作区已跟踪文件到 `/root/lightstar-build-20261215-020338/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-env-preflight`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-020338 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`8104fe7e-env-preflight`；镜像内 `polarstar-environments.js`、`environmentspage.js`、`clusterapi.js`、i18n 的 sha256 与工作区一致；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含项目/自动仓库预检请求断言与失败提示）；`go test ./pkg/http/api -run TestEnvironmentPreflight` 通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-020338/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-020338`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-122834`，`docker tag lightstar:2.1.0-polarstar-20261215-015934 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.47 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-021326`（可达性测试返回分支列表）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-021326`（id `f403cd7bcd41`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-env-branches`）。上一节点 `lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`）、上一管理面 `lightstar:2.1.0-polarstar-20261215-020338`（id `baceca4da733`）保留回滚。
+- 内容：仓库预检新增 `branches: true` 选项，成功时返回 `branches`（以及含自动仓库时的 `autoBranches`）；`git ls-remote --heads` 输出解析为去重、排序的分支列表，兼容 deploy key/known_hosts 流程。PolarStar 与主 Dashboard 的创建环境向导中，项目与自动化仓库的 **git ref** 从文本输入改为**下拉**，测试通过后填充分支列表（默认分支保留为空选项；已有 ref 不在列表时保留为选项）；未测试前只显示“默认分支”。预检请求体带上 `branches: true`。
+- 构建：`git ls-files` 打包当前工作区已跟踪文件到 `/root/lightstar-build-20261215-021326/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-env-branches`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-021326 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`8104fe7e-env-branches`；节点二进制含 `PreflightWithBranches`；镜像内 `polarstar-environments.js`、`environmentspage.js`、i18n 的 sha256 与工作区一致；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含可达性测试后分支下拉选项断言）；`go test ./pkg/bootstrap` 与 `go test ./pkg/http/api -run TestEnvironmentPreflight` 通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-021326/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-021326`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-122834`，`docker tag lightstar:2.1.0-polarstar-20261215-020338 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.48 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-022005`（过滤 git clone 命令为仓库 URL）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-022005`（id `dd0eea74d8e2`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-clone-url`）。上一节点 `lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`）、上一管理面 `lightstar:2.1.0-polarstar-20261215-021326`（id `f403cd7bcd41`）保留回滚。
+- 内容：新增 `Utils.repositoryURL`：识别并过滤 `git clone "ssh://user@host:29418/path"`、`git clone -b branch --depth 1 "url"` 等克隆命令/引号，只保留仓库 URL，直接粘贴也可以；主 Dashboard 与 PolarStar 的项目地址、自动化仓库地址在输入事件、可达性测试和提交时均归一化，例如 `git clone "ssh://zhihui.ding@review.easystack.cn:29418/easystack/ovs"` 变为 `ssh://zhihui.ding@review.easystack.cn:29418/easystack/ovs`。
+- 构建：`git ls-files` 打包当前工作区已跟踪文件到 `/root/lightstar-build-20261215-022005/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-clone-url`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-022005 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`8104fe7e-clone-url`；镜像内 `utils.js`、`environmentspage.js`、`polarstar-environments.js` 的 sha256 与工作区一致；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含项目/自动化仓库粘贴 `git clone ...` 后归一化断言及后续预检、提交 URL 断言）。
+- 备份/回滚：`/root/polarstar-deploy/20261215-022005/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-022005`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-122834`，`docker tag lightstar:2.1.0-polarstar-20261215-021326 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.49 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-022426`（Guest Interface IP Address 显示修复）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-022426`（id `3f9542c64ee7`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-guest-ip`）。上一节点 `lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`）、上一管理面 `lightstar:2.1.0-polarstar-20261215-022005`（id `dd0eea74d8e2`）保留回滚。
+- 根因：一是节点侧实例详情（`/api/v1/node/instances/{id}`、v1 instance detail、legacy instance/interface detail）只从 libvirt XML 构造接口，没有按 MAC 填 DHCP lease 的 `IpAddr`；二是 PolarStar 前端读取 `item.ipAddr`，而接口 schema 的 JSON 字段实际是 `ipaddr`，即使后端有值也显示 `—`。
+- 修复：新增 `fillInstanceInterfaceIPs`，按 MAC（大小写不敏感）匹配 DHCP leases 并填充未设置的 `IpAddr`，保留已有值、无匹配保持空；接入 `localInstanceGet`、v1 instance Get/GetByName/SetOwner、legacy Instance.Get/Interface.Get。PolarStar `interfaceRow` 兼容读取 `item.ipaddr || item.ipAddr`；测试 mock 改为真实 `ipaddr` 字段。
+- 构建：`git ls-files` 打包当前工作区已跟踪文件到 `/root/lightstar-build-20261215-022426/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-guest-ip`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-022426 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`8104fe7e-guest-ip`；节点二进制含 `fillInstanceInterfaceIPs`；镜像内 `polarstar-guest-detail.js` 的 sha256 与工作区一致；本地 `go test ./pkg/http/api -run TestFillInstance` 与 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-022426/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-022426`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-122834`，`docker tag lightstar:2.1.0-polarstar-20261215-022005 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.50 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-023121`（PolarStar Guest Diagnostics）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-023121`（id `993ec4743a30`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-polar-diagnostics`）。上一节点 `lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`）、上一管理面 `lightstar:2.1.0-polarstar-20261215-022426`（id `3f9542c64ee7`）保留回滚。
+- 内容：PolarStar Guest 详情页新增 **Diagnostics** 按钮与四页签诊断对话框（verdict/logs/drift/evidence bundles），复用 `DiagnosticsWid`；节点本地 facts/bundle API 通过 `ClusterGuestFactsApi`/`ClusterBundleApi` 走 `/api/v1/nodes/{node}/proxy/api/v1/...` 代理，日志下载、bundle 捕获/查看/删除、bootstrap rerun 均针对该节点。管理员或带 cluster token 的查看者显示按钮（密码 guest 账号暂不显示，因 manager 节点 proxy 限制）。节点侧 bundle 写接口允许 `node:instances:rw` service token（与 instance:rw 并列），供 manager proxy 捕获/删除 bundle。
+- 构建：`git ls-files` 打包当前工作区已跟踪文件到 `/root/lightstar-build-20261215-023121/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-polar-diagnostics`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-023121 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`8104fe7e-polar-diagnostics`；镜像内 `polarstar-guest-detail.js`、`clusterapi.js`、`diagnostics.js` 的 sha256 与工作区一致；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（新增 Guest Diagnostics 打开、verdict/logs 通过节点代理加载断言）。
+- 备份/回滚：`/root/polarstar-deploy/20261215-023121/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-023121`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-122834`，`docker tag lightstar:2.1.0-polarstar-20261215-022426 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.51 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-025726`（post-create 重新启用 cloud-init）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-025726`（id `5c6517e50529`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-cloudinit-enable`）。上一节点 `lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`）、上一管理面 `lightstar:2.1.0-polarstar-20261215-023121`（id `993ec4743a30`）保留回滚。
+- 内容：默认 post-create runner（`dist/script/post-create.sh`，嵌入二进制）及 `postcreate-debian.sh`/`postcreate-centos.sh` 模板新增 `enable_cloud_init`：若存在 `/etc/cloud/cloud-init.disabled` 则删除；对已安装的 `cloud-init-local/cloud-init/cloud-init-main/cloud-config/cloud-final/cloud-init.target` 做 `unmask` + `enable`（已启用/static 跳过）；检测 `/proc/cmdline` 的 `cloud-init=disabled` 时只告警，需手动改 bootloader。改动下次启动生效，新客户机的新 instance-id 会重新运行 cloud-init；同 instance-id 需 `cloud-init clean --logs` 后重启。`docs/automation/SKILL.md` 故障排查表补充说明。
+- 构建：`git ls-files` 打包当前工作区已跟踪文件到 `/root/lightstar-build-20261215-025726/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-cloudinit-enable`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-025726 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`8104fe7e-cloudinit-enable`；节点二进制内嵌脚本含 `enable_cloud_init`；`go test ./pkg/bootstrap` 通过；三个 post-create 脚本 `bash -n` 通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-025726/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-025726`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-122834`，`docker tag lightstar:2.1.0-polarstar-20261215-023121 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.52 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-030146`（移除 cloud-init 重新启用逻辑）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-030146`（id `20c0184a44fd`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `8104fe7e-cloudinit-revert`）。上一节点 `lightstar:2.1.0-polarstar-20261214-122834`（id `3e8542c8b8bc`）、上一管理面 `lightstar:2.1.0-polarstar-20261215-025726`（id `5c6517e50529`）保留回滚。
+- 内容：按评审意见移除 `enable_cloud_init` 实现——`dist/script/post-create.sh`、`postcreate-debian.sh`、`postcreate-centos.sh` 不再删除 `/etc/cloud/cloud-init.disabled` 或 unmask/enable cloud-init units；`docs/automation/SKILL.md` 移除对应故障排查说明。post-create 恢复仅执行阶段脚本与自定义命令。
+- 构建：`git ls-files` 打包当前工作区已跟踪文件到 `/root/lightstar-build-20261215-030146/`，`Dockerfile.deploy` + `--build-arg COMMIT=8104fe7e-cloudinit-revert`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-030146 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`8104fe7e-cloudinit-revert`；节点二进制不再包含 `enable_cloud_init`（grep 计数 0）；`go test ./pkg/bootstrap` 通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-030146/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-030146`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-122834`，`docker tag lightstar:2.1.0-polarstar-20261215-025726 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。

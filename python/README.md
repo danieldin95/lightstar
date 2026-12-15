@@ -132,6 +132,16 @@ ls.environment_create(
     wait=True, timeout=300,                 # 等到 SSH 就绪
 )
 
+# 可选：自动化仓库与项目仓库分离（.star/auto 脚本放在独立 git 仓库）
+ls.environment_create(
+    "app-env",
+    project_url="git@github.com:acme/app.git",
+    template="ubuntu", secret="app-deploy",
+    auto_url="git@github.com:acme/star-auto.git", auto_ref="main",
+    auto_secret="auto-deploy", auto_path="/home/ubuntu/star-auto",
+    auto_dir=".star/auto",
+)
+
 log = ls.environment_log("app-env")
 print(log["bootstrap"])                     # {"stage": "clone", "state": "done"}
 print(log["log"])                           # clone / post-create 原始输出
@@ -142,6 +152,8 @@ log = ls.environment_log_follow("app-env", timeout=600)
 ls.environment_delete("app-env")
 ls.secret_delete("app-deploy")              # 被环境引用时抛 409 in_use
 ```
+
+`environment_create` 的 `auto_secret` 省略时沿用项目的 `secret`（同样用于预检与克隆）；`environment_preflight` 的 `auto_secret_ref` 省略时也沿用 `secret_ref`。
 
 异步模式（Dashboard 同款）：`environment_create(..., async_=True)` 返回
 `{"taskId": ...}`，用 `ls.wait_task(taskId)` 等任务结束。创建前的 `git ls-remote`
@@ -272,8 +284,8 @@ except LightStarTimeout as err:
 | `secrets()` / `secret_create(name, type="ssh_deploy_key", public_key=None)` / `secret_delete(name, force=False)` | `/api/v1/secret*` | 需要 `secret:r`/`secret:rw` |
 | `secret_public_key(name)` | `GET /api/v1/secret/{name}/public-key` | 返回文本公钥 |
 | `environments()` / `environment(name)` / `environment_delete(name)` | `/api/v1/environment*` | 列表/详情/删除 |
-| `environment_create(name, project_url, template=None, image=None, ref=None, secret=None, ssh_keys=None, path=None, post_create=None, cpu=None, mem=None, wait=False, timeout=300, async_=False)` | `POST /api/v1/environment[?async=true]` | 建环境 |
-| `environment_preflight(url, ref=None, secret_ref=None)` | `POST /api/v1/environment/preflight` | 单独探测仓库 |
+| `environment_create(name, project_url, template=None, image=None, ref=None, secret=None, ssh_keys=None, path=None, post_create=None, cpu=None, mem=None, wait=False, timeout=300, async_=False, auto_url=None, auto_ref=None, auto_path=None, auto_dir=None, auto_secret=None)` | `POST /api/v1/environment[?async=true]` | 建环境；`auto_*` 指定独立自动化仓库 |
+| `environment_preflight(url, ref=None, secret_ref=None, auto_url=None, auto_ref=None, auto_secret_ref=None)` | `POST /api/v1/environment/preflight` | 单独探测项目仓库（及可选自动化仓库） |
 | `environment_ssh(name)` / `environment_wait(name, timeout=300)` | `GET .../ssh` | 环境 SSH 与就绪等待 |
 | `environment_log(name)` / `environment_log_follow(name, timeout=600)` | `GET .../log` | 引导日志/跟到结束 |
 

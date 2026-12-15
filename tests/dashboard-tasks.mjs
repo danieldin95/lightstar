@@ -1142,7 +1142,7 @@ try {
             $('[data-path-hint]').text().includes('自动生成')`);
         await click('[data-test-project]');
         await waitFor("$('[data-preflight-result]').text().includes('仓库可访问')");
-        assert.deepEqual(preflightRequests[0], {url: 'ssh://user@gerrit.example.com:29418/demo', ref: '', secretRef: 'gh-deploy'});
+        assert.deepEqual(preflightRequests[0], {url: 'ssh://user@gerrit.example.com:29418/demo', ref: '', secretRef: 'gh-deploy', branches: true});
         await check('project access test reports a reachable repository', `
             $('[data-preflight-result]').hasClass('text-success') && $('#envProject').val().includes('gerrit')`);
         preflightFailure = true;

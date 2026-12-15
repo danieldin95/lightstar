@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -24,12 +25,28 @@ type Config struct {
 	PostCreate string
 	DeployKey  string // PEM private key; empty for public repositories
 	KnownHosts string // captured by Preflight; empty means accept-new
+	// Auto is the optional separate automation repository. Its stage scripts
+	// are executed against the project checkout, so the automation definition
+	// can be versioned independently from the project code.
+	Auto *AutoRepo
 	// Rerun marks a bootstrap that runs again inside an existing guest: the
 	// one-time guest setup is skipped and an existing checkout is reused.
 	Rerun bool
 	// LogPath overrides the guest-side copy of the transcript; the zero value
 	// keeps the default below. Tests use this to stay off /var/log.
 	LogPath string
+}
+
+// AutoRepo describes the separate automation repository cloned next to the
+// project. Dir is the stage-script directory inside the repository; when empty
+// the guest uses .star/auto when present and otherwise the repository root.
+type AutoRepo struct {
+	URL        string
+	Ref        string
+	Path       string
+	Dir        string
+	DeployKey  string // PEM private key; empty for public repositories
+	KnownHosts string // captured by Preflight; empty means accept-new
 }
 
 // Bootstrap transcript. Every stage is echoed to the guest serial console, so
@@ -58,17 +75,68 @@ func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
+// JoinKnownHosts combines captured known_hosts entries, dropping blank lines
+// and duplicates so both repositories can share one strict host-check file.
+func JoinKnownHosts(parts ...string) string {
+	seen := make(map[string]bool)
+	lines := make([]string, 0)
+	for _, part := range parts {
+		for _, line := range strings.Split(part, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") || seen[line] {
+				continue
+			}
+			seen[line] = true
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// ValidAutoDir accepts a relative stage-script directory inside the automation
+// repository. The empty value means the guest auto-detects .star/auto or root.
+func ValidAutoDir(dir string) bool {
+	if dir == "" {
+		return true
+	}
+	if strings.HasPrefix(dir, "/") {
+		return false
+	}
+	clean := path.Clean(dir)
+	return clean != ".." && !strings.HasPrefix(clean, "../")
+}
+
+// PreflightResult is what a repository preflight confirms on the host.
+type PreflightResult struct {
+	KnownHosts string
+	Branches   []string
+}
+
 // Preflight verifies the project URL and credentials on the LightStar host
 // before a guest is created, so a bad deploy key or unreachable host fails
 // fast. It returns the known_hosts entry captured during the run.
 func Preflight(repoURL, ref, privateKeyPEM string) (string, error) {
+	result, err := preflight(repoURL, ref, privateKeyPEM, false)
+	return result.KnownHosts, err
+}
+
+// PreflightWithBranches also returns the repository's heads (branches), so a
+// caller can turn the git ref field into a select after a successful test.
+func PreflightWithBranches(repoURL, ref, privateKeyPEM string) (PreflightResult, error) {
+	return preflight(repoURL, ref, privateKeyPEM, true)
+}
+
+func preflight(repoURL, ref, privateKeyPEM string, withBranches bool) (PreflightResult, error) {
 	repoURL = strings.TrimSpace(repoURL)
 	if repoURL == "" {
-		return "", fmt.Errorf("project url is required")
+		return PreflightResult{}, fmt.Errorf("project url is required")
 	}
 	work, err := os.MkdirTemp("", "lightstar-git-*")
 	if err != nil {
-		return "", err
+		return PreflightResult{}, err
 	}
 	defer os.RemoveAll(work)
 	knownPath := filepath.Join(work, "known_hosts")
@@ -76,24 +144,52 @@ func Preflight(repoURL, ref, privateKeyPEM string) (string, error) {
 	if privateKeyPEM != "" {
 		keyPath := filepath.Join(work, "deploy_key")
 		if err := os.WriteFile(keyPath, []byte(privateKeyPEM), 0600); err != nil {
-			return "", err
+			return PreflightResult{}, err
 		}
 		env = append(env, "GIT_SSH_COMMAND=ssh -i "+keyPath+
 			" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="+knownPath)
 	}
 	args := []string{"ls-remote", "--heads", repoURL}
-	if ref = strings.TrimSpace(ref); ref != "" {
+	if ref = strings.TrimSpace(ref); ref != "" && !withBranches {
 		args = append(args, ref)
 	}
 	out, err := runGit(work, env, args...)
 	if err != nil {
-		return "", fmt.Errorf("git ls-remote %s: %v: %s", repoURL, err, strings.TrimSpace(string(out)))
+		return PreflightResult{}, fmt.Errorf("git ls-remote %s: %v: %s", repoURL, err, strings.TrimSpace(string(out)))
 	}
 	known := ""
 	if data, err := os.ReadFile(knownPath); err == nil {
 		known = string(data)
 	}
-	return known, nil
+	result := PreflightResult{KnownHosts: known}
+	if withBranches {
+		result.Branches = parseBranches(out)
+	}
+	return result, nil
+}
+
+// parseBranches extracts sorted branch names from `git ls-remote --heads`.
+func parseBranches(out []byte) []string {
+	seen := make(map[string]bool)
+	branches := make([]string, 0)
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.SplitN(line, "\t", 2)
+		if len(fields) != 2 {
+			continue
+		}
+		ref := strings.TrimSpace(fields[1])
+		if !strings.HasPrefix(ref, "refs/heads/") {
+			continue
+		}
+		name := strings.TrimPrefix(ref, "refs/heads/")
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		branches = append(branches, name)
+	}
+	sort.Strings(branches)
+	return branches
 }
 
 // UserData renders the cloud-config fragment (write_files + runcmd) that
@@ -138,8 +234,15 @@ func RerunCommand(cfg Config) (string, error) {
 	if cfg.DeployKey != "" {
 		out.WriteString(stageFile(path.Join(StagingDir, "deploy_key"), "LIGHTSTAR_DEPLOY_KEY", cfg.DeployKey))
 	}
-	if cfg.KnownHosts != "" {
-		out.WriteString(stageFile(path.Join(StagingDir, "known_hosts"), "LIGHTSTAR_KNOWN_HOSTS", cfg.KnownHosts))
+	if cfg.Auto != nil && cfg.Auto.DeployKey != "" {
+		out.WriteString(stageFile(path.Join(StagingDir, "auto_deploy_key"), "LIGHTSTAR_AUTO_DEPLOY_KEY", cfg.Auto.DeployKey))
+	}
+	knownHosts := JoinKnownHosts(cfg.KnownHosts)
+	if cfg.Auto != nil {
+		knownHosts = JoinKnownHosts(knownHosts, cfg.Auto.KnownHosts)
+	}
+	if knownHosts != "" {
+		out.WriteString(stageFile(path.Join(StagingDir, "known_hosts"), "LIGHTSTAR_KNOWN_HOSTS", knownHosts))
 	}
 	scriptPath := path.Join(StagingDir, "bootstrap.sh")
 	out.WriteString(stageFile(scriptPath, "LIGHTSTAR_BOOTSTRAP", script))
@@ -171,17 +274,42 @@ func renderScript(cfg Config) (string, []interface{}, error) {
 	if repoPath == "" {
 		repoPath = path.Join(home, "repo")
 	}
+	var auto *AutoRepo
+	if cfg.Auto != nil && strings.TrimSpace(cfg.Auto.URL) != "" {
+		copied := *cfg.Auto
+		copied.URL = strings.TrimSpace(copied.URL)
+		copied.Ref = strings.TrimSpace(copied.Ref)
+		copied.Path = strings.TrimSpace(copied.Path)
+		copied.Dir = strings.TrimSpace(copied.Dir)
+		if copied.Path == "" {
+			copied.Path = path.Join(home, "star-auto")
+		}
+		auto = &copied
+	}
 	for _, value := range []string{sshDir, repoPath} {
 		if !strings.HasPrefix(value, "/") {
 			return "", nil, fmt.Errorf("bootstrap paths must be absolute")
 		}
 	}
+	if auto != nil {
+		if !strings.HasPrefix(auto.Path, "/") {
+			return "", nil, fmt.Errorf("bootstrap paths must be absolute")
+		}
+		if auto.Path == repoPath {
+			return "", nil, fmt.Errorf("automation repository path must differ from the project path")
+		}
+		if !ValidAutoDir(auto.Dir) {
+			return "", nil, fmt.Errorf("automation scripts directory must be relative to the automation repository")
+		}
+	}
 	keyPath := path.Join(sshDir, "lightstar_deploy_key")
+	autoKeyPath := path.Join(sshDir, "lightstar_auto_deploy_key")
 	knownPath := path.Join(sshDir, "known_hosts")
 	keyStage := path.Join(StagingDir, "deploy_key")
+	autoKeyStage := path.Join(StagingDir, "auto_deploy_key")
 	knownStage := path.Join(StagingDir, "known_hosts")
 
-	writeFiles := make([]interface{}, 0, 2)
+	writeFiles := make([]interface{}, 0, 3)
 	logPath := strings.TrimSpace(cfg.LogPath)
 	if logPath == "" {
 		logPath = DefaultLogPath
@@ -191,6 +319,15 @@ func renderScript(cfg Config) (string, []interface{}, error) {
 			return "", nil, fmt.Errorf("bootstrap paths must be absolute")
 		}
 	}
+	knownHosts := JoinKnownHosts(cfg.KnownHosts)
+	if auto != nil {
+		knownHosts = JoinKnownHosts(knownHosts, auto.KnownHosts)
+	}
+	hasKey := cfg.DeployKey != ""
+	explicitAutoKey := auto != nil && auto.DeployKey != ""
+	hasAutoKey := explicitAutoKey
+	hasKnown := (hasKey || hasAutoKey) && knownHosts != ""
+
 	script := []string{
 		"set -eu",
 		// Mirror the transcript to the serial console so the host-side console
@@ -214,6 +351,10 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		fmt.Sprintf("install -d -m 0700 -o %s -g %s %s", user, user, shellQuote(sshDir)),
 		fmt.Sprintf("install -d -o %s -g %s %s", user, user, shellQuote(path.Dir(repoPath))),
 	)
+	if auto != nil {
+		script = append(script, fmt.Sprintf("install -d -o %s -g %s %s",
+			user, user, shellQuote(path.Dir(auto.Path))))
+	}
 	if !cfg.Rerun {
 		// A rerun talks to the guest through the qemu guest agent already, so
 		// installing it is a first-boot step only.
@@ -221,72 +362,135 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 			`if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y qemu-guest-agent && systemctl enable --now qemu-guest-agent; elif command -v dnf >/dev/null 2>&1; then dnf install -y qemu-guest-agent && systemctl enable --now qemu-guest-agent; fi || true`)
 	}
 	// The exit trap closes the transcript even when a stage fails early, and
-	// removes the temporary deploy key and the staged credentials.
+	// removes the temporary deploy keys and the staged credentials.
+	cleanupPaths := make([]string, 0, 6)
+	if hasKey {
+		cleanupPaths = append(cleanupPaths, shellQuote(keyPath), shellQuote(keyStage))
+	}
+	if hasAutoKey {
+		cleanupPaths = append(cleanupPaths, shellQuote(autoKeyPath), shellQuote(autoKeyStage))
+	}
+	if hasKnown {
+		cleanupPaths = append(cleanupPaths, shellQuote(knownStage))
+	}
 	cleanup := "mark_end"
-	if cfg.DeployKey != "" {
-		cleanup = "rm -f " + shellQuote(keyPath) + " " + shellQuote(keyStage) +
-			" " + shellQuote(knownStage) + "; mark_end"
+	if len(cleanupPaths) > 0 {
+		cleanup = "rm -f " + strings.Join(cleanupPaths, " ") + "; mark_end"
 	}
 	script = append(script, "trap "+shellQuote(cleanup)+" EXIT")
-	gitEnv := ""
-	if cfg.DeployKey != "" {
-		// Stage as root; the runcmd stage installs the files for the user once
-		// cloud-init has created the account.
+
+	gitEnvFor := func(keyPath string, known bool) string {
+		hostCheck := "accept-new"
+		if known {
+			hostCheck = "yes"
+		}
+		return "GIT_SSH_COMMAND=" + shellQuote("ssh -i "+keyPath+
+			" -o IdentitiesOnly=yes -o StrictHostKeyChecking="+hostCheck+
+			" -o UserKnownHostsFile="+knownPath)
+	}
+	// Stage as root; the runcmd stage installs the files for the user once
+	// cloud-init has created the account.
+	if hasKey {
 		writeFiles = append(writeFiles, map[string]interface{}{
 			"path":        keyStage,
 			"permissions": "0600",
 			"content":     cfg.DeployKey,
 		})
-		hostCheck := "accept-new"
-		if cfg.KnownHosts != "" {
-			hostCheck = "yes"
-			writeFiles = append(writeFiles, map[string]interface{}{
-				"path":        knownStage,
-				"permissions": "0600",
-				"content":     cfg.KnownHosts,
-			})
-		}
-		gitEnv = "GIT_SSH_COMMAND=" + shellQuote("ssh -i "+keyPath+
-			" -o IdentitiesOnly=yes -o StrictHostKeyChecking="+hostCheck+
-			" -o UserKnownHostsFile="+knownPath)
-	}
-	if cfg.DeployKey != "" {
 		script = append(script,
 			fmt.Sprintf("install -m 0600 -o %s -g %s %s %s", user, user, shellQuote(keyStage), shellQuote(keyPath)))
 	}
-	if cfg.KnownHosts != "" {
+	if hasAutoKey {
+		writeFiles = append(writeFiles, map[string]interface{}{
+			"path":        autoKeyStage,
+			"permissions": "0600",
+			"content":     auto.DeployKey,
+		})
+		script = append(script,
+			fmt.Sprintf("install -m 0600 -o %s -g %s %s %s", user, user, shellQuote(autoKeyStage), shellQuote(autoKeyPath)))
+	}
+	if hasKnown {
+		writeFiles = append(writeFiles, map[string]interface{}{
+			"path":        knownStage,
+			"permissions": "0600",
+			"content":     knownHosts,
+		})
 		script = append(script,
 			fmt.Sprintf("install -m 0600 -o %s -g %s %s %s", user, user, shellQuote(knownStage), shellQuote(knownPath)))
 	}
-	clone := "git clone --depth 1"
-	if ref := strings.TrimSpace(cfg.Ref); ref != "" {
-		clone += " --branch " + shellQuote(ref)
+
+	cloneCommand := func(url, ref, dest, gitEnv string) string {
+		clone := "git clone --depth 1"
+		if ref = strings.TrimSpace(ref); ref != "" {
+			clone += " --branch " + shellQuote(ref)
+		}
+		clone += " " + shellQuote(url) + " " + shellQuote(dest)
+		if gitEnv != "" {
+			clone = gitEnv + " " + clone
+		}
+		return clone
 	}
-	clone += " " + shellQuote(repoURL) + " " + shellQuote(repoPath)
-	if gitEnv != "" {
-		clone = gitEnv + " " + clone
+	cloneBlock := func(stage, url, ref, dest, gitEnv, label string) []string {
+		lines := []string{"mark " + stage + " running"}
+		command := cloneCommand(url, ref, dest, gitEnv)
+		command = "su - " + user + " -c " + shellQuote(command) + " || { rc=$?; mark " + stage + " failed $rc; exit $rc; }"
+		if cfg.Rerun {
+			// Reuse a checkout that is already complete: a failed post-create must
+			// not need the remote again, and re-cloning would discard local work.
+			lines = append(lines,
+				"if [ -d "+shellQuote(path.Join(dest, ".git"))+" ]; then",
+				`echo "bootstrap: reusing the existing `+label+` checkout"`,
+				"else",
+				command,
+				"fi")
+		} else {
+			lines = append(lines, command)
+		}
+		return append(lines, "mark "+stage+" done")
 	}
-	script = append(script, "mark clone running")
-	if cfg.Rerun {
-		// Reuse a checkout that is already complete: a failed post-create must
-		// not need the remote again, and re-cloning would discard local work.
-		script = append(script, "if [ -d "+shellQuote(path.Join(repoPath, ".git"))+" ]; then",
-			`echo "bootstrap: reusing the existing project checkout"`,
-			"mark clone done", "else")
+	projectGitEnv := ""
+	if hasKey {
+		projectGitEnv = gitEnvFor(keyPath, knownHosts != "")
 	}
-	script = append(script,
-		"su - "+user+" -c "+shellQuote(clone)+" || { rc=$?; mark clone failed $rc; exit $rc; }")
-	if cfg.Rerun {
-		script = append(script, "fi")
+	script = append(script, cloneBlock("clone", repoURL, cfg.Ref, repoPath, projectGitEnv, "project")...)
+	if auto != nil {
+		autoGitEnv := ""
+		// An automation repository without its own deploy key reuses the
+		// project's key, so a private project and its stage scripts can share
+		// one read-only credential.
+		if explicitAutoKey {
+			autoGitEnv = gitEnvFor(autoKeyPath, knownHosts != "")
+		} else if hasKey {
+			autoGitEnv = gitEnvFor(keyPath, knownHosts != "")
+		}
+		script = append(script, cloneBlock("clone-auto", auto.URL, auto.Ref, auto.Path, autoGitEnv, "automation")...)
 	}
+
 	postCreate := strings.ReplaceAll(cfg.PostCreate, "\r\n", "\n")
 	postCreate = strings.TrimSpace(strings.ReplaceAll(postCreate, "\r", "\n"))
-	useProjectAutomation := postCreate == ""
-	if useProjectAutomation {
-		script = append(script, "if [ -d "+shellQuote(path.Join(repoPath, ".star/auto"))+" ]; then")
+	useRunner := postCreate == ""
+	deferRunner := false
+	if useRunner {
 		postCreate = DefaultPostCreate
+		if auto == nil {
+			// Backward-compatible inline automation: only run the runner when
+			// the project checkout carries .star/auto.
+			deferRunner = true
+			script = append(script, "if [ -d "+shellQuote(path.Join(repoPath, ".star/auto"))+" ]; then")
+		}
 	}
-	commands := "set -e\ncd " + shellQuote(repoPath) + "\n" + postCreate
+	commands := "set -e\ncd " + shellQuote(repoPath) + "\n"
+	if auto != nil {
+		if auto.Dir != "" {
+			commands += "export AUTO=" + shellQuote(path.Join(auto.Path, auto.Dir)) + "\n"
+		} else {
+			// A dedicated automation repository usually keeps the stage scripts
+			// at its root, while one migrated from a project keeps .star/auto.
+			commands += "AUTO=" + shellQuote(path.Join(auto.Path, ".star/auto")) + "\n" +
+				"if [ ! -d \"$AUTO\" ]; then AUTO=" + shellQuote(auto.Path) + "; fi\n" +
+				"export AUTO\n"
+		}
+	}
+	commands += postCreate
 	// Keep the setup script and the environment it ran with in the guest so
 	// SSH users can inspect them.
 	script = append(script,
@@ -297,14 +501,20 @@ else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
 		"{ cat > "+shellQuote(path.Join(StagingDir, "post-create.sh"))+" 2>/dev/null <<'LIGHTSTAR_POST_CREATE'\n"+postCreate+"\nLIGHTSTAR_POST_CREATE\n} || true",
 		"printf 'BOOT_USER=%s\\n' "+shellQuote(user)+" > "+shellQuote(path.Join(StagingDir, "env"))+" 2>/dev/null || true",
 		"printf 'BOOT_REPO=%s\\n' "+shellQuote(repoPath)+" >> "+shellQuote(path.Join(StagingDir, "env"))+" 2>/dev/null || true",
+	)
+	if auto != nil {
+		script = append(script,
+			"printf 'BOOT_AUTO=%s\\n' "+shellQuote(auto.Path)+" >> "+shellQuote(path.Join(StagingDir, "env"))+" 2>/dev/null || true")
+	}
+	script = append(script,
 		"printf 'BOOT_LOG=%s\\n' "+shellQuote(logPath)+" >> "+shellQuote(path.Join(StagingDir, "env"))+" 2>/dev/null || true",
 		"chmod 0644 "+shellQuote(path.Join(StagingDir, "post-create.sh"))+" 2>/dev/null || true")
 	script = append(script,
 		"mark post-create running",
 		"su - "+user+" -c "+shellQuote(commands)+" || { rc=$?; mark post-create failed $rc; exit $rc; }",
 		"mark post-create done")
-	if useProjectAutomation {
-		script = append(script, "else", "mark clone done", "fi")
+	if deferRunner {
+		script = append(script, "fi")
 	}
 	return strings.Join(script, "\n"), writeFiles, nil
 }

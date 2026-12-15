@@ -121,6 +121,8 @@ function auditRows(params) {
 
 const chromeFlags = process.env.LIGHTSTAR_TEST_CHROME_NO_SANDBOX ? ["--no-sandbox"] : [];
 const requests = [];
+const preflightRequests = [];
+let preflightFailure = false;
 // Catalog distribute: one POST carries the whole selection (one group per
 // source node) and the manager answers 202 with a single cluster task. The mock
 // reports that task running twice with a partial item list, then done, so both
@@ -253,6 +255,20 @@ const server = createServer(async (req, res) => {
         reply(res, {taskId: "ct-env-1", name: payload.name, state: "pending"}, 202);
         return;
     }
+    if (req.method === "POST" && pathname.startsWith("/api/v1/nodes/") &&
+        pathname.endsWith("/proxy/api/v1/environment/preflight")) {
+        const node = decodeURIComponent(pathname.split("/")[4] || "");
+        const payload = JSON.parse(body || "{}");
+        preflightRequests.push({node, body: payload});
+        if (preflightFailure) {
+            reply(res, {error: {code: "project_unreachable", message: "Permission denied (publickey)"}}, 422);
+        } else if (String(payload.url || "").includes("star-auto")) {
+            reply(res, {ok: true, branches: ["auto-main", "dev"]});
+        } else {
+            reply(res, {ok: true, branches: ["main", "dev"]});
+        }
+        return;
+    }
     if (req.method === "DELETE" && pathname === "/api/v1/cluster/environments/env-busy") {
         reply(res, {error: {code: "environment_busy",
             message: "environment operation is still running"}}, 409);
@@ -333,7 +349,7 @@ const server = createServer(async (req, res) => {
                 addrBus: 0, addrSlot: 4, addrFunc: 0,
                 volume: {capacity: 1073741824, allocation: 536870912}}],
             interfaces: [{seq: "0", address: "52:54:00:00:00:01", network: "net-a",
-                type: "network", model: "virtio", ipAddr: "192.168.122.10"}],
+                type: "network", model: "virtio", ipaddr: "192.168.122.10"}],
             graphics: [],
         });
         return;
@@ -351,6 +367,24 @@ const server = createServer(async (req, res) => {
         return;
     case "/api/v1/cluster/instances/g-9/usage":
         reply(res, {items: [{cpu: 1, memUsed: 1024, memTotal: 1048576}]});
+        return;
+    case "/api/v1/nodes/node-a/proxy/api/v1/instance/g-1/diagnostics":
+        reply(res, {errorClass: "none", envSide: false, stage: "runtime",
+            detail: "guest is healthy", capturedAt: "2026-12-14T10:00:00+08:00"});
+        return;
+    case "/api/v1/nodes/node-a/proxy/api/v1/instance/g-1/logs":
+        reply(res, {items: [{name: "console", kind: "console", size: 1234,
+            sha256: "abcdef0123456789", updatedAt: "2026-12-14T10:00:00+08:00"}], notes: []});
+        return;
+    case "/api/v1/nodes/node-a/proxy/api/v1/instance/g-1/logs/console":
+        res.writeHead(200, {"Content-Type": "text/plain"});
+        res.end("boot log line\n");
+        return;
+    case "/api/v1/nodes/node-a/proxy/api/v1/instance/g-1/diff":
+        reply(res, {equal: true, changes: [], checks: [], generatedAt: "2026-12-14T10:00:00+08:00"});
+        return;
+    case "/api/v1/nodes/node-a/proxy/api/v1/instance/g-1/bundle":
+        reply(res, {items: []});
         return;
     case "/api/v1/cluster/instances/g-1/snapshots":
         reply(res, {metadata: meta(), items: [
@@ -488,6 +522,9 @@ const server = createServer(async (req, res) => {
             {node: "node-a", name: "ci-key", type: "ssh_deploy_key",
                 fingerprint: "SHA256:abc", createdAt: "2026-12-13T10:00:00+08:00",
                 publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA ci-key"},
+            {node: "node-a", name: "login-key", type: "ssh_public_key",
+                fingerprint: "SHA256:login", createdAt: "2026-12-13T10:05:00+08:00",
+                publicKey: "ssh-ed25519 AAAALOGIN login@test"},
         ]});
         return;
     case "/api/v1/nodes/node-a/facts":
@@ -940,15 +977,15 @@ try {
     // fact read is asynchronous, so wait for the allocated/total pairs.
     await evaluate("location.hash = '#/cluster'");
     await waitFor("$('#node-body .js-node-row').length === 2 && " +
-        "$('#node-body tr[data-name=node-a]').text().includes('4/8')");
+        "$('#node-body tr[data-name=node-a]').text().includes('4 / 8')");
     await check("Cluster nodes show CPU, memory and disk capacity from facts", `
         $('#cluster-nodes thead th').length === 10 &&
-        $('#node-body tr[data-name=node-a]').text().includes('4/8') &&
-        $('#node-body tr[data-name=node-a]').text().includes('4/16 GiB') &&
-        $('#node-body tr[data-name=node-a]').text().includes('360/800 GiB') &&
-        $('#node-body tr[data-name=node-b]').text().includes('2/4') &&
-        $('#node-body tr[data-name=node-b]').text().includes('2/8 GiB') &&
-        $('#node-body tr[data-name=node-b]').text().includes('400/1000 GiB')`);
+        $('#node-body tr[data-name=node-a]').text().includes('4 / 8') &&
+        $('#node-body tr[data-name=node-a]').text().includes('4 / 16 GiB') &&
+        $('#node-body tr[data-name=node-a]').text().includes('360 / 800 GiB') &&
+        $('#node-body tr[data-name=node-b]').text().includes('2 / 4') &&
+        $('#node-body tr[data-name=node-b]').text().includes('2 / 8 GiB') &&
+        $('#node-body tr[data-name=node-b]').text().includes('400 / 1000 GiB')`);
 
     // Node selection feeds a batch bar: lifecycle actions ask once, then run
     // sequentially; remove reuses the remove dialog with a batch name.
@@ -1129,6 +1166,17 @@ try {
         $('#guest-interfaces').text().includes('192.168.122.10') &&
         $('#guest-interfaces').text().includes('net-a') &&
         $('#guest-interfaces a[href="#/networks/node-a/net-a"]').length === 1`);
+    await click("#guest-actions [data-action=diagnostics]");
+    await waitFor("$('#guest-diagnostics-modal').hasClass('show') && " +
+        "$('#guest-diagnostics-modal .diag-class').text() === 'none'");
+    await check("guest diagnostics opens through the node proxy", `
+        $('#guest-diagnostics-modal .diag-verdict').text().includes('guest is healthy') &&
+        $('#guest-diagnostics-modal [data-diag-title]').text().includes('db-1')`);
+    await click("#guest-diagnostics-modal [data-diag-tab=logs]");
+    await waitFor("$('#guest-diagnostics-modal [data-pane=logs]').text().includes('console') && " +
+        "$('#guest-diagnostics-modal [data-diag-log]').text().includes('boot log line')");
+    await click("#guest-diagnostics-modal [data-diag-close]");
+    await waitFor("!$('#guest-diagnostics-modal').hasClass('show')");
     await click("#guest-snapshots-tab");
     await waitFor("$('#guest-snapshot-body').text().includes('clean')");
     await check("guest detail lists the snapshots", `
@@ -1453,7 +1501,10 @@ try {
     await click("#create");
     await waitFor("$('#create-modal').hasClass('show') && " +
         "$('#create-env-node option').length === 3 && " +
-        "$('#create-env-template option').length === 3");
+        "$('#create-env-template option').length === 3 && " +
+        "$('#create-env-secret option').length === 2 && " +
+        "$('#create-env-auto-secret option').length === 2 && " +
+        "$('#create-modal .saved-ssh-keys select option').length === 1");
     await check("the environment create dialog offers auto placement and the templates", `
         $('#create-env-node option').first().val() === '' &&
         $('#create-env-node option').first().text().includes('Auto-select node') &&
@@ -1462,19 +1513,88 @@ try {
             'rocky-9,ubuntu-24.04,ubuntu-24.10' &&
         $('#create-env-template option').first().text().includes('node-b') &&
         $('#create-env-clone').val() === 'linked'`);
+    await check("the create dialog is split into cards with key dropdowns", `
+        $('#create-modal .modal-body .card').length === 4 &&
+        $('#create-modal .card-header').map((i, el) => $(el).text().trim()).get().join('|') ===
+            'Environment|Git repository|Automation repository|Guest configuration' &&
+        $('#create-env-secret option').map((i, el) => el.value).get().join(',') === ',ci-key' &&
+        $('#create-env-secret option').first().text().includes('Public repository') &&
+        $('#create-env-auto-secret option').map((i, el) => el.value).get().join(',') === ',ci-key' &&
+        $('#create-env-auto-secret option').first().text().includes('Use the project deploy key') &&
+        $('#create-env-auto-secret option').last().text().includes('ci-key · node-a') &&
+        $('#create-modal .saved-ssh-keys select option').first().text().includes('login-key · node-a')`);
+    await check("the environment create dialog is a four-step wizard", `
+        $('#create-env-steps a').length === 4 &&
+        $('#create-env-steps a').first().hasClass('active') &&
+        !$('#create-env-pane-basics').hasClass('d-none') &&
+        $('#create-env-pane-repository').hasClass('d-none') &&
+        $('#create-env-pane-automation').hasClass('d-none') &&
+        $('#create-env-pane-guest').hasClass('d-none') &&
+        $('#env-wizard-prev').prop('disabled') === true &&
+        !$('#env-wizard-next').hasClass('d-none') &&
+        $('#env-wizard-submit').hasClass('d-none')`);
+    await click("#env-wizard-next");
+    await check("the wizard validates the current step before moving on", `
+        !$('#create-env-pane-basics').hasClass('d-none') &&
+        !$('[data-environment-error]').hasClass('d-none') &&
+        $('[data-environment-error]').text().includes('name is required')`);
     await evaluate("$('#create-env-node').val('node-a').trigger('change')");
     await waitFor("$('#create-env-template option').length === 2 && " +
-        "$('#create-env-template').val() === 'ubuntu-24.04'");
+        "$('#create-env-template').val() === 'ubuntu-24.04' && " +
+        "$('#create-env-secret option').length === 2 && " +
+        "$('#create-modal .saved-ssh-keys select option').length === 1");
     await check("choosing a node narrows the template list to that node", `
         $('#create-env-template option').first().val() === 'ubuntu-24.04'`);
-    await evaluate(`$('#create-env-name').val('env-new');
-        $('#create-env-clone').val('full');
-        $('#create-env-project').val('git@github.com:acme/new.git');
-        $('#create-env-ref').val('main');
+    await evaluate("$('#create-env-name').val('env-new'); $('#create-env-clone').val('full')");
+    await click("#env-wizard-next");
+    await waitFor("$('#create-env-steps a').eq(1).hasClass('active') && " +
+        "!$('#create-env-pane-repository').hasClass('d-none')");
+    await check("step 2 keeps only the repository fields visible", `
+        $('#create-env-pane-basics').hasClass('d-none') &&
+        $('#create-env-pane-automation').hasClass('d-none') &&
+        $('#create-env-pane-guest').hasClass('d-none') &&
+        $('#env-wizard-prev').prop('disabled') === false`);
+    await evaluate(`$('#create-env-project').val('git clone "ssh://zhihui.ding@review.easystack.cn:29418/easystack/ovs"').trigger('input');
         $('#create-env-path').val('/home/ubuntu/app');
-        $('#create-env-secret').val('ci-key');
-        $('#create-env-post').val('make setup');
-        $('#create-env-ssh').val('ssh-ed25519 AAAAONE\\nssh-rsa AAAATWO')`);
+        $('#create-env-secret').val('ci-key')`);
+    await check("a pasted git clone command keeps only the repository URL", `
+        $('#create-env-project').val() === 'ssh://zhihui.ding@review.easystack.cn:29418/easystack/ovs'`);
+    await click("#create-modal [data-test-project]");
+    await waitFor("$('[data-project-preflight-result]').text().includes('reachable') && " +
+        "$('#create-env-ref option').length === 3");
+    assert.deepEqual(preflightRequests.at(-1), {
+        node: "node-a",
+        body: {url: "ssh://zhihui.ding@review.easystack.cn:29418/easystack/ovs", ref: "", secretRef: "ci-key", branches: true},
+    });
+    await evaluate("$('#create-env-ref').val('main')");
+    preflightFailure = true;
+    await click("#create-modal [data-test-project]");
+    await waitFor("$('[data-project-preflight-result]').text().includes('not reachable')");
+    preflightFailure = false;
+    await click("#env-wizard-next");
+    await waitFor("$('#create-env-steps a').eq(2).hasClass('active') && " +
+        "!$('#create-env-pane-automation').hasClass('d-none')");
+    await evaluate(`$('#create-env-auto-url').val('git clone "ssh://zhihui.ding@review.easystack.cn:29418/easystack/star-auto"').trigger('input')`);
+    await check("the automation repository also filters a clone command", `
+        $('#create-env-auto-url').val() === 'ssh://zhihui.ding@review.easystack.cn:29418/easystack/star-auto'`);
+    await click("#create-modal [data-test-auto]");
+    await waitFor("$('[data-auto-preflight-result]').text().includes('reachable') && " +
+        "$('#create-env-auto-ref option').length === 3");
+    assert.deepEqual(preflightRequests.at(-1), {
+        node: "node-a",
+        body: {url: "ssh://zhihui.ding@review.easystack.cn:29418/easystack/star-auto", ref: "", secretRef: "ci-key", branches: true},
+    });
+    await evaluate("$('#create-env-auto-ref').val('auto-main')");
+    await click("#env-wizard-next");
+    await waitFor("$('#create-env-steps a').eq(3).hasClass('active') && " +
+        "!$('#create-env-pane-guest').hasClass('d-none')");
+    await check("the final step swaps Next for Create", `
+        $('#env-wizard-next').hasClass('d-none') &&
+        !$('#env-wizard-submit').hasClass('d-none')`);
+    await evaluate(`$('#create-env-post').val('make setup');
+        $('#create-env-ssh').val('');
+        $('#create-modal .saved-ssh-keys button').trigger('click');
+        $('#create-env-ssh').val($('#create-env-ssh').val() + '\\nssh-rsa AAAATWO')`);
     {
         const listBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
             "GET", "/api/v1/cluster/environments");
@@ -1485,10 +1605,11 @@ try {
             item.path === "/api/v1/cluster/environments");
         assert.deepEqual(JSON.parse(post.body), {
             name: "env-new", node: "node-a", template: "ubuntu-24.04", clone: "full",
-            project: {url: "git@github.com:acme/new.git", ref: "main", path: "/home/ubuntu/app",
-                postCreate: "make setup",
-                auth: {type: "ssh_deploy_key", secretRef: "ci-key"}},
-            sshKeys: ["ssh-ed25519 AAAAONE", "ssh-rsa AAAATWO"],
+            project: {url: "ssh://zhihui.ding@review.easystack.cn:29418/easystack/ovs", ref: "main",
+                path: "/home/ubuntu/app", postCreate: "make setup",
+                auth: {type: "ssh_deploy_key", secretRef: "ci-key"},
+                auto: {url: "ssh://zhihui.ding@review.easystack.cn:29418/easystack/star-auto", ref: "auto-main"}},
+            sshKeys: ["ssh-ed25519 AAAALOGIN login@test", "ssh-rsa AAAATWO"],
         });
         await waitRequests((items) => count(items, "GET", "/api/v1/cluster/environments") > listBefore,
             "environment list reload after create");
@@ -1582,7 +1703,7 @@ try {
         $('#catalog-head th').eq(1).text().toLowerCase() === 'node' &&
         $('#catalog-body tr').first().find('td').eq(1).text().includes('node-a')`);
     await evaluate("$('#catalog-tabs .devices-tab[data-tab=secrets]').click()");
-    await waitFor("$('#catalog-body tr').length === 1 && $('#catalog-body').text().includes('ci-key')");
+    await waitFor("$('#catalog-body tr').length === 2 && $('#catalog-body').text().includes('ci-key')");
     await check("Catalog deploy keys aggregate across nodes", `
         $('#catalog-body tr').first().find('td').eq(1).text().includes('node-a') &&
         $('#catalog-body').text().includes('ci-key')`);
@@ -2596,7 +2717,7 @@ try {
     console.log("PASS guest guests page is read-only but fully readable");
 
     await evaluate("location.hash = '#/cluster'");
-    await waitFor("$('#node-body .js-node-row').length === 2 && $('#node-body').text().includes('4/8')");
+    await waitFor("$('#node-body .js-node-row').length === 2 && $('#node-body').text().includes('4 / 8')");
     await check("guest cluster page hides node writes", `
         $('#add-node').length === 0 &&
         $('#node-body .table-row-more').length === 0 &&
@@ -2604,7 +2725,7 @@ try {
     await check("guest cluster page still renders the nodes and capacity", `
         $('#node-body .js-node-row').length === 2 &&
         $('#node-body').text().includes('node-a') &&
-        $('#node-body').text().includes('4/8')`);
+        $('#node-body').text().includes('4 / 8')`);
     console.log("PASS guest cluster view hides add/lifecycle actions");
 
     await evaluate("location.hash = '#/networks'");

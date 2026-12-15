@@ -189,6 +189,36 @@ class ClientTests(unittest.TestCase):
             ls = LightStar(srv.url, token="lst_test")
             self.assertTrue(ls.secret_public_key("ci-key").startswith("ssh-ed25519 "))
 
+    def test_environment_separate_auto_repo(self):
+        with FakeServer() as srv:
+            srv.route("POST", "/api/v1/environment", (201, {"environment": {"name": "app"}}))
+            srv.route("POST", "/api/v1/environment/preflight", (200, {"ok": True}))
+            ls = LightStar(srv.url, token="lst_test")
+            ls.environment_create(
+                "app", "git@github.com:acme/app.git", template="ubuntu",
+                ref="main", secret="project-key",
+                auto_url="git@github.com:acme/star-auto.git", auto_ref="auto-main",
+                auto_path="/home/ubuntu/star-auto", auto_dir=".star/auto",
+                auto_secret="auto-key")
+            body = json.loads(srv.last()["body"])
+            project = body["project"]
+            self.assertEqual(project["url"], "git@github.com:acme/app.git")
+            self.assertEqual(project["auth"]["secretRef"], "project-key")
+            self.assertEqual(project["auto"], {
+                "url": "git@github.com:acme/star-auto.git", "ref": "auto-main",
+                "path": "/home/ubuntu/star-auto", "dir": ".star/auto",
+                "auth": {"type": "ssh_deploy_key", "secretRef": "auto-key"},
+            })
+            ls.environment_preflight(
+                "git@github.com:acme/app.git", ref="main", secret_ref="project-key",
+                auto_url="git@github.com:acme/star-auto.git", auto_ref="auto-main",
+                auto_secret_ref="auto-key")
+            body = json.loads(srv.last()["body"])
+            self.assertEqual(body["auto"], {
+                "url": "git@github.com:acme/star-auto.git", "ref": "auto-main",
+                "secretRef": "auto-key",
+            })
+
     def test_environment_log_shape(self):
         with FakeServer() as srv:
             srv.route("GET", "/api/v1/environment/app/log",

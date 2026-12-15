@@ -357,9 +357,9 @@ export class Cluster extends Container {
             diskFree += Number(store && store.freeGiB) || 0;
         }
         return {
-            capacityCpu: cpu ? `${allocCpu}/${cpu}` : "—",
-            capacityMem: memTotal ? `${this.formatGiB(allocMem)}/${this.formatGiB(memTotal)} GiB` : "—",
-            capacityDisk: diskTotal ? `${this.formatGiB(diskTotal - diskFree)}/${this.formatGiB(diskTotal)} GiB` : "—",
+            capacityCpu: cpu ? `${allocCpu} / ${cpu}` : "—",
+            capacityMem: memTotal ? `${this.formatGiB(allocMem)} / ${this.formatGiB(memTotal)} GiB` : "—",
+            capacityDisk: diskTotal ? `${this.formatGiB(diskTotal - diskFree)} / ${this.formatGiB(diskTotal)} GiB` : "—",
         };
     }
 
@@ -609,10 +609,10 @@ export class Cluster extends Container {
                         <b>{{v.running}}</b>/{{v.total}}
                     </span>
                 </td>
-                <td class="text-nowrap" title="{{'capacity hint' | i}}">
-                    <span class="d-block small"><i class="bi bi-cpu" aria-hidden="true"></i> {{v.capacityCpu}}</span>
-                    <span class="d-block small"><i class="bi bi-memory" aria-hidden="true"></i> {{v.capacityMem}}</span>
-                    <span class="d-block small"><i class="bi bi-hdd" aria-hidden="true"></i> {{v.capacityDisk}}</span>
+                <td class="cell-capacity" title="{{'capacity hint' | i}}">
+                    <span class="capacity-line"><i class="bi bi-cpu" aria-hidden="true"></i><span class="capacity-value">{{v.capacityCpu}}</span></span>
+                    <span class="capacity-line"><i class="bi bi-memory" aria-hidden="true"></i><span class="capacity-value">{{v.capacityMem}}</span></span>
+                    <span class="capacity-line"><i class="bi bi-hdd" aria-hidden="true"></i><span class="capacity-value">{{v.capacityDisk}}</span></span>
                 </td>
                 <td>
                     <span title="{{v.lastSeenRaw}}">{{v.lastSeen}}</span>

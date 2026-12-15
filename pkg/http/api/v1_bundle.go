@@ -266,9 +266,9 @@ func (BundleV1) Create(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !HasScope(user, service.ScopeInstanceRW) {
+	if !HasScope(user, service.ScopeInstanceRW) && !HasScope(user, service.ScopeNodeInstancesRW) {
 		dom.Free()
-		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw or node:instances:rw scope required")
 		return
 	}
 	defer dom.Free()
@@ -291,9 +291,9 @@ func (BundleV1) Forensics(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !HasScope(user, service.ScopeInstanceRW) {
+	if !HasScope(user, service.ScopeInstanceRW) && !HasScope(user, service.ScopeNodeInstancesRW) {
 		dom.Free()
-		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw or node:instances:rw scope required")
 		return
 	}
 	defer dom.Free()
@@ -312,8 +312,8 @@ func (BundleV1) CreateEnvironment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !HasScope(user, service.ScopeInstanceRW) {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+	if !HasScope(user, service.ScopeInstanceRW) && !HasScope(user, service.ScopeNodeInstancesRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw or node:instances:rw scope required")
 		return
 	}
 	if environment.InstanceName == "" {
@@ -431,8 +431,8 @@ func (BundleV1) Delete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !HasScope(user, service.ScopeInstanceRW) {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+	if !HasScope(user, service.ScopeInstanceRW) && !HasScope(user, service.ScopeNodeInstancesRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw or node:instances:rw scope required")
 		return
 	}
 	if err := evidence.Delete(bundle.Id); err != nil {

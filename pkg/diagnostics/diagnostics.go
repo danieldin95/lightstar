@@ -200,6 +200,9 @@ func Classify(in Input) Report {
 		case "clone":
 			return finish(ClassBootstrapCloneFailed, "clone", in.Bootstrap.ExitCode, false, ActionNone,
 				fmt.Sprintf("git clone exited %d; the project or its credentials need attention", in.Bootstrap.ExitCode))
+		case "clone-auto":
+			return finish(ClassBootstrapCloneFailed, "clone-auto", in.Bootstrap.ExitCode, false, ActionNone,
+				fmt.Sprintf("git clone exited %d; the automation repository or its credentials need attention", in.Bootstrap.ExitCode))
 		case "post-create":
 			return finish(ClassBootstrapPostCreateFailed, "post-create", in.Bootstrap.ExitCode, false, ActionNone,
 				fmt.Sprintf("post-create hook exited %d; the project setup command failed", in.Bootstrap.ExitCode))

@@ -112,6 +112,20 @@ starctl --url "$LS" --token "$TOKEN" environment create app-env \
   --wait
 ```
 
+自动化脚本放在独立仓库时，用 `project.auto`（CLI `--auto-url` 等）与项目仓库分开引用：
+
+```bash
+starctl --url "$LS" --token "$TOKEN" environment create app-env \
+  --template ubuntu \
+  --project-url git@github.com:acme/app.git --secret app-deploy \
+  --auto-url git@github.com:acme/star-auto.git --auto-ref main \
+  --auto-secret auto-deploy --auto-dir .star/auto \
+  --ssh-key ~/.ssh/id_ed25519.pub --wait
+```
+
+自动化仓库会被单独预检并克隆（`clone-auto` 阶段；省略 `--auto-secret` 时沿用项目的部署密钥），阶段脚本仍在项目目录中执行，
+`AUTO` 指向自动化脚本目录；详见 `docs/automation/SKILL.md`。
+
 需要复制一个已配置好的环境时：
 
 ```bash
@@ -130,7 +144,7 @@ starctl --url "$LS" --token "$TOKEN" environment show app-env
 starctl --url "$LS" --token "$TOKEN" environment wait app-env --timeout 300
 ```
 
-引导分阶段：`clone → post-create → done`。`state=failed` 时日志里有 `git` 或
+引导分阶段：`clone →（配置 project.auto 时）clone-auto → post-create → done`。`state=failed` 时日志里有 `git` 或
 `postCreate` 的原始输出；常见原因是 Deploy Key 未登记、仓库不可达、`postCreate`
 返回非零。引导日志来自客户机串口，不依赖 guest agent。
 

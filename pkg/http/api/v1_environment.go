@@ -27,6 +27,10 @@ const EnvironmentLabel = "lightstar.io/environment"
 
 // preflightProject is injectable so tests do not touch the network.
 var preflightProject = bootstrap.Preflight
+
+// preflightProjectBranches is the branch-aware variant used when a client
+// asks the reachability test to return the repository's branch list.
+var preflightProjectBranches = bootstrap.PreflightWithBranches
 var createEnvironmentGuest = createInstance
 var environmentCreations sync.Map
 
@@ -321,7 +325,7 @@ func (EnvV1) EnvironmentClone(w http.ResponseWriter, r *http.Request) {
 		Image:     source.Image,
 		Clone:     source.Clone,
 		Resources: source.Resources,
-		Project:   source.Project,
+		Project:   cloneEnvironmentProject(source.Project),
 		SSHKeys:   append([]string(nil), source.SSHKeys...),
 	}
 	if next.Template != "" {
@@ -330,6 +334,16 @@ func (EnvV1) EnvironmentClone(w http.ResponseWriter, r *http.Request) {
 		next.Image = ""
 	}
 	createEnvironment(w, r, user, next)
+}
+
+// cloneEnvironmentProject copies an environment's project spec so validation
+// of the duplicate cannot mutate the stored source environment.
+func cloneEnvironmentProject(project schema.EnvironmentProject) schema.EnvironmentProject {
+	if project.Auto != nil {
+		auto := *project.Auto
+		project.Auto = &auto
+	}
+	return project
 }
 
 // prepareEnvironmentPlan trims and validates a create request: name, template
@@ -342,6 +356,40 @@ func prepareEnvironmentPlan(req schema.Environment) (environmentPlan, int, strin
 	req.Name = strings.TrimSpace(req.Name)
 	req.Image = strings.TrimSpace(req.Image)
 	req.Project.Url = strings.TrimSpace(req.Project.Url)
+	req.Project.Ref = strings.TrimSpace(req.Project.Ref)
+	req.Project.Path = strings.TrimSpace(req.Project.Path)
+	req.Project.Auth.Type = strings.TrimSpace(req.Project.Auth.Type)
+	req.Project.Auth.SecretRef = strings.TrimSpace(req.Project.Auth.SecretRef)
+	if req.Project.Auto != nil {
+		auto := req.Project.Auto
+		auto.Url = strings.TrimSpace(auto.Url)
+		auto.Ref = strings.TrimSpace(auto.Ref)
+		auto.Path = strings.TrimSpace(auto.Path)
+		auto.Dir = strings.TrimSpace(auto.Dir)
+		auto.Auth.Type = strings.TrimSpace(auto.Auth.Type)
+		auto.Auth.SecretRef = strings.TrimSpace(auto.Auth.SecretRef)
+		if auto.Url == "" {
+			if auto.Ref != "" || auto.Path != "" || auto.Dir != "" ||
+				auto.Auth.Type != "" || auto.Auth.SecretRef != "" {
+				return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_project",
+					fmt.Errorf("project.auto.url is required when project.auto is set")
+			}
+			req.Project.Auto = nil
+		} else {
+			if auto.Path != "" && !strings.HasPrefix(auto.Path, "/") {
+				return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_project",
+					fmt.Errorf("project.auto.path must be absolute")
+			}
+			if !bootstrap.ValidAutoDir(auto.Dir) {
+				return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_project",
+					fmt.Errorf("project.auto.dir must be relative to the automation repository")
+			}
+			if req.Project.Path != "" && req.Project.Path == auto.Path {
+				return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_project",
+					fmt.Errorf("project.auto.path must differ from project.path")
+			}
+		}
+	}
 	if !service.ValidCatalogName(req.Name) {
 		return environmentPlan{}, http.StatusBadRequest, "invalid_name",
 			fmt.Errorf("a valid environment name is required")
@@ -406,26 +454,58 @@ func prepareEnvironmentPlan(req schema.Environment) (environmentPlan, int, strin
 		return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_ttl", err
 	}
 	req.ExpiresAt = expiresAt
-	privateKey := ""
-	authType := strings.TrimSpace(req.Project.Auth.Type)
-	if authType != "" && authType != "ssh_deploy_key" {
-		return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_auth",
-			fmt.Errorf("only ssh_deploy_key project credentials are supported")
+	privateKey, err := resolveEnvironmentAuth(req.Project.Auth, "auth")
+	if err != nil {
+		return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_auth", err
 	}
-	if authType == "ssh_deploy_key" {
-		if req.Project.Auth.SecretRef == "" {
-			return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_auth", fmt.Errorf("auth.secretRef is required")
+	autoPrivateKey := ""
+	if req.Project.Auto != nil {
+		if strings.TrimSpace(req.Project.Auto.Auth.Type) == "" {
+			// No automation credential: reuse the project's deploy key.
+			autoPrivateKey = privateKey
+		} else {
+			autoPrivateKey, err = resolveEnvironmentAuth(req.Project.Auto.Auth, "project.auto.auth")
+			if err != nil {
+				return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_auth", err
+			}
 		}
-		if service.SERVICE.Secrets == nil {
-			return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_auth", fmt.Errorf("secret store is not available")
-		}
-		key, err := service.SERVICE.Secrets.PrivateKey(req.Project.Auth.SecretRef)
-		if err != nil {
-			return environmentPlan{}, http.StatusUnprocessableEntity, "invalid_auth", err
-		}
-		privateKey = key
 	}
-	return environmentPlan{Request: req, Template: template, Image: image, PrivateKey: privateKey}, 0, "", nil
+	return environmentPlan{Request: req, Template: template, Image: image,
+		PrivateKey: privateKey, AutoPrivateKey: autoPrivateKey}, 0, "", nil
+}
+
+// authTypeForSecret keeps the preflight endpoint's flat secretRef field
+// compatible: a non-empty secret always selects an ssh_deploy_key.
+func authTypeForSecret(secretRef string) string {
+	if strings.TrimSpace(secretRef) == "" {
+		return ""
+	}
+	return "ssh_deploy_key"
+}
+
+// resolveEnvironmentAuth returns the PEM private key selected by an auth block,
+// or empty for a public repository. Field names the auth block in errors so the
+// project and automation repositories report distinct messages.
+func resolveEnvironmentAuth(auth schema.EnvironmentAuth, field string) (string, error) {
+	authType := strings.TrimSpace(auth.Type)
+	if authType == "" {
+		return "", nil
+	}
+	if authType != "ssh_deploy_key" {
+		return "", fmt.Errorf("only ssh_deploy_key project credentials are supported")
+	}
+	secretRef := strings.TrimSpace(auth.SecretRef)
+	if secretRef == "" {
+		return "", fmt.Errorf("%s.secretRef is required", field)
+	}
+	if service.SERVICE.Secrets == nil {
+		return "", fmt.Errorf("secret store is not available")
+	}
+	key, err := service.SERVICE.Secrets.PrivateKey(secretRef)
+	if err != nil {
+		return "", err
+	}
+	return key, nil
 }
 
 // reserveEnvironmentCreation marks a name busy until its creation finishes, so
@@ -490,13 +570,23 @@ func createEnvironmentForManager(owner string, req schema.Environment) (environm
 var environmentPreflightTimeout = 20 * time.Second
 
 type environmentPreflightRequest struct {
+	Url       string                    `json:"url"`
+	Ref       string                    `json:"ref"`
+	SecretRef string                    `json:"secretRef"`
+	Branches  bool                      `json:"branches,omitempty"`
+	Auto      *environmentPreflightAuto `json:"auto,omitempty"`
+}
+
+type environmentPreflightAuto struct {
 	Url       string `json:"url"`
 	Ref       string `json:"ref"`
 	SecretRef string `json:"secretRef"`
 }
 
 type environmentPreflightResult struct {
-	err error
+	err          error
+	branches     []string
+	autoBranches []string
 }
 
 // EnvironmentPreflight verifies the project URL and optional deploy key before
@@ -507,8 +597,8 @@ func (EnvV1) EnvironmentPreflight(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
-	if !HasScope(user, service.ScopeInstanceRW) {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw scope required")
+	if !HasScope(user, service.ScopeInstanceRW) && !HasScope(user, service.ScopeNodeInstancesRW) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "instance:rw or node:instances:rw scope required")
 		return
 	}
 	req := environmentPreflightRequest{}
@@ -523,23 +613,66 @@ func (EnvV1) EnvironmentPreflight(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_project", "project url is required")
 		return
 	}
-	privateKey := ""
-	if req.SecretRef != "" {
-		if service.SERVICE.Secrets == nil {
-			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_auth", "secret store is not available")
+	if req.Auto != nil {
+		req.Auto.Url = strings.TrimSpace(req.Auto.Url)
+		req.Auto.Ref = strings.TrimSpace(req.Auto.Ref)
+		req.Auto.SecretRef = strings.TrimSpace(req.Auto.SecretRef)
+		if req.Auto.Url == "" {
+			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_project", "project.auto.url is required when project.auto is set")
 			return
 		}
-		key, err := service.SERVICE.Secrets.PrivateKey(req.SecretRef)
-		if err != nil {
-			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_auth", err.Error())
-			return
+	}
+	privateKey, err := resolveEnvironmentAuth(schema.EnvironmentAuth{
+		Type: authTypeForSecret(req.SecretRef), SecretRef: req.SecretRef,
+	}, "auth")
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_auth", err.Error())
+		return
+	}
+	autoPrivateKey := ""
+	if req.Auto != nil {
+		if req.Auto.SecretRef == "" {
+			// No automation credential: reuse the project's deploy key.
+			autoPrivateKey = privateKey
+		} else {
+			autoPrivateKey, err = resolveEnvironmentAuth(schema.EnvironmentAuth{
+				Type: authTypeForSecret(req.Auto.SecretRef), SecretRef: req.Auto.SecretRef,
+			}, "project.auto.auth")
+			if err != nil {
+				ErrorJson(w, http.StatusUnprocessableEntity, "invalid_auth", err.Error())
+				return
+			}
 		}
-		privateKey = key
 	}
 	result := make(chan environmentPreflightResult, 1)
 	go func() {
-		_, err := preflightProject(req.Url, req.Ref, privateKey)
-		result <- environmentPreflightResult{err: err}
+		out := environmentPreflightResult{}
+		if req.Branches {
+			project, err := preflightProjectBranches(req.Url, req.Ref, privateKey)
+			if err != nil {
+				out.err = err
+			} else {
+				out.branches = project.Branches
+				if req.Auto != nil {
+					auto, autoErr := preflightProjectBranches(req.Auto.Url, req.Auto.Ref, autoPrivateKey)
+					if autoErr != nil {
+						out.err = fmt.Errorf("automation repository: %w", autoErr)
+					} else {
+						out.autoBranches = auto.Branches
+					}
+				}
+			}
+		} else {
+			_, err := preflightProject(req.Url, req.Ref, privateKey)
+			if err == nil && req.Auto != nil {
+				_, err = preflightProject(req.Auto.Url, req.Auto.Ref, autoPrivateKey)
+				if err != nil {
+					err = fmt.Errorf("automation repository: %w", err)
+				}
+			}
+			out.err = err
+		}
+		result <- out
 	}()
 	select {
 	case res := <-result:
@@ -547,17 +680,25 @@ func (EnvV1) EnvironmentPreflight(w http.ResponseWriter, r *http.Request) {
 			ErrorJson(w, http.StatusUnprocessableEntity, "project_unreachable", res.err.Error())
 			return
 		}
-		ResponseJson(w, map[string]interface{}{"ok": true})
+		payload := map[string]interface{}{"ok": true}
+		if req.Branches {
+			payload["branches"] = res.branches
+			if req.Auto != nil {
+				payload["autoBranches"] = res.autoBranches
+			}
+		}
+		ResponseJson(w, payload)
 	case <-time.After(environmentPreflightTimeout):
 		ErrorJson(w, http.StatusGatewayTimeout, "project_timeout", "repository access test timed out")
 	}
 }
 
 type environmentPlan struct {
-	Request    schema.Environment
-	Template   schema.Template
-	Image      schema.Image
-	PrivateKey string
+	Request        schema.Environment
+	Template       schema.Template
+	Image          schema.Image
+	PrivateKey     string
+	AutoPrivateKey string
 }
 
 type environmentCreationResult struct {
@@ -603,6 +744,14 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 	knownHosts, err := preflightProject(req.Project.Url, req.Project.Ref, privateKey)
 	if err != nil {
 		return environmentCreationResult{}, http.StatusUnprocessableEntity, "project_unreachable", err
+	}
+	autoKnownHosts := ""
+	if req.Project.Auto != nil {
+		autoKnownHosts, err = preflightProject(req.Project.Auto.Url, req.Project.Auto.Ref, plan.AutoPrivateKey)
+		if err != nil {
+			return environmentCreationResult{}, http.StatusUnprocessableEntity, "project_unreachable",
+				fmt.Errorf("automation repository: %v", err)
+		}
 	}
 	// A template supplies image, disk, CPU, memory and initial user, exactly
 	// like POST /api/v1/instance; only the project data is environment-specific.
@@ -654,7 +803,7 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 	if repoPath == "" {
 		repoPath = "/home/" + loginUser + "/repo"
 	}
-	projectData, err := bootstrap.UserData(bootstrap.Config{
+	cfg := bootstrap.Config{
 		User:       loginUser,
 		RepoURL:    req.Project.Url,
 		Ref:        req.Project.Ref,
@@ -662,7 +811,26 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 		PostCreate: req.Project.PostCreate,
 		DeployKey:  privateKey,
 		KnownHosts: knownHosts,
-	})
+	}
+	if req.Project.Auto != nil {
+		autoPath := strings.TrimSpace(req.Project.Auto.Path)
+		if autoPath == "" {
+			autoPath = "/home/" + loginUser + "/star-auto"
+		}
+		autoDeployKey := ""
+		if strings.TrimSpace(req.Project.Auto.Auth.Type) != "" {
+			autoDeployKey = plan.AutoPrivateKey
+		}
+		cfg.Auto = &bootstrap.AutoRepo{
+			URL:        req.Project.Auto.Url,
+			Ref:        req.Project.Auto.Ref,
+			Path:       autoPath,
+			Dir:        req.Project.Auto.Dir,
+			DeployKey:  autoDeployKey,
+			KnownHosts: autoKnownHosts,
+		}
+	}
+	projectData, err := bootstrap.UserData(cfg)
 	if err != nil {
 		return environmentCreationResult{}, http.StatusUnprocessableEntity, "invalid_project", err
 	}

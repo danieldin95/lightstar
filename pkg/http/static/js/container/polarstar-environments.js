@@ -4,6 +4,8 @@ import {Alert} from "../lib/alert.js";
 import {I18N} from "../lib/i18n.js";
 import {hideModal} from "../lib/modal.js";
 import {formatShortTime} from "../lib/time.js";
+import {Utils} from "../lib/utils.js";
+import {SavedSSHKeysWid} from "../widget/automation/savedsshkeys.js";
 
 // Environment states are manager task phases; map them onto the shared status
 // classes so the list and the detail badge scan like the guest/network tables.
@@ -128,6 +130,12 @@ function normalizeEnvironment(item) {
         projectPath: project.path ? String(project.path) : "",
         postCreate: project.postCreate ? String(project.postCreate) : "",
         secretRef: project.auth && project.auth.secretRef ? String(project.auth.secretRef) : "",
+        autoURL: project.auto && project.auto.url ? String(project.auto.url) : "",
+        autoRef: project.auto && project.auto.ref ? String(project.auto.ref) : "",
+        autoPath: project.auto && project.auto.path ? String(project.auto.path) : "",
+        autoDir: project.auto && project.auto.dir ? String(project.auto.dir) : "",
+        autoSecretRef: project.auto && project.auto.auth && project.auto.auth.secretRef
+            ? String(project.auto.auth.secretRef) : "",
         projectHref,
         projectText,
         projectTitle: projectURL,
@@ -276,6 +284,12 @@ export class Environments extends EnvironmentPage {
             failed: "failed to load cluster environments",
             count: "cluster environments count",
         }, props || {}));
+        this.secretSeq = 0;
+        this.createSecrets = [];
+        this.sshKeyPicker = null;
+        this.createStep = 0;
+        this.createNodes = [];
+        this.createTemplates = [];
         this.render();
         this.loading();
     }
@@ -510,7 +524,7 @@ export class Environments extends EnvironmentPage {
     renderCreate() {
         const modal = this.formModal("#create-modal");
         modal.html(this.compile(`
-        <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
+        <div class="modal-dialog modal-dialog-centered modal-lg create-modal create-modal-scrollable environment-create-modal" role="document">
             <div class="modal-content">
                 <div class="modal-header">
                     <h7 class="modal-title page-head">
@@ -523,89 +537,294 @@ export class Environments extends EnvironmentPage {
                 <div class="alert alert-danger mx-3 mt-3 mb-0 d-none" data-environment-error
                      role="alert"></div>
                 <div class="modal-body">
-                    <form autocomplete="off">
-                        <div class="form-row">
-                            <div class="form-group col-md-6">
-                                <label for="create-env-name">{{'environment name' | i}}</label>
-                                <input id="create-env-name" name="name" type="text"
-                                       class="form-control form-control-sm" autocomplete="off" required>
-                            </div>
-                            <div class="form-group col-md-6">
-                                <label for="create-env-node">{{'node' | i}}</label>
-                                <select id="create-env-node" name="node"
-                                        class="form-control form-control-sm"></select>
-                            </div>
+                    <div class="row env-wizard-layout">
+                        <div class="col-3 border-right">
+                            <ul id="create-env-steps" class="nav flex-column nav-pills env-wizard-steps" role="tablist">
+                        <li class="nav-item">
+                            <a class="nav-link" href="#" data-step="0" data-target="#create-env-pane-basics">1. {{'environment basics' | i}}</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="#" data-step="1" data-target="#create-env-pane-repository">2. {{'git repository' | i}}</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="#" data-step="2" data-target="#create-env-pane-automation">3. {{'automation repository' | i}}</a>
+                        </li>
+                                <li class="nav-item">
+                                    <a class="nav-link" href="#" data-step="3" data-target="#create-env-pane-guest">4. {{'guest configuration' | i}}</a>
+                                </li>
+                            </ul>
                         </div>
-                        <div class="form-row">
-                            <div class="form-group col-md-6">
-                                <label for="create-env-template">{{'template' | i}}</label>
-                                <select id="create-env-template" name="template"
-                                        class="form-control form-control-sm" required></select>
-                            </div>
-                            <div class="form-group col-md-6">
-                                <label for="create-env-clone">{{'clone mode' | i}}</label>
-                                <select id="create-env-clone" name="clone"
-                                        class="form-control form-control-sm">
-                                    <option value="linked" selected>{{'linked clone' | i}}</option>
-                                    <option value="full">{{'full clone' | i}}</option>
-                                </select>
-                            </div>
+                        <div class="col-9">
+                    <form id="create-env-form" autocomplete="off">
+                        <div id="create-env-pane-basics" class="d-none">
+                            <section class="card" aria-labelledby="create-env-basics-heading">
+                                <h2 class="card-header" id="create-env-basics-heading">{{'environment basics' | i}}</h2>
+                                <div class="card-body">
+                                    <div class="form-row">
+                                        <div class="form-group col-md-6">
+                                            <label for="create-env-name" class="col-form-label-sm">{{'environment name' | i}}</label>
+                                            <input id="create-env-name" name="name" type="text"
+                                                   class="form-control form-control-sm" autocomplete="off" required>
+                                        </div>
+                                        <div class="form-group col-md-6">
+                                            <label for="create-env-node" class="col-form-label-sm">{{'node' | i}}</label>
+                                            <select id="create-env-node" name="node"
+                                                    class="form-control form-control-sm"></select>
+                                        </div>
+                                    </div>
+                                    <div class="form-row">
+                                        <div class="form-group col-md-6 mb-0">
+                                            <label for="create-env-template" class="col-form-label-sm">{{'template' | i}}</label>
+                                            <select id="create-env-template" name="template"
+                                                    class="form-control form-control-sm" required></select>
+                                        </div>
+                                        <div class="form-group col-md-6 mb-0">
+                                            <label for="create-env-clone" class="col-form-label-sm">{{'clone mode' | i}}</label>
+                                            <select id="create-env-clone" name="clone"
+                                                    class="form-control form-control-sm">
+                                                <option value="linked" selected>{{'linked clone' | i}}</option>
+                                                <option value="full">{{'full clone' | i}}</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
                         </div>
-                        <div class="form-group">
-                            <label for="create-env-project">{{'project url' | i}}</label>
-                            <input id="create-env-project" name="projectUrl" type="text"
-                                   class="form-control form-control-sm" autocomplete="off" required
-                                   placeholder="git@github.com:acme/app.git">
+                        <div id="create-env-pane-repository" class="d-none">
+                            <section class="card" aria-labelledby="create-env-repo-heading">
+                                <h2 class="card-header" id="create-env-repo-heading">{{'git repository' | i}}</h2>
+                                <div class="card-body">
+                                    <div class="form-group">
+                                        <label for="create-env-project" class="col-form-label-sm">{{'project url' | i}}</label>
+                                        <div class="input-group input-group-sm">
+                                            <input id="create-env-project" name="projectUrl" type="text"
+                                                   class="form-control form-control-sm" autocomplete="off" required
+                                                   placeholder="git@github.com:acme/app.git">
+                                            <div class="input-group-append">
+                                                <button type="button" class="btn btn-outline-info" data-test-project>
+                                                    <i class="bi bi-plug" aria-hidden="true"></i>{{'test access' | i}}
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div class="form-text mb-0 d-none" data-project-preflight-result role="status" aria-live="polite"></div>
+                                    </div>
+                                    <div class="form-row">
+                                        <div class="form-group col-md-6">
+                                            <label for="create-env-ref" class="col-form-label-sm">{{'git ref' | i}}</label>
+                                            <select id="create-env-ref" name="projectRef"
+                                                    class="form-control form-control-sm">
+                                                <option value="">{{'default branch' | i}}</option>
+                                            </select>
+                                            <small class="form-text text-muted mb-0">{{'git ref hint' | i}}</small>
+                                        </div>
+                                        <div class="form-group col-md-6">
+                                            <label for="create-env-path" class="col-form-label-sm">{{'guest path' | i}}</label>
+                                            <input id="create-env-path" name="projectPath" type="text"
+                                                   class="form-control form-control-sm" autocomplete="off"
+                                                   placeholder="/home/ubuntu/repo">
+                                        </div>
+                                    </div>
+                                    <div class="form-row">
+                                        <div class="form-group col-md-6 mb-0">
+                                            <label for="create-env-secret" class="col-form-label-sm">{{'deploy key' | i}}</label>
+                                            <select id="create-env-secret" name="secretRef"
+                                                    class="form-control form-control-sm">
+                                                <option value="">{{'public repository no key' | i}}</option>
+                                            </select>
+                                            <small class="form-text text-muted mb-0">{{'ssh repository key hint' | i}}</small>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
                         </div>
-                        <div class="form-row">
-                            <div class="form-group col-md-6">
-                                <label for="create-env-ref">{{'git ref' | i}}</label>
-                                <input id="create-env-ref" name="projectRef" type="text"
-                                       class="form-control form-control-sm" autocomplete="off"
-                                       placeholder="main">
-                                <small class="form-text text-muted mb-0">{{'git ref hint' | i}}</small>
-                            </div>
-                            <div class="form-group col-md-6">
-                                <label for="create-env-path">{{'guest path' | i}}</label>
-                                <input id="create-env-path" name="projectPath" type="text"
-                                       class="form-control form-control-sm" autocomplete="off"
-                                       placeholder="/home/ubuntu/repo">
-                            </div>
+                        <div id="create-env-pane-automation" class="d-none">
+                            <section class="card" aria-labelledby="create-env-auto-heading">
+                                <h2 class="card-header" id="create-env-auto-heading">{{'automation repository' | i}}</h2>
+                                <div class="card-body">
+                                    <div class="form-group">
+                                        <label for="create-env-auto-url" class="col-form-label-sm">{{'automation repo url' | i}}</label>
+                                        <div class="input-group input-group-sm">
+                                            <input id="create-env-auto-url" name="autoUrl" type="text"
+                                                   class="form-control form-control-sm" autocomplete="off"
+                                                   placeholder="git@github.com:acme/star-auto.git">
+                                            <div class="input-group-append">
+                                                <button type="button" class="btn btn-outline-info" data-test-auto>
+                                                    <i class="bi bi-plug" aria-hidden="true"></i>{{'test access' | i}}
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div class="form-text text-muted mb-0">{{'automation repository hint' | i}}</div>
+                                        <div class="form-text mb-0 d-none" data-auto-preflight-result role="status" aria-live="polite"></div>
+                                    </div>
+                                    <div class="form-row">
+                                        <div class="form-group col-md-4">
+                                            <label for="create-env-auto-ref" class="col-form-label-sm">{{'automation git ref' | i}}</label>
+                                            <select id="create-env-auto-ref" name="autoRef"
+                                                    class="form-control form-control-sm">
+                                                <option value="">{{'default branch' | i}}</option>
+                                            </select>
+                                        </div>
+                                        <div class="form-group col-md-4">
+                                            <label for="create-env-auto-path" class="col-form-label-sm">{{'automation guest path' | i}}</label>
+                                            <input id="create-env-auto-path" name="autoPath" type="text"
+                                                   class="form-control form-control-sm" autocomplete="off"
+                                                   placeholder="/home/ubuntu/star-auto">
+                                        </div>
+                                        <div class="form-group col-md-4">
+                                            <label for="create-env-auto-dir" class="col-form-label-sm">{{'automation scripts dir' | i}}</label>
+                                            <input id="create-env-auto-dir" name="autoDir" type="text"
+                                                   class="form-control form-control-sm" autocomplete="off"
+                                                   placeholder=".star/auto">
+                                        </div>
+                                    </div>
+                                    <div class="form-row">
+                                        <div class="form-group col-md-6 mb-0">
+                                            <label for="create-env-auto-secret" class="col-form-label-sm">{{'automation deploy key' | i}}</label>
+                                            <select id="create-env-auto-secret" name="autoSecretRef"
+                                                    class="form-control form-control-sm">
+                                                <option value="">{{'inherit project deploy key' | i}}</option>
+                                            </select>
+                                            <small class="form-text text-muted mb-0">{{'automation deploy key hint' | i}}</small>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
                         </div>
-                        <div class="form-row">
-                            <div class="form-group col-md-6">
-                                <label for="create-env-secret">{{'deploy key' | i}}</label>
-                                <input id="create-env-secret" name="secretRef" type="text"
-                                       class="form-control form-control-sm" autocomplete="off"
-                                       placeholder="{{'deploy key name' | i}}">
-                                <small class="form-text text-muted mb-0">{{'ssh repository key hint' | i}}</small>
-                            </div>
-                            <div class="form-group col-md-6">
-                                <label for="create-env-post">{{'post create command' | i}}</label>
-                                <textarea id="create-env-post" name="postCreate" rows="2"
-                                          class="form-control form-control-sm"></textarea>
-                            </div>
-                        </div>
-                        <div class="form-group mb-0">
-                            <label for="create-env-ssh">{{'ssh public keys' | i}}</label>
-                            <textarea id="create-env-ssh" name="sshKeys" rows="2"
-                                      class="form-control form-control-sm"
-                                      placeholder="{{'ssh public keys hint' | i}}"></textarea>
+                        <div id="create-env-pane-guest" class="d-none">
+                            <section class="card" aria-labelledby="create-env-guest-heading">
+                                <h2 class="card-header" id="create-env-guest-heading">{{'guest configuration' | i}}</h2>
+                                <div class="card-body">
+                                    <div class="form-group">
+                                        <label for="create-env-post" class="col-form-label-sm">{{'post create command' | i}}</label>
+                                        <textarea id="create-env-post" name="postCreate" rows="3"
+                                                  class="form-control form-control-sm"
+                                                  aria-describedby="create-env-post-hint"></textarea>
+                                        <small class="form-text text-muted" id="create-env-post-hint">{{'post create commands hint' | i}}</small>
+                                    </div>
+                                    <div class="form-group mb-0">
+                                        <label for="create-env-ssh" class="col-form-label-sm">{{'ssh public keys' | i}}</label>
+                                        <textarea id="create-env-ssh" name="sshKeys" rows="2"
+                                                  class="form-control form-control-sm"
+                                                  placeholder="{{'ssh public keys hint' | i}}"></textarea>
+                                    </div>
+                                </div>
+                            </section>
                         </div>
                     </form>
+                        </div>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button name="cancel-btn" type="button" class="btn btn-outline-dark btn-sm"
                             data-dismiss="modal">{{'cancel' | i}}</button>
-                    <button name="finish-btn" type="button" class="btn btn-outline-success btn-sm">
+                    <button id="env-wizard-prev" type="button" class="btn btn-outline-dark btn-sm">
+                        <i class="bi bi-chevron-left" aria-hidden="true"></i>{{'previous' | i}}
+                    </button>
+                    <button id="env-wizard-next" type="button" class="btn btn-outline-info btn-sm">
+                        {{'next' | i}}<i class="bi bi-chevron-right" aria-hidden="true"></i>
+                    </button>
+                    <button id="env-wizard-submit" name="finish-btn" type="button" class="btn btn-outline-success btn-sm">
                         {{'create' | i}}
                     </button>
                 </div>
             </div>
         </div>`));
         this.bindFormDismiss(modal);
-        modal.find("[name=node]").off("change").on("change", () => this.loadCreateTemplates());
-        modal.find("[name=finish-btn]").off("click").on("click", () => this.submitCreate());
+        const sshInput = modal.find("textarea[name=sshKeys]");
+        this.sshKeyPicker = new SavedSSHKeysWid({parent: sshInput.parent(), input: sshInput, items: []});
+        modal.find("#create-env-steps a").off("click").on("click", (e) => {
+            e.preventDefault();
+            this.showCreateStep(Number($(e.currentTarget).attr("data-step")) || 0);
+        });
+        modal.find("#env-wizard-prev").off("click").on("click", () => {
+            if (this.createStep > 0) {
+                this.showCreateStep(this.createStep - 1);
+            }
+        });
+        modal.find("#env-wizard-next").off("click").on("click", () => {
+            if (this.validateCreateStep(this.createStep)) {
+                this.showCreateStep(this.createStep + 1);
+            }
+        });
+        modal.find("#env-wizard-submit").off("click").on("click", () => this.submitCreate());
+        modal.find("[data-test-project]").off("click").on("click", () => this.testCreateRepository("project"));
+        modal.find("[data-test-auto]").off("click").on("click", () => this.testCreateRepository("auto"));
+        modal.find("input[name=projectUrl]").off("input.branches").on("input.branches", (e) => {
+            const input = $(e.currentTarget);
+            const value = String(input.val() || "").trim();
+            const normalized = Utils.repositoryURL(value);
+            if (normalized !== value) {
+                input.val(normalized);
+            }
+            this.resetCreateBranches("projectRef");
+        });
+        modal.find("input[name=autoUrl]").off("input.branches").on("input.branches", (e) => {
+            const input = $(e.currentTarget);
+            const value = String(input.val() || "").trim();
+            const normalized = Utils.repositoryURL(value);
+            if (normalized !== value) {
+                input.val(normalized);
+            }
+            this.resetCreateBranches("autoRef");
+        });
+        modal.find("[name=node]").off("change").on("change", () => {
+            this.loadCreateTemplates();
+            this.populateCreateSecrets();
+        });
+        this.showCreateStep(0);
+    }
+
+    // The create dialog is a four-step wizard. Steps switch in place so the
+    // dialog keeps one height, and each step shows only its own card instead of
+    // the whole form. The footer exposes Previous/Next and swaps Next for
+    // Create on the final step.
+    showCreateStep(pos) {
+        const modal = this.formModal("#create-modal");
+        const links = modal.find("#create-env-steps a");
+        if (links.length === 0) {
+            return;
+        }
+        const last = links.length - 1;
+        pos = Math.max(0, Math.min(last, Number(pos) || 0));
+        this.createStep = pos;
+        links.each((i, el) => {
+            const link = $(el);
+            const active = i === pos;
+            link.toggleClass("active", active).attr("aria-selected", active ? "true" : "false");
+            modal.find(link.attr("data-target")).toggleClass("d-none", !active);
+        });
+        modal.find("#env-wizard-prev").prop("disabled", pos === 0);
+        modal.find("#env-wizard-next").toggleClass("d-none", pos === last);
+        modal.find("#env-wizard-submit").toggleClass("d-none", pos !== last);
+        this.showCreateError("");
+        modal.find(".modal-body").scrollTop(0);
+    }
+
+    showCreateError(message) {
+        const box = this.formModal("#create-modal").find("[data-environment-error]");
+        box.toggleClass("d-none", !message).text(message || "");
+    }
+
+    validateCreateStep(pos) {
+        const modal = this.formModal("#create-modal");
+        const value = (name) => String(modal.find(`[name=${name}]`).val() || "").trim();
+        if (pos === 0) {
+            if (value("name") === "") {
+                this.showCreateError(I18N.i("environment name required"));
+                modal.find("[name=name]").focus();
+                return false;
+            }
+            if (value("template") === "") {
+                this.showCreateError(I18N.i("template required"));
+                return false;
+            }
+        } else if (pos === 1 && value("projectUrl") === "") {
+            this.showCreateError(I18N.i("project url required"));
+            modal.find("[name=projectUrl]").focus();
+            return false;
+        }
+        this.showCreateError("");
+        return true;
     }
 
     openCreate() {
@@ -617,7 +836,108 @@ export class Environments extends EnvironmentPage {
         modal.find("[data-environment-error]").addClass("d-none").text("");
         modal.find("[name=template]").prop("disabled", true).empty()
             .append(new Option(I18N.i("select template"), ""));
+        this.showCreateStep(0);
+        modal.find("select[name=secretRef]").empty()
+            .append(new Option(I18N.i("public repository no key"), ""));
+        modal.find("select[name=autoSecretRef]").empty()
+            .append(new Option(I18N.i("inherit project deploy key"), ""));
+        this.resetCreateBranches("projectRef");
+        this.resetCreateBranches("autoRef");
+        this.createSecrets = [];
+        if (this.sshKeyPicker) {
+            this.sshKeyPicker.setItems([]);
+        }
         this.loadCreateNodes();
+        this.loadCreateSecrets();
+    }
+
+    // Deploy keys and saved login public keys live on the nodes; the manager's
+    // aggregated secret list is filtered to the selected node. The dropdowns
+    // keep the free-text fallback semantics: an empty deploy key means a public
+    // repository (project) or the project deploy key (automation repository).
+    loadCreateSecrets() {
+        const modal = this.formModal("#create-modal");
+        const seq = ++this.secretSeq;
+        modal.find("select[name=secretRef], select[name=autoSecretRef]").prop("disabled", true);
+        this.api.secrets({limit: 1000}, (resp) => {
+            if (!this.alive || seq !== this.secretSeq) {
+                return;
+            }
+            this.createSecrets = (resp && Array.isArray(resp.items)) ? resp.items : [];
+            this.populateCreateSecrets();
+        }, (err) => {
+            if (!this.alive || seq !== this.secretSeq) {
+                return;
+            }
+            this.createSecrets = [];
+            this.populateCreateSecrets();
+            this.alertFailure(err);
+        });
+    }
+
+    populateCreateSecrets() {
+        const modal = this.formModal("#create-modal");
+        const node = String(modal.find("[name=node]").val() || "");
+        const items = (Array.isArray(this.createSecrets) ? this.createSecrets : [])
+            .filter((item) => item && item.name && (node === "" || String(item.node || "") === node));
+        const deployKeys = new Map();
+        for (const item of items) {
+            if (String(item.type || "") !== "ssh_deploy_key") {
+                continue;
+            }
+            const name = String(item.name);
+            const nodes = deployKeys.get(name) || [];
+            if (item.node) {
+                nodes.push(String(item.node));
+            }
+            deployKeys.set(name, nodes);
+        }
+        const projectKeys = [];
+        for (const [name, nodes] of deployKeys) {
+            const suffix = node === "" && nodes.length ? ` · ${nodes.join(", ")}` : "";
+            projectKeys.push({name, label: `${name}${suffix}`});
+        }
+        projectKeys.sort((a, b) => a.label.localeCompare(b.label));
+        this.fillKeySelect(modal.find("select[name=secretRef]"),
+            I18N.i("public repository no key"), projectKeys);
+        this.fillKeySelect(modal.find("select[name=autoSecretRef]"),
+            I18N.i("inherit project deploy key"), projectKeys);
+
+        const savedKeys = [];
+        const seen = new Set();
+        for (const item of items) {
+            if (String(item.type || "") !== "ssh_public_key" || !item.publicKey) {
+                continue;
+            }
+            const publicKey = String(item.publicKey);
+            if (seen.has(publicKey)) {
+                continue;
+            }
+            seen.add(publicKey);
+            let label = String(item.name);
+            if (node === "" && item.node) {
+                label = `${label} · ${String(item.node)}`;
+            }
+            savedKeys.push({name: label, publicKey, type: "ssh_public_key"});
+        }
+        savedKeys.sort((a, b) => a.name.localeCompare(b.name));
+        if (this.sshKeyPicker) {
+            this.sshKeyPicker.setItems(savedKeys);
+        }
+    }
+
+    fillKeySelect(select, placeholder, keys) {
+        const current = String(select.val() || "");
+        select.empty().append(new Option(placeholder, ""));
+        for (const key of keys) {
+            select.append(new Option(key.label, key.name));
+        }
+        if (current && keys.some((key) => key.name === current)) {
+            select.val(current);
+        } else {
+            select.val("");
+        }
+        select.prop("disabled", false);
     }
 
     // The node is optional: the empty option lets the manager place the
@@ -636,6 +956,7 @@ export class Environments extends EnvironmentPage {
                 .filter((node) => node && node.status && node.status.state === "ready")
                 .map((node) => node.name ? String(node.name) : "")
                 .filter((name) => name !== "");
+            this.createNodes = names;
             select.empty().append(new Option(I18N.i("auto select node"), ""));
             for (const name of names) {
                 select.append(new Option(name, name));
@@ -646,6 +967,7 @@ export class Environments extends EnvironmentPage {
             if (!this.alive || seq !== this.nodeSeq) {
                 return;
             }
+            this.createNodes = [];
             select.empty().append(new Option(I18N.i("auto select node"), ""));
             select.prop("disabled", false);
             this.loadCreateTemplates();
@@ -670,6 +992,7 @@ export class Environments extends EnvironmentPage {
                 .filter((item) => item && String(item.name || "") !== "")
                 .filter((item) => node === "" || String(item.node || "") === node)
                 .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+            this.createTemplates = templates;
             const seen = new Set();
             select.empty();
             for (const item of templates) {
@@ -692,8 +1015,100 @@ export class Environments extends EnvironmentPage {
             if (!this.alive || seq !== this.templateSeq) {
                 return;
             }
+            this.createTemplates = [];
             select.empty().append(new Option(I18N.i("failed to load templates"), ""));
             this.alertFailure(err);
+        });
+    }
+
+    resetCreateBranches(name) {
+        const select = this.formModal("#create-modal").find(`select[name=${name}]`);
+        select.empty().append(new Option(I18N.i("default branch"), ""));
+    }
+
+    setCreateBranches(name, branches) {
+        const select = this.formModal("#create-modal").find(`select[name=${name}]`);
+        const current = String(select.val() || "");
+        this.resetCreateBranches(name);
+        const seen = new Set([""]);
+        for (const branch of Array.isArray(branches) ? branches : []) {
+            const value = String(branch || "").trim();
+            if (value === "" || seen.has(value)) {
+                continue;
+            }
+            seen.add(value);
+            select.append(new Option(value, value));
+        }
+        if (current !== "" && !seen.has(current)) {
+            select.append(new Option(current, current));
+        }
+        select.val(current);
+    }
+
+    // Repository access tests run on a node through the manager's node proxy,
+    // so the node resolves its own deploy key. With auto placement the test
+    // uses the first ready node that owns the selected template.
+    preflightNode() {
+        const modal = this.formModal("#create-modal");
+        const node = String(modal.find("[name=node]").val() || "");
+        if (node) {
+            return node;
+        }
+        const template = String(modal.find("[name=template]").val() || "");
+        const candidates = (this.createTemplates || [])
+            .filter((item) => item && String(item.name || "") === template && item.node)
+            .map((item) => String(item.node));
+        if (candidates.length > 0) {
+            return candidates[0];
+        }
+        return (this.createNodes || [])[0] || "";
+    }
+
+    testCreateRepository(kind) {
+        const auto = kind === "auto";
+        const modal = this.formModal("#create-modal");
+        const url = Utils.repositoryURL(modal.find(`[name=${auto ? "autoUrl" : "projectUrl"}]`).val());
+        const result = modal.find(auto ? "[data-auto-preflight-result]" : "[data-project-preflight-result]");
+        const button = modal.find(auto ? "[data-test-auto]" : "[data-test-project]");
+        const show = (state, text) => {
+            result.removeClass("d-none text-muted text-success text-danger")
+                .addClass(state === true ? "text-success" : state === false ? "text-danger" : "text-muted")
+                .text(text || "");
+        };
+        if (url === "") {
+            show(false, I18N.i("repository url required"));
+            return;
+        }
+        const node = this.preflightNode();
+        if (node === "") {
+            show(false, I18N.i("no cluster nodes"));
+            return;
+        }
+        let secretRef = String(modal.find(`[name=${auto ? "autoSecretRef" : "secretRef"}]`).val() || "").trim();
+        if (auto && secretRef === "") {
+            secretRef = String(modal.find("[name=secretRef]").val() || "").trim();
+        }
+        const body = {
+            url: url,
+            ref: String(modal.find(`[name=${auto ? "autoRef" : "projectRef"}]`).val() || "").trim(),
+            secretRef: secretRef,
+            branches: true,
+        };
+        button.prop("disabled", true);
+        show(null, I18N.i("testing"));
+        this.api.environmentPreflight(node, body, (resp) => {
+            if (!this.alive) {
+                return;
+            }
+            button.prop("disabled", false);
+            this.setCreateBranches(auto ? "autoRef" : "projectRef", resp && resp.branches);
+            show(true, `${I18N.i("project reachable")} (${node})`);
+        }, (e, reason) => {
+            if (!this.alive) {
+                return;
+            }
+            button.prop("disabled", false);
+            show(false, `${I18N.i("project unreachable")}: ${reason || I18N.i("request failed")}`);
         });
     }
 
@@ -702,17 +1117,24 @@ export class Environments extends EnvironmentPage {
             return;
         }
         const modal = this.formModal("#create-modal");
+        const name = String(modal.find("[name=name]").val() || "").trim();
+        const node = String(modal.find("[name=node]").val() || "");
+        const template = String(modal.find("[name=template]").val() || "");
+        const projectURL = Utils.repositoryURL(modal.find("[name=projectUrl]").val());
+        if (name === "" || template === "") {
+            this.showCreateStep(0);
+            this.showCreateError(I18N.i(name === "" ? "environment name required" : "template required"));
+            return;
+        }
+        if (projectURL === "") {
+            this.showCreateStep(1);
+            this.showCreateError(I18N.i("project url required"));
+            return;
+        }
         const form = modal.find("form");
         if (form.length > 0 && typeof form[0].checkValidity === "function" &&
             !form[0].checkValidity()) {
             form[0].reportValidity();
-            return;
-        }
-        const name = String(modal.find("[name=name]").val() || "").trim();
-        const node = String(modal.find("[name=node]").val() || "");
-        const template = String(modal.find("[name=template]").val() || "");
-        const projectURL = String(modal.find("[name=projectUrl]").val() || "").trim();
-        if (name === "" || template === "" || projectURL === "") {
             return;
         }
         const project = {url: projectURL};
@@ -731,6 +1153,20 @@ export class Environments extends EnvironmentPage {
         const secretRef = String(modal.find("[name=secretRef]").val() || "").trim();
         if (secretRef !== "") {
             project.auth = {type: "ssh_deploy_key", secretRef: secretRef};
+        }
+        const autoURL = Utils.repositoryURL(modal.find("[name=autoUrl]").val());
+        if (autoURL !== "") {
+            project.auto = {url: autoURL};
+            const autoRef = String(modal.find("[name=autoRef]").val() || "").trim();
+            if (autoRef !== "") project.auto.ref = autoRef;
+            const autoPath = String(modal.find("[name=autoPath]").val() || "").trim();
+            if (autoPath !== "") project.auto.path = autoPath;
+            const autoDir = String(modal.find("[name=autoDir]").val() || "").trim();
+            if (autoDir !== "") project.auto.dir = autoDir;
+            const autoSecret = String(modal.find("[name=autoSecretRef]").val() || "").trim();
+            if (autoSecret !== "") {
+                project.auto.auth = {type: "ssh_deploy_key", secretRef: autoSecret};
+            }
         }
         const sshKeys = String(modal.find("[name=sshKeys]").val() || "")
             .split(/\r?\n/)
@@ -963,6 +1399,16 @@ export class EnvironmentDetail extends EnvironmentPage {
                 <span class="res-metric-label">{{'post create command' | i}}</span>
                 <pre class="res-code small mt-1 mb-0">{{postCreate}}</pre>
             </div>
+            {{/if}}
+            {{if autoURL}}
+            <h3 class="h6 text-uppercase text-muted mt-4 mb-2">{{'automation repository' | i}}</h3>
+            <dl class="res-facts">
+                <div class="res-fact"><dt>{{'automation repo url' | i}}</dt><dd>{{autoURL}}</dd></div>
+                <div class="res-fact"><dt>{{'automation git ref' | i}}</dt><dd>{{autoRef !== '' ? autoRef : '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'automation guest path' | i}}</dt><dd>{{autoPath !== '' ? autoPath : '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'automation scripts dir' | i}}</dt><dd>{{autoDir !== '' ? autoDir : '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'automation deploy key' | i}}</dt><dd>{{autoSecretRef !== '' ? autoSecretRef : '—'}}</dd></div>
+            </dl>
             {{/if}}
         </div>
         ${ENVIRONMENT_MEMBERS_TEMPLATE}`;

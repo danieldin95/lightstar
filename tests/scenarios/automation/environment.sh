@@ -84,6 +84,12 @@ scenario_environment() {
         api POST /api/v1/environment "{\"name\":\"lt-envbad-${SUFFIX}\",\"template\":\"${TPL_NAME}\",\"project\":{\"url\":\"${bad_url}\"}}"
         expect_code "unreachable project URL fails preflight" 422
         expect_json "preflight failure uses project_unreachable" error.code project_unreachable
+        api POST /api/v1/environment "{\"name\":\"lt-envbad-${SUFFIX}\",\"template\":\"${TPL_NAME}\",\"project\":{\"url\":\"${bad_url}\",\"auto\":{\"ref\":\"main\"}}}"
+        expect_code "automation repository without URL is rejected" 422
+        expect_json "automation repository without URL uses invalid_project" error.code invalid_project
+        api POST /api/v1/environment "{\"name\":\"lt-envbad-${SUFFIX}\",\"template\":\"${TPL_NAME}\",\"project\":{\"url\":\"${bad_url}\",\"auto\":{\"url\":\"${bad_url}\",\"path\":\"auto\"}}}"
+        expect_code "automation repository with a relative path is rejected" 422
+        expect_json "automation repository path uses invalid_project" error.code invalid_project
     else
         skip "template-dependent environment validations (no template fixture)"
     fi

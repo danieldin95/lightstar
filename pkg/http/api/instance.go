@@ -589,7 +589,9 @@ func (ins Instance) Get(w http.ResponseWriter, r *http.Request) {
 			ResponseXML(w, "<error>"+err.Error()+"</error>")
 		}
 	} else {
-		ResponseJson(w, compute.NewInstance(*dom))
+		inst := compute.NewInstance(*dom)
+		fillInstanceInterfaceIPs(&inst)
+		ResponseJson(w, inst)
 	}
 }
 

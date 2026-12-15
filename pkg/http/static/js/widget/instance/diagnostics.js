@@ -44,6 +44,10 @@ export class DiagnosticsWid extends Widget {
         this.uuid = props.uuid || "";
         this.name = props.name || this.uuid;
         this.environment = props.environment || "";
+        // Optional factories let a host (PolarStar) route the node-local facts
+        // and bundles through its node proxy instead of the local /api/v1.
+        this.factsFactory = typeof props.factsFactory === "function" ? props.factsFactory : null;
+        this.bundleFactory = typeof props.bundleFactory === "function" ? props.bundleFactory : null;
         this.active = false;
         this.tab = "verdict";
         this.logs = [];
@@ -59,7 +63,23 @@ export class DiagnosticsWid extends Widget {
     }
 
     facts() {
+        if (this.factsFactory) {
+            return this.factsFactory();
+        }
         return this.environment ? new EnvironmentFactsApi() : new GuestFactsApi();
+    }
+
+    // Logs are always guest-scoped: an environment page resolves the guest
+    // UUID first, then reads its transcripts from the same node-local API.
+    guestFacts() {
+        if (this.factsFactory && !this.environment) {
+            return this.factsFactory();
+        }
+        return new GuestFactsApi();
+    }
+
+    bundleApi() {
+        return this.bundleFactory ? this.bundleFactory() : new BundleApi();
     }
 
     // setTarget lets one dialog follow the selected environment row. Guest
@@ -394,7 +414,7 @@ export class DiagnosticsWid extends Widget {
             this.pane("logs").html(this.emptyBlock(I18N.i("no guest for environment")));
             return;
         }
-        new GuestFactsApi().logs(this.uuid, (resp) => {
+        this.guestFacts().logs(this.uuid, (resp) => {
             if (!this.active) {
                 return;
             }
@@ -428,7 +448,7 @@ export class DiagnosticsWid extends Widget {
                         <i class="bi bi-eye" aria-hidden="true"></i>${I18N.i("view")}
                     </button>
                     <a class="btn btn-outline-dark btn-sm" download
-                       href="${this.esc(new GuestFactsApi().logURL(this.uuid, item.name, LOG_DOWNLOAD_BYTES))}">
+                       href="${this.esc(this.guestFacts().logURL(this.uuid, item.name, LOG_DOWNLOAD_BYTES))}">
                         <i class="bi bi-download" aria-hidden="true"></i>${I18N.i("download")}
                     </a>
                 </td>
@@ -459,7 +479,7 @@ export class DiagnosticsWid extends Widget {
         });
         const out = this.view.find("[data-diag-log]");
         out.text(`${I18N.i("loading")}…`);
-        new GuestFactsApi().log(this.uuid, name, LOG_DOWNLOAD_BYTES, (text) => {
+        this.guestFacts().log(this.uuid, name, LOG_DOWNLOAD_BYTES, (text) => {
             if (!this.active || this.selectedLog !== name) {
                 return;
             }
@@ -632,7 +652,7 @@ export class DiagnosticsWid extends Widget {
             return;
         }
         this.pane("bundles").find("[data-bundle-detail]").html(`<div class="diag-loading">${I18N.i("loading")}…</div>`);
-        new BundleApi().get(id, (bundle) => {
+        this.bundleApi().get(id, (bundle) => {
             if (!this.active) {
                 return;
             }
@@ -657,7 +677,7 @@ export class DiagnosticsWid extends Widget {
                 <td><code class="diag-hash" title="${this.esc(entry.sha256 || "")}">${this.esc(String(entry.sha256 || "").slice(0, 12))}</code></td>
                 <td class="text-right">
                     <a class="btn btn-outline-dark btn-sm" download
-                       href="${this.esc(new BundleApi().entryURL(bundle.id, entry.name))}">
+                       href="${this.esc(this.bundleApi().entryURL(bundle.id, entry.name))}">
                         <i class="bi bi-download" aria-hidden="true"></i>${I18N.i("download")}
                     </a>
                 </td>
@@ -695,7 +715,7 @@ export class DiagnosticsWid extends Widget {
             this.stopDeleteTimer();
             const id = button.attr("data-bundle-delete");
             button.prop("disabled", true);
-            new BundleApi().remove(id, () => {
+            this.bundleApi().remove(id, () => {
                 if (!this.active) {
                     return;
                 }

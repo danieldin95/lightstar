@@ -75,6 +75,7 @@ func (in Interface) Get(w http.ResponseWriter, r *http.Request) {
 		}
 		defer dom.Free()
 		instance := compute.NewInstance(*dom)
+		fillInstanceInterfaceIPs(&instance)
 		list := schema.ListInterface{
 			Items: make([]schema.Interface, 0, 32),
 		}

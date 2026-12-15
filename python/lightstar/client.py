@@ -532,18 +532,28 @@ class LightStar:
     def environment(self, name):
         return self.request("GET", "/api/v1/environment/" + _quote(name))
 
-    def environment_preflight(self, url, ref=None, secret_ref=None):
+    def environment_preflight(self, url, ref=None, secret_ref=None,
+                              auto_url=None, auto_ref=None, auto_secret_ref=None):
         body = {"url": url}
         if ref:
             body["ref"] = ref
         if secret_ref:
             body["secretRef"] = secret_ref
+        if auto_url:
+            auto = {"url": auto_url}
+            if auto_ref:
+                auto["ref"] = auto_ref
+            if auto_secret_ref:
+                auto["secretRef"] = auto_secret_ref
+            body["auto"] = auto
         return self.request("POST", "/api/v1/environment/preflight", body)
 
     def environment_create(self, name, project_url, template=None, image=None,
                            ref=None, secret=None, ssh_keys=None, path=None,
                            post_create=None, cpu=None, mem=None, clone=None,
-                           wait=False, timeout=300, async_=False):
+                           wait=False, timeout=300, async_=False,
+                           auto_url=None, auto_ref=None, auto_path=None,
+                           auto_dir=None, auto_secret=None):
         """Create a project environment (guest + clone + optional postCreate).
 
         With ``wait=True`` the call blocks until the environment guest is
@@ -560,6 +570,17 @@ class LightStar:
             project["postCreate"] = post_create
         if secret:
             project["auth"] = {"type": "ssh_deploy_key", "secretRef": secret}
+        if auto_url:
+            auto = {"url": auto_url}
+            if auto_ref:
+                auto["ref"] = auto_ref
+            if auto_path:
+                auto["path"] = auto_path
+            if auto_dir:
+                auto["dir"] = auto_dir
+            if auto_secret:
+                auto["auth"] = {"type": "ssh_deploy_key", "secretRef": auto_secret}
+            project["auto"] = auto
         if clone:
             body["clone"] = clone
         if template:

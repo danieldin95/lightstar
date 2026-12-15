@@ -103,4 +103,40 @@ export class Utils {
         }
         return str.substring(idx + 1);
     }
+
+    // Accept a repository URL copied directly from a git host. Providers often
+    // copy a full command such as:
+    //   git clone "ssh://user@host:29418/project"
+    // Keep only the repository URL for the project.auto/project.url fields.
+    static repositoryURL(value) {
+        let text = String(value === undefined || value === null ? "" : value).trim();
+        if (!text) {
+            return "";
+        }
+        const command = /^(?:\$\s*)?git\s+clone(?:\s+([\s\S]*))?$/i.exec(text);
+        if (!command) {
+            return text.replace(/^["']|["']$/g, "").trim();
+        }
+        const tokens = (command[1] || "").match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
+        const takesValue = new Set([
+            "-b", "--branch", "--depth", "--origin", "-o", "--config", "-c",
+            "--reference", "--reference-if-able", "--separate-git-dir",
+            "--shallow-since", "--shallow-exclude", "--jobs", "-j", "--filter",
+            "--template", "-u", "--upload-pack", "--server-option",
+        ]);
+        for (let i = 0; i < tokens.length; i++) {
+            const token = tokens[i];
+            if (token === "--") {
+                continue;
+            }
+            if (token.startsWith("-")) {
+                if (!token.includes("=") && takesValue.has(token)) {
+                    i += 1;
+                }
+                continue;
+            }
+            return token.replace(/^["']|["']$/g, "").trim();
+        }
+        return "";
+    }
 }

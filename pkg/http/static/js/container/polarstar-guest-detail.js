@@ -1,6 +1,9 @@
 import {I18N} from "../lib/i18n.js";
 import {Alert} from "../lib/alert.js";
 import {Role} from "../lib/role.js";
+import {Permission} from "../lib/permission.js";
+import {DiagnosticsWid} from "../widget/instance/diagnostics.js";
+import {ClusterGuestFactsApi, ClusterBundleApi} from "../api/clusterapi.js";
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 
 // One guest on one node. The manager already returns the full instance
@@ -45,6 +48,13 @@ export class GuestDetail extends PolarStarPage {
         this.title(I18N.i("guest details"));
         $(this.id("#refresh")).off("click").on("click", () => this.refresh());
         this.bindOwnerModal();
+        this.diagnosticsWid = new DiagnosticsWid({
+            id: this.id("#guest-diagnostics-modal"),
+            uuid: this.uuid,
+            name: this.uuid,
+            factsFactory: () => new ClusterGuestFactsApi(this.node),
+            bundleFactory: () => new ClusterBundleApi(this.node),
+        });
         this.refresh();
     }
 
@@ -79,6 +89,8 @@ export class GuestDetail extends PolarStarPage {
             <div id="guest-body" class="card-body"></div>
         </div>
         <div id="confirm-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
+        <div id="guest-diagnostics-modal" class="modal fade detail-modal" tabindex="-1" role="dialog"
+             aria-hidden="true"></div>
         ${this.ownerModal()}
         </div>`, {uuid: this.uuid});
     }
@@ -199,12 +211,18 @@ export class GuestDetail extends PolarStarPage {
         view.canOperate = this.writer;
         view.showConsole = this.writer || (guestOwner && view.canConsole);
         view.showSSH = this.writer || guestOwner;
+        // The node proxy accepts an administrator session or a cluster token;
+        // a password guest owner cannot read node-local diagnostics yet.
+        view.showDiagnostics = this.writer || Permission.has("cluster:r");
         this.title(name);
         $(this.id("#guest-title")).text(name);
         $(this.id("#guest-subtitle")).text(view.titleText === "—" ? this.node : view.titleText);
         $(this.id("#guest-state")).attr("class", `res-state ${view.stateClass}`)
             .attr("data-state", state).text(view.stateLabel);
         $(this.id("#guest-body")).html(this.compile(this.detailTemplate, view));
+        if (this.diagnosticsWid) {
+            this.diagnosticsWid.setTarget({uuid: this.uuid, name});
+        }
         this.bindActions();
     }
 
@@ -331,7 +349,7 @@ export class GuestDetail extends PolarStarPage {
         return Object.assign({}, item, {
             idText: item.seq || item.name || item.device || "—",
             macText: item.address || "—",
-            ipText: item.ipAddr || "—",
+            ipText: item.ipaddr || item.ipAddr || "—",
             sourceText: source || "—",
             sourceTitle: network && network !== source ? `${source} · ${network}` : (source || "—"),
             sourceHref: network && this.node
@@ -381,6 +399,11 @@ export class GuestDetail extends PolarStarPage {
                 {{if showSSH}}
                 <button data-action="ssh" type="button" class="btn btn-outline-dark btn-sm">
                     <i class="bi bi-terminal" aria-hidden="true"></i>{{'ssh access' | i}}
+                </button>
+                {{/if}}
+                {{if showDiagnostics}}
+                <button data-action="diagnostics" type="button" class="btn btn-outline-dark btn-sm">
+                    <i class="bi bi-shield-check" aria-hidden="true"></i>{{'diagnostics' | i}}
                 </button>
                 {{/if}}
             </div>
@@ -569,6 +592,13 @@ export class GuestDetail extends PolarStarPage {
             });
     }
 
+    openDiagnostics() {
+        if (!this.diagnosticsWid) {
+            return;
+        }
+        this.openModal($(this.id("#guest-diagnostics-modal")));
+    }
+
     // openConsole opens the shared noVNC page on the manager and points its
     // WebSocket path at the authenticating cluster proxy.
     openConsole() {
@@ -646,6 +676,10 @@ export class GuestDetail extends PolarStarPage {
         }
         if (action === "ssh") {
             this.openSSH();
+            return;
+        }
+        if (action === "diagnostics") {
+            this.openDiagnostics();
             return;
         }
         if (action === "delete") {

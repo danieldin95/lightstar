@@ -1,8 +1,9 @@
 # LightStar postCreate — Debian / Ubuntu 客户机
 #
-# 默认不需要本文件：创建环境时 postCreate 留空，平台会扫描仓库的
-# .star/auto/ 并按阶段执行脚本。只有需要自定义基础依赖/生命周期时，
-# 才把本文件内容作为 postCreate 提交（用户命令优先，平台不再扫描 auto）。
+# 默认不需要本文件：创建环境时 postCreate 留空，平台会扫描项目仓库
+# .star/auto/（或 project.auto 独立自动化仓库）并按阶段执行脚本，平台会把
+# AUTO 指向实际脚本目录。只有需要自定义基础依赖/生命周期时，
+# 才把本文件内容作为 postCreate 提交（用户命令优先，平台不再运行内置 runner）。
 #
 # 仅支持最近的 LTS：Ubuntu 22.04 LTS（jammy）/ 24.04 LTS（noble）、Debian 12（bookworm）。
 # 更老的发行版（Ubuntu 20.04 及更早、Debian 11 及更早）不在支持范围内。
@@ -15,7 +16,8 @@
 #   4. *-post.sh     收尾/收集（EXIT trap 保证执行；失败只写日志）
 #   auto 脚本按文件名自然排序执行，命名 <NN>-<stage>.sh，例如 10-prepare.sh。
 #
-# 复制到被测项目仓库的 .star/postcreate.sh 后改 TODO。
+# 复制到项目仓库或独立自动化仓库的 .star/postcreate.sh 后改 TODO；
+# 创建环境时把内容整体作为 postCreate 提交（平台不自动读取该文件）。
 # CentOS / RHEL 客户机用同目录的 postcreate-centos.sh。
 #
 # 平台执行方式：su - <user> -c 'set -e; cd <clone 后的仓库>; <本脚本内容>'
@@ -26,7 +28,7 @@ set -u
 
 JOB=${JOB:-automation}            # TODO 项目/任务名，进日志、报告目录与 RESULT 行
 LOG=${LOG:-$HOME/$JOB.log}        # TODO 客户机内日志绝对路径，例如 /home/ubuntu/<project>.log
-AUTO=${AUTO:-$PWD/.star/auto}        # 项目阶段脚本目录
+AUTO=${AUTO:-$PWD/.star/auto}        # 阶段脚本目录；project.auto 模式下平台已导出 AUTO，这里自动沿用
 
 : >"$LOG" 2>/dev/null || LOG="$PWD/automation.log"
 
