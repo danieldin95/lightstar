@@ -119,8 +119,9 @@ type Disk struct {
 	Source     string   `json:"source"`
 	Clone      string   `json:"clone,omitempty"` // linked | full when Source is an image
 	Device     string   `json:"device"`
-	Bus        string   `json:"bus"`      //configre
-	AddrType   string   `json:"addrType"` // pci, and drive
+	Kind       string   `json:"kind,omitempty"` // libvirt device kind: disk or cdrom
+	Bus        string   `json:"bus"`            //configre
+	AddrType   string   `json:"addrType"`       // pci, and drive
 	AddrSlot   string   `json:"addrSlot"`
 	AddrDomain string   `json:"addrDomain"`
 	AddrBus    string   `json:"addrBus"`

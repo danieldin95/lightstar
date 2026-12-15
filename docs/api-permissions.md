@@ -213,7 +213,7 @@ secret:r/rw
 | 组 | 端点 |
 |---|---|
 | 模板 | `GET/POST /api/v1/template`、`DELETE /api/v1/template/{name}` |
-| 镜像 | `GET/POST /api/v1/image`、`POST /api/v1/image/upload`、`POST /api/v1/image/download`、`POST /api/v1/image/preflight`、`DELETE /api/v1/image/{name}` |
+| 镜像 | `GET/POST /api/v1/image`、`POST /api/v1/image/upload`、`POST /api/v1/image/download`、`POST /api/v1/image/preflight`、`POST /api/v1/instance/{id}/export`（关机客户机磁盘展平并注册为镜像，需 `instance:rw` + `image:rw`）、`DELETE /api/v1/image/{name}` |
 | deploy key | `GET/POST /api/v1/secret`、`GET /api/v1/secret/{name}/public-key`、`GET /api/v1/secret/{name}/private-key`（catalog sync 导出，`secret:rw`）、`POST /api/v1/secret/import`（catalog sync 导入，`secret:rw`）、`DELETE /api/v1/secret/{name}` |
 | 实例 | `GET/POST /api/v1/instance`、`POST /api/v1/instance/batch`、`GET /api/v1/instance/{id}`（UUID 或名称）、`POST /api/v1/instance/{id}/action`（`start`/`stop`/`force-stop`/`suspend`/`resume`/`reset`，`instance:rw`）、`POST /api/v1/instance/{id}/renew`（续期）、`DELETE /api/v1/instance/{id}`（`?force=true` 先关机）、`DELETE /api/v1/instance?label=...&confirm=true`（按 label 批量回收，默认 dry-run）、`POST /api/v1/instance/gc`（立即跑一次到期回收，默认 dry-run）、`PUT /api/v1/instance/{id}/owner` |
 | 项目环境 | `/api/v1/environment`、`/api/v1/environment/{name}/...`（含 preflight、ssh、clone、bundle、log、diagnostics、bootstrap/rerun、renew）、`POST /api/v1/environment/gc`（到期回收，默认 dry-run） |
@@ -363,7 +363,7 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
 | 存储 | `GET /api/v1/cluster/datastores`、`.../datastores/{name}`、`.../volumes`、`.../stats`、`DELETE` 存储池/卷 |
 | 目录 | `GET /api/v1/cluster/templates`、`GET /api/v1/cluster/images` |
 | 集群环境 | `GET/POST /api/v1/cluster/environments`、`GET/DELETE .../environments/{name}`、`POST .../clone`、`POST .../{name}/renew`（续期） |
-| 集群任务 | `GET /api/v1/cluster/tasks`、`GET /api/v1/cluster/tasks/{id}` |
+| 集群任务 | `GET /api/v1/cluster/tasks`、`GET/DELETE /api/v1/cluster/tasks/{id}`（DELETE 仅删除已完成/失败记录） |
 | Catalog 分发 | `POST /api/v1/cluster/catalog/copy`（202 + `ct-` 任务，op `cluster.catalog.copy`） |
 | 健康 | `GET /api/v1/cluster/health` |
 
@@ -385,7 +385,7 @@ token 且有 cluster:r，且 GET/HEAD      -> 允许（只读）
  "datastore":""}
 ```
 
-- **整批只创建一个 `ct-` 任务**：接口先校验目标节点、每个源节点的门禁和目标 datastore，然后立即返回 `202`；复制在 manager 后台按 `groups` 顺序执行，请求结束不影响任务，客户端可关闭对话框、断开连接，再用 `GET /api/v1/cluster/tasks/{id}` 跟踪；
+- **整批只创建一个 `ct-` 任务**：接口先校验目标节点、每个源节点的门禁和目标 datastore，然后立即返回 `202`；复制在 manager 后台按 `groups` 顺序执行，请求结束不影响任务，客户端可关闭对话框、断开连接，再用 `GET /api/v1/cluster/tasks/{id}` 跟踪；PolarStar 任务中心同时聚合节点任务与 manager 的 `ct-` 任务（`node` 显示为 `PolarStar`），已完成/失败的 `ct-` 任务可通过 `DELETE /api/v1/cluster/tasks/{id}` 清理记录；
 - 单源调用方仍可发 `{"source","resources","names"}`（等价于一个 group）；同一源节点在 `groups` 里出现多次会合并（资源取并集、`names` 取并集，先出现的顺序优先）；
 - 只复制目标节点不存在的同名资源，重复执行幂等（已有项记为 skipped，不覆盖、不删除）；
 - 每个 group 内固定依赖顺序 `secrets → images → templates`（模板引用镜像）；`names` 为空表示全量；

@@ -5715,6 +5715,17 @@ select {
     width: 1.15em;
     height: 1.15em;
     font-size: .95em;
+    /* The artwork is a colored gradient; dim it to the same neutral as the
+       other rail icons and show the color only on hover or the active entry. */
+    filter: grayscale(1);
+    opacity: .92;
+    transition: filter .14s ease-in-out, opacity .14s ease-in-out;
+}
+
+#navigation #navs .nav-main .nav-item:hover .nav-link .nav-logo,
+#navigation #navs .nav-main .nav-item.active .nav-link .nav-logo {
+    filter: none;
+    opacity: 1;
 }
 
 .page-mark .page-mark-logo {

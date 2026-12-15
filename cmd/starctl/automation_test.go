@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -137,6 +138,38 @@ func TestRunCatalogListWithToken(t *testing.T) {
 		if code := run(args); code != 0 {
 			t.Fatalf("%v exit = %d", args, code)
 		}
+	}
+}
+
+func TestRunImageExport(t *testing.T) {
+	var body map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer lst_test" || r.Method != http.MethodPost ||
+			r.URL.Path != "/api/v1/instance/golden-vm/export" {
+			http.NotFound(w, r)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"golden","datastore":"datastore@01","file":"golden.qcow2","format":"qcow2","size":1024}`))
+	}))
+	defer srv.Close()
+
+	code := run([]string{"--url", srv.URL, "--token", "lst_test", "image", "export", "golden",
+		"--guest", "golden-vm", "--datastore", "datastore@01", "--file", "golden.qcow2",
+		"--disk", "vda", "--os-family", "ubuntu", "--user", "ubuntu"})
+	if code != 0 {
+		t.Fatalf("image export exit = %d", code)
+	}
+	if body["name"] != "golden" || body["disk"] != "vda" || body["datastore"] != "datastore@01" ||
+		body["file"] != "golden.qcow2" || body["osFamily"] != "ubuntu" || body["defaultUser"] != "ubuntu" {
+		t.Fatalf("export body = %+v", body)
+	}
+	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "image", "export", "golden"}); code != 2 {
+		t.Fatalf("image export without guest exit = %d", code)
 	}
 }
 

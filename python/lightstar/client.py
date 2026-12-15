@@ -404,6 +404,28 @@ class LightStar:
     def guest_ssh(self, guest):
         return self.request("GET", "/api/v1/instance/%s/ssh" % _quote(guest))
 
+    def guest_export_image(self, guest, name=None, datastore=None, file=None,
+                           os_family=None, user=None, disk=None):
+        """Export a shut-off guest's disk as a standalone catalogue image.
+
+        The guest stays untouched; the resulting qcow2 no longer depends on a
+        backing image. ``name`` defaults to the guest name on the server.
+        """
+        body = {}
+        if name:
+            body["name"] = name
+        if datastore:
+            body["datastore"] = datastore
+        if file:
+            body["file"] = file
+        if os_family:
+            body["osFamily"] = os_family
+        if user:
+            body["defaultUser"] = user
+        if disk:
+            body["disk"] = disk
+        return self.request("POST", "/api/v1/instance/%s/export" % _quote(guest), body)
+
     def guest_address_set(self, guest, host, port=22, user=None):
         body = {"host": host, "port": int(port)}
         if user:

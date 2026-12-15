@@ -147,6 +147,9 @@ Commands:
         [--sha256 <sum>] [--os-family <f>] [--user <u>] [--wait] [--timeout <s>]
                                  download a remote image in the background
   image preflight --url <url>    check that a remote image URL is reachable
+  image export <name> --guest <id|name> [--datastore <ds>] [--file <file>]
+        [--disk <dev>] [--os-family <f>] [--user <u>]
+                                 export a shut-off guest's disk as a standalone image
   image list                     list registered images
   image delete <name> [--force] [--purge]
                                  forget an image; --purge also removes the file

@@ -35,6 +35,8 @@ func (InstanceV1) Router(router *mux.Router) {
 	// controller drives: start/stop/suspend/resume (plus reset and force-stop).
 	router.HandleFunc("/api/v1/instance/{id}", InstanceV1{}.Get).Methods("GET")
 	router.HandleFunc("/api/v1/instance/{id}/action", InstanceV1{}.Action).Methods("POST")
+	// Export one disk of a shut-off guest as a standalone catalogue image.
+	router.HandleFunc("/api/v1/instance/{id}/export", InstanceV1{}.ExportImage).Methods("POST")
 	// Reclaim: one sweep, one guest, or the guests matching a label set. The
 	// batch delete is a dry run unless confirm=true.
 	router.HandleFunc("/api/v1/instance/gc", InstanceV1{}.GC).Methods("POST")

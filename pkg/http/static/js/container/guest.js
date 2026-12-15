@@ -14,11 +14,14 @@ import {TitleSetWid} from "../widget/instance/titleset.js";
 import {SshInfoWid} from "../widget/instance/sshinfo.js";
 import {ConsoleLogWid} from "../widget/instance/consolelog.js";
 import {DiagnosticsWid} from "../widget/instance/diagnostics.js";
+import {ImageExportWid} from "../widget/instance/imageexport.js";
 import {SnapshotCreateWid} from "../widget/snapshot/snapshotcreate.js";
 import {DiskRemoveWid} from "../widget/disk/diskremove.js";
 import {DiskApi} from "../api/diskapi.js";
 import {InterfaceApi} from "../api/interfaceapi.js";
 import {Role} from "../lib/role.js";
+import {Permission} from "../lib/permission.js";
+import {Alert} from "../lib/alert.js";
 import {I18N} from "../lib/i18n.js";
 import {clampPercent, formatKiB, percentText, usageTone} from "../lib/usage.js";
 import {formatRate} from "../lib/linechart.js";
@@ -91,6 +94,30 @@ export class Guest extends Container {
         new SshInfoWid({id: this.id('#sshModal'), uuid: this.uuid});
         new ConsoleLogWid({id: this.id('#consoleLogModal'), uuid: this.uuid, name: data.name});
         new DiagnosticsWid({id: this.id('#diagnosticsModal'), uuid: this.uuid, name: data.name});
+        if (Permission.has("instance:rw") && Permission.has("image:rw")) {
+            const exportImageModal = new ImageExportWid({
+                id: this.id('#exportImageModal'),
+                name: data.name,
+                state: data.state,
+                disks: Array.isArray(data.disks) ? data.disks : [],
+            });
+            exportImageModal.onsubmit(() => {
+                const payload = exportImageModal.data();
+                if (!payload.name) {
+                    exportImageModal.failed(I18N.i("image name required"));
+                    return false;
+                }
+                exportImageModal.busy(true);
+                new InstanceApi({uuids: this.uuid}).exportImage(payload, (image) => {
+                    exportImageModal.busy(false);
+                    exportImageModal.hide();
+                    Alert.success("tasks", `${I18N.i("image exported")}: ${image.name}`);
+                }, (e, reason) => {
+                    exportImageModal.failed(reason);
+                });
+                return false;
+            });
+        }
         if (isAdmin) {
             new InstanceRemoveWid({id: this.id('#removeModal'), name: this.name, uuid: this.uuid })
                 .onsubmit((e) => {
@@ -264,6 +291,8 @@ export class Guest extends Container {
     template(v) {
         let isAdmin = Role.isAdmin();
         let adminOnly = isAdmin ? '' : ' d-none';
+        let canExport = Permission.has("instance:rw") && Permission.has("image:rw");
+        let exportOnly = canExport ? '' : ' d-none';
         let disabled = (v.state === 'running' || v.state === 'paused' ) ? '' : 'disabled';
         // Hosts were removed with the zone cleanup; the console always opens
         // the guest on the node that served this dashboard.
@@ -320,6 +349,10 @@ export class Guest extends Container {
                                 data-toggle="modal" data-target="#diagnosticsModal">
                             <i class="bi bi-shield-check" aria-hidden="true"></i>{{'diagnostics' | i}}
                         </button>
+                        <button id="export-image" type="button" class="btn btn-outline-dark btn-sm${exportOnly}"
+                                data-toggle="modal" data-target="#exportImageModal">
+                            <i class="bi bi-box-arrow-up" aria-hidden="true"></i>{{'export image' | i}}
+                        </button>
                         <div id="power-btns" class="btn-group btn-group-sm" role="group">
                             <button id="start" type="button" class="btn btn-outline-dark btn-sm">
                                 <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
@@ -353,6 +386,8 @@ export class Guest extends Container {
                                     data-toggle="modal" data-target="#consoleLogModal"><i class="bi bi-journal-text" aria-hidden="true"></i>{{'console log' | i}}</a>
                                 <a id="diagnostics-more" class="dropdown-item" href="javascript:void(0)"
                                     data-toggle="modal" data-target="#diagnosticsModal"><i class="bi bi-shield-check" aria-hidden="true"></i>{{'diagnostics' | i}}</a>
+                                <a id="export-image-more" class="dropdown-item${exportOnly}" href="javascript:void(0)"
+                                    data-toggle="modal" data-target="#exportImageModal"><i class="bi bi-box-arrow-up" aria-hidden="true"></i>{{'export image' | i}}</a>
                                 <a id="dumpxml" class="dropdown-item" href="${dumpUrl}"><i class="bi bi-file-earmark-code" aria-hidden="true"></i>{{'dump xml' | i}}</a>
                                 <div class="dropdown-divider${adminOnly}"></div>
                                 <a id="remove" class="dropdown-item${adminOnly}" href="javascript:void(0)"
@@ -632,6 +667,8 @@ export class Guest extends Container {
             <div id="createSnapshotModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
             <!-- Setting title modal -->
             <div id="settingTitleModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
+            <!-- Export guest disk as a catalogue image -->
+            <div id="exportImageModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
         </div>
         </div>`, v);
     }

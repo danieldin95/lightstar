@@ -114,6 +114,24 @@ ls.image_delete("ubuntu-24.04", purge=True)
 `wait=True` 时任务失败会抛出 `LightStarError`，`code` 为 `url_unreachable`、
 `checksum_mismatch` 等。
 
+### 从关机客户机导出镜像
+
+```python
+# 先把客户机关机（例如 starctl guest shutdown my-dev）；
+# 运行中的客户机返回 409 guest_active
+image = ls.guest_export_image(
+    "my-dev", name="golden-dev", os_family="ubuntu", user="ubuntu",
+    # 可选：datastore、file、disk（默认第一块硬盘，如 vda）
+)
+print(image["name"], image["file"], image["sha256"])
+# 之后可像普通镜像一样创建模板
+ls.template_create("golden-dev", image="golden-dev", network="virbr0")
+```
+
+导出会用 `qemu-img convert` 展平 linked clone 的 backing 链，客户机本身保持不变；
+需要同时具备 `instance:rw` 与 `image:rw` scope。接口为
+`POST /api/v1/instance/{guest}/export`。
+
 ### 项目环境：Deploy Key + 克隆
 
 ```python

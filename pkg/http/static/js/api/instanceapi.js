@@ -148,6 +148,35 @@ export class InstanceApi extends Api {
         });
     }
 
+    // Export one disk of a shut-off guest as a standalone catalogue image.
+    exportImage(data, done, fail) {
+        let uuid = Array.isArray(this.uuids) ? this.uuids[0] : this.uuids;
+        if (!uuid) {
+            if (fail) {
+                fail(null, "guest id is required");
+            }
+            return;
+        }
+        const url = this.v1url(`/instance/${encodeURIComponent(uuid)}/export`);
+        $.ajax({
+            url,
+            type: "POST",
+            contentType: "application/json",
+            dataType: "json",
+            data: JSON.stringify(data || {}),
+        }).done((resp) => {
+            if (done) {
+                done(resp);
+            }
+        }).fail((e) => {
+            if (fail) {
+                fail(e, V1Api.reason(e));
+                return;
+            }
+            Alert.danger(this.tasks, `POST ${url}: ${V1Api.reason(e)}`);
+        });
+    }
+
     console() {
         this.uuids.forEach((uuid, index, err) => {
             let password = '', name = '';

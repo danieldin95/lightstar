@@ -84,6 +84,7 @@ func NewFromDiskXML(xml DiskXML, domain schema.Instance) (disk schema.Disk) {
 		Name: domain.Name,
 	}
 	disk.Device = xml.Target.Dev
+	disk.Kind = xml.Device
 	disk.Bus = xml.Target.Bus
 	if xml.Source.File != "" {
 		disk.Source = xml.Source.File

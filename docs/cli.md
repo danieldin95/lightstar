@@ -537,6 +537,12 @@ starctl image register ubuntu-24.04 --datastore datastore@01 --file ubuntu.qcow2
   --os-family ubuntu --user ubuntu
 starctl image list
 
+# 把关机客户机的系统盘导出为独立 qcow2 并注册进镜像库（默认使用客户机名和
+# 客户机磁盘所在的数据存储；linked clone 的 backing 链会被展平，客户机保持不变；
+# 运行中的客户机返回 409 guest_active；大容量磁盘可加大全局 --timeout）
+starctl image export golden-dev --guest my-dev \
+  --os-family ubuntu --user ubuntu --disk vda
+
 # 把本地文件流式上传到数据存储并注册（不用先 scp）
 starctl image upload ubuntu-24.04 --datastore datastore@01 --local ./ubuntu.qcow2
 

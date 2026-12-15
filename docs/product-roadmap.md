@@ -595,7 +595,7 @@ type Environment struct {
 | 幂等 | ✅ | `pkg/http/api/idempotency.go` | `Idempotency-Key` 重放；同 key 不同 body → 409；进程内 24h、仅缓存 2xx |
 | 批量 + task | ✅ | `POST /api/v1/instance/batch`、`pkg/task`、`GET /api/v1/task[/{id}]` | 202 + `taskId`；进度、items、失败原因；上限 50 台 |
 | 事件骨架 | ✅ | `pkg/event`、`GET /api/v1/events`（SSE） | 回放最近 10 条 + 实时推送；事件是"通知"，状态仍以 API 为准 |
-| 镜像库 | ✅ | `pkg/storage/image.go`、`pkg/service/catalog.go`、`/api/v1/image` | 注册时校验格式（qcow2/raw）与 sha256；列表/详情/删除；被模板引用时拒绝 |
+| 镜像库 | ✅ | `pkg/storage/image.go`、`pkg/service/catalog.go`、`/api/v1/image`、`/api/v1/instance/{id}/export` | 注册时校验格式（qcow2/raw）与 sha256；列表/详情/删除；被模板引用时拒绝；关机客户机磁盘可展平为独立 qcow2 并注册为镜像（不支持运行中导出） |
 | 模板 | ✅ | `/api/v1/template`、`pkg/schema/template.go` | 默认 CPU/内存/初始用户；`protected` 与"被实例引用"双重保护 |
 | 克隆 | ✅ | `/api/v1/instance` 的 `template`/`clone` 字段、`create.go` | `linked` 复用 qcow2 backing；`full` 走 `qemu-img convert`；与显式 disks 互斥 |
 | cloud-init 注入 | ✅ | `pkg/cloudinit/`、`Instance2XML` | NoCloud seed ISO（`genisoimage`/`mkisofs`/`xorriso`）；`sshKeys`/`hostname`/`userData` 合并；seed 作为 cdrom 并在删除时清理 |

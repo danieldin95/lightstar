@@ -192,7 +192,7 @@ Dashboard。
 
 | 能力 | 说明 | 入口 |
 | --- | --- | --- |
-| 镜像库 | 把数据存储中已有的 qcow2/raw 文件注册为镜像，识别格式并记录 sha256 | `starctl image ...`、`/api/v1/image` |
+| 镜像库 | 把数据存储中已有的 qcow2/raw 文件注册为镜像，或把关机客户机的系统盘导出为独立镜像；识别格式并记录 sha256 | `starctl image ...`、`/api/v1/image`、`/api/v1/instance/{id}/export` |
 | 实例模板 | 固化镜像、CPU/内存、网卡与初始用户；被实例或环境引用时自动受保护 | `starctl template ...`、`/api/v1/template` |
 | 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write`/`node-service` 以及管理面专用的 `cluster-read`/`cluster-write` 等权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`starctl token ...`、`/api/v1/token` |
 | 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试（进程内缓存）与等待 SSH | `starctl guest ...`、`/api/v1/instance` |
@@ -289,6 +289,9 @@ starctl image register ubuntu-24.04 --datastore datastore@01 \
   --file ubuntu-24.04-server-cloudimg-amd64.img --os-family ubuntu --user ubuntu
 starctl template create ubuntu --image ubuntu-24.04 --network virbr0 \
   --cpu 2 --mem 2048 --min-disk 10GiB --protected
+
+# 需要时：把准备好的关机客户机系统盘导出为新镜像（backing 链会展平）
+starctl image export golden-dev --guest my-dev --os-family ubuntu --user ubuntu
 
 # 每个仓库一次：服务端生成 deploy key（私钥不会离开服务器）
 starctl secret create gh-deploy

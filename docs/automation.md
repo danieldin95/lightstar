@@ -432,6 +432,31 @@ starctl --url "$LS" --token "$TOKEN" image delete ubuntu-24.04 --purge
 默认只注销记录、保留文件；`--purge` 同时删除数据存储里的文件（若还有其它镜像记录
 指向同一文件则跳过删除）。
 
+### 6.5 从客户机导出镜像
+
+关机客户机的系统盘可以直接展平为独立 qcow2 并注册进镜像库：
+
+```bash
+starctl --url "$LS" --token "$TOKEN" guest shutdown my-dev   # 等待客户机进入 shutoff
+starctl --url "$LS" --token "$TOKEN" image export golden-dev \
+  --guest my-dev --os-family ubuntu --user ubuntu
+starctl --url "$LS" --token "$TOKEN" template create golden-dev \
+  --image golden-dev --network virbr0 --cpu 2 --mem 2048
+```
+
+REST：`POST /api/v1/instance/{id}/export`，body 可选 `name`（默认客户机名）、
+`datastore`（默认客户机磁盘所在的数据存储）、`file`（默认 `<name>.qcow2`）、
+`disk`（默认第一块硬盘，如 `vda`）、`osFamily`、`defaultUser`。导出只覆盖所选系统盘，
+不会包含额外数据盘或 cloud-init seed；linked clone 的 backing 链会被 `qemu-img
+convert` 展平，输出镜像不再依赖模板镜像，客户机本身保持不变。客户机必须处于
+关机状态，运行中返回 409 `guest_active`（避免读到不一致的文件系统）；源盘缺失
+返回 422 `invalid_disk`，同名镜像/文件返回 409 `already_exists`。导出需要同时具备
+`instance:rw`（读取客户机）和 `image:rw`（写入镜像库）scope，且调用者必须能访问该
+客户机。Dashboard 客户机详情页的 **导出镜像** 按钮调用同一接口（需要
+`instance:rw` + `image:rw`）；导出完成后即可在 `starctl image list` / Dashboard 的
+Image Library 中看到，并像普通镜像一样创建模板。导出大容量磁盘时请调大 CLI 的
+全局 `--timeout`。
+
 ## 7. 与测试套件的对应关系
 
 `tests/automation.sh` 的模块与本文的对应：

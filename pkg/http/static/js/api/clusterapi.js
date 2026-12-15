@@ -363,8 +363,9 @@ export class ClusterApi extends V1Api {
     }
 
     // Cluster tasks (ct- prefix) aggregate the member stages of an environment
-    // create/clone/delete operation.
-    tasks(done, fail) {
+    // create/clone/delete operation and catalog distribute. The method cannot
+    // be named tasks(): V1Api uses this.tasks for the alert container.
+    clusterTasks(done, fail) {
         this.getJSON("/cluster/tasks", done, fail);
     }
 

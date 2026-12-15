@@ -236,6 +236,7 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/cluster/environments/{name}/renew", Cluster{}.RenewClusterEnvironment).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/tasks", Cluster{}.ClusterTasks).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/tasks/{id}", Cluster{}.ClusterTask).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/tasks/{id}", Cluster{}.DeleteClusterTask).Methods("DELETE")
 	router.HandleFunc("/api/v1/cluster/templates", Cluster{}.Templates).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/images", Cluster{}.Images).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/secrets", Cluster{}.Secrets).Methods("GET")

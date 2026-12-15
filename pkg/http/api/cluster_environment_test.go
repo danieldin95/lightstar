@@ -12,6 +12,7 @@ import (
 
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
+	"github.com/danieldin95/lightstar/pkg/task"
 )
 
 func clusterEnvironmentFixture(t *testing.T) (*service.ClusterEnvironments, *httptest.Server, *int32, *int32) {
@@ -173,5 +174,44 @@ func TestClusterEnvironmentValidation(t *testing.T) {
 				t.Fatalf("%s = %d %s", c.name, w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestClusterTaskDelete(t *testing.T) {
+	password := v1Fixture(t)
+	clusterApiFixture(t)
+	router := federationRouter()
+	task.Reset()
+	t.Cleanup(task.Reset)
+
+	finished := task.CreatePrefix("ct-", "cluster.catalog.copy", "admin")
+	task.Update(finished.Id, func(item *task.Task) {
+		item.State = task.StateDone
+		item.FinishedAt = time.Now().Format(time.RFC3339)
+	})
+	running := task.CreatePrefix("ct-", "cluster.environment.create", "admin")
+	task.Update(running.Id, func(item *task.Task) { item.State = task.StateRunning })
+	nodeTask := task.Create("instance.create", "admin")
+
+	call := func(method, target string) *httptest.ResponseRecorder {
+		return serveAPI(router, basicRequest(method, "http://lightstar"+target, "admin", password, ""))
+	}
+	w := call("DELETE", "/api/v1/cluster/tasks/"+running.Id)
+	if w.Code != http.StatusConflict || decodeError(t, w.Body.String()).Error.Code != "task_active" {
+		t.Fatalf("running task delete = %d %s", w.Code, w.Body.String())
+	}
+	w = call("DELETE", "/api/v1/cluster/tasks/"+finished.Id)
+	if w.Code != http.StatusOK {
+		t.Fatalf("finished task delete = %d %s", w.Code, w.Body.String())
+	}
+	if _, ok := task.Get(finished.Id); ok {
+		t.Fatal("finished cluster task record was not deleted")
+	}
+	if _, ok := task.Get(running.Id); !ok {
+		t.Fatal("running cluster task was deleted")
+	}
+	w = call("DELETE", "/api/v1/cluster/tasks/"+nodeTask.Id)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("node task via cluster route = %d %s", w.Code, w.Body.String())
 	}
 }

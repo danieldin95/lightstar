@@ -72,7 +72,7 @@
 | 能力域 | 已交付（HEAD `96ad7550`） | 关键入口 |
 | --- | --- | --- |
 | API 契约与认证 | `/api/v1`、Bearer Token（只存 sha256）、scope/权限组、`/api/health`、统一错误体 | `pkg/http/api/v1.go`、`pkg/http/api/token.go`、`pkg/service/tokens.go` |
-| 目录与镜像 | 镜像注册/上传/下载/预检、模板保护、linked/full clone | `/api/v1/image`、`/api/v1/template`、`pkg/storage/image.go` |
+| 目录与镜像 | 镜像注册/上传/下载/预检、关机客户机磁盘导出为镜像、模板保护、linked/full clone | `/api/v1/image`、`/api/v1/instance/{id}/export`、`/api/v1/template`、`pkg/storage/image.go` |
 | 环境创建 | 模板/镜像建机、cloud-init NoCloud 注入 SSH key/deploy key、首启 clone + postCreate、异步任务、引导日志 | `/api/v1/environment`、`pkg/cloudinit/`、`pkg/bootstrap/` |
 | 就绪与访问 | status（agent IP→DHCP 回退、SSH 探测）、SSH 接入信息、端口映射、WebSSH、noVNC 控制台 | `/api/v1/instance/{id}/status`、`/api/v1/instance/{id}/ssh`、`pkg/portmap/`、`pkg/http/ext.go` |
 | 事实层 | 诊断（errorClass/stage/envSide/suggestedAction）、日志索引与 SHA-256、配置漂移、证据包/forensics、事件水位（`Last-Event-ID`） | `pkg/diagnostics/`、`pkg/evidence/`、`pkg/event/`、`/api/v1/instance/{id}/{diagnostics,logs,diff,bundle}` |
@@ -160,7 +160,7 @@
 | 编号 | 能力 | 现状 | 缺口/建议 | 优先级 |
 | --- | --- | --- | --- | --- |
 | LS-6a | 在线/自动快照 | 只有关机态磁盘快照；无 `--live/--memspec`、无定时/测试前打点、无链合并 | live/内存快照、测试前自动打点、快照链清理；在 v1 提供快照写 API（当前仅 legacy） | P2 |
-| LS-6b | 镜像生命周期 | 仅注册/上传/下载；删除只注销记录不删文件；无格式转换、无 GC/版本 | 镜像 GC、引用保护、模板版本、OVA/vmdk 转换（先评估需求） | P2 |
+| LS-6b | 镜像生命周期 | 注册/上传/下载/预检、关机客户机磁盘导出；删除默认只注销记录；无格式转换、无 GC/版本 | 镜像 GC、引用保护、模板版本、OVA/vmdk 转换（先评估需求） | P2 |
 | LS-6c | Windows | 只切 NIC/磁盘总线；无 sysprep/ConfigDrive，cloud-init 不适用 | Windows 无人值守初始化（cloudbase-init/sysprep），否则 AI 无法托管 Windows 测试机 | P2 |
 | LS-6d | GPU/PCI/nested/工作站 | `HostDevXML` 仅用于 SRIOV VF；无 GPU/vGPU/nested/USB/virtiofs/定时开关机/OVA 导出/live migration | 按目标场景（AI 推理/嵌套虚拟化）补齐；这是 Phase 3 工作站能力 | P2 |
 

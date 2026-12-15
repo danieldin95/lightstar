@@ -18,6 +18,10 @@ const escapeHtml = (value) => $("<div>").text(value == null ? "" : String(value)
 // Attribute values must also escape quotes; escapeHtml only covers text nodes.
 const escapeAttr = (value) => escapeHtml(value).replace(/"/g, "&quot;");
 
+// Manager tasks (ct-*) have no node; the Task Center lists them under this
+// label and deletes them through /api/v1/cluster/tasks/{id}.
+const TASK_MANAGER_NODE = "PolarStar";
+
 // Unique non-empty values in their original order; used to fold the selected
 // rows into one group per source node for a single copy request.
 const uniqueValues = (values) => {
@@ -122,6 +126,8 @@ export class Catalog extends Container {
         // the rail counters.
         this.distributeTarget = null;
         this.distributeNodes = [];
+        this.distributeDatastores = [];
+        this.distributeDatastoreSeq = 0;
         this.distributeJob = 0;
         this.distributeTimer = 0;
         this.distributeStarted = false;
@@ -228,6 +234,11 @@ export class Catalog extends Container {
                 });
             $(this.id("#catalog-distribute-submit")).off("click.polarstar").on("click.polarstar", () => this.submitDistribute());
             $(this.id("#catalog-distribute-close")).off("click.polarstar").on("click.polarstar", () => this.closeDistribute());
+            $(this.id("#catalog-distribute-target"))
+                .off("change.polarstar")
+                .on("change.polarstar", (e) => {
+                    this.fillDistributeDatastores($(e.currentTarget).val(), "");
+                });
             $(this.id("#catalog-distribute-modal"))
                 .off("hidden.bs.modal.polarstar")
                 .on("hidden.bs.modal.polarstar", () => this.afterDistributeClosed());
@@ -316,11 +327,71 @@ export class Catalog extends Container {
             this.api.secrets(options, done, fail);
             break;
         case "tasks":
-            this.api.nodeTasks(options, done, fail);
+            this.loadCatalogTasks(options, done, fail);
             break;
         default:
             this.api.templates(options, done, fail);
         }
+    }
+
+    // The Task Center combines node tasks with the manager's own ct- tasks
+    // (catalog distribute, cluster environment create, …). Manager tasks are
+    // listed first and tagged with TASK_MANAGER_NODE so selection/deletion can
+    // route each row to the right endpoint.
+    loadCatalogTasks(options, done, fail) {
+        const state = {node: null, nodeErr: null, manager: null, managerErr: null, left: 2};
+        const finish = () => {
+            if (--state.left > 0) {
+                return;
+            }
+            if (state.nodeErr && state.managerErr) {
+                fail(state.nodeErr);
+                return;
+            }
+            const tagged = (items) => (Array.isArray(items) ? items : [])
+                .filter((item) => item && item.id)
+                .map((item) => Object.assign({}, item, {node: TASK_MANAGER_NODE}));
+            if (state.nodeErr) {
+                done({
+                    items: tagged(state.manager && state.manager.items),
+                    errors: [{node: "", code: "node_error", message: ClusterApi.reason(state.nodeErr)}],
+                    metadata: {partial: true},
+                });
+                return;
+            }
+            const resp = state.node || {};
+            const items = tagged(state.manager && state.manager.items)
+                .concat(Array.isArray(resp.items) ? resp.items : []);
+            const errors = Array.isArray(resp.errors) ? resp.errors.slice() : [];
+            let partial = !!(resp.metadata && resp.metadata.partial);
+            if (state.managerErr) {
+                partial = true;
+                errors.push({
+                    node: TASK_MANAGER_NODE,
+                    code: "node_error",
+                    message: ClusterApi.reason(state.managerErr),
+                });
+            }
+            done({
+                items: items,
+                errors: errors,
+                metadata: Object.assign({}, resp.metadata || {}, {partial: partial, total: items.length}),
+            });
+        };
+        this.api.nodeTasks(options, (resp) => {
+            state.node = resp || {};
+            finish();
+        }, (err) => {
+            state.nodeErr = err || {};
+            finish();
+        });
+        this.api.clusterTasks((resp) => {
+            state.manager = resp || {};
+            finish();
+        }, (err) => {
+            state.managerErr = err || {};
+            finish();
+        });
     }
 
     // ---- catalog distribute ----------------------------------------------
@@ -357,6 +428,8 @@ export class Catalog extends Container {
         this.distributeStarted = false;
         this.distributeJob += 1;
         this.distributeNodes = [];
+        this.distributeDatastores = [];
+        this.distributeDatastoreSeq += 1;
         this.stopDistributePolling();
         this.distributeError("");
         $(this.id("#catalog-distribute-title")).text(I18N.i(CATALOG_DISTRIBUTE[this.tab]));
@@ -371,13 +444,17 @@ export class Catalog extends Container {
             .removeClass("bg-danger").addClass("bg-info");
         $(this.id("#catalog-distribute-stage")).text("—");
         $(this.id("#catalog-distribute-percent")).text("0%");
-        $(this.id("#catalog-distribute-datastore")).val("");
+        $(this.id("#catalog-distribute-datastore")).empty()
+            .append(new Option(I18N.i("distribute datastore auto"), ""));
         $(this.id("#catalog-distribute-submit")).removeClass("d-none").prop("disabled", true);
         $(this.id("#catalog-distribute-close")).prop("disabled", false);
         $(this.id("#catalog-distribute-target")).empty()
             .append(new Option(I18N.i("loading nodes"), ""));
         this.showCatalogModal(this.id("#catalog-distribute-modal"), () => this.openDistributeItems(list));
         this.loadDistributeNodes();
+        if (this.tab !== "secrets") {
+            this.loadDistributeDatastores();
+        }
     }
 
     // The source nodes are fixed to the selected rows, so the dialog only
@@ -459,7 +536,50 @@ export class Catalog extends Container {
         }
         const names = others.map((node) => node.name);
         target.val(names.indexOf(preferred) >= 0 ? preferred : names[0]);
+        this.fillDistributeDatastores(target.val(), "");
         this.distributeSubmitEnabled(true);
+    }
+
+    // The datastore picker follows the selected target node. The empty choice
+    // keeps the manager's automatic rule (same-name datastore first, then the
+    // first available one), so a node with no directory datastore still works.
+    loadDistributeDatastores() {
+        const seq = ++this.distributeDatastoreSeq;
+        this.api.datastores((resp) => {
+            if (!this.alive || seq !== this.distributeDatastoreSeq) {
+                return;
+            }
+            this.distributeDatastores = (resp && Array.isArray(resp.items)) ? resp.items : [];
+            this.fillDistributeDatastores(
+                String($(this.id("#catalog-distribute-target")).val() || ""),
+                String($(this.id("#catalog-distribute-datastore")).val() || ""));
+        }, () => {
+            if (!this.alive || seq !== this.distributeDatastoreSeq) {
+                return;
+            }
+            this.distributeDatastores = [];
+            this.fillDistributeDatastores("", "");
+        });
+    }
+
+    fillDistributeDatastores(nodeName, preferred) {
+        const select = $(this.id("#catalog-distribute-datastore"));
+        select.empty().append(new Option(I18N.i("distribute datastore auto"), ""));
+        const node = String(nodeName || "");
+        const names = [];
+        for (const item of this.distributeDatastores) {
+            if (!item || String(item.node || "") !== node) {
+                continue;
+            }
+            const name = String(item.name || "").trim();
+            if (!name || names.indexOf(name) >= 0) {
+                continue;
+            }
+            names.push(name);
+            select.append(new Option(name, name));
+        }
+        const wanted = String(preferred || "");
+        select.val(names.indexOf(wanted) >= 0 ? wanted : "");
     }
 
     distributeSubmitEnabled(enabled) {
@@ -1109,7 +1229,10 @@ export class Catalog extends Container {
     }
 
     deleteNodeTask(item, done, fail) {
-        const suffix = `/nodes/${encodeURIComponent(item.node)}/proxy/api/v1/task/${encodeURIComponent(item.id)}`;
+        const id = String((item && item.id) || "");
+        const suffix = id.indexOf("ct-") === 0
+            ? `/cluster/tasks/${encodeURIComponent(id)}`
+            : `/nodes/${encodeURIComponent(item.node)}/proxy/api/v1/task/${encodeURIComponent(id)}`;
         this.api.request("DELETE", suffix, undefined, () => {
             if (this.alive) {
                 done();
@@ -2295,9 +2418,7 @@ export class Catalog extends Container {
                             </div>
                             <div id="catalog-distribute-datastore-group" class="form-group mb-0">
                                 <label for="catalog-distribute-datastore">{{'target datastore' | i}}</label>
-                                <input id="catalog-distribute-datastore" type="text"
-                                       class="form-control form-control-sm" autocomplete="off"
-                                       placeholder="datastore@01">
+                                <select id="catalog-distribute-datastore" class="form-control form-control-sm"></select>
                                 <small class="form-text text-muted">{{'target datastore hint' | i}}</small>
                             </div>
                         </div>

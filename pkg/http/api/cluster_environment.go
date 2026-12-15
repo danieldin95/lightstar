@@ -480,6 +480,42 @@ func (Cluster) ClusterTask(w http.ResponseWriter, r *http.Request) {
 	ResponseJson(w, item)
 }
 
+// DeleteClusterTask removes a finished manager task (ct-*) from the task
+// registry. Running tasks are refused; removing the record never cancels the
+// underlying operation and leaves its resources untouched.
+func (Cluster) DeleteClusterTask(w http.ResponseWriter, r *http.Request) {
+	if !clusterAccessAllowed(w, r) {
+		return
+	}
+	id, _ := GetArg(r, "id")
+	if !strings.HasPrefix(id, "ct-") {
+		ErrorJson(w, http.StatusNotFound, "not_found", "cluster task not found")
+		return
+	}
+	item, found := task.Get(id)
+	if !found {
+		ErrorJson(w, http.StatusNotFound, "not_found", "cluster task not found")
+		return
+	}
+	user, _ := GetUser(r)
+	if !IsAdmin(user) && item.User != user.Name {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "task belongs to another user")
+		return
+	}
+	if err := task.Delete(id); err != nil {
+		switch {
+		case errors.Is(err, task.ErrNotFound):
+			ErrorJson(w, http.StatusNotFound, "not_found", "cluster task not found")
+		case errors.Is(err, task.ErrActive):
+			ErrorJson(w, http.StatusConflict, "task_active", "only finished tasks can be deleted")
+		default:
+			ErrorJson(w, http.StatusInternalServerError, "task_store", "failed to persist task deletion")
+		}
+		return
+	}
+	ResponseJson(w, map[string]string{"message": "deleted"})
+}
+
 // managedClusterEnvironmentItem maps a manager record to the aggregated list
 // shape used by the Environments page.
 func managedClusterEnvironmentItem(record schema.ClusterEnvironmentRecord) schema.ClusterEnvironment {

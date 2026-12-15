@@ -955,3 +955,73 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署：`docker tag lightstar:2.1.0-polarstar-20261215-030146 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`。
 - 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`8104fe7e-cloudinit-revert`；节点二进制不再包含 `enable_cloud_init`（grep 计数 0）；`go test ./pkg/bootstrap` 通过。
 - 备份/回滚：`/root/polarstar-deploy/20261215-030146/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-030146`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261214-122834`，`docker tag lightstar:2.1.0-polarstar-20261215-025726 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.53 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-131231`（客户机磁盘导出为镜像）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-131231`（id `7af5a72d11e1`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `13e7d143-image-export`）。上一节点/管理面 `lightstar:2.1.0-polarstar-20261215-030146`（id `20c0184a44fd`）保留回滚。
+- 内容：新增关机客户机磁盘导出镜像：`POST /api/v1/instance/{id}/export` 将所选系统盘经 `qemu-img convert` 展平为独立 qcow2 并注册进 images.json（linked clone backing 链被展平，客户机不变；运行中返回 409 `guest_active`；需 `instance:rw` + `image:rw`）。`starctl image export <name> --guest <id|name>`、Python SDK `guest_export_image`、节点 Dashboard 客户机详情页 **导出镜像** 对话框（导出中禁用按钮、成功提示、失败在弹窗显示）同步上线。
+- 构建：`git ls-files` 加新增未跟踪文件（`pkg/http/api/v1_image_export.go`、`v1_image_export_test.go`、`pkg/http/static/js/widget/instance/imageexport.js`）打包到 `/root/lightstar-build-20261215-131231/`，`Dockerfile.deploy` + `--build-arg COMMIT=13e7d143-image-export`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-131231 lightstar:2.1.0`；`/opt/lightstar/docker-compose.yml` 节点 image 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`13e7d143-image-export`，`/ui/login` 均 200；`POST /api/v1/instance/foo/export` 返回 401（未注册路径为 404）；镜像内 `imageexport.js`、`guest.js` 的 sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`；升级前后 running 客户机 `dpdk-es9.01`、`ub24.2`、`ovs-case` 保持不变，其余 shut off 客户机未变；本地 Go 测试 `TestImageExport|TestSelectGuestExportDisk`、`go build ./...` 以及 JS/JSON 校验通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-131231/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-131231`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-030146`，`docker tag lightstar:2.1.0-polarstar-20261215-030146 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.54 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-131624`（导出磁盘设备下拉选择）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-131624`（id `37e20ab6a435`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `13e7d143-image-export-disk-select`）。上一节点/管理面 `lightstar:2.1.0-polarstar-20261215-131231`（id `7af5a72d11e1`）保留回滚。
+- 内容：实例磁盘 schema 增加 `kind`（libvirt `device` 属性，`disk`/`cdrom`），`NewFromDiskXML` 保留该值；Dashboard 导出镜像对话框的磁盘设备从文本输入改为下拉选择，选项来自当前客户机磁盘并过滤 cdrom/ISO（有 `kind` 按 `kind=disk`，旧响应按 `.iso` 后缀兜底），默认第一块硬盘，选项显示设备名、文件名与格式。
+- 构建：`git ls-files` 加新增未跟踪文件（含 `pkg/http/api/v1_image_export.go`、`pkg/http/static/js/widget/instance/imageexport.js`、`pkg/compute/schema_test.go`）打包到 `/root/lightstar-build-20261215-131624/`，`Dockerfile.deploy` + `--build-arg COMMIT=13e7d143-image-export-disk-select`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-131624 lightstar:2.1.0`；`/opt/lightstar/docker-compose.yml` 节点 image 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`13e7d143-image-export-disk-select`；`POST /api/v1/instance/foo/export` 返回 401（未注册路径 404）；镜像内 `imageexport.js`、`guest.js` 的 sha256 与工作区一致；升级前后 `dpdk-es9.01`、`ub24.2`、`ovs-case` 保持 running，其余关机客户机未变；本地 `go test ./pkg/compute`、`go test ./pkg/http/api -run 'TestImageExport|TestSelectGuestExportDisk'` 与 JS 语法检查通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-131624/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-131624`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-131231`，`docker tag lightstar:2.1.0-polarstar-20261215-131231 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.55 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-131820`（导出磁盘设备改为勾选）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-131820`（id `37bfe16208a8`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `13e7d143-image-export-disk-check`）。上一节点/管理面 `lightstar:2.1.0-polarstar-20261215-131624`（id `37e20ab6a435`）保留回滚。
+- 内容：导出镜像对话框的磁盘设备从下拉改为**勾选列表**：列出当前客户机可导出的磁盘（显示设备名、文件名、格式，过滤 cdrom/ISO），首块磁盘默认勾选；单选语义，勾选另一块会取消其它项，始终保留一个勾选项。后端实例磁盘 `kind` 字段仍用于过滤 `device=cdrom` 的介质。
+- 构建：`git ls-files` 加新增未跟踪文件（`pkg/http/api/v1_image_export.go`、`pkg/http/static/js/widget/instance/imageexport.js`、`pkg/compute/schema_test.go` 等）打包到 `/root/lightstar-build-20261215-131820/`，`Dockerfile.deploy` + `--build-arg COMMIT=13e7d143-image-export-disk-check`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-131820 lightstar:2.1.0`；`/opt/lightstar/docker-compose.yml` 节点 image 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`13e7d143-image-export-disk-check`；`POST /api/v1/instance/foo/export` 返回 401（未注册路径 404）；镜像内 `imageexport.js`、`guest.js` 的 sha256 与工作区一致；升级前后 `dpdk-es9.01`、`ub24.2`、`ovs-case` 保持 running，其余关机客户机未变；本地 `go test ./pkg/compute`、`go test ./pkg/http/api -run 'TestImageExport|TestSelectGuestExportDisk'` 与 JS 语法检查通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-131820/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-131820`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-131624`，`docker tag lightstar:2.1.0-polarstar-20261215-131624 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.56 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-132024`（Automation 导航 logo 默认不再高亮）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-132024`（id `b28f72379cf2`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `13e7d143-automation-logo-dim`）。上一节点/管理面 `lightstar:2.1.0-polarstar-20261215-131820`（id `37bfe16208a8`）保留回滚。
+- 内容：左侧导航的 Automation Center 使用彩色渐变 `automation.svg`，原先未激活时也显示为高亮；现在 `.nav-logo` 默认 `filter: grayscale(1)` + `opacity: .92` 与其它灰色 `.bi` 图标一致，仅在 `nav-item:hover` 或 `nav-item.active` 时恢复原色/不透明度，并带 0.14s 过渡。
+- 构建：`git ls-files` 加新增未跟踪文件打包到 `/root/lightstar-build-20261215-132024/`，`Dockerfile.deploy` + `--build-arg COMMIT=13e7d143-automation-logo-dim`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-132024 lightstar:2.1.0`；`/opt/lightstar/docker-compose.yml` 节点 image 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`13e7d143-automation-logo-dim`；10010/10011 线上 `main.css` 的 sha256 与工作区一致（`d4efdd16ef60…`）且包含 `.nav-logo` 的 grayscale/hover 规则；升级前后 `dpdk-es9.01`、`ub24.2`、`ovs-case` 保持 running，其余关机客户机未变。
+- 备份/回滚：`/root/polarstar-deploy/20261215-132024/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-132024`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-131820`，`docker tag lightstar:2.1.0-polarstar-20261215-131820 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.57 2026-12-15 升级记录：254 管理面 → `...-20261215-132353`（Catalog 分发的目标数据存储可勾选）
+
+- 主机：254 管理面（10011）；节点 `lightstar` 仍为 `lightstar:2.1.0-polarstar-20261215-132024`，未重启；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-132353`（id `cf2ec699a583`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `13e7d143-distribute-datastore-select`）。上一管理面 `lightstar:2.1.0-polarstar-20261215-132024`（id `b28f72379cf2`）保留回滚。
+- 内容：Catalog 分发对话框的 **目标数据存储** 从文本输入改为下拉选择：打开对话框时请求 `/api/v1/cluster/datastores`，按当前目标节点过滤出数据存储并填入 `<select>`；默认选项“自动（优先同名，否则第一个可用）”保持原空值语义；切换目标节点会重新填充该节点的数据存储列表；secrets 分发仍隐藏该字段。
+- 构建：`git ls-files` 加新增未跟踪文件打包到 `/root/lightstar-build-20261215-132353/`，`Dockerfile.deploy` + `--build-arg COMMIT=13e7d143-distribute-datastore-select`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-132353 lightstar:2.1.0`；只 force-recreate `polarstar`，节点 compose 未改。
+- 验证：两容器 healthy；10010 `/api/health` 仍返回节点构建串 `13e7d143-automation-logo-dim`，10011 返回 `13e7d143-distribute-datastore-select`；10011 线上 `polarstar-catalog.js` 与 `zh-CN.json` 的 sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`；升级前后 `dpdk-es9.01`、`ub24.2`、`ovs-case` 保持 running，其余关机客户机未变；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含目标节点数据存储选项与提交 `datastore` 断言）。
+- 备份/回滚：`/root/polarstar-deploy/20261215-132353/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`）。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-132024 lightstar:2.1.0`，再 force-recreate `polarstar`。
+
+### 11.58 2026-12-15 升级记录：254 管理面 → `...-20261215-133022`（任务中心聚合 manager 分发任务）
+
+- 主机：254 管理面（10011）；节点 `lightstar` 仍为 `lightstar:2.1.0-polarstar-20261215-132024`，未重启；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-133022`（id `2697e5caa15b`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `13e7d143-distribute-task-center`）。上一管理面 `lightstar:2.1.0-polarstar-20261215-132353`（id `cf2ec699a583`）保留回滚。
+- 内容：Catalog 任务中心同时展示节点任务与 manager 的 `ct-` 任务（catalog distribute、cluster environment create 等，node 列显示 `PolarStar`）；任务列表由 `GET /api/v1/cluster/node-tasks` + `GET /api/v1/cluster/tasks` 合并；新增 `DELETE /api/v1/cluster/tasks/{id}` 仅允许清理已结束的 `ct-` 任务记录（运行中返回 409 `task_active`，不取消执行、不删除资源）；`ClusterApi.tasks` 更名为 `clusterTasks` 避免与 V1Api 的提示容器字段冲突；勾选/删除 manager 任务走 manager 接口，节点任务仍走节点 proxy。
+- 构建：`git ls-files` 加新增未跟踪文件打包到 `/root/lightstar-build-20261215-133022/`，`Dockerfile.deploy` + `--build-arg COMMIT=13e7d143-distribute-task-center`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-133022 lightstar:2.1.0`；只 force-recreate `polarstar`，节点 compose 未改。升级前检查 manager 无 pending/running 任务。
+- 验证：两容器 healthy；10010 `/api/health` 仍返回 `13e7d143-automation-logo-dim`，10011 返回 `13e7d143-distribute-task-center`；10011 线上 `polarstar-catalog.js`、`clusterapi.js` 的 sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`；升级前后 `dpdk-es9.01`、`ub24.2`、`ovs-case` 保持 running，其余关机客户机未变；本地 `go test ./pkg/http/api -run 'TestClusterTaskDelete|TestClusterEnvironmentLifecycle'` 与 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含 manager 任务行、运行中跳过勾选与 manager/节点混合批量删除断言）。
+- 备份/回滚：`/root/polarstar-deploy/20261215-133022/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`）。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-132353 lightstar:2.1.0`，再 force-recreate `polarstar`。
+
+### 11.59 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-134428`（导出磁盘设备改为下拉选择框）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-134428`（id `3f9667a3af08`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `13e7d143-export-disk-select-box`）。上一节点/管理面 `lightstar:2.1.0-polarstar-20261215-133022`（id `2697e5caa15b`）保留回滚。
+- 内容：导出镜像对话框的磁盘设备改回**标准下拉选择框**（`<select name="disk">`），选项来自当前客户机可导出的磁盘（显示设备名、文件名、格式，过滤 cdrom/ISO），默认选中第一块可用磁盘；无可用磁盘时保留“默认：第一块硬盘”占位值。`schema.Disk.kind` 仍用于过滤光驱。
+- 构建：`git ls-files` 加新增未跟踪文件打包到 `/root/lightstar-build-20261215-134428/`，`Dockerfile.deploy` + `--build-arg COMMIT=13e7d143-export-disk-select-box`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-134428 lightstar:2.1.0`；`/opt/lightstar/docker-compose.yml` 节点 image 指到新 tag 后 force-recreate `lightstar polarstar`（升级前 manager 无 pending/running 任务）。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`13e7d143-export-disk-select-box`；10010 线上 `imageexport.js` 的 sha256 与工作区一致；用浏览器实测客户机详情页导出对话框为下拉框，选项为 `vda · disk-0-8k4fuqlf.img · qcow2`、`vdb · disk-1-ercrdah4.img · qcow2`，默认 `vda`，切换后值为 `vdb`；升级前后 `dpdk-es9.01`、`ub24.2`、`ovs-case` 保持 running，其余关机客户机未变。
+- 备份/回滚：`/root/polarstar-deploy/20261215-134428/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-134428`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-133022`，`docker tag lightstar:2.1.0-polarstar-20261215-133022 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。

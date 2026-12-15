@@ -568,6 +568,14 @@ const server = createServer(async (req, res) => {
             "Content-Disposition": 'attachment; filename="ci-key.pub"'});
         res.end("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA test\n");
         return;
+    case "/api/v1/cluster/tasks":
+        reply(res, {items: [
+            {id: "ct-copy-1", op: "cluster.catalog.copy", target: "node-a -> node-b",
+                state: "done", progress: 100, createdAt: "2026-12-13T10:30:00+08:00"},
+            {id: "ct-env-1", op: "cluster.environment.create", target: "env-1",
+                state: "running", progress: 50, createdAt: "2026-12-13T10:40:00+08:00"},
+        ], total: 2});
+        return;
     case "/api/v1/cluster/node-tasks":
         reply(res, {items: [
             {node: "node-a", id: "t-1", op: "environment.create", target: "env-1",
@@ -1836,12 +1844,47 @@ try {
     await click("#catalog-body tr:first-child .table-row-more");
     await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
     await click("#catalog-body tr:first-child [data-action=distribute]");
-    await waitFor("$('#catalog-distribute-modal').hasClass('show') && $('#catalog-distribute-target option').length === 1");
-    await check("an image distribute offers the target datastore", `
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') && " +
+        "$('#catalog-distribute-target option').length === 1 && " +
+        "$('#catalog-distribute-datastore option').length === 2");
+    await check("an image distribute offers target datastores for the selected node", `
         $('#catalog-distribute-title').text() === 'Distribute image' &&
         $('#catalog-distribute-item').text().includes('ubuntu') &&
-        $('#catalog-distribute-datastore-group').hasClass('d-none') === false`);
-    await evaluate("$('#catalog-distribute-datastore').val('bad-store')");
+        $('#catalog-distribute-datastore-group').hasClass('d-none') === false &&
+        $('#catalog-distribute-datastore option[value=""]').length === 1 &&
+        $('#catalog-distribute-datastore option[value="store-b"]').length === 1 &&
+        $('#catalog-distribute-datastore option[value="store-a"]').length === 0 &&
+        $('#catalog-distribute-datastore').val() === ''`);
+    await evaluate("$('#catalog-distribute-datastore').val('store-b')");
+    await click("#catalog-distribute-submit");
+    {
+        const wanted = (item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/catalog/copy" &&
+            item.body.includes('"datastore":"store-b"');
+        const tally = await waitRequests((items) => items.some(wanted), "image copy POST with datastore");
+        const post = tally.filter(wanted).pop();
+        const payload = JSON.parse(post.body);
+        assert.equal(payload.target, "node-b");
+        assert.equal(payload.datastore, "store-b");
+        assert.equal(payload.groups.length, 1);
+        assert.equal(payload.groups[0].source, "node-a");
+        assert.deepEqual(payload.groups[0].resources, ["images"]);
+        assert.deepEqual(payload.groups[0].names, {images: ["ubuntu"]});
+    }
+    await waitFor("!$('#catalog-distribute-summary').hasClass('d-none')");
+    await click("#catalog-distribute-close");
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') === false");
+    console.log("PASS an image distribute sends the selected target datastore");
+
+    // A server-side rejection (for example the chosen datastore disappearing
+    // between listing and submit) restores the form with the manager message.
+    await click("#catalog-body tr:first-child .table-row-more");
+    await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
+    await click("#catalog-body tr:first-child [data-action=distribute]");
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') && " +
+        "$('#catalog-distribute-datastore option').length === 2");
+    await evaluate("$('#catalog-distribute-datastore')" +
+        ".append(new Option('bad-store', 'bad-store')).val('bad-store')");
     await click("#catalog-distribute-submit");
     await waitFor("!$('#catalog-distribute-error').hasClass('d-none') && " +
         "$('#catalog-distribute-error').text().includes('bad-store does not exist')");
@@ -2070,36 +2113,42 @@ try {
 
     await evaluate("$('#catalog-tabs .devices-tab[data-tab=tasks]').click()");
     await waitFor("$('#catalog-body').text().includes('environment.create') && " +
-        "$('#catalog-body').text().includes('image.download')");
-    await check("the background tasks tab stays row-action free but is selectable", `
+        "$('#catalog-body').text().includes('image.download') && " +
+        "$('#catalog-body').text().includes('cluster.catalog.copy')");
+    await check("the Task Center includes manager tasks and stays row-action free", `
         $('#catalog-head th').last().text() !== 'Actions' &&
         $('#catalog-body .table-row-more').length === 0 &&
         $('#catalog-head th').eq(0).find('#catalog-select-all').length === 1 &&
-        $('#catalog-body .js-select').length === 3 &&
-        $('#catalog-body .js-select:disabled').length === 1`);
+        $('#catalog-body tr').length === 5 &&
+        $('#catalog-body tr').first().text().includes('PolarStar') &&
+        $('#catalog-body .js-select').length === 5 &&
+        $('#catalog-body .js-select:disabled').length === 2`);
     await evaluate("$('#catalog-select-all').prop('checked', true).trigger('change')");
-    await waitFor("$('#catalog-batch-count').text() === '2 selected' && " +
+    await waitFor("$('#catalog-batch-count').text() === '3 selected' && " +
         "!$('#catalog-batch-bar').hasClass('d-none')");
-    await check("select-all skips a task that is still running", `
+    await check("select-all skips the running node and manager tasks", `
         $('#catalog-body .js-select').eq(1).prop('disabled') &&
         $('#catalog-body .js-select').eq(1).prop('checked') === false &&
+        $('#catalog-body .js-select').eq(3).prop('disabled') &&
+        $('#catalog-body .js-select').eq(3).prop('checked') === false &&
         $('[data-batch-action=delete]').prop('disabled') === false`);
     await click("#catalog-batch-buttons [data-batch-action=delete]");
     await waitFor("$('#catalog-remove-modal').hasClass('show')");
     await check("a task batch delete keeps the records-only hint", `
-        $('#catalog-remove-name').text().includes('2 ×') &&
+        $('#catalog-remove-name').text().includes('3 ×') &&
         $('#catalog-remove-hint').text().includes('Only task records are deleted')`);
     await click("#catalog-remove-submit");
     {
         const wanted = (item) => item.method === "DELETE" &&
             (item.path === "/api/v1/nodes/node-a/proxy/api/v1/task/t-1" ||
-                item.path === "/api/v1/nodes/node-b/proxy/api/v1/task/t-3");
-        const tally = await waitRequests((items) => items.filter(wanted).length === 2,
+                item.path === "/api/v1/nodes/node-b/proxy/api/v1/task/t-3" ||
+                item.path === "/api/v1/cluster/tasks/ct-copy-1");
+        const tally = await waitRequests((items) => items.filter(wanted).length === 3,
             "batch task delete");
-        assert.equal(tally.filter(wanted).length, 2);
+        assert.equal(tally.filter(wanted).length, 3);
     }
     await waitFor("$('#catalog-remove-modal').hasClass('show') === false && " +
-        "$('#lightstar-toast').text().includes('2 succeeded, 0 failed')");
+        "$('#lightstar-toast').text().includes('3 succeeded, 0 failed')");
     console.log("PASS finished tasks can be deleted in a batch without touching running ones");
 
     // ---- catalog create + detail dialogs (administrator) -----------------

@@ -238,7 +238,7 @@ delete everything again without touching the Dashboard.
 
 | Capability | What it does | Entry points |
 | --- | --- | --- |
-| Image library | Register an existing qcow2/raw datastore file, detect its format and record its sha256 | `starctl image ...`, `/api/v1/image` |
+| Image library | Register an existing qcow2/raw datastore file, or export a shut-off guest's system disk as a standalone image; detect format and record sha256 | `starctl image ...`, `/api/v1/image`, `/api/v1/instance/{id}/export` |
 | Guest templates | Image, CPU/memory, NIC and initial-user defaults; protected while guests or environments reference it | `starctl template ...`, `/api/v1/template` |
 | Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from node permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`, `node-service`) or the manager-only `cluster-read`/`cluster-write` presets; also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `starctl token ...`, `/api/v1/token` |
 | Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries (process-local cache), wait for SSH | `starctl guest ...`, `/api/v1/instance` |
@@ -349,6 +349,9 @@ starctl image register ubuntu-24.04 --datastore datastore@01 \
   --file ubuntu-24.04-server-cloudimg-amd64.img --os-family ubuntu --user ubuntu
 starctl template create ubuntu --image ubuntu-24.04 --network virbr0 \
   --cpu 2 --mem 2048 --min-disk 10GiB --protected
+
+# when needed: export a prepared, shut-off guest disk as a new image (backing chain flattened)
+starctl image export golden-dev --guest my-dev --os-family ubuntu --user ubuntu
 
 # once per repository: a server-side deploy key (the private half stays on the server)
 starctl secret create gh-deploy

@@ -12,7 +12,7 @@ import (
 
 func (c *commands) image(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, "usage: starctl image register|upload|download|preflight|list|delete ...\n")
+		fmt.Fprint(os.Stderr, "usage: starctl image register|upload|download|preflight|export|list|delete ...\n")
 		return 2
 	}
 	switch args[0] {
@@ -24,6 +24,8 @@ func (c *commands) image(args []string) int {
 		return c.imageDownload(args[1:])
 	case "preflight":
 		return c.imagePreflight(args[1:])
+	case "export":
+		return c.imageExport(args[1:])
 	case "list":
 		return c.imageList()
 	case "delete":
@@ -67,6 +69,41 @@ func (c *commands) imageRegister(args []string) int {
 	if c.json {
 		fmt.Println(string(raw))
 		return 0
+	}
+	return c.printImage(raw)
+}
+
+// imageExport flattens one disk of a shut-off guest into a new catalogue image.
+func (c *commands) imageExport(args []string) int {
+	if len(args) == 0 {
+		return c.missing("image export <name> --guest <id|name>")
+	}
+	name := args[0]
+	fs := flag.NewFlagSet("image export", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	guest := fs.String("guest", "", "")
+	datastore := fs.String("datastore", "", "")
+	file := fs.String("file", "", "")
+	disk := fs.String("disk", "", "")
+	osFamily := fs.String("os-family", "", "")
+	user := fs.String("user", "", "")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return 2
+	}
+	if *guest == "" {
+		return c.missing("image export <name> --guest <id|name>")
+	}
+	body := map[string]string{
+		"name":        name,
+		"datastore":   *datastore,
+		"file":        *file,
+		"disk":        *disk,
+		"osFamily":    *osFamily,
+		"defaultUser": *user,
+	}
+	raw, err := c.client.Post("/api/v1/instance/"+url.PathEscape(*guest)+"/export", body)
+	if err != nil {
+		return c.fail(err)
 	}
 	return c.printImage(raw)
 }

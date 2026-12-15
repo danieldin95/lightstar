@@ -143,6 +143,28 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(body["datastore"], "datastore@01")
             self.assertEqual(body["osFamily"], "ubuntu")
 
+    def test_guest_export_image_body(self):
+        with FakeServer() as srv:
+            srv.route("POST", "/api/v1/instance/golden-vm/export",
+                      (201, {"name": "golden", "datastore": "datastore@01",
+                             "file": "golden.qcow2", "format": "qcow2"}))
+            ls = LightStar(srv.url, token="lst_test")
+            image = ls.guest_export_image("golden-vm", name="golden",
+                                          datastore="datastore@01",
+                                          file="golden.qcow2",
+                                          os_family="ubuntu", user="ubuntu",
+                                          disk="vda")
+            self.assertEqual(image["name"], "golden")
+            call = srv.last()
+            self.assertEqual(call["method"], "POST")
+            body = json.loads(call["body"])
+            self.assertEqual(body["name"], "golden")
+            self.assertEqual(body["datastore"], "datastore@01")
+            self.assertEqual(body["file"], "golden.qcow2")
+            self.assertEqual(body["osFamily"], "ubuntu")
+            self.assertEqual(body["defaultUser"], "ubuntu")
+            self.assertEqual(body["disk"], "vda")
+
     def test_guest_create_start_and_idempotency(self):
         with FakeServer() as srv:
             srv.route("POST", "/api/v1/instance", (201, {"name": "ci-1", "uuid": "u-1"}))
