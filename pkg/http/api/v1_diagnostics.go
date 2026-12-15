@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -171,11 +174,93 @@ func rerunBootstrap(w http.ResponseWriter, dom *compute.Domain, environment sche
 		return
 	}
 	if _, err := dom.GuestExec(command); err != nil {
-		ErrorJson(w, http.StatusConflict, "rerun_bootstrap", err.Error())
-		return
+		if !strings.Contains(strings.ToLower(err.Error()), "guest-exec") {
+			ErrorJson(w, http.StatusConflict, "rerun_bootstrap", err.Error())
+			return
+		}
+		// RHEL-style guests often disable guest-exec but keep the SSH-key
+		// commands enabled. Install an ephemeral key through the agent, then
+		// run the same command over SSH.
+		ip, _, ipErr := guestAddress(dom)
+		if ipErr != nil || ip == "" {
+			ErrorJson(w, http.StatusConflict, "rerun_bootstrap",
+				"guest-exec is disabled and the guest address is unavailable")
+			return
+		}
+		if sshErr := startBootstrapSSH(dom, cfg.User, ip, command); sshErr != nil {
+			ErrorJson(w, http.StatusConflict, "rerun_bootstrap",
+				"guest-exec is disabled; SSH fallback failed: "+sshErr.Error())
+			return
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	ResponseJson(w, map[string]string{"status": "rerunning"})
+}
+
+// startBootstrapSSH runs the bootstrap command asynchronously over SSH using
+// an ephemeral key authorized through qemu-guest-agent. The key is removed
+// from the guest after the command exits.
+func startBootstrapSSH(dom *compute.Domain, user, host, command string) error {
+	dir, err := os.MkdirTemp("", "lightstar-rerun-")
+	if err != nil {
+		return err
+	}
+	cleanupDir := true
+	defer func() {
+		if cleanupDir {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	keyPath := filepath.Join(dir, "id_ed25519")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", keyPath).CombinedOutput(); err != nil {
+		return fmt.Errorf("generate temporary SSH key: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	public, err := os.ReadFile(keyPath + ".pub")
+	if err != nil {
+		return err
+	}
+	key := strings.TrimSpace(string(public))
+	if err := dom.GuestAddSSHKeys(user, []string{key}); err != nil {
+		return fmt.Errorf("install temporary SSH key: %w", err)
+	}
+	cleanupKey := true
+	defer func() {
+		if cleanupKey {
+			_ = dom.GuestRemoveSSHKeys(user, []string{key})
+		}
+	}()
+	check := exec.Command("ssh", append(sshGuestArgs(keyPath, user, host), "true")...)
+	if out, err := check.CombinedOutput(); err != nil {
+		return fmt.Errorf("temporary SSH login failed: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	ssh := exec.Command("ssh", append(sshGuestArgs(keyPath, user, host), "/bin/sh", "-s")...)
+	ssh.Stdin = strings.NewReader(command)
+	if err := ssh.Start(); err != nil {
+		return fmt.Errorf("start SSH bootstrap: %w", err)
+	}
+	cleanupKey = false
+	cleanupDir = false
+	go func() {
+		_ = ssh.Wait()
+		_ = dom.GuestRemoveSSHKeys(user, []string{key})
+		_ = os.RemoveAll(dir)
+	}()
+	return nil
+}
+
+// sshGuestArgs builds the SSH client arguments for the ephemeral rerun key.
+func sshGuestArgs(keyPath, user, host string) []string {
+	return []string{
+		"-i", keyPath,
+		"-F", "/dev/null",
+		"-o", "IdentitiesOnly=yes",
+		"-o", "StrictHostKeyChecking=no",
+		"-o", "UserKnownHostsFile=/dev/null",
+		"-o", "BatchMode=yes",
+		"-o", "ConnectTimeout=10",
+		"-o", "LogLevel=ERROR",
+		user + "@" + host,
+	}
 }
 
 // environmentBootstrapConfig rebuilds the bootstrap inputs of an environment so

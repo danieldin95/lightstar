@@ -1,6 +1,7 @@
 package compute
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -70,4 +71,43 @@ func (d *Domain) GuestExec(command string) (string, error) {
 		return "", libstar.NewErr("guest agent error: %s", strings.TrimSpace(out))
 	}
 	return out, nil
+}
+
+// guestAgentCommand runs one qemu-guest-agent command and turns an agent
+// error object into a Go error.
+func (d *Domain) guestAgentCommand(command string, arguments map[string]interface{}) error {
+	payload, err := json.Marshal(map[string]interface{}{
+		"execute":   command,
+		"arguments": arguments,
+	})
+	if err != nil {
+		return err
+	}
+	out, err := d.run("qemu-agent-command", d.domainRef(), string(payload))
+	if err != nil {
+		return err
+	}
+	if strings.Contains(out, `"error"`) {
+		return libstar.NewErr("guest agent error: %s", strings.TrimSpace(out))
+	}
+	return nil
+}
+
+// GuestAddSSHKeys appends authorized keys for one guest user through
+// qemu-guest-agent. RHEL-style guests often disable guest-exec while keeping
+// the guest-ssh-* commands enabled, so this is the fallback bootstrap path.
+func (d *Domain) GuestAddSSHKeys(username string, keys []string) error {
+	return d.guestAgentCommand("guest-ssh-add-authorized-keys", map[string]interface{}{
+		"username": username,
+		"keys":     keys,
+		"reset":    false,
+	})
+}
+
+// GuestRemoveSSHKeys removes previously added authorized keys for one user.
+func (d *Domain) GuestRemoveSSHKeys(username string, keys []string) error {
+	return d.guestAgentCommand("guest-ssh-remove-authorized-keys", map[string]interface{}{
+		"username": username,
+		"keys":     keys,
+	})
 }
