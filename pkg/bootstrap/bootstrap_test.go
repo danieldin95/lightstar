@@ -611,6 +611,60 @@ func TestRerunScriptClonesMissingCheckout(t *testing.T) {
 	}
 }
 
+// TestRerunScriptBacksUpNonEmptyCheckout covers a stale, non-empty destination
+// without a .git directory: it is moved to a timestamped backup before the
+// clone runs instead of making git clone fail.
+func TestRerunScriptBacksUpNonEmptyCheckout(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	if err := os.Mkdir(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "stale.txt"), []byte("keep"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, "bootstrap.log")
+	script, _, err := renderScript(Config{
+		User: "ubuntu", RepoURL: "https://example.com/repo.git", RepoPath: repo,
+		PostCreate: "echo custom-post-create-ran", LogPath: logPath, Rerun: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The clone is faked, but it recreates the destination like a real clone.
+	shim := `install() { return 0; }
+su() { case "$4" in *"git clone"*) dest=${4##* }; dest=${dest#\'}; dest=${dest%\'}; mkdir -p "$dest";; *) /bin/sh -c "$4";; esac; }
+`
+	cmd := exec.Command("bash", "-euc", shim+script)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("bootstrap script: %v\n%s", err, out)
+	}
+	text, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, transcript, cut := ParseConsole(string(text))
+	if cut || status.State != "done" || status.Stage != "post-create" {
+		t.Fatalf("status = %+v truncated=%v transcript = %q", status, cut, transcript)
+	}
+	if !strings.Contains(transcript, "moved the existing project checkout") ||
+		!strings.Contains(transcript, "custom-post-create-ran") {
+		t.Fatalf("backup + post-create stages missing: %q", transcript)
+	}
+	matches, err := filepath.Glob(repo + ".bak-*")
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("backup directories = %v, %v", matches, err)
+	}
+	kept, err := os.ReadFile(filepath.Join(matches[0], "stale.txt"))
+	if err != nil || string(kept) != "keep" {
+		t.Fatalf("backup did not preserve the old path: %q, %v", kept, err)
+	}
+	if _, err := os.Stat(repo); err != nil {
+		t.Fatalf("clone destination was not recreated: %v", err)
+	}
+}
+
 // runBootstrapScript executes a rendered bootstrap script with the host setup
 // replaced by no-ops, so tests stay off /var/log, the network and root.
 func runBootstrapScript(t *testing.T, script, dir string) string {

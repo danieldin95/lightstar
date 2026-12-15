@@ -1107,3 +1107,14 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 验证：两容器 healthy；10010 `/api/health` 返回 `ab920a68-bootstrap-console`，10011 仍返回 `fc614299-template-multi-nic`；`virsh list --all` 的 10 台客户机（`build-es`、`dpdk-es8.01`、`dpdk-es9.01`、`dpdk-es9.02`、`k8s.1`、`k8s.2`、`ovs-r4`、`ovs-r4-copy`、`ub24.2`、`ubu24.1`）保持原状。
 - 备注：已有客户机（如 `ovs-r4`）的 cloud-init user-data 已烘焙在 seed ISO 中，需要执行 bootstrap rerun（Dashboard 环境/客户机诊断的重新运行引导，`POST /api/v1/environment/{name}/bootstrap/rerun` 或 `/api/v1/instance/{id}/bootstrap/rerun`）或重建环境，才会使用新脚本。
 - 备份/回滚：`/root/polarstar-deploy/20261215-162321/`，另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-162321`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-145021`，`docker tag lightstar:2.1.0-polarstar-20261215-145021 lightstar:2.1.0`，再 force-recreate `lightstar`。
+
+### 11.68 2026-12-15 升级记录：254 节点 → `...-20261215-164554`（bootstrap rerun 克隆前备份已存在目录）
+
+- 问题：bootstrap rerun 时项目 checkout 目录 `/home/root/repo` 已存在但没有 `.git`（或不是完整 checkout），`git clone` 报 `fatal: destination path '/home/root/repo' already exists and is not an empty directory`，`stage=clone` 失败。
+- 修复：`pkg/bootstrap/bootstrap.go` 在 rerun 分支中保留完整 checkout 的复用逻辑（存在 `dest/.git` 时继续复用）；否则如果目标路径存在且非空（包括不是目录的情况），先 `mv` 到 `<dest>.bak-<UTC timestamp>`（同秒冲突时追加 PID），再执行 clone。空目录仍直接 clone。备份保留旧目录内容，不删除数据。
+- 测试：`pkg/bootstrap/bootstrap_test.go` 新增 `TestRerunScriptBacksUpNonEmptyCheckout`，验证非空目录被移动到 `.bak-*`、内容保留且 clone 目标重新创建；原有 rerun 复用/空目录/首次 clone 测试继续通过。`go test ./pkg/bootstrap -count=1` 通过。
+- 主机：254 节点（10010）升级；管理面 `polarstar` 未重启（运行镜像仍为 `20261215-162030`，构建串 `fc614299-template-multi-nic`）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-164554`（id `03e837efc19c`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `dbc36eb6-clone-backup`）。上一节点镜像 `lightstar:2.1.0-polarstar-20261215-162321`（id `291e4e85cd0b`）保留回滚。
+- 构建/部署：`git ls-files` 打包当前工作区到 `/root/lightstar-build-20261215-164554/`；`Dockerfile.deploy` + `--build-arg COMMIT=dbc36eb6-clone-backup`；更新 `/opt/lightstar/docker-compose.yml` 节点 image 后只 force-recreate `lightstar`；升级前节点/管理面任务为空。
+- 验证：两容器 healthy；10010 `/api/health` 返回 `dbc36eb6-clone-backup`，10011 仍返回 `fc614299-template-multi-nic`；`virsh list --all` 的客户机（`build-es`、`dpdk-es8.01`、`dpdk-es9.01`、`dpdk-es9.02`、`k8s.1`、`k8s.2`、`ovs-r4-1`、`ovs-r4-copy`、`ub24.2`、`ubu24.1`）保持原状。
+- 备份/回滚：`/root/polarstar-deploy/20261215-164554/`，另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-164554`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-162321`，`docker tag lightstar:2.1.0-polarstar-20261215-162321 lightstar:2.1.0`，再 force-recreate `lightstar`。

@@ -433,6 +433,17 @@ else console=; fi`,
 		}
 		return clone
 	}
+	backupExisting := func(dest, label string) []string {
+		quoted := shellQuote(dest)
+		return []string{
+			"if [ -e " + quoted + " ] && { [ ! -d " + quoted + " ] || [ -n \"$(ls -A " + quoted + " 2>/dev/null)\" ]; }; then",
+			"backup=" + quoted + ".bak-$(date -u +%Y%m%dT%H%M%SZ)",
+			`if [ -e "$backup" ]; then backup="$backup-$$"; fi`,
+			"mv " + quoted + ` "$backup"`,
+			`echo "bootstrap: moved the existing ` + label + ` checkout to $backup"`,
+			"fi",
+		}
+	}
 	cloneBlock := func(stage, url, ref, dest, gitEnv, label string) []string {
 		lines := []string{"mark " + stage + " running"}
 		command := cloneCommand(url, ref, dest, gitEnv)
@@ -443,9 +454,9 @@ else console=; fi`,
 			lines = append(lines,
 				"if [ -d "+shellQuote(path.Join(dest, ".git"))+" ]; then",
 				`echo "bootstrap: reusing the existing `+label+` checkout"`,
-				"else",
-				command,
-				"fi")
+				"else")
+			lines = append(lines, backupExisting(dest, label)...)
+			lines = append(lines, command, "fi")
 		} else {
 			lines = append(lines, command)
 		}
