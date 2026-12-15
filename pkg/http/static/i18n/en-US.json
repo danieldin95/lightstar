@@ -1060,6 +1060,7 @@
   "create environment": "Create environment",
   "auto select node": "Auto-select node",
   "environment create queued": "Environment creation queued · task {task}",
+  "environment clone queued": "Environment clone queued · task {task}",
   "creating": "creating",
   "deleting": "deleting",
   "task": "Task",

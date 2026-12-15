@@ -1055,3 +1055,23 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署：`docker tag lightstar:2.1.0-polarstar-20261215-142557 lightstar:2.1.0`；只 force-recreate `polarstar`，节点 compose 未改；升级前 manager 无 pending/running 任务。
 - 验证：两容器 healthy；10010 `/api/health` 仍返回 `1b14c7ee-template-disk-gib`，10011 返回 `7ca87e86-task-details`；10011 线上 `polarstar-catalog.js`、`zh-CN.json` 的 sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含 manager 任务详情字段、进度条、条目列表与无操作按钮断言）。
 - 备份/回滚：`/root/polarstar-deploy/20261215-142557/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`）。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-141503 lightstar:2.1.0`，再 force-recreate `polarstar`。
+
+### 11.63 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-145021`（客户机 CPU 模式默认 host-passthrough）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-145021`（id `3b77f1c62e15`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `3a08791e-cpu-compat`）。上一节点 `lightstar:2.1.0-polarstar-20261215-141503`（id `4c24abec7a78`）、上一管理面 `lightstar:2.1.0-polarstar-20261215-142557`（id `b32cf0c150fa`）保留回滚。
+- 内容：`Instance2XML` 在调用方未指定 `cpuMode` 时不再省略 `<cpu>`，默认 `mode='host-passthrough'`（同时保留显式指定的 `host-model` 等模式），使客户机可继承宿主机的 x86-64-v2 指令集，避免 EL9 镜像因 glibc `CPU does not support x86-64-v2` 导致 PID 1 退出、内核 panic；所有创建路径（v1/旧版实例接口、集群节点、PolarStar 环境、模板实例化）统一受益。新增 `TestInstance2XMLCpuMode` 覆盖默认值与显式值。254 宿主机为 Dell R710 / Xeon X5650，`/proc/cpuinfo` 含 `cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3`，满足 v2 基线。
+- 构建：`git ls-files` 加新增 `pkg/http/api/instance_cpu_test.go` 打包到 `/root/lightstar-build-20261215-145021/`，`Dockerfile.deploy` + `--build-arg COMMIT=3a08791e-cpu-compat --build-arg DATE=2026-12-15T06:50:36+0000`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-145021 lightstar:2.1.0`；`/opt/lightstar/docker-compose.yml` 节点 image 指到新 tag 后 `docker compose -f docker-compose.yml -f docker-compose.polarstar.yml up -d --force-recreate lightstar polarstar`。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`3a08791e-cpu-compat`，`/ui/login` 均 200；manager 日志 `cluster probe node-250/node-254 recovered`；升级前后 `dpdk-es9.01`、`ub24.2`、`ovs-r2` 保持 running，其余关机客户机未变；本地 `go test ./pkg/http/api -count=1` 通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-145021/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-145021`。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-142557 lightstar:2.1.0`，恢复该目录 `docker-compose.yml`（节点镜像指回 `lightstar:2.1.0-polarstar-20261215-141503`），再 force-recreate `lightstar polarstar`。
+
+### 11.64 2026-12-15 升级记录：254 管理面 → `...-20261215-155938`（PolarStar 环境复制）
+
+- 主机：254 管理面（10011）；节点 `lightstar` 为 `lightstar:2.1.0-polarstar-20261215-145021`（构建串 `3a08791e-cpu-compat`），本次未重启；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-155938`（id `f401615b767c`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `3a08791e-env-clone`）。上一管理面 `lightstar:2.1.0-polarstar-20261215-145021`（id `3b77f1c62e15`）保留回滚。
+- 内容：PolarStar Environments 的受管环境在列表详情弹窗与详情页提供 **复制环境** 按钮（`cluster:rw` 或管理员）：弹窗显示源环境名并预填 `<name>-copy`，只需填写新名称后调用 `POST /api/v1/cluster/environments/{name}/clone`，由 backend 在同一节点复制模板、项目、克隆方式、部署密钥与 SSH 公钥并排队为 manager `ct-` 任务；成功后提示 `Environment clone queued · task <id>` 并刷新列表；节点本地环境不显示复制入口；只读会话无写入口。新增 i18n `environment clone queued`。
+- 构建：`git ls-files` 打包当前工作区到 `/root/lightstar-build-20261215-155938/`，`Dockerfile.deploy` + `--build-arg COMMIT=3a08791e-env-clone`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-155938 lightstar:2.1.0`；只 force-recreate `polarstar`，节点 compose 未改；升级前 manager 无 pending/running 任务。
+- 验证：两容器 healthy；10010 `/api/health` 返回节点构建串 `3a08791e-cpu-compat`，10011 返回 `3a08791e-env-clone`；10011 线上 `polarstar-environments.js`、`zh-CN.json` 的 sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含详情弹窗复制入口、默认副本名、提交新名称与排队任务提示断言）。
+- 备份/回滚：`/root/polarstar-deploy/20261215-155938/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`）。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-145021 lightstar:2.1.0`，再 force-recreate `polarstar`。

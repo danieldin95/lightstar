@@ -255,6 +255,13 @@ const server = createServer(async (req, res) => {
         reply(res, {taskId: "ct-env-1", name: payload.name, state: "pending"}, 202);
         return;
     }
+    if (req.method === "POST" && pathname.startsWith("/api/v1/cluster/environments/") &&
+        pathname.endsWith("/clone")) {
+        const source = decodeURIComponent(pathname.split("/")[5] || "");
+        const payload = JSON.parse(body || "{}");
+        reply(res, {taskId: "ct-clone-1", name: payload.name, source, state: "pending"}, 202);
+        return;
+    }
     if (req.method === "POST" && pathname.startsWith("/api/v1/nodes/") &&
         pathname.endsWith("/proxy/api/v1/environment/preflight")) {
         const node = decodeURIComponent(pathname.split("/")[4] || "");
@@ -1670,6 +1677,29 @@ try {
         $('#env-actions [data-action=delete]').length === 1`);
     await evaluate("location.hash = '#/environments'");
     await waitFor("$('#table-body .js-environment-detail').length === 2");
+    await click('#table-body tr[data-name="env-1"] .js-environment-detail');
+    await waitFor("$('#environment-detail-modal').hasClass('show')");
+    await check("managed environment details offer clone", `
+        $('#environment-detail-modal [data-detail-action=clone]').length === 1`);
+    await click("#environment-detail-modal [data-detail-action=clone]");
+    await waitFor("$('#environment-clone-modal').hasClass('show') && " +
+        "$('#env-clone-name').val() === 'env-1-copy'");
+    await check("the environment clone dialog names the source and defaults the copy", `
+        $('#env-clone-source').val() === 'env-1' &&
+        $('#env-clone-name').val() === 'env-1-copy'`);
+    await evaluate("$('#env-clone-name').val('env-1-copy2')");
+    await click("#environment-clone-submit");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/environments/env-1/clone"), "environment clone");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/environments/env-1/clone");
+        assert.deepEqual(JSON.parse(post.body), {name: "env-1-copy2"});
+    }
+    await waitFor("$('#environment-clone-modal').hasClass('show') === false");
+    await waitFor(`${toastText}.includes('Environment clone queued') && ` +
+        `${toastText}.includes('ct-clone-1')`);
+    console.log("PASS environment clone posts a new name as a manager task");
     await click('#table-body tr[data-name="env-1"] .js-environment-detail');
     await waitFor("$('#environment-detail-modal').hasClass('show')");
     await click("#environment-detail-modal [data-detail-action=delete]");

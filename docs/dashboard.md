@@ -795,9 +795,11 @@ with **Delete**: only manager-owned environments that are not creating or
 deleting are eligible, so node-local rows are skipped. The batch asks once and
 deletes each eligible managed environment sequentially, reporting created /
 skipped / failed counts and clearing the selection afterwards. A read-only
-session sees the same rows without selection or batch controls. Copying an
-environment definition is available from the API/CLI
-(`POST /api/v1/cluster/environments/{name}/clone`), not from this page.
+session sees the same rows without selection or batch controls. Managed
+environments also offer **Clone environment** in the detail dialog and on the
+detail page: the dialog asks for a new name and submits a manager `ct-` task
+that copies the template, project, clone mode, deploy key and SSH keys from the
+source (`POST /api/v1/cluster/environments/{name}/clone`).
 
 The detail dialog shows the state and owner, the cluster task, template and
 clone mode, the instance link, the project definition and a **Members** table

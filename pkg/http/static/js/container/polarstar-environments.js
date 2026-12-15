@@ -263,6 +263,119 @@ class EnvironmentPage extends PolarStarPage {
             });
         });
     }
+
+    cloneModalHTML() {
+        return `
+        <div id="environment-clone-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered" role="document">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title">{{'clone environment' | i}}</h5>
+                        <button type="button" class="close" data-dismiss="modal"
+                                aria-label="{{'close' | i}}"><span aria-hidden="true">&times;</span></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="alert alert-danger d-none py-2" role="alert" data-clone-error></div>
+                        <div class="form-group">
+                            <label for="env-clone-source">{{'source' | i}}</label>
+                            <input id="env-clone-source" type="text"
+                                   class="form-control form-control-sm" readonly>
+                        </div>
+                        <div class="form-group mb-0">
+                            <label for="env-clone-name">{{'environment name' | i}}</label>
+                            <input id="env-clone-name" type="text" name="name"
+                                   class="form-control form-control-sm" autocomplete="off"
+                                   placeholder="env-copy">
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" name="cancel-btn" class="btn btn-outline-dark btn-sm"
+                                data-dismiss="modal">{{'cancel' | i}}</button>
+                        <button type="button" id="environment-clone-submit" name="finish-btn"
+                                class="btn btn-outline-success btn-sm">{{'clone environment' | i}}</button>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+    }
+
+    bindCloneModal() {
+        if (!this.writer) {
+            return;
+        }
+        const cloneModal = this.formModal("#environment-clone-modal");
+        if (!cloneModal.length) {
+            return;
+        }
+        this.bindFormDismiss(cloneModal);
+        cloneModal.find("#environment-clone-submit")
+            .off("click.polarstar").on("click.polarstar", () => this.submitClone());
+        cloneModal.find("#env-clone-name")
+            .off("keydown.polarstar").on("keydown.polarstar", (e) => {
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    this.submitClone();
+                }
+            });
+        cloneModal.off("hidden.bs.modal.polarstar").on("hidden.bs.modal.polarstar", () => {
+            this.cloneSource = "";
+            cloneModal.find("[data-clone-error]").addClass("d-none").text("");
+        });
+    }
+
+    // openClone copies a managed environment definition into a second manager
+    // task on the same node. Only a new name is requested; the backend copies
+    // template, project, clone mode, deploy key and SSH keys from the source.
+    openClone(item) {
+        if (!this.writer || !item || !item.managed) {
+            return;
+        }
+        const modal = this.formModal("#environment-clone-modal");
+        if (!modal.length) {
+            return;
+        }
+        this.cloneSource = item.name;
+        modal.find("[data-clone-error]").addClass("d-none").text("");
+        modal.find("#env-clone-source").val(item.name);
+        modal.find("#env-clone-name").val(`${item.name}-copy`);
+        this.setFormBusy("#environment-clone-modal", false);
+        this.openModal(modal);
+        modal.find("#env-clone-name").trigger("focus").select();
+    }
+
+    submitClone() {
+        if (!this.cloneSource || this.isFormBusy("#environment-clone-modal")) {
+            return;
+        }
+        const modal = this.formModal("#environment-clone-modal");
+        const name = String(modal.find("#env-clone-name").val() || "").trim();
+        const errorBox = modal.find("[data-clone-error]");
+        errorBox.addClass("d-none").text("");
+        if (!name) {
+            errorBox.removeClass("d-none").text(I18N.i("environment name required"));
+            return;
+        }
+        this.setFormBusy("#environment-clone-modal", true);
+        this.api.cloneEnvironment(this.cloneSource, name, (resp) => {
+            if (!this.alive) {
+                return;
+            }
+            this.setFormBusy("#environment-clone-modal", false);
+            this.closeForm("#environment-clone-modal");
+            resp = resp || {};
+            const taskID = resp.taskId ? String(resp.taskId) : "";
+            Alert.success(this.api.tasks,
+                I18N.i("environment clone queued").replace("{task}", taskID || "—"));
+            document.dispatchEvent(new Event("polarstar:stats"));
+            this.refresh();
+        }, (err) => {
+            if (!this.alive) {
+                return;
+            }
+            this.setFormBusy("#environment-clone-modal", false);
+            errorBox.removeClass("d-none").text(this.reason(err));
+        });
+    }
 }
 
 // Automation environments aggregated across nodes: a guest template plus a git
@@ -308,8 +421,10 @@ export class Environments extends EnvironmentPage {
         const create = this.writer
             ? '<div id="create-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>'
             : "";
+        const clone = this.writer ? this.cloneModalHTML() : "";
         return `
         <div id="environment-detail-host"></div>
+        ${clone}
         ${create}`;
     }
 
@@ -331,6 +446,7 @@ export class Environments extends EnvironmentPage {
         }
         this.renderCreate();
         $(this.id("#create")).off("click").on("click", () => this.openCreate());
+        this.bindCloneModal();
     }
 
     destroy() {
@@ -460,7 +576,8 @@ export class Environments extends EnvironmentPage {
             return;
         }
         const canDelete = this.writer && item.managed;
-        host.html(this.detailModalHTML(item, canDelete));
+        const canClone = this.writer && item.managed;
+        host.html(this.detailModalHTML(item, canDelete, canClone));
         const modal = host.children();
         modal.one("hidden.bs.modal", () => {
             modal.remove();
@@ -469,6 +586,14 @@ export class Environments extends EnvironmentPage {
             }
         });
         this.bindFormDismiss(modal);
+        modal.find("[data-detail-action=clone]").one("click", () => {
+            modal.one("hidden.bs.modal", () => {
+                if (this.alive) {
+                    this.openClone(item);
+                }
+            });
+            hideModal(modal);
+        });
         modal.find("[data-detail-action=delete]").one("click", () => {
             modal.one("hidden.bs.modal", () => {
                 if (this.alive) {
@@ -481,7 +606,7 @@ export class Environments extends EnvironmentPage {
         this.loadTask(item.taskID, modal.find("[data-environment-task-state]"));
     }
 
-    detailModalHTML(item, canDelete) {
+    detailModalHTML(item, canDelete, canClone) {
         const facts = [
             {label: "node", value: item.node},
             {label: "name", value: item.name},
@@ -537,8 +662,15 @@ export class Environments extends EnvironmentPage {
                         {{/if}}
                     </div>
                     <div class="modal-footer">
+                        {{if canClone}}
+                        <button type="button" class="btn btn-outline-info btn-sm{{if !canDelete}} mr-auto{{/if}}"
+                                data-detail-action="clone">
+                            <i class="bi bi-files" aria-hidden="true"></i>{{'clone environment' | i}}
+                        </button>
+                        {{/if}}
                         {{if canDelete}}
-                        <button type="button" class="btn btn-outline-danger btn-sm mr-auto" data-detail-action="delete">
+                        <button type="button" class="btn btn-outline-danger btn-sm{{if !canClone}} mr-auto{{/if}}"
+                                data-detail-action="delete">
                             <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
                         </button>
                         {{/if}}
@@ -547,7 +679,7 @@ export class Environments extends EnvironmentPage {
                     </div>
                 </div>
             </div>
-        </div>`, {...item, canDelete, facts});
+        </div>`, {...item, canDelete, canClone, facts});
     }
 
     // ---- create dialog ----------------------------------------------------
@@ -1273,6 +1405,7 @@ export class EnvironmentDetail extends EnvironmentPage {
     loading() {
         this.title(I18N.i("environment details"));
         $(this.id("#refresh")).off("click").on("click", () => this.refresh());
+        this.bindCloneModal();
         this.refresh();
     }
 
@@ -1307,6 +1440,7 @@ export class EnvironmentDetail extends EnvironmentPage {
             <div id="env-body" class="card-body"></div>
         </div>
         <div id="confirm-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
+        ${this.writer ? this.cloneModalHTML() : ""}
         </div>`, {name: this.name});
     }
 
@@ -1358,6 +1492,11 @@ export class EnvironmentDetail extends EnvironmentPage {
         return `
         <div class="row card-body-hdl">
             ${this.writer ? `<div id="env-actions" class="col-auto mr-auto">
+                {{if managed}}
+                <button data-action="clone" type="button" class="btn btn-outline-info btn-sm">
+                    <i class="bi bi-files" aria-hidden="true"></i>{{'clone environment' | i}}
+                </button>
+                {{/if}}
                 <button data-action="delete" type="button" class="btn btn-outline-danger btn-sm">
                     <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
                 </button>
@@ -1456,7 +1595,12 @@ export class EnvironmentDetail extends EnvironmentPage {
     }
 
     onAction(button) {
-        if (String(button.attr("data-action") || "") !== "delete") {
+        const action = String(button.attr("data-action") || "");
+        if (action === "clone") {
+            this.openClone(this.view);
+            return;
+        }
+        if (action !== "delete") {
             return;
         }
         const name = this.view ? (this.view.name || this.name) : this.name;

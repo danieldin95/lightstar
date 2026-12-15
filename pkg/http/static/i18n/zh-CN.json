@@ -1060,6 +1060,7 @@
   "create environment": "创建环境",
   "auto select node": "自动选择节点",
   "environment create queued": "环境创建已排队 · 任务 {task}",
+  "environment clone queued": "环境复制已排队 · 任务 {task}",
   "creating": "创建中",
   "deleting": "删除中",
   "task": "任务",
