@@ -571,7 +571,9 @@ const server = createServer(async (req, res) => {
     case "/api/v1/cluster/tasks":
         reply(res, {items: [
             {id: "ct-copy-1", op: "cluster.catalog.copy", target: "node-a -> node-b",
-                state: "done", progress: 100, createdAt: "2026-12-13T10:30:00+08:00"},
+                state: "done", progress: 100, user: "admin", stage: "done",
+                createdAt: "2026-12-13T10:30:00+08:00", startedAt: "2026-12-13T10:30:01+08:00",
+                finishedAt: "2026-12-13T10:30:05+08:00", items: ["image/escore: created"]},
             {id: "ct-env-1", op: "cluster.environment.create", target: "env-1",
                 state: "running", progress: 50, createdAt: "2026-12-13T10:40:00+08:00"},
         ], total: 2});
@@ -2151,6 +2153,21 @@ try {
         $('#catalog-body tr').first().text().includes('PolarStar') &&
         $('#catalog-body .js-select').length === 5 &&
         $('#catalog-body .js-select:disabled').length === 2`);
+    await click("#catalog-body tr:first-child .js-catalog-detail");
+    await waitFor("$('#catalog-detail-modal').hasClass('show') && " +
+        "$('#catalog-detail-body').text().includes('cluster.catalog.copy')");
+    await check("task detail shows the full manager task record", `
+        $('#catalog-detail-title').text() === 'Task details' &&
+        $('#catalog-detail-body').text().includes('Task ID') &&
+        $('#catalog-detail-body').text().includes('ct-copy-1') &&
+        $('#catalog-detail-body').text().includes('admin') &&
+        $('#catalog-detail-body').text().includes('node-a -> node-b') &&
+        $('#catalog-detail-body').text().includes('image/escore: created') &&
+        $('#catalog-detail-body').text().includes('100%') &&
+        $('#catalog-detail-body .progress-bar').attr('style').includes('100%') &&
+        $('#catalog-detail-actions').text() === ''`);
+    await click("#catalog-detail-close");
+    await waitFor("!$('#catalog-detail-modal').hasClass('show')");
     await evaluate("$('#catalog-select-all').prop('checked', true).trigger('change')");
     await waitFor("$('#catalog-batch-count').text() === '3 selected' && " +
         "!$('#catalog-batch-bar').hasClass('d-none')");

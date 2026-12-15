@@ -73,6 +73,7 @@ const CATALOG_DETAIL = {
     templates: "template details",
     images: "image details",
     secrets: "deploy key details",
+    tasks: "task details",
 };
 
 // Task stages are the manager's resource pass names plus "done"; unknown
@@ -184,7 +185,10 @@ export class Catalog extends Container {
             .on("click.polarstar", ".js-catalog-detail", (e) => {
                 e.preventDefault();
                 const row = $(e.currentTarget).closest("tr");
-                this.openDetail(String(row.attr("data-node") || ""), String(row.attr("data-name") || ""));
+                const key = this.tab === "tasks"
+                    ? String(row.attr("data-id") || "")
+                    : String(row.attr("data-name") || "");
+                this.openDetail(String(row.attr("data-node") || ""), key);
             });
         $(this.id("#catalog-detail-host"))
             .off("click.polarstar", "#catalog-detail-close")
@@ -1438,19 +1442,20 @@ export class Catalog extends Container {
     // (image sha256/osFamily, template interfaces, deploy key public key), so
     // opening a detail needs no extra request and works for a read-only guest.
 
-    detailItemFor(node, name) {
+    detailItemFor(node, key) {
+        const byId = this.tab === "tasks";
         return this.items.find((item) => String((item && item.node) || "") === node &&
-            String((item && item.name) || "") === name) || null;
+            String((item && (byId ? item.id : item.name)) || "") === key) || null;
     }
 
     // A fresh modal element per open avoids Bootstrap 4's stale transition
     // state when one detail is opened right after another was closed (the
     // pending hide of the old element cannot hide the new one).
-    openDetail(node, name) {
-        if (!this.detailable() || !node || !name) {
+    openDetail(node, key) {
+        if (!this.detailable() || !node || !key) {
             return;
         }
-        const item = this.detailItemFor(node, name);
+        const item = this.detailItemFor(node, key);
         if (!item) {
             return;
         }
@@ -1551,6 +1556,9 @@ export class Catalog extends Container {
     }
 
     detailHTML(item) {
+        if (this.tab === "tasks") {
+            return this.taskDetailHTML(item);
+        }
         const rows = this.detailRows(item).map(([label, value]) => {
             const text = String(value == null || value === "" ? "—" : value);
             const code = ["sha256", "fingerprint", "public key", "file"].indexOf(label) >= 0;
@@ -1560,7 +1568,57 @@ export class Catalog extends Container {
         return `<dl class="row mb-0">${rows}</dl>`;
     }
 
+    taskDetailHTML(item) {
+        const state = String(item.state || "").toLowerCase();
+        const stateKey = `task state ${state}`;
+        const stateLabel = state ? (I18N.i(stateKey) === stateKey ? String(item.state) : I18N.i(stateKey)) : "—";
+        const progress = Math.max(0, Math.min(100, Number(item.progress) || 0));
+        const tone = state === "failed" ? "bg-danger" : state === "done" ? "bg-success" : "bg-info";
+        const fields = [
+            ["node", item.node],
+            ["task id", item.id],
+            ["operation", item.op],
+            ["task target", item.target],
+            ["state", stateLabel],
+            ["task stage", item.stage],
+            ["user", item.user],
+            ["created at", this.timestamp(item.createdAt)],
+            ["task started", this.timestamp(item.startedAt)],
+            ["finished", this.timestamp(item.finishedAt)],
+            ["error code", item.errorCode],
+        ].map(([label, value]) => {
+            const text = String(value == null || value === "" ? "—" : value);
+            return `<dt class="col-sm-4">${escapeHtml(I18N.i(label))}</dt>
+                <dd class="col-sm-8" style="word-break:break-all">${escapeHtml(text)}</dd>`;
+        }).join("");
+        const items = Array.isArray(item.items) ? item.items : [];
+        const list = items.length
+            ? `<ul class="mb-0">${items.map((value) => `<li style="word-break:break-all">${escapeHtml(String(value))}</li>`).join("")}</ul>`
+            : `<p class="text-muted mb-0">${escapeHtml(I18N.i("task no items"))}</p>`;
+        const failure = item.error || item.errorCode
+            ? `<div class="alert alert-danger" role="alert">
+                    <strong>${escapeHtml(I18N.i("task failure reason"))}</strong>
+                    ${item.error ? `<div style="white-space:pre-wrap">${escapeHtml(String(item.error))}</div>` : ""}
+                    ${item.errorCode ? `<code>${escapeHtml(String(item.errorCode))}</code>` : ""}
+               </div>`
+            : "";
+        return `<dl class="row mb-2">${fields}</dl>
+            <div class="mb-3">
+                <div class="progress" style="height:8px" role="progressbar" aria-valuenow="${progress}"
+                     aria-valuemin="0" aria-valuemax="100" aria-label="${escapeAttr(I18N.i("progress"))}">
+                    <div class="progress-bar ${tone}" style="width:${progress}%"></div>
+                </div>
+                <small class="text-muted">${escapeHtml(I18N.i("progress"))}: ${progress}%</small>
+            </div>
+            ${failure}
+            <h6>${escapeHtml(I18N.i("task items"))} (${items.length})</h6>
+            ${list}`;
+    }
+
     detailActionsHTML(item) {
+        if (this.tab === "tasks") {
+            return "";
+        }
         const actions = [];
         if (this.tab === "images") {
             actions.push(`<a class="btn btn-outline-dark btn-sm" data-detail-action="download"
@@ -2321,7 +2379,7 @@ export class Catalog extends Container {
         if (this.selectable() || detail) {
             identities.push(` data-node="${escapeAttr(item && item.node)}"`);
         }
-        if (this.selectable() && this.tab === "tasks") {
+        if (this.tab === "tasks" && (this.selectable() || detail)) {
             identities.push(` data-id="${escapeAttr(item && item.id)}" data-state="${escapeAttr(item && item.state)}"`);
         } else if (detail || this.selectable()) {
             identities.push(` data-name="${escapeAttr(item && item.name)}"`);

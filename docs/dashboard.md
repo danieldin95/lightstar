@@ -819,7 +819,7 @@ search box filters the current tab and a refresh button reloads it.
 | Guest Templates | node, name, image, version, vCPU, memory, protected |
 | Image Library | node, name, datastore, file, format, size |
 | Deploy Keys | node, name, type, fingerprint, created |
-| Task Center | node, ID, operation, target, state, progress, created |
+| Task Center | node, ID, operation, target, state, progress, created; click the ID for the full task detail (stage, timestamps, error/errorCode, item list, progress bar) |
 
 A cluster writer (`cluster:rw` or an administrator) also gets a selection
 column, a per-page select-all and a batch bar:

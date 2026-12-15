@@ -1045,3 +1045,13 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署：`docker tag lightstar:2.1.0-polarstar-20261215-141503 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`（升级前 manager 无 pending/running 任务）。
 - 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `1b14c7ee-template-disk-gib`；10010 线上 `templatespage.js` 与 10011 线上 `polarstar-catalog.js` 的 sha256 与工作区一致；浏览器实测节点 Dashboard 创建模板对话框 `minDiskUnit` 默认 `GiB`，选项为 `GiB/MiB/TiB`，磁盘值 `10`；升级前后 `dpdk-es9.01`、`ub24.2`、`ovs-case` 保持 running，其余关机客户机未变；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过。
 - 备份/回滚：`/root/polarstar-deploy/20261215-141503/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-141503`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-135106`，`docker tag lightstar:2.1.0-polarstar-20261215-135106 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
+
+### 11.62 2026-12-15 升级记录：254 管理面 → `...-20261215-142557`（PolarStar 任务详情）
+
+- 主机：254 管理面（10011）；节点 `lightstar` 仍为 `lightstar:2.1.0-polarstar-20261215-141503`，未重启；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-142557`（id `b32cf0c150fa`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `7ca87e86-task-details`）。上一管理面 `lightstar:2.1.0-polarstar-20261215-141503`（id `4c24abec7a78`）保留回滚。
+- 内容：Catalog **任务中心** 的任务 ID 可点击打开只读任务详情弹窗，展示节点、任务 ID、操作、目标、状态（本地化）、阶段、用户、创建/开始/完成时间、错误码、进度条、失败原因和任务条目列表（节点任务与 manager `ct-` 任务共用）；任务详情不显示分发/删除操作按钮；聚合列表已含完整 Task 字段，无需额外请求，只读会话同样可查看。i18n 新增 `task items`、`task no items`、`error code`。
+- 构建：`git ls-files` 打包当前工作区到 `/root/lightstar-build-20261215-142557/`，`Dockerfile.deploy` + `--build-arg COMMIT=7ca87e86-task-details`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-142557 lightstar:2.1.0`；只 force-recreate `polarstar`，节点 compose 未改；升级前 manager 无 pending/running 任务。
+- 验证：两容器 healthy；10010 `/api/health` 仍返回 `1b14c7ee-template-disk-gib`，10011 返回 `7ca87e86-task-details`；10011 线上 `polarstar-catalog.js`、`zh-CN.json` 的 sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含 manager 任务详情字段、进度条、条目列表与无操作按钮断言）。
+- 备份/回滚：`/root/polarstar-deploy/20261215-142557/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`）。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-141503 lightstar:2.1.0`，再 force-recreate `polarstar`。
