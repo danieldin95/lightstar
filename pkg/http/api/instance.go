@@ -237,12 +237,19 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 		Acpi: &compute.ACPIXML{},
 		Pae:  &compute.PaeXML{},
 	}
-	// cpu and memory
-	if conf.CpuMode != "" {
-		dom.CPU = compute.CPUXML{
-			Mode:  conf.CpuMode,
-			Check: "full",
-		}
+	// cpu and memory. A domain without <cpu> gets QEMU's default qemu64 model,
+	// which lacks the x86-64-v2 baseline required by EL9 userspace: glibc
+	// aborts init with "CPU does not support x86-64-v2" and the kernel panics
+	// on the dead PID 1. Default to host-passthrough, matching the Dashboard
+	// and starctl, whenever the caller did not pick a mode explicitly.
+	cpuMode := strings.TrimSpace(conf.CpuMode)
+	if cpuMode == "" {
+		cpuMode = "host-passthrough"
+	}
+	conf.CpuMode = cpuMode
+	dom.CPU = compute.CPUXML{
+		Mode:  cpuMode,
+		Check: "full",
 	}
 	dom.VCPU = compute.VCPUXML{
 		Placement: "static",
