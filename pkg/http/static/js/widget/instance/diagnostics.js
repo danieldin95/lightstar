@@ -332,12 +332,21 @@ export class DiagnosticsWid extends Widget {
         }
         const api = this.facts();
         const done = () => {
+            this.pane("verdict").find("[data-rerun-error]").remove();
             this.rerunning = true;
             this.rerunSeen = false;
             this.pollRerun(0);
         };
         const fail = (e, reason) => {
             this.rerunning = false;
+            const message = `${I18N.i("rerun bootstrap failed")}: ${reason || ""}`;
+            const pane = this.pane("verdict");
+            pane.find("[data-rerun-error]").remove();
+            pane.prepend(`<div class="alert alert-danger py-2 px-3" role="alert" data-rerun-error>
+                    ${this.esc(message)}
+                </div>`);
+            this.status(message);
+            btn.prop("disabled", false).text(I18N.i("rerun bootstrap"));
             this.fail(e, reason);
         };
         btn.prop("disabled", true);

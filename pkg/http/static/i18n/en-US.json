@@ -895,6 +895,7 @@
   "expand navigation": "Expand navigation",
   "clone environment": "Clone environment",
   "rerun bootstrap": "Rerun bootstrap",
+  "rerun bootstrap failed": "Rerun bootstrap failed",
   "rerunning": "Rerunning…",
   "access tokens": "Access Tokens",
   "access token": "Access token",

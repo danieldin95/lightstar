@@ -489,10 +489,11 @@ The **Diagnostics** action opens the environment-facts dialog with four tabs:
   and a healthy project environment offers the same action so its setup can be
   re-run on demand: the server rebuilds the first-boot script from the
   environment spec, stages the deploy key again and runs it through the guest
-  agent (images that disable qemu-guest-agent `guest-exec` fall back to an
-  ephemeral SSH key installed through `guest-ssh-add-authorized-keys` and an
-  SSH shell), reusing an existing checkout and publishing the same console
-  markers so the verdict and the bootstrap log follow the rerun.
+  agent, reusing an existing checkout and publishing the same console markers
+  so the verdict and the bootstrap log follow the rerun. If the image disables
+  qemu-guest-agent `guest-exec`, the action does not fall back to SSH: the
+  server returns `409 guest_exec_disabled` and the Diagnostics dialog shows the
+  reason in the verdict pane and its status line.
 - **Logs**: the serial and bootstrap transcripts with size, SHA-256 and update
   time; view them inline or download them. Guest output is rendered as text.
 - **Drift**: the structured difference between the persistent and live domain,

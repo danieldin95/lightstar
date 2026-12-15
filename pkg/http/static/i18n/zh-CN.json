@@ -895,6 +895,7 @@
   "expand navigation": "展开导航",
   "clone environment": "复制环境",
   "rerun bootstrap": "重新引导",
+  "rerun bootstrap failed": "重新引导失败",
   "rerunning": "重新引导中…",
   "access tokens": "访问令牌",
   "access token": "访问令牌",
