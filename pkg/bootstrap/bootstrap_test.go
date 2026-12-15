@@ -59,7 +59,7 @@ func TestUserDataIncludesDeployKeyAndClone(t *testing.T) {
 		"--branch", "main", "make setup", "known_hosts",
 		"StrictHostKeyChecking=yes", "trap", "rm -f", "/home/ubuntu/.ssh/lightstar_deploy_key",
 		DefaultLogPath, ConsoleMarker + " start", "mark clone running", "mark post-create running",
-		"/dev/ttyS0", "exec > >(tee -a ", ">/dev/null", StagingDir,
+		"/dev/ttyS0", "while IFS= read -r line", "2>/dev/null || true", ">/dev/null", StagingDir,
 	} {
 		if !strings.Contains(flat, want) {
 			t.Fatalf("user-data missing %q:\n%s", want, flat)

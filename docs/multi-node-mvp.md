@@ -1096,3 +1096,14 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署：`docker tag lightstar:2.1.0-polarstar-20261215-162030 lightstar:2.1.0`；只 force-recreate `polarstar`，节点 compose 未改；升级前 manager 无 pending/running 任务。
 - 验证：两容器 healthy；10010 `/api/health` 返回 `3a08791e-cpu-compat`，10011 返回 `fc614299-template-multi-nic`；10011 线上 `polarstar-catalog.js` sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含默认单网卡行、添加第二行 `br1` 与提交两个 `virtio` 接口断言）。
 - 备份/回滚：`/root/polarstar-deploy/20261215-162030/`。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-161656 lightstar:2.1.0`，再 force-recreate `polarstar`。
+
+### 11.67 2026-12-15 升级记录：254 节点 → `...-20261215-162321`（修复 bootstrap 串口镜像导致 cloud-final 失败）
+
+- 问题：`ovs-r4` 的 `journalctl -u cloud-final` 显示 `tee: /dev/ttyS0: Input/output error`，随后 `scripts_user` 模块失败、`cloud-final.service` 退出 1。原因：bootstrap 脚本用 `exec > >(tee -a <log> /dev/ttyS0)` 同步写串口；`/dev/ttyS0` 对 root 可写但实际写入返回 EIO，tee 失败使包装脚本退出非零，cloud-init 将 `scripts_user` 判为失败。日志文件本身可能仍已写入，但 guest 引导状态被误报失败。
+- 修复：`pkg/bootstrap/bootstrap.go` 的 console 镜像改为按行独立写入日志与串口（`while IFS= read -r line`，两处 `2>/dev/null || true`），串口设备写入失败不再中断脚本或影响退出码，日志仍持续写入；无串口时保持仅追加日志文件。`pkg/bootstrap/bootstrap_test.go` 更新脚本断言。`go test ./pkg/bootstrap -count=1` 通过。
+- 主机：254 节点（10010）升级；管理面 `polarstar` 未重启（运行镜像仍为 `20261215-162030`，构建串 `fc614299-template-multi-nic`）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-162321`（id `291e4e85cd0b`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `ab920a68-bootstrap-console`）。上一节点镜像 `lightstar:2.1.0-polarstar-20261215-145021`（id `3b77f1c62e15`）保留回滚。
+- 构建/部署：`git ls-files` 打包当前工作区到 `/root/lightstar-build-20261215-162321/`；`Dockerfile.deploy` + `--build-arg COMMIT=ab920a68-bootstrap-console`；更新 `/opt/lightstar/docker-compose.yml` 节点 image 后只 force-recreate `lightstar`；升级前节点/管理面任务为空。
+- 验证：两容器 healthy；10010 `/api/health` 返回 `ab920a68-bootstrap-console`，10011 仍返回 `fc614299-template-multi-nic`；`virsh list --all` 的 10 台客户机（`build-es`、`dpdk-es8.01`、`dpdk-es9.01`、`dpdk-es9.02`、`k8s.1`、`k8s.2`、`ovs-r4`、`ovs-r4-copy`、`ub24.2`、`ubu24.1`）保持原状。
+- 备注：已有客户机（如 `ovs-r4`）的 cloud-init user-data 已烘焙在 seed ISO 中，需要执行 bootstrap rerun（Dashboard 环境/客户机诊断的重新运行引导，`POST /api/v1/environment/{name}/bootstrap/rerun` 或 `/api/v1/instance/{id}/bootstrap/rerun`）或重建环境，才会使用新脚本。
+- 备份/回滚：`/root/polarstar-deploy/20261215-162321/`，另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-162321`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-145021`，`docker tag lightstar:2.1.0-polarstar-20261215-145021 lightstar:2.1.0`，再 force-recreate `lightstar`。

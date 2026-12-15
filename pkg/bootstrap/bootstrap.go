@@ -336,10 +336,14 @@ func renderScript(cfg Config) (string, []interface{}, error) {
 		`if [ -w /dev/ttyS0 ]; then console=/dev/ttyS0
 elif [ -w /dev/console ]; then console=/dev/console
 else console=; fi`,
-		// tee also copies to its own stdout, which cloud-init already mirrors to
-		// the console; discard that copy so every line is logged once.
-		"if [ -n \"$console\" ]; then exec > >(tee -a " + shellQuote(logPath) + ` "$console" >/dev/null) 2>&1
-else exec >> ` + shellQuote(logPath) + ` 2>&1; fi`,
+		// Mirror each line to the log and the console independently. A wedged
+		// serial console must not fail the bootstrap: writing to it can return
+		// EIO even when the device is writable, so ignore per-line write errors.
+		"if [ -n \"$console\" ]; then exec > >(while IFS= read -r line || [ -n \"$line\" ]; do " +
+			"{ printf '%s\\n' \"$line\" >> " + shellQuote(logPath) + "; } 2>/dev/null || true; " +
+			"{ printf '%s\\n' \"$line\" > \"$console\"; } 2>/dev/null || true; " +
+			"done) 2>&1\n" +
+			"else exec >> " + shellQuote(logPath) + " 2>&1; fi",
 		`echo "` + ConsoleMarker + ` start $(date -u +%Y-%m-%dT%H:%M:%SZ)"`,
 		`mark() { echo "` + ConsoleMarker + ` stage=$1 state=$2 rc=${3:-0} at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; }`,
 		`mark_end() { echo "` + ConsoleMarker + ` end $(date -u +%Y-%m-%dT%H:%M:%SZ)"; }`,
