@@ -34,6 +34,13 @@ func clusterEnvironmentFixture(t *testing.T) (*service.ClusterEnvironments, *htt
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			if strings.TrimSpace(env.Template) != "" && strings.TrimSpace(env.Image) != "" {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				writeTestJSON(t, w, map[string]interface{}{"error": map[string]string{
+					"code": "invalid_template", "message": "template and image cannot be combined; template is the preferred source",
+				}})
+				return
+			}
 			env.Instance = "uuid-" + env.Name
 			env.InstanceName = env.Name
 			env.CreatedAt = time.Now().Format(time.RFC3339)
@@ -140,6 +147,55 @@ func TestClusterEnvironmentLifecycle(t *testing.T) {
 	}
 	if _, ok := store.Get("env-1"); ok {
 		t.Fatal("cluster environment record was not removed")
+	}
+}
+
+func TestClusterEnvironmentCloneDropsResolvedImage(t *testing.T) {
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	store, nodeServer, created, _ := clusterEnvironmentFixture(t)
+	router := federationRouter()
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-a", URL: nodeServer.URL, Token: "tok",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	// Node records store the image resolved from their template. Cloning the
+	// definition must send only the template, or the node rejects the create.
+	if err := store.Add(schema.ClusterEnvironmentRecord{
+		Name: "env-src", Owner: "admin", State: "ready",
+		Spec: schema.Environment{
+			Name: "env-src", Template: "ubuntu", Image: "ubuntu-24.04", Clone: "linked",
+			Project: schema.EnvironmentProject{Url: "https://github.com/acme/app.git"},
+		},
+		Members: []schema.ClusterEnvironmentMember{{
+			Name: "env-src", Node: "node-a", Template: "ubuntu", Image: "ubuntu-24.04",
+			Clone: "linked", State: "ready",
+		}},
+	}); err != nil {
+		t.Fatalf("add source environment: %v", err)
+	}
+	w := serveAPI(router, basicRequest("POST",
+		"http://lightstar/api/v1/cluster/environments/env-src/clone", "admin", password,
+		`{"name":"env-copy"}`))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("clone = %d %s", w.Code, w.Body.String())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		record, ok := store.Get("env-copy")
+		if ok && record.State == "ready" {
+			if record.Spec.Template != "ubuntu" || record.Spec.Image != "" {
+				t.Fatalf("clone spec = %+v", record.Spec)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("clone did not become ready: %+v", record)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := atomic.LoadInt32(created); got != 1 {
+		t.Fatalf("node create calls = %d", got)
 	}
 }
 

@@ -431,6 +431,11 @@ func (Cluster) CloneClusterEnvironment(w http.ResponseWriter, r *http.Request) {
 	if len(source.Members) > 0 {
 		req.Node = source.Members[0].Node
 	}
+	if strings.TrimSpace(req.Template) != "" {
+		// Node records carry the image resolved from their template. The node
+		// create validation rejects template+image, so clone only the template.
+		req.Image = ""
+	}
 	Cluster{}.createClusterEnvironment(w, r, user, req)
 }
 

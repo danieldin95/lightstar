@@ -1075,3 +1075,14 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署：`docker tag lightstar:2.1.0-polarstar-20261215-155938 lightstar:2.1.0`；只 force-recreate `polarstar`，节点 compose 未改；升级前 manager 无 pending/running 任务。
 - 验证：两容器 healthy；10010 `/api/health` 返回节点构建串 `3a08791e-cpu-compat`，10011 返回 `3a08791e-env-clone`；10011 线上 `polarstar-environments.js`、`zh-CN.json` 的 sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含详情弹窗复制入口、默认副本名、提交新名称与排队任务提示断言）。
 - 备份/回滚：`/root/polarstar-deploy/20261215-155938/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`）。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-145021 lightstar:2.1.0`，再 force-recreate `polarstar`。
+
+### 11.65 2026-12-15 升级记录：254 管理面 → `...-20261215-161656`（修复 PolarStar 环境复制携带 template+image）
+
+- 问题：PolarStar 复制环境时 manager 把源记录的 `spec.template` 和由节点解析出的 `spec.image` 一起转发给节点，节点 `prepareEnvironmentPlan` 对 `template != "" && image != ""` 返回 422 `invalid_template`（`template and image cannot be combined; template is the preferred source`）。节点本地的 `EnvironmentClone` 已经会在 template 非空时清空 image，manager 的 `CloneClusterEnvironment` 之前漏了这一步。
+- 修复：`pkg/http/api/cluster_environment.go` 的 `CloneClusterEnvironment` 在构造克隆请求后，若 `Template` 非空则把 `Image` 置空，只复制模板；与节点本地 clone 行为一致。
+- 测试：`pkg/http/api/cluster_environment_test.go` 的节点桩增加 template+image 组合返回 422 的真实约束；新增 `TestClusterEnvironmentCloneDropsResolvedImage`，源记录同时带 template/image，断言 clone 202、生成记录为 ready 且发送给节点的 spec 只保留 template、`Image` 为空。`GOCACHE="$PWD/.gocache" GOFLAGS=-mod=vendor GOPROXY=off go test ./pkg/http/api -run 'TestClusterEnvironment' -count=1` 通过。
+- 主机：254 管理面（10011）；节点 `lightstar` 仍为 `lightstar:2.1.0-polarstar-20261215-145021`（构建串 `3a08791e-cpu-compat`），本次未重启；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-161656`（id `bc0521a3a7ab`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `05aa6ac8-env-clone-template`）。上一管理面 `lightstar:2.1.0-polarstar-20261215-155938`（id `f401615b767c`）保留回滚。
+- 构建/部署：`git ls-files` 打包当前工作区到 `/root/lightstar-build-20261215-161656/`，`Dockerfile.deploy` + `--build-arg COMMIT=05aa6ac8-env-clone-template`；`docker tag ... lightstar:2.1.0` 后只 force-recreate `polarstar`；升级前 manager 无 pending/running 任务。
+- 验证：两容器 healthy；10010 `/api/health` 返回 `3a08791e-cpu-compat`，10011 返回 `05aa6ac8-env-clone-template`；manager 日志 `cluster probe node-250/node-254 recovered`。
+- 备份/回滚：`/root/polarstar-deploy/20261215-161656/`。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-155938 lightstar:2.1.0`，再 force-recreate `polarstar`。
