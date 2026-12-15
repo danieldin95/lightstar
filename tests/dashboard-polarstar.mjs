@@ -2209,6 +2209,7 @@ try {
         $('#catalog-add-template-user').val() === 'root' &&
         $('#catalog-add-template-cpu').val() === '2' &&
         $('#catalog-add-template-mem').val() === '2048' &&
+        $('#catalog-add-template-mindisk-unit').val() === 'GiB' &&
         $('#catalog-add-template-bridge').val() === 'virbr0' &&
         $('#catalog-add-template-submit').prop('disabled') === false`);
     // The image dropdown is node-local: a node without images cannot be used
@@ -2223,7 +2224,7 @@ try {
         "$('#catalog-add-template-image').val() === 'ubuntu'");
     await evaluate(`$('#catalog-add-template-name').val('tpl-new');
         $('#catalog-add-template-os').val('linux');
-        $('#catalog-add-template-mindisk').val('10GiB')`);
+        $('#catalog-add-template-mindisk').val('10')`);
     await click("#catalog-add-template-submit");
     {
         const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&

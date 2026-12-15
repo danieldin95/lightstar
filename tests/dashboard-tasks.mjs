@@ -1254,8 +1254,8 @@ try {
         await check('template form sizes memory and minimum disk in GB', `
             $('#createDialogModal [name=defaultMem]').val() === '2' &&
             $('#createDialogModal [name=minDisk]').val() === '10' &&
-            $('label[for=templateMem]').text().includes('(G)') &&
-            $('label[for=templateMinDisk]').text().includes('(G)')`);
+            $('#createDialogModal [name=minDiskUnit]').val() === 'GiB' &&
+            $('label[for=templateMem]').text().includes('(G)')`);
         await evaluate(`
             const form = $('#createDialogModal form');
             form.find('[name=name]').val('ui-template');

@@ -88,9 +88,10 @@ class TemplateCreateWid extends FormModalWid {
             }
         });
         // The form asks for GB; the API stores memory in MiB and the minimum
-        // disk as a "<n>GiB" string.
+        // disk as a "<n><unit>" string whose unit defaults to GiB.
         const memG = parseFloat(values.defaultMem);
-        const diskG = parseFloat(values.minDisk);
+        const diskValue = parseFloat(values.minDisk);
+        const diskUnit = ["GiB", "MiB", "TiB"].includes(values.minDiskUnit) ? values.minDiskUnit : "GiB";
         return {
             name: (values.name || "").trim(),
             image: values.image || "",
@@ -100,7 +101,7 @@ class TemplateCreateWid extends FormModalWid {
             defaultMem: Number.isFinite(memG) && memG > 0 ? Math.round(memG * 1024) : 2048,
             defaultUser: (values.defaultUser || "").trim(),
             osFamily: values.osFamily || "",
-            minDisk: Number.isFinite(diskG) && diskG > 0 ? `${diskG}GiB` : "",
+            minDisk: Number.isFinite(diskValue) && diskValue > 0 ? `${diskValue}${diskUnit}` : "",
             protected: values.protected === "on",
         };
     }
@@ -171,9 +172,16 @@ class TemplateCreateWid extends FormModalWid {
                         </select>
                     </div>
                     <div class="form-group col-12 col-md-4">
-                        <label for="templateMinDisk" class="col-form-label-sm">{{'minimum disk' | i}} (G)</label>
-                        <input type="number" min="1" step="1" class="form-control form-control-sm" id="templateMinDisk"
-                               name="minDisk" value="10" placeholder="10"/>
+                        <label for="templateMinDisk" class="col-form-label-sm">{{'minimum disk' | i}}</label>
+                        <div class="input-group">
+                            <input type="number" min="1" step="1" class="form-control form-control-sm" id="templateMinDisk"
+                                   name="minDisk" value="10" placeholder="10"/>
+                            <select class="select-twice-md" name="minDiskUnit" aria-label="{{'disk unit' | i}}">
+                                <option value="GiB" selected>GiB</option>
+                                <option value="MiB">MiB</option>
+                                <option value="TiB">TiB</option>
+                            </select>
+                        </div>
                     </div>
                 </div>
                     </div>

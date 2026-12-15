@@ -151,6 +151,7 @@
   "network type": "Network type",
   "add disk": "Add disk",
   "disk size": "Disk size",
+  "disk unit": "Disk unit",
   "target bus": "Bus",
   "mode": "Mode",
   "file browser": "File browser",

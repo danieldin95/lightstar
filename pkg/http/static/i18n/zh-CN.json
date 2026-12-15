@@ -151,6 +151,7 @@
   "network type": "网络类型",
   "add disk": "添加磁盘",
   "disk size": "磁盘尺寸",
+  "disk unit": "磁盘单位",
   "target bus": "总线",
   "mode": "模式",
   "file browser": "文件浏览",

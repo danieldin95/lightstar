@@ -1891,6 +1891,7 @@ export class Catalog extends Container {
             "#catalog-add-template-mindisk"]) {
             $(this.id(id)).val("");
         }
+        $(this.id("#catalog-add-template-mindisk-unit")).val("GiB");
         $(this.id("#catalog-add-template-version")).val("v1");
         $(this.id("#catalog-add-template-user")).val("root");
         $(this.id("#catalog-add-template-cpu")).val("2");
@@ -1975,8 +1976,9 @@ export class Catalog extends Container {
             defaultMem: Number($(this.id("#catalog-add-template-mem")).val()) || 0,
         };
         const minDisk = String($(this.id("#catalog-add-template-mindisk")).val() || "").trim();
+        const minDiskUnit = String($(this.id("#catalog-add-template-mindisk-unit")).val() || "GiB").trim() || "GiB";
         if (minDisk) {
-            body.minDisk = minDisk;
+            body.minDisk = `${minDisk}${minDiskUnit}`;
         }
         const bridge = String($(this.id("#catalog-add-template-bridge")).val() || "").trim();
         if (bridge) {
@@ -2606,9 +2608,17 @@ export class Catalog extends Container {
                         <div class="form-row">
                             <div class="form-group col-md-6">
                                 <label for="catalog-add-template-mindisk">{{'min disk' | i}}</label>
-                                <input id="catalog-add-template-mindisk" type="text"
-                                       class="form-control form-control-sm" autocomplete="off"
-                                       placeholder="10GiB">
+                                <div class="input-group">
+                                    <input id="catalog-add-template-mindisk" type="number" min="1" step="1"
+                                           class="form-control form-control-sm" autocomplete="off"
+                                           placeholder="10">
+                                    <select id="catalog-add-template-mindisk-unit" class="select-twice-md"
+                                            name="minDiskUnit" aria-label="{{'disk unit' | i}}">
+                                        <option value="GiB" selected>GiB</option>
+                                        <option value="MiB">MiB</option>
+                                        <option value="TiB">TiB</option>
+                                    </select>
+                                </div>
                             </div>
                             <div class="form-group col-md-6">
                                 <label for="catalog-add-template-bridge">{{'bridge' | i}}</label>

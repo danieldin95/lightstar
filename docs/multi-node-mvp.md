@@ -1035,3 +1035,13 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署：`docker tag lightstar:2.1.0-polarstar-20261215-135106 lightstar:2.1.0`；只 force-recreate `polarstar`，节点 compose 未改；升级前 manager 无 pending/running 任务。
 - 验证：两容器 healthy；10010 `/api/health` 仍返回节点构建串 `13e7d143-export-disk-select-box`，10011 返回 `05849378-env-multiselect`；10011 线上 `polarstar-environments.js` 的 sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含 Environments 写会话选择列、托管/非托管筛选、批量删除一次确认与 skipped 汇总断言）。
 - 备份/回滚：`/root/polarstar-deploy/20261215-135106/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`）。回滚：`docker tag lightstar:2.1.0-polarstar-20261215-134428 lightstar:2.1.0`，再 force-recreate `polarstar`。
+
+### 11.61 2026-12-15 升级记录：254（管理面+节点）→ `...-20261215-141503`（模板磁盘单位默认 GiB）
+
+- 主机：254 管理面（10011）+ 节点（10010）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261215-141503`（id `4c24abec7a78`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `1b14c7ee-template-disk-gib`）。上一节点/管理面 `lightstar:2.1.0-polarstar-20261215-135106`（id `f20159d79999`）保留回滚。
+- 内容：节点 Dashboard 创建模板对话框与 PolarStar Catalog 添加模板对话框的 **最小磁盘** 字段新增单位选择框（GiB/MiB/TiB），默认 **GiB**；提交时拼成 `<n><unit>`（例如 `10GiB`），空值仍省略 `minDisk`；节点 Dashboard 默认数值仍为 10，PolarStar 添加模板默认输入为空但单位默认 GiB。i18n 新增 `disk unit`。
+- 构建：`git ls-files` 打包当前工作区到 `/root/lightstar-build-20261215-141503/`，`Dockerfile.deploy` + `--build-arg COMMIT=1b14c7ee-template-disk-gib`。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261215-141503 lightstar:2.1.0`；节点 compose image 指到新 tag 后 force-recreate `lightstar polarstar`（升级前 manager 无 pending/running 任务）。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `1b14c7ee-template-disk-gib`；10010 线上 `templatespage.js` 与 10011 线上 `polarstar-catalog.js` 的 sha256 与工作区一致；浏览器实测节点 Dashboard 创建模板对话框 `minDiskUnit` 默认 `GiB`，选项为 `GiB/MiB/TiB`，磁盘值 `10`；升级前后 `dpdk-es9.01`、`ub24.2`、`ovs-case` 保持 running，其余关机客户机未变；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过。
+- 备份/回滚：`/root/polarstar-deploy/20261215-141503/`（两份 compose、`.env`、`polarstar-conf`、容器与旧镜像 inspect、`virsh-before.txt`、`DEPLOY`），另保留 `/opt/lightstar/docker-compose.yml.bak-20261215-141503`。回滚：节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-135106`，`docker tag lightstar:2.1.0-polarstar-20261215-135106 lightstar:2.1.0`，再 force-recreate `lightstar polarstar`。
