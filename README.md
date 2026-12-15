@@ -151,6 +151,19 @@ For a native Linux installation, build the self-extracting package with
 
 ### PolarStar cluster manager
 
+[![PolarStar architecture: a central control plane for autonomous LightStar nodes](docs/images/multi-node-architecture.svg)](docs/images/multi-node-architecture.svg)
+
+**PolarStar architecture.** Clients (Dashboard on 10011, `starctl`, SDK/CI) reach
+the cluster through PolarStar, which keeps the node registry, fans out aggregate
+reads with explicit `partial` results, routes writes to exactly one node and
+decides placement. PolarStar holds its own accounts, tokens, audit log and
+cluster metadata, but no libvirt connection, resource facts or guest data path.
+Each LightStar node stays autonomous and is the source of truth for its guests,
+networks, datastores, tasks, events and evidence; its local Dashboard, API and
+CLI never go through PolarStar, so a manager outage does not affect local use.
+The [multi-node management design](docs/multi-node-management.md) describes these
+paths in detail.
+
 The same image runs the cluster manager in its own container. It keeps its state
 under `/opt/polarstar/conf`, listens on 10011 and needs no libvirt access; the
 [container guide](docker/README.md#polarstar-the-cluster-manager-container) has

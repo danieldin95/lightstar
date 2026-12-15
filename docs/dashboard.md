@@ -790,10 +790,14 @@ returns its ID, so creation continues in the background; the list shows the
 task ID under the state, and the detail dialog shows the task's state, stage,
 progress and error.
 
-Environments has no row action menu, selection column or batch bar: creation
-and deletion are the only Dashboard actions. Copying an environment definition
-is available from the API/CLI (`POST /api/v1/cluster/environments/{name}/clone`),
-not from this page.
+A cluster writer gets a selection column, a per-page select-all and a batch bar
+with **Delete**: only manager-owned environments that are not creating or
+deleting are eligible, so node-local rows are skipped. The batch asks once and
+deletes each eligible managed environment sequentially, reporting created /
+skipped / failed counts and clearing the selection afterwards. A read-only
+session sees the same rows without selection or batch controls. Copying an
+environment definition is available from the API/CLI
+(`POST /api/v1/cluster/environments/{name}/clone`), not from this page.
 
 The detail dialog shows the state and owner, the cluster task, template and
 clone mode, the instance link, the project definition and a **Members** table

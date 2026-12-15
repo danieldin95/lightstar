@@ -121,6 +121,16 @@ LIGHTSTAR_SOCKET=/var/run/libvirt \
 
 ### PolarStar 集群管理面
 
+[![PolarStar 架构：管理自治 LightStar 节点的中心化控制面](docs/images/multi-node-architecture.svg)](docs/images/multi-node-architecture.svg)
+
+**PolarStar 架构示意。** Dashboard（10011）、`starctl` 与 SDK/CI 经 PolarStar
+访问集群；PolarStar 维护节点注册表、带显式 `partial` 结果的聚合读、向恰好一个
+节点路由写操作并做放置决策。PolarStar 持有自己的账号、Token、审计日志与集群
+元数据，但不连接 libvirt、不保存资源事实，也不进入客户机数据面。每个 LightStar
+节点保持自治，是其客户机、网络、数据存储、任务、事件与证据的唯一事实源；节点
+本地 Dashboard/API/CLI 不经过 PolarStar，管理面故障不影响节点本地使用。各条路径
+详见[多节点管理设计](docs/multi-node-management.md)。
+
 同一个镜像也能以独立容器运行集群管理面。它的状态放在 `/opt/polarstar/conf`，
 监听 10011，不需要 libvirt；完整说明见
 [容器指南](docker/README.zh-CN.md#polarstar集群管理面容器)。

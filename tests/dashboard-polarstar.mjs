@@ -906,6 +906,34 @@ try {
         $('[data-tab-count=environments]').text() === '2'`);
     await check("Environments is back in the rail", `
         $('#polarstar-tabs .polarstar-tab[data-tab=environments]').hasClass('active')`);
+    await check("environments list offers multi-select for writers", `
+        $('#table-body .js-select').length === 2 &&
+        $('#table-body tr[data-name="env-1"] .js-select').length === 1 &&
+        $('#batch-bar').hasClass('d-none')`);
+    await evaluate("$('#on-all').prop('checked', true).trigger('change')");
+    await waitFor("$('#batch-count').text() === '2 selected' && " +
+        "!$('#batch-bar').hasClass('d-none')");
+    await check("batch delete keeps only the managed environments eligible", `
+        $('#table-body tr[data-name="env-2"]').attr('data-managed') === 'false' &&
+        $('[data-batch-action=delete]').prop('disabled') === false`);
+    await click("#batch-buttons [data-batch-action=delete]");
+    await waitFor("$('#confirm-modal').hasClass('show')");
+    await check("environment batch delete names only the eligible rows", `
+        $('#confirm-modal').text().includes('Confirm delete environment') &&
+        $('#confirm-modal').text().includes('1 × env-1') &&
+        $('#confirm-modal').text().includes('manager record')`);
+    {
+        const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "DELETE", "/api/v1/cluster/environments/env-1");
+        await click("#confirm-modal [name=finish-btn]");
+        await waitRequests((items) => count(items, "DELETE",
+            "/api/v1/cluster/environments/env-1") === before + 1, "environment batch delete");
+    }
+    await waitFor("$('#lightstar-toast').text().includes('1 succeeded, 0 failed') && " +
+        "$('#lightstar-toast').text().includes('1 skipped')");
+    await check("environment batch delete clears the selection", `
+        $('#batch-bar').hasClass('d-none') &&
+        $('#table-body .js-select:checked').length === 0`);
     console.log("PASS environments page renders safely and links to guest detail");
 
     // ---- dashboard: aggregate monitoring (administrator) ------------------

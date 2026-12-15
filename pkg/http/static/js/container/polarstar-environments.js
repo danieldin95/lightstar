@@ -345,7 +345,7 @@ export class Environments extends EnvironmentPage {
     }
 
     headers() {
-        return `
+        return `${this.selectHeader()}
                             <th>{{'node' | i}}</th>
                             <th>{{'name' | i}}</th>
                             <th>{{'state' | i}}</th>
@@ -357,7 +357,34 @@ export class Environments extends EnvironmentPage {
     }
 
     columnCount() {
-        return 8;
+        return 8 + (this.writer ? 1 : 0);
+    }
+
+    // Batch delete only applies to manager-owned environments that are not in
+    // the middle of a create/delete task; node-local rows are skipped.
+    batchDefinitions() {
+        if (!this.writer) {
+            return [];
+        }
+        return [{
+            action: "delete", label: "delete", icon: "bi-trash", danger: true,
+            filter: (item) => item.managed === true &&
+                item.state !== "creating" && item.state !== "deleting",
+            run: (item, done, fail) => {
+                this.api.deleteEnvironment(item.name, () => done(), (err) => fail(err));
+            },
+            confirm: {
+                title: "confirm delete environment",
+                prompt: "are you sure you want to delete",
+                hint: "delete environment warning",
+            },
+        }];
+    }
+
+    rowValue(row) {
+        const value = super.rowValue(row);
+        value.managed = row.attr("data-managed") === "true";
+        return value;
     }
 
     fetch(done, fail) {
@@ -374,13 +401,18 @@ export class Environments extends EnvironmentPage {
     renderRows(items) {
         $(this.id("#table-body")).html(this.compile(`
             {{if (items.length === 0)}}
-            <tr id="empty-row"><td colspan="8" class="text-center text-muted">
+            <tr id="empty-row"><td colspan="{{columnCount}}" class="text-center text-muted">
                 <i class="bi bi-box-seam" aria-hidden="true"></i>
                 {{'no cluster environments' | i}}
             </td></tr>
             {{/if}}
             {{each items v}}
-            <tr class="js-row" data-search="{{v.search}}" data-node="{{v.node}}" data-name="{{v.name}}">
+            <tr class="js-row" data-search="{{v.search}}" data-node="{{v.node}}" data-name="{{v.name}}"
+                data-state="{{v.state}}" data-managed="{{v.managed ? 'true' : 'false'}}">
+                {{if writer}}
+                <td class="cell-select"><input class="js-select" type="checkbox"
+                    aria-label="{{'select row' | i}}"></td>
+                {{/if}}
                 <td class="cell-node-name text-nowrap">
                     <span class="node-name">{{v.node}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
@@ -418,8 +450,8 @@ export class Environments extends EnvironmentPage {
             </tr>
             {{/each}}
             <tr id="filter-empty" class="d-none">
-                <td colspan="8" class="text-center text-muted">{{'no matching entries' | i}}</td>
-            </tr>`, {items: items}));
+                <td colspan="{{columnCount}}" class="text-center text-muted">{{'no matching entries' | i}}</td>
+            </tr>`, {items: items, writer: this.writer, columnCount: this.columnCount()}));
     }
 
     openDetail(item, trigger) {
