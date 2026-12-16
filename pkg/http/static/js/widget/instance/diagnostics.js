@@ -6,6 +6,9 @@ import {BundleApi, EnvironmentFactsApi, GuestFactsApi} from "../../api/automatio
 import {formatTime} from "../../lib/time.js";
 
 const LOG_DOWNLOAD_BYTES = 4 * 1024 * 1024;
+// The logs tab follows a running bootstrap/project; reload the log index and
+// the selected transcript while that tab is open.
+const LOG_REFRESH_MS = 10000;
 
 // Bootstrap failure classes that the "Rerun bootstrap" action can fix.
 const bootstrapFailures = ["bootstrap_post_create_failed", "bootstrap_clone_failed",
@@ -55,6 +58,7 @@ export class DiagnosticsWid extends Widget {
         this.selectedLog = "";
         this.bundleDetail = null;
         this.deleteTimer = 0;
+        this.logRefreshTimer = 0;
         this.rerunning = false;
         this.rerunSeen = false;
         this.logScrollPending = false;
@@ -174,10 +178,29 @@ export class DiagnosticsWid extends Widget {
         this.view.find("[data-diag-title]").text(`${I18N.i("diagnostics")} · ${this.name}`);
         this.reset();
         this.loadAll();
+        this.startLogRefresh();
+    }
+
+    startLogRefresh() {
+        this.stopLogRefresh();
+        this.logRefreshTimer = window.setInterval(() => {
+            if (!this.active || this.tab !== "logs") {
+                return;
+            }
+            this.loadLogs();
+        }, LOG_REFRESH_MS);
+    }
+
+    stopLogRefresh() {
+        if (this.logRefreshTimer) {
+            window.clearInterval(this.logRefreshTimer);
+            this.logRefreshTimer = 0;
+        }
     }
 
     close() {
         this.active = false;
+        this.stopLogRefresh();
         this.stopDeleteTimer();
     }
 

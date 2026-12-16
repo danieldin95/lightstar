@@ -1163,3 +1163,13 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 镜像：`lightstar:2.1.0-polarstar-20261216-110549`（id `e753bb611efd`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `9c420b80-env-multivm`）。只 force-recreate `polarstar`；节点仍为 `lightstar:2.1.0-polarstar-20261215-171255`（构建串 `44d4a26c-node-export-scope`），未重启。
 - 验证：两容器 healthy；10010 `/api/health` 返回 `44d4a26c-node-export-scope`，10011 返回 `9c420b80-env-multivm`；10011 线上 `polarstar-environments.js` sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`。
 - 备份/回滚：`/root/polarstar-deploy/20261216-110549/`。管理面回滚 `docker tag lightstar:2.1.0-polarstar-20261215-171018 lightstar:2.1.0` 再 force-recreate `polarstar`。
+
+### 11.73 2026-12-16 升级记录：254 管理面 → `...-20261216-111301`（PolarStar 诊断日志每 10 秒自动刷新）
+
+- 内容：共享 `DiagnosticsWid` 新增日志自动刷新：打开 Diagnostics 弹窗后启动 10 秒 `setInterval`，仅在当前选中的是 **Logs** 页签且弹窗仍打开时调用 `loadLogs()`（重新读取日志索引并刷新当前选中日志），关闭弹窗时 `clearInterval`；崩溃/不存在页签/切换页签不会阻止下一次刷新，初始加载和手动 Refresh 行为不变。
+- 测试：`tests/dashboard-polarstar.mjs` 在打开 Diagnostics 前记录 `window.setInterval` 间隔，断言存在 `10000` 毫秒定时器；`node --check` 与 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过。文档 `dashboard.md`/`dashboard.zh-CN.md` 补充日志每 10 秒自动刷新说明。
+- 主机：254 管理面（10011）升级；节点 `lightstar` 仍为 `lightstar:2.1.0-polarstar-20261215-171255`（构建串 `44d4a26c-node-export-scope`），未重启；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261216-111301`（id `1dcc393481fb`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `eb15735b-diagnos-logs`）。上一管理面 `lightstar:2.1.0-polarstar-20261216-110549`（id `e753bb611efd`）保留回滚。
+- 部署：`docker tag lightstar:2.1.0-polarstar-20261216-111301 lightstar:2.1.0`；只 force-recreate `polarstar`；升级前 manager 无 pending/running 任务。
+- 验证：两容器 healthy；10010 `/api/health` 返回 `44d4a26c-node-export-scope`，10011 返回 `eb15735b-diagnos-logs`；10011 线上 `diagnostics.js` sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`。
+- 备份/回滚：`/root/polarstar-deploy/20261216-111301/`。回滚：`docker tag lightstar:2.1.0-polarstar-20261216-110549 lightstar:2.1.0`，再 force-recreate `polarstar`。

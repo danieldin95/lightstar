@@ -1219,6 +1219,12 @@ try {
         $('#guest-interfaces').text().includes('192.168.122.10') &&
         $('#guest-interfaces').text().includes('net-a') &&
         $('#guest-interfaces a[href="#/networks/node-a/net-a"]').length === 1`);
+    await evaluate(`window.__diagIntervals = [];
+        window.__origSetInterval = window.setInterval;
+        window.setInterval = (fn, ms) => {
+            window.__diagIntervals.push(ms);
+            return window.__origSetInterval(fn, ms);
+        }`);
     await click("#guest-actions [data-action=diagnostics]");
     await waitFor("$('#guest-diagnostics-modal').hasClass('show') && " +
         "$('#guest-diagnostics-modal .diag-class').text() === 'none'");
@@ -1228,8 +1234,11 @@ try {
     await click("#guest-diagnostics-modal [data-diag-tab=logs]");
     await waitFor("$('#guest-diagnostics-modal [data-pane=logs]').text().includes('console') && " +
         "$('#guest-diagnostics-modal [data-diag-log]').text().includes('boot log line')");
+    await check("diagnostics logs schedule a 10 second refresh", `
+        window.__diagIntervals.includes(10000)`);
     await click("#guest-diagnostics-modal [data-diag-close]");
     await waitFor("!$('#guest-diagnostics-modal').hasClass('show')");
+    await evaluate("window.setInterval = window.__origSetInterval");
     await click("#guest-snapshots-tab");
     await waitFor("$('#guest-snapshot-body').text().includes('clean')");
     await check("guest detail lists the snapshots", `

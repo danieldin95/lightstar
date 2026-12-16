@@ -496,6 +496,8 @@ The **Diagnostics** action opens the environment-facts dialog with four tabs:
   reason in the verdict pane and its status line.
 - **Logs**: the serial and bootstrap transcripts with size, SHA-256 and update
   time; view them inline or download them. Guest output is rendered as text.
+  While the Logs tab is open, its index and the selected transcript refresh
+  every 10 seconds so a running bootstrap stays visible.
 - **Drift**: the structured difference between the persistent and live domain,
   including disks, NICs and channels, plus checks for the guest agent, console
   log and cloud-init seed.
