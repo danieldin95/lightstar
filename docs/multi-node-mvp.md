@@ -1187,3 +1187,34 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 镜像：`lightstar:2.1.0-polarstar-20261216-112009`（id `9f8e90a1ea77`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `69911179-diag-silent`）。只 force-recreate `polarstar`；节点仍为 `lightstar:2.1.0-polarstar-20261215-171255`，未重启。
 - 验证：两容器 healthy；10010 `/api/health` 返回 `44d4a26c-node-export-scope`，10011 返回 `69911179-diag-silent`；10011 线上 `diagnostics.js` sha256 与工作区一致。
 - 备份/回滚：`/root/polarstar-deploy/20261216-112009/`。回滚：`docker tag lightstar:2.1.0-polarstar-20261216-111301 lightstar:2.1.0`，再 force-recreate `polarstar`。
+
+### 11.75 2026-12-16 升级记录：254 管理面 → `...-20261216-143245`（环境自动化权限组）
+
+- 254 仅重建了 `polarstar`（10011）。镜像 `lightstar:2.1.0-polarstar-20261216-143245`（`8a90eace5358`）同时标记为 `lightstar:2.1.0`。构建串 `f738d672-env-automation` 包含基于 `f738d672` 的工作区改动，源码快照位于 `/root/lightstar-build-20261216-143245/`。
+- 在无外部网络的临时容器内签发并吊销测试令牌。`env-automation` 仅展开为 `catalog:r`、`env:rw`。目录、环境和任务列表均返回 200，节点代理、目录分发、控制台、用户及审计接口均返回 403。线上未签发测试令牌。
+- 两容器均为 `healthy`，10010 和 10011 的健康检查与登录页均返回 200。管理面恢复对 `node-250` 和 `node-254` 的探测。7 个改动的 JS 和语言文件与本地 SHA-256 一致。账号、令牌、节点登记、归属、环境和任务文件与备份一致。254 的 LightStar 节点容器未重启，5 台运行中的客户机保持运行。
+- 上一镜像 `lightstar:2.1.0-polarstar-20261216-112009` 已保留。配置备份和回滚命令见 254 的 `/root/polarstar-deploy/20261216-143245/` 和其中的 `ROLLBACK.txt`。
+
+### 11.76 2026-12-16 升级记录：254 节点 → `...-20261216-163454`（首次引导 clone 前备份已存在目录）
+
+- 问题：11.68 只在 bootstrap rerun 分支备份已存在的非空检出路径；首次引导（cloud-init `runcmd`，`Rerun=false`）仍直接 `git clone`。从已引导客户机导出的镜像/模板里自带 `/home/root/repo` 时，`ovs-r7` 创建环境在 `stage=clone` 报 `fatal: destination path '/home/root/repo' already exists and is not an empty directory`（rc=128）。
+- 修复：`pkg/bootstrap/bootstrap.go` 首次引导的项目仓库与自动化仓库 clone 也先检查目标路径，非空（含完整 `.git` 检出）先 `mv` 到 `<路径>.bak-<UTC 时间戳>` 再 clone；rerun 继续复用完整 `.git` 工作区。新增 `TestUserDataBacksUpExistingCheckout` 覆盖带/不带 `.git` 的首次引导场景，`go test ./pkg/bootstrap -count=1` 通过；`docs/automation/SKILL.md`、`docs/architecture.md` 补充约定。
+- 主机：254 节点（10010）升级；管理面 `polarstar` 未重启（运行镜像仍为 `lightstar:2.1.0`，构建串 `f738d672-env-guest`）；250 未动。
+- 镜像：`lightstar:2.1.0-polarstar-20261216-163454`（id `09c769456e0b`，版本 `2.1.0`，构建串 `f738d672-bootstrap-clone-backup`），源码为 `git archive HEAD`（`f738d672`）加工作区 `pkg/bootstrap/bootstrap.go` 修改，快照 `/root/lightstar-build-20261216-163454/`；上一节点镜像 `lightstar:2.1.0-polarstar-20261215-171255`（id `02b2f87b18fa`）保留回滚。
+- 部署：备份至 `/root/polarstar-deploy/20261216-163454/`，`docker-compose.yml.bak-20261216-163454` 保留；更新节点 compose image 后 `docker compose -p lightstar -f docker-compose.yml -f docker-compose.polarstar.yml up -d --no-deps --force-recreate --no-build --pull never lightstar`。
+- 验证：两容器 healthy；10010 `/api/health` 返回 `f738d672-bootstrap-clone-backup`，10011 仍返回 `f738d672-env-guest`；`virsh list --all --name` 与本机 10 台客户机升级前一致。克隆 `ovs-r7` 为临时验证环境 `ovs-r7-verify-1637`，首次引导日志出现 `bootstrap: moved the existing project checkout ...` 与 `moved the existing automation checkout ...`，`clone`/`clone-auto` 均 done 并进入 post-create（随后按项目脚本在 OVS 版本检查/prepare 阶段失败）；临时环境已删除。对 `ovs-r7` 执行 `POST /api/v1/environment/ovs-r7/bootstrap/rerun`，同样通过 clone 阶段，后续在 guest 内 `star-auto` 的 `10-prepare.sh` `yum-builddep` 处失败（旧检出未更新，与 11.69 记录同类）。
+- 回滚：`cd /opt/lightstar && cp -a docker-compose.yml.bak-20261216-163454 docker-compose.yml && docker compose -p lightstar -f docker-compose.yml -f docker-compose.polarstar.yml up -d --no-deps --force-recreate --no-build --pull never lightstar`。
+
+### 11.77 2026-12-16 升级记录：254 节点+管理面（按本地工作区修改直接构建）
+
+- 主机与镜像：254 `lightstar`（10010）与 `polarstar`（10011）一起重建。镜像 `lightstar:2.1.0-polarstar-20261216-164349`（id `8d87ab880ce7`，同时标记为 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `f738d672-local`）。源码为当前工作区完整本地修改（`go.mod`/`go.sum`/`VERSION`/`vendor`/`cmd`/`pkg`/`dist`/`docker`，含未提交的 ANSI 日志 `pkg/http/static/js/lib/ansilog.js` 及未跟踪 API 文件），快照 `/root/lightstar-build-20261216-164349/`。
+- 部署：备份至 `/root/polarstar-deploy/20261216-164349/`，节点 compose image 更新到新 tag，`docker tag` 同步 `lightstar:2.1.0` 后 `docker compose -p lightstar -f docker-compose.yml -f docker-compose.polarstar.yml up -d --no-deps --force-recreate --no-build --pull never lightstar polarstar`。上一节点镜像 `...-20261216-163454`（`09c769456e0b`）与上一管理面 `...-20261216-152719`（`3ef0778ff586`）保留回滚。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`f738d672-local`，`/ui/login` 均 200；线上 `ansilog.js`、`consolelog.js`、`polarstar-environments.js`、`utils.js` 的 sha256 与本地文件一致；manager 日志 `cluster probe node-250/node-254 recovered`；`virsh list --all --name` 的 10 台客户机与升级前一致。
+- 回滚：`cd /opt/lightstar && cp -a docker-compose.yml.bak-20261216-164349 docker-compose.yml && docker tag lightstar:2.1.0-polarstar-20261216-152719 lightstar:2.1.0 && docker compose -p lightstar -f docker-compose.yml -f docker-compose.polarstar.yml up -d --no-deps --force-recreate --no-build --pull never lightstar polarstar`（恢复后节点为 `...-20261216-163454`、管理面为 `...-20261216-152719`）。
+
+### 11.78 2026-12-16 升级记录：254 节点+管理面（环境复制支持编辑）
+
+- 内容：PolarStar Environments 的受管环境在详情弹窗和详情页点击 **复制环境** 时，不再只弹出新名称输入框，而是打开与 **创建环境** 相同的四步向导，并按源环境预填全部字段（名称默认 `<name>-copy`、节点、模板、克隆方式、成员、项目 URL/ref/路径、部署密钥、自动化仓库、post-create 命令、SSH 公钥和成员资源）；所有字段可编辑，提交时走 `POST /api/v1/cluster/environments` 创建新任务；无 catalog 读取权限的 writer 仍回退到只填名称的复制弹窗与 `/clone` 接口。详情页复制会跳转到 Environments 并打开同一预填向导。同步更新 `docs/dashboard.md` / `docs/dashboard.zh-CN.md`、浏览器测试 `tests/dashboard-polarstar.mjs`（覆盖列表弹窗复制、编辑字段后提交、详情页复制复用向导），`node --check` 与 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过。
+- 主机与镜像：254 `lightstar`（10010）与 `polarstar`（10011）一起重建。镜像 `lightstar:2.1.0-polarstar-20261216-170330`（id `5c8cdb13ff55`，同时标记为 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `f738d672-local`）。源码为当前工作区完整本地修改，快照 `/root/lightstar-build-20261216-170330/`。上一镜像 `...-20261216-164349`（`8d87ab880ce7`）保留回滚。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`f738d672-local`；线上 `polarstar-environments.js`、`ansilog.js` 的 sha256 与本地文件一致；`virsh list --all --name` 的客户机保持运行（升级窗口期间用户侧 `ovs-r6` → `ovs-r8` 变化非本次升级）。
+- 备份/回滚：`/root/polarstar-deploy/20261216-170330/`；回滚：`cd /opt/lightstar && cp -a docker-compose.yml.bak-20261216-170330 docker-compose.yml && docker tag lightstar:2.1.0-polarstar-20261216-164349 lightstar:2.1.0 && docker compose -p lightstar -f docker-compose.yml -f docker-compose.polarstar.yml up -d --no-deps --force-recreate --no-build --pull never lightstar polarstar`。

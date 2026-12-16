@@ -314,6 +314,51 @@ class ClientTests(unittest.TestCase):
             with self.assertRaises(LightStarTimeout):
                 ls.environment_log_follow("app", timeout=0.05, interval=0.01)
 
+    def test_cluster_environment_guest(self):
+        with FakeServer() as srv:
+            envs = "/api/v1/cluster/environments"
+            inst = "/api/v1/cluster/instances/uuid-a"
+            member = {"node": "a&b", "instance": "uuid-a"}
+            srv.route("POST", envs, (202, {"taskId": "ct-1"}))
+            srv.route("GET", envs + "/lab", (200, {"members": [member]}))
+            srv.route("GET", inst, (200, {"uuid": "uuid-a"}))
+            srv.route("POST", inst + "/action", (200, {}))
+            srv.route("DELETE", inst, (200, {}))
+            ls = LightStar(srv.url, token="lst_test")
+            spec = {"name": "lab", "template": "ubuntu"}
+            self.assertEqual(ls.cluster_environment_create(spec)["taskId"], "ct-1")
+            self.assertEqual(json.loads(srv.last()["body"]), spec)
+            guest = ls.cluster_environment("lab")["members"][0]
+            args = (guest["instance"], guest["node"])
+            self.assertEqual(ls.cluster_guest(*args)["uuid"], "uuid-a")
+            self.assertEqual(srv.last()["path"], inst + "?node=a%26b")
+            ls.cluster_guest_action(*args, action="shutdown")
+            self.assertEqual(json.loads(srv.last()["body"]), {"node": "a&b", "action": "shutdown"})
+            ls.cluster_guest_delete(*args)
+            self.assertEqual(srv.last()["path"], inst + "?node=a%26b")
+            self.assertEqual(srv.last()["method"], "DELETE")
+
+    def test_cluster_environment_log(self):
+        with FakeServer() as srv:
+            path = "/api/v1/cluster/environments/app/log"
+            srv.route("GET", path, (200, {"bootstrap": {"state": "pending"}}),
+                      (200, {"bootstrap": {"state": "running"}}),
+                      (200, {"bootstrap": {"state": "failed", "exitCode": 128},
+                             "log": "clone failed"}),
+                      (404, {"error": {"code": "not_found"}}))
+            ls = LightStar(srv.url, token="lst_test")
+            self.assertEqual(ls.cluster_environment_log("app")["bootstrap"]["state"], "pending")
+            self.assertEqual(srv.last()["path"], path)
+            result = ls.cluster_environment_log_follow("app", member="a&node=b", interval=0.01)
+            self.assertEqual(result["log"], "clone failed")
+            self.assertEqual(result["bootstrap"]["exitCode"], 128)
+            for call in srv.calls[1:]:
+                self.assertEqual(call["path"], path + "?member=a%26node%3Db")
+            with self.assertRaises(LightStarError) as err:
+                ls.cluster_environment_log_follow("app")
+            self.assertTrue(err.exception.not_found)
+            self.assertEqual(len(srv.calls), 4)
+
     def test_image_preflight(self):
         with FakeServer() as srv:
             srv.route("POST", "/api/v1/image/preflight",

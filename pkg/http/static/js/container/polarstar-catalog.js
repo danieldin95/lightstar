@@ -108,6 +108,7 @@ export class Catalog extends Container {
         // gets the row action and its dialog; a guest never renders either.
         this.writer = Permission.canWriteCluster();
         this.api = new ClusterApi({silent: true});
+        this.tabs = TABS.filter((tab) => tab.id !== "tasks" || Permission.canReadEnvironments());
         this.tab = this.queryTab();
         this.items = [];
         this.errors = [];
@@ -154,7 +155,7 @@ export class Catalog extends Container {
 
     queryTab() {
         const value = String(new URLSearchParams((window.location.hash.split("?")[1] || "")).get("tab") || "").toLowerCase();
-        return TABS.some((tab) => tab.id === value) ? value : TABS[0].id;
+        return this.tabs.some((tab) => tab.id === value) ? value : this.tabs[0].id;
     }
 
     hashFor(tab) {
@@ -384,13 +385,18 @@ export class Catalog extends Container {
                 metadata: Object.assign({}, resp.metadata || {}, {partial: partial, total: items.length}),
             });
         };
-        this.api.nodeTasks(options, (resp) => {
-            state.node = resp || {};
+        if (Permission.canReadCluster()) {
+            this.api.nodeTasks(options, (resp) => {
+                state.node = resp || {};
+                finish();
+            }, (err) => {
+                state.nodeErr = err || {};
+                finish();
+            });
+        } else {
+            // env:rw only permits the owner's manager-side environment tasks.
             finish();
-        }, (err) => {
-            state.nodeErr = err || {};
-            finish();
-        });
+        }
         this.api.clusterTasks((resp) => {
             state.manager = resp || {};
             finish();
@@ -2274,7 +2280,7 @@ export class Catalog extends Container {
     renderTabs() {
         const tabs = $(this.id("#catalog-tabs"));
         tabs.empty();
-        for (const tab of TABS) {
+        for (const tab of this.tabs) {
             const active = tab.id === this.tab;
             const link = $("<a>", {
                 "class": `devices-tab${active ? " is-active" : ""}`,

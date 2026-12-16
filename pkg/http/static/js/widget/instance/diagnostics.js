@@ -4,6 +4,7 @@ import {Toast} from "../../lib/toast.js";
 import {hideModal} from "../../lib/modal.js";
 import {BundleApi, EnvironmentFactsApi, GuestFactsApi} from "../../api/automationapi.js";
 import {formatTime} from "../../lib/time.js";
+import {ansiToHtml} from "../../lib/ansilog.js";
 
 const LOG_DOWNLOAD_BYTES = 4 * 1024 * 1024;
 // The logs tab follows a running bootstrap/project; reload the log index and
@@ -57,6 +58,7 @@ export class DiagnosticsWid extends Widget {
         this.logIndexSignature = "";
         this.bundles = [];
         this.selectedLog = "";
+        this.selectedLogText = "";
         this.bundleDetail = null;
         this.deleteTimer = 0;
         this.logRefreshTimer = 0;
@@ -210,6 +212,7 @@ export class DiagnosticsWid extends Widget {
         this.logIndexSignature = "";
         this.bundles = [];
         this.selectedLog = "";
+        this.selectedLogText = "";
         this.bundleDetail = null;
         this.rerunSeen = false;
         this.logScrollPending = false;
@@ -529,6 +532,9 @@ export class DiagnosticsWid extends Widget {
             <div data-logs-notes>${notesHTML}</div>
             <div data-logs-table>${table}</div>
             <pre class="bootstrap-log diag-log" data-diag-log></pre>`);
+        // The transcript node was just replaced; force the next viewLog to
+        // render even when the selected log's text has not changed.
+        this.selectedLogText = "";
         this.view.find("[data-diag-log]").text(I18N.i("select log"));
     }
 
@@ -548,15 +554,27 @@ export class DiagnosticsWid extends Widget {
         const atBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
         const scrollTop = node.scrollTop;
         if (!silent) {
+            // The placeholder replaces the transcript, so a reply with the same
+            // text must still be rendered.
+            this.selectedLogText = "";
             out.text(`${I18N.i("loading")}…`);
         }
         this.guestFacts().log(this.uuid, name, LOG_DOWNLOAD_BYTES, (text) => {
             if (!this.active || this.selectedLog !== name) {
                 return;
             }
-            const next = text || I18N.i("log empty");
-            if (out.text() !== next) {
-                out.text(next);
+            const raw = text || "";
+            const next = raw || I18N.i("log empty");
+            if (this.selectedLogText !== next) {
+                this.selectedLogText = next;
+                if (raw) {
+                    // Transcripts are serial console output; run the terminal
+                    // escape sequences through the renderer instead of showing
+                    // them as raw text.
+                    out.html(ansiToHtml(raw));
+                } else {
+                    out.text(next);
+                }
                 if (!silent || atBottom) {
                     this.scrollLog();
                 } else {
@@ -574,6 +592,7 @@ export class DiagnosticsWid extends Widget {
                 this.fail(e, reason);
                 return;
             }
+            this.selectedLogText = "";
             out.text(`${I18N.i("log unavailable")}: ${reason || ""}`);
             this.fail(e, reason);
         });

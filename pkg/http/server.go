@@ -318,10 +318,26 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 		if h.IsAuth(w, r) {
 			user, _ := api.GetUser(r)
 			public := h.Filter(r)
+			// Embedded PolarStar shares the node's token store. Check both
+			// bearer and session scopes before role checks or cached reads.
+			// Console routes authenticate in their handlers despite Filter.
+			if user.Token != "" && (!public || r.URL.Path == "/ext/ws/graphics" || r.URL.Path == "/ui/console") &&
+				service.ValidateTokenScopesForRole(user.Scopes, h.clusterOnly) != nil {
+				api.ErrorJson(w, http.StatusForbidden, "forbidden", "token is not valid on this listener")
+				return
+			}
 			// Versioned API handlers enforce role and token scopes themselves,
 			// so token identities are authorised by scope there instead of the
 			// guest path policy.
 			tokenV1 := user.Token != "" && strings.HasPrefix(r.URL.Path, "/api/v1/")
+			// The legacy user and audit APIs authorize by account role and
+			// the read cache is keyed by username. Check before either can
+			// grant a resource-only manager token its owner's privileges.
+			if h.clusterOnly && !tokenV1 && !public && strings.HasPrefix(r.URL.Path, "/api/") &&
+				r.URL.Path != "/api/me" && !api.CanReadCluster(user) {
+				api.ErrorJson(w, http.StatusForbidden, "forbidden", "cluster access required")
+				return
+			}
 			tokenMeta := tokenMetadataRead(user, r)
 			// The manager listener has its own authorization model: every
 			// authenticated account, including a guest, may read the cluster

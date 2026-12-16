@@ -31,7 +31,7 @@ const meta = () => ({generatedAt: new Date().toISOString(), partial: false});
 // polarstar.html is a Go html/template. The mock reproduces only what the
 // shell needs: the placeholders and the admin-only Users tab guard, so the
 // same file can be served to an administrator or to a read-only guest.
-function renderShell(role) {
+function renderShell(role, scopes = "") {
     const admin = role === "admin";
     let html = shellText.replace(
         /\{\{\s*if eq \.User\.Type "admin"\s*\}\}([\s\S]*?)\{\{\s*end\s*\}\}/g,
@@ -39,7 +39,7 @@ function renderShell(role) {
     return html
         .replaceAll("{{.User.Name}}", admin ? "admin" : "guest")
         .replaceAll("{{.User.Type}}", role)
-        .replaceAll("{{.User.ScopeAttr}}", "")
+        .replaceAll("{{.User.ScopeAttr}}", scopes)
         .replaceAll("{{.User.GroupAttr}}", "")
         .replaceAll("{{.Version.Version}}", "test");
 }
@@ -289,6 +289,10 @@ const server = createServer(async (req, res) => {
             message: "environment operation is still running"}}, 409);
         return;
     }
+    if (pathname === "/api/v1/token" && req.method === "POST") {
+        reply(res, {name: "runner", token: "lst_test", scopes: ["catalog:r", "env:rw"]}, 201);
+        return;
+    }
     if (req.method !== "GET") {
         // One datastore and one volume removal fail so the partial-failure
         // summary can be verified on both tables.
@@ -448,6 +452,10 @@ const server = createServer(async (req, res) => {
     }
     case "/api/v1/cluster/environments/env-1":
         reply(res, environments[0]);
+        return;
+    case "/api/v1/cluster/environments/env-1/log":
+        reply(res, {name: "env-1", bootstrap: {stage: "clone", state: "done", exitCode: 0},
+            log: "\u001b[93mclone finished\u001b[0m <b>output</b>"});
         return;
     case "/api/v1/cluster/environments/env-busy":
         reply(res, {managed: true, name: "env-busy", node: "node-a", owner: "alice",
@@ -637,7 +645,7 @@ const server = createServer(async (req, res) => {
         headers["Set-Cookie"] = "polarstar-role=guest; Path=/";
     }
     res.writeHead(200, headers);
-    res.end(renderShell(guestShell ? "guest" : role));
+    res.end(renderShell(guestShell ? "guest" : role, pathname === "/runner" ? "catalog:r env:rw" : ""));
 });
 
 const profile = await mkdtemp(resolve(tmpdir(), "polarstar-batch-"));
@@ -1520,6 +1528,9 @@ try {
     {
         const deleteBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
             "DELETE", "/api/v1/cluster/networks/net-a?node=node-a");
+        // Toast suppresses duplicate messages. Check this delete's success
+        // independently of the preceding stop notification and its timer.
+        await evaluate("$('#lightstar-toast').empty()");
         await click("#confirm-modal [name=finish-btn]");
         await waitRequests((items) => count(items, "DELETE",
             "/api/v1/cluster/networks/net-a?node=node-a") === deleteBefore + 1,
@@ -1687,6 +1698,24 @@ try {
     await click("#create-modal [data-test-project]");
     await waitFor("$('[data-project-preflight-result]').text().includes('not reachable')");
     preflightFailure = false;
+    await evaluate(`$('#create-env-project').val('git fetch https://example.org/app.git refs/changes/18/98518/1 && echo unexpected').trigger('input')`);
+    await check("an unsupported fetch command cannot become a repository or post-create script", `
+        $('#create-env-project').val() === '' && $('#create-env-ref').val() === '' && $('#create-env-post').val() === ''`);
+    await evaluate(`$('#create-env-project').val('git fetch ssh://zhihui.ding@review.easystack.cn:29418/easystack/ovs refs/changes/18/98518/1 && git checkout FETCH_HEAD').trigger('input')`);
+    await check("a Gerrit checkout fills the project URL and the existing branch selector", `
+        $('#create-env-project').val() === 'ssh://zhihui.ding@review.easystack.cn:29418/easystack/ovs' &&
+        $('#create-env-ref').val() === 'refs/changes/18/98518/1' &&
+        $('#create-env-post').val() === '' && $('#create-env-secret').val() === 'ci-key'`);
+    await click("#create-modal [data-test-project]");
+    await waitFor("$('#create-env-ref option').length === 4");
+    assert.deepEqual(preflightRequests.at(-1), {
+        node: "node-a",
+        body: {url: "ssh://zhihui.ding@review.easystack.cn:29418/easystack/ovs",
+            ref: "refs/changes/18/98518/1", secretRef: "ci-key", branches: true},
+    });
+    await check("branch discovery preserves the selected Gerrit patch set", `
+        $('#create-env-ref').val() === 'refs/changes/18/98518/1' &&
+        $('#create-env-ref option[value=main]').length === 1`);
     await click("#env-wizard-next");
     await waitFor("$('#create-env-steps a').eq(2).hasClass('active') && " +
         "!$('#create-env-pane-automation').hasClass('d-none')");
@@ -1721,7 +1750,7 @@ try {
             item.path === "/api/v1/cluster/environments");
         assert.deepEqual(JSON.parse(post.body), {
             name: "env-new", node: "node-a", template: "ubuntu-24.04", clone: "full",
-            project: {url: "ssh://zhihui.ding@review.easystack.cn:29418/easystack/ovs", ref: "main",
+            project: {url: "ssh://zhihui.ding@review.easystack.cn:29418/easystack/ovs", ref: "refs/changes/18/98518/1",
                 path: "/home/ubuntu/app", postCreate: "make setup",
                 auth: {type: "ssh_deploy_key", secretRef: "ci-key"},
                 auto: {url: "ssh://zhihui.ding@review.easystack.cn:29418/easystack/star-auto", ref: "auto-main"}},
@@ -1796,24 +1825,68 @@ try {
     await check("managed environment details offer clone", `
         $('#environment-detail-modal [data-detail-action=clone]').length === 1`);
     await click("#environment-detail-modal [data-detail-action=clone]");
-    await waitFor("$('#environment-clone-modal').hasClass('show') && " +
-        "$('#env-clone-name').val() === 'env-1-copy'");
-    await check("the environment clone dialog names the source and defaults the copy", `
-        $('#env-clone-source').val() === 'env-1' &&
-        $('#env-clone-name').val() === 'env-1-copy'`);
-    await evaluate("$('#env-clone-name').val('env-1-copy2')");
-    await click("#environment-clone-submit");
+    await waitFor("$('#create-modal').hasClass('show') && " +
+        "$('#create-env-name').val() === 'env-1-copy' && " +
+        "$('#create-env-node').val() === 'node-a' && " +
+        "$('#create-env-template').val() === 'ubuntu-24.04' && " +
+        "$('#create-env-project').val() === 'https://github.com/acme/repo' && " +
+        "$('#create-env-ref').val() === 'main' && " +
+        "$('#create-env-path').val() === '/srv/app'");
+    await check("cloning opens the environment wizard pre-filled and editable", `
+        $('#environment-detail-modal').length === 0 &&
+        $('#create-modal').hasClass('show') &&
+        $('#create-env-name').val() === 'env-1-copy' &&
+        $('#create-env-node').val() === 'node-a' &&
+        $('#create-env-template').val() === 'ubuntu-24.04' &&
+        $('#create-env-clone').val() === 'linked' &&
+        $('#create-env-project').val() === 'https://github.com/acme/repo' &&
+        $('#create-env-ref').val() === 'main' &&
+        $('#create-env-path').val() === '/srv/app' &&
+        !$('#create-env-pane-basics').hasClass('d-none')`);
+    await evaluate(`$('#create-env-name').val('env-1-copy2');
+        $('#create-env-clone').val('full');
+        $('#create-env-project').val('https://github.com/acme/repo2');
+        $('#create-env-path').val('/srv/app2')`);
+    await click("#env-wizard-next");
+    await waitFor("!$('#create-env-pane-repository').hasClass('d-none')");
+    await click("#env-wizard-next");
+    await waitFor("!$('#create-env-pane-automation').hasClass('d-none')");
+    await click("#env-wizard-next");
+    await waitFor("!$('#create-env-pane-guest').hasClass('d-none')");
+    await click("#create-modal [name=finish-btn]");
     {
         const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
-            item.path === "/api/v1/cluster/environments/env-1/clone"), "environment clone");
+            item.path === "/api/v1/cluster/environments" &&
+            JSON.parse(item.body).name === "env-1-copy2"), "environment clone");
         const post = tally.find((item) => item.method === "POST" &&
-            item.path === "/api/v1/cluster/environments/env-1/clone");
-        assert.deepEqual(JSON.parse(post.body), {name: "env-1-copy2"});
+            item.path === "/api/v1/cluster/environments" &&
+            JSON.parse(item.body).name === "env-1-copy2");
+        assert.deepEqual(JSON.parse(post.body), {
+            name: "env-1-copy2", node: "node-a", template: "ubuntu-24.04", clone: "full",
+            project: {url: "https://github.com/acme/repo2", ref: "main", path: "/srv/app2"},
+        });
     }
-    await waitFor("$('#environment-clone-modal').hasClass('show') === false");
+    await waitFor("$('#create-modal').hasClass('show') === false");
     await waitFor(`${toastText}.includes('Environment clone queued') && ` +
-        `${toastText}.includes('ct-clone-1')`);
-    console.log("PASS environment clone posts a new name as a manager task");
+        `${toastText}.includes('ct-env-1')`);
+    console.log("PASS environment clone opens an editable pre-filled wizard and posts the edited definition");
+
+    // The deep-linked detail page has no wizard of its own: clone hands the
+    // source definition to the Environments route and opens the same wizard.
+    await evaluate("location.hash = '#/environments/env-1'");
+    await waitFor("$('#env-title').text() === 'env-1' && " +
+        "$('#env-actions [data-action=clone]').length === 1");
+    await click("#env-actions [data-action=clone]");
+    await waitFor("location.hash === '#/environments' && " +
+        "$('#create-modal').hasClass('show') && " +
+        "$('#create-env-name').val() === 'env-1-copy' && " +
+        "$('#create-env-template').val() === 'ubuntu-24.04'");
+    await check("clone from the environment detail page reuses the editable wizard", `
+        $('#create-env-project').val() === 'https://github.com/acme/repo' &&
+        $('#create-env-path').val() === '/srv/app'`);
+    await click("#create-modal [name=cancel-btn]");
+    await waitFor("$('#create-modal').hasClass('show') === false && " +
+        "$('#table-body .js-environment-detail').length === 2");
     await click('#table-body tr[data-name="env-1"] .js-environment-detail');
     await waitFor("$('#environment-detail-modal').hasClass('show')");
     await click("#environment-detail-modal [data-detail-action=delete]");
@@ -2638,10 +2711,19 @@ try {
         $('#users-content').text().includes('cluster-ci')`);
     await evaluate("$('#users-content #create').click()");
     await waitFor("$('#createDialogModal').hasClass('show')");
-    await check("manager token dialog offers manager-only cluster presets", `
-        $('#tokenGroup-cluster-read').length === 1 && $('#tokenGroup-cluster-write').length === 1`);
+    await check("manager token dialog offers the automation preset with exactly two scopes", `
+        $('#tokenGroup-cluster-read').length === 1 && $('#tokenGroup-cluster-write').length === 1 &&
+        $('#tokenGroup-env-automation').closest('label').text().includes('Environment automation') &&
+        $('#tokenGroup-env-automation').closest('label').find('small').text() === 'catalog:r, env:rw'`);
     await check("manager token dialog hides node-only presets", `
-        $('#tokenGroup-instance-read').length === 0 && $('#tokenGroup-node-service').length === 0`);
+        $('#tokenGroup-instance-read, #tokenGroup-node-service, #tokenGroup-catalog-read').length === 0`);
+    await evaluate("$('#tokenName').val('runner'); $('#tokenGroup-env-automation').click()");
+    await click("#createDialogModal [name=finish-btn]");
+    await waitFor("$('#tokenReveal').text().includes('env-automation')");
+    const tokenPost = requests.find((item) => item.method === "POST" && item.path === "/api/v1/token");
+    assert.deepEqual(JSON.parse(tokenPost.body).scopes, ["env-automation"]);
+    await click("#tokenRevealModal [name=cancel-btn]");
+    await waitFor("!$('#tokenRevealModal').hasClass('show')");
     console.log("PASS PolarStar users and access tokens pages");
 
     // ---- audit trail (administrator) -------------------------------------
@@ -2941,6 +3023,73 @@ try {
     }
     console.log("PASS audit rail badge counts the trail and probes the API for its total");
 
+    // An admin-owned automation token has no general cluster access.
+    await send("Page.navigate", {url: new URL("/runner#/users", url).href}, sessionId);
+    await waitFor("location.hash === '#/environments' && $('#table-body').text().includes('env-1')");
+    await check("automation login opens Environments and limits navigation to its scopes", `
+        $('#polarstar-tabs .polarstar-tab').map((_, el) => el.dataset.tab).get().join(',') === 'environments,catalog' &&
+        $('#polarstar-readonly, #table-body a[href^="#/guests"]').length === 0 &&
+        $('#create').length === 1`);
+    await click("#create");
+    await waitFor("$('#create-env-template option').length === 3 && $('#create-env-secret option').length === 2");
+    await check("automation wizard uses catalog nodes and accepts a ref without proxy access", `
+        $('#create-env-node option').length === 3 && $('#create-modal [data-test-project]').length === 0 &&
+        $('#create-modal input[name=projectRef]').length === 1 && $('#create-modal input[name=autoRef]').length === 1`);
+    await evaluate("$('#create-env-name').val('runner-job')");
+    await click("#env-wizard-next");
+    await evaluate(`$('#create-env-project').val('git fetch "https://example.org/app.git" refs/changes/18/98518/2').trigger('input')`);
+    await check("a runner can import a patch set into the editable ref field", `
+        $('#create-env-project').val() === 'https://example.org/app.git' &&
+        $('#create-env-ref').val() === 'refs/changes/18/98518/2'`);
+    await evaluate("$('#create-env-ref').val('ci')");
+    await click("#env-wizard-next");
+    await click("#env-wizard-next");
+    await click("#env-wizard-submit");
+    await waitFor("!$('#create-modal').hasClass('show')");
+    const runnerJob = requests.findLast((item) => item.method === "POST" && item.path === "/api/v1/cluster/environments");
+    assert.equal(JSON.parse(runnerJob.body).name, "runner-job");
+    assert.equal(JSON.parse(runnerJob.body).project.ref, "ci");
+    await evaluate("location.hash = '#/catalog'");
+    await waitFor("$('#catalog-body').text().includes('ubuntu-24.04')");
+    await check("automation catalog has no write actions", `
+        $('#catalog-body [data-action], #catalog-batch-bar, #catalog-add-template-modal').length === 0`);
+    await click("#catalog-tabs [data-tab=tasks]");
+    await waitFor("$('#catalog-body').text().includes('cluster.environment.create')");
+    const runnerRequests = requests.slice(requests.findLastIndex((item) => item.path === "/runner"));
+    assert.deepEqual(runnerRequests.filter((item) => item.path.startsWith("/api/") &&
+        !/^\/api\/v1\/cluster\/(environments|templates|images|secrets|tasks)(\?|$)/.test(item.path)), []);
+    console.log("PASS automation login avoids unrelated manager and node APIs");
+
+    const memberStart = requests.length;
+    environments[0].owner = "admin";
+    await evaluate("location.hash = '#/environments'");
+    await waitFor("$('#table-body a[href=\"#/guests/node-a/g-1\"]').length === 1");
+    await click('#table-body tr[data-name="env-1"] .js-environment-detail');
+    await waitFor("$('#environment-detail-modal').hasClass('show')");
+    await click('#environment-detail-modal [data-member-log="env-1"]');
+    await waitFor("$('[data-log-output]').text().includes('clone finished')");
+    await check("bootstrap log renders bright yellow on a dark background", `
+        $('[data-log-output]').css('background-color') === 'rgb(13, 13, 13)' &&
+        $('[data-log-output] span').css('color') === 'rgb(245, 245, 67)'`);
+    await check("bootstrap log escapes guest markup", `
+        $('[data-log-output]').text().includes('<b>output</b>') && $('[data-log-output] b').length === 0`);
+    await click('#environment-detail-modal table a[href="#/guests/node-a/g-1"]');
+    await waitFor("$('#guest-actions [data-action=start]').length === 1");
+    await check("automation token only offers member operations", `
+        $('#guest-actions [data-action=delete], #guest-actions [data-action=ssh]').length === 2 &&
+        $('#guest-actions [data-action=owner], #guest-actions [data-action=export], #guest-actions [data-action=console], #guest-actions [data-action=diagnostics]').length === 0`);
+    await click("#guest-actions [data-action=ssh]");
+    await waitFor("$('#guest-ssh-command').text().includes('root@192.168.122.10')");
+    await click("#guest-actions [data-action=start]");
+    await waitRequests((items) => items.slice(memberStart).some((r) =>
+        r.method === "POST" && r.path === "/api/v1/cluster/instances/g-1/action"), "member start");
+    const memberCalls = requests.slice(memberStart).filter((r) => r.path.startsWith("/api/"));
+    assert.ok(memberCalls.some((r) => r.path === "/api/v1/cluster/environments/env-1/log?member=env-1"));
+    assert.deepEqual(memberCalls.filter((r) =>
+        !/^\/api\/v1\/cluster\/(environments|tasks|templates|images|secrets|instances\/g-1)([/?]|$)/.test(r.path)), []);
+    environments[0].owner = "alice";
+    console.log("PASS automation token tracks bootstrap and operates one environment member");
+
     // ---- guest read-only shell -------------------------------------------
     // A guest account can sign in to PolarStar but only browse: the Users tab
     // and every write entry are gone, the data views still render, and the
@@ -3141,6 +3290,7 @@ try {
 } finally {
     try { ws?.close(); } catch {}
     try { chrome?.kill("SIGKILL"); } catch {}
+    chrome?.stderr?.destroy();
     await new Promise((done) => server.close(done));
     await rm(profile, {recursive: true, force: true});
 }

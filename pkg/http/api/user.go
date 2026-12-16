@@ -11,6 +11,7 @@ import (
 )
 
 type User struct {
+	Manager bool
 }
 
 type Password struct {
@@ -207,7 +208,7 @@ func (u User) TokenPost(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "user not found")
 		return
 	}
-	body, expires, ok := decodeTokenRequest(w, r)
+	body, expires, ok := decodeTokenRequest(w, r, u.Manager)
 	if !ok {
 		return
 	}

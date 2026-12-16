@@ -37,8 +37,8 @@ func (h *Server) LoadClusterRouter() {
 	api.Cluster{}.Router(router)
 	// The manager owns its own user/token store; expose the same admin-facing
 	// user and token surfaces as the node dashboard so PolarStar can manage its
-	// own accounts and mint cluster:r/cluster:rw tokens on 10011.
-	api.User{}.Router(router)
+	// own accounts and mint manager tokens on 10011.
+	api.User{Manager: true}.Router(router)
 	api.Token{Manager: true}.Router(router)
 	// The manager reads its own audit trail (including the node-attributed
 	// proxy writes) here; the node listener registers the node-scoped variant.

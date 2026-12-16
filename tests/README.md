@@ -326,6 +326,16 @@ bytes-per-second labels, thin 1.2px strokes, the hover shell (crosshair,
 tooltip and dots), the axis-free compact sparkline, the chart button semantics
 and the empty state.
 
+### Dashboard logs
+
+`node tests/ansilog.mjs` (or `make test-log`) runs the Dashboard terminal
+transcript renderer (`pkg/http/static/js/lib/ansilog.js`) without a browser. It
+checks HTML escaping, SGR colours (basic, bold/bright, background/inverse,
+256-colour and truecolour, attribute resets), the collapse of systemd spinner
+frames (reverse index, erase line), carriage-return progress output, backspace
+and tab handling, and stripping of OSC titles, charset switches, private modes
+and other control characters.
+
 ### Report
 
 `--report DIR` writes `summary.txt` (URL/user/image/git/bridge/template/guest/

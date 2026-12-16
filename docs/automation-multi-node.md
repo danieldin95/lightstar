@@ -42,7 +42,7 @@
 | C5 | 集群任务 `ct-`（Phase A 已实现） | manager 用 `pkg/task` 的 `ct-` 前缀记录阶段/进度/错误码；Phase A 节点侧同步创建（无节点子任务），Phase B/C 再把节点 `t-` 关联进成员；事件聚合到 `/api/v1/cluster/events`（P2） |
 | C6 | 目录与密钥不复制 | 目标节点必须已有模板/镜像；部署密钥（secret）默认必须在目标节点存在；共享 datastore 与密钥分发是后续阶段的可选能力 |
 | C7 | 受控 overlay 是唯一例外 | 不在全局合并节点网络平面；仅自动化拓扑环境可按需创建受控 VXLAN 段，VNI 由 manager 账本分配并回收 |
-| C8 | 安全默认最小 | manager 用 `cluster:r`（读）/`cluster:rw`（写）用户 token 或 admin 会话；节点自动化端点用 `node:instances:r/rw`，未来拓扑端点用 `node:topology:r/rw`；拓扑段只接受 manager service token + peer allowlist |
+| C8 | 安全默认最小 | manager 环境自动化用 `env-automation` 用户 token；节点自动化端点用 `node:instances:r/rw`，未来拓扑端点用 `node:topology:r/rw`；拓扑段只接受 manager service token + peer allowlist |
 | C9 | 放置确定性 | 复用多节点设计的「硬约束过滤 + 整数打分 + tie-break」；Phase A 只支持显式 `node` 或单候选，跨节点放置 Phase C 才启用 |
 | C10 | 分阶段交付 | A：单成员集群环境 CRUD + `ct-`；B：单节点多 VM 拓扑；C：跨节点 VXLAN 放置；D：OpenLAN/provider 插件与 HA |
 
@@ -249,14 +249,19 @@ Phase A 的 manager 侧文件：`pkg/schema/cluster_environment.go`、`pkg/servi
 
 | 命名空间 | 侧 | 语义 | scope |
 | --- | --- | --- | --- |
-| `/api/v1/cluster/environments` | manager | 集群环境 CRUD/clone（Phase A） | `cluster:r` 读 / `cluster:rw` 写 |
-| `/api/v1/cluster/tasks` | manager | `ct-` 集群任务列表/详情 | `cluster:r` |
+| `/api/v1/cluster/templates`、`images`、`secrets` | manager | 目录聚合读取 | `catalog:r` 或集群读权限 |
+| `/api/v1/cluster/environments` | manager | 集群环境创建、查询、删除、克隆和续期 | `env:rw` 限本账号，`cluster:r` 读全部，`cluster:rw` 读写全部 |
+| `/api/v1/cluster/tasks` | manager | `ct-` 集群任务列表/详情 | `env:rw` 限本账号的环境任务，其他任务需集群读权限 |
 | `/api/v1/cluster/events` | manager | SSE 合并事件（P2） | `cluster:r` |
 | `/api/v1/node/automation/environments` | 节点 | 节点自动化联邦：创建/查询/删除成员环境 | `node:instances:rw` / `node:instances:r` |
 | `/api/v1/node/topology/segments` | 节点 | 未来拓扑段创建/删除/状态（Phase C） | `node:topology:rw` / `node:topology:r` |
 | `/api/v1/environment`（节点本地） | 节点 | 既有单 VM 环境 API，行为不变 | `instance:rw` 等既有规则 |
 
-用户 token 的集群凭据只有 `cluster:r`/`cluster:rw`（`cluster-read`/`cluster-write` 预设）；节点 service token 的 `node:*` scope 与管理面用户 token 分离。**不新增 `cluster:automation` scope**：自动化相关的读/写就是集群读/写。
+在 PolarStar 上给自动化账号签发 `env-automation`，只展开为 `catalog:r` 和 `env:rw`。同一账号下的令牌共享托管环境，可为需要相互隔离的流水线分配不同账号。节点调用仍由管理面使用独立的节点 service token 完成。
+
+```bash
+starctl --url https://polarstar.example.com:10011 token create env-ci --group env-automation --expires 24h
+```
 
 ### 4.2 manager 集群环境 API
 
@@ -265,6 +270,7 @@ Phase A 的 manager 侧文件：`pkg/schema/cluster_environment.go`、`pkg/servi
 | POST | `/api/v1/cluster/environments` | 创建托管环境（单成员/多成员） | **同步校验/放置后**返回 202 `{taskId:"ct-…",name,state:"pending"}`；创建异步执行；manager 账本同名 409 `already_exists`（节点侧同名会让 `ct-` 任务失败并带节点消息）；多成员在 Phase B1 必须共享一个节点（否则 422 `unsupported_topology`） |
 | GET | `/api/v1/cluster/environments` | 聚合列表：托管环境 + 节点本地未托管环境 | 复用聚合读参数（`nodes`/`node`、`label`、`state`、`tenant`、`sort`、`limit`、`offset`、`partial`、`fresh`、`timeoutMs`）；托管记录 `managed:true`，同名节点本地项被隐藏 |
 | GET | `/api/v1/cluster/environments/{name}` | 托管环境详情（成员/状态/任务） | 只查 manager 账本；未托管（仅节点本地）返回 404 `not_found` |
+| GET | `/api/v1/cluster/environments/{name}/log` | 读取成员的 bootstrap 日志 | 多成员必填 `?member=<成员名>`，返回 `bootstrap`、`log`、`checkedAt` 和可选的 `truncated`。未开始时为 `pending`，不返回完整串口日志 |
 | DELETE | `/api/v1/cluster/environments/{name}` | 删除托管环境并回收成员 | 创建中返回 409 `environment_busy`；先调节点 automation 删除成员（节点 404 容忍），再删 manager 记录 |
 | POST | `/api/v1/cluster/environments/{name}/clone` | 克隆已托管环境 | 202 + `ct-`；`{name}` 必填；沿用源环境的节点/模板/项目/SSH key；同名 409 |
 | GET | `/api/v1/cluster/tasks`、`/api/v1/cluster/tasks/{ct-id}` | 集群任务列表/详情 | 只返回 `ct-` 任务；非管理员只能看自己的任务；`t-` 或不存在 404 |
@@ -308,7 +314,8 @@ Phase A 行为细节（与代码一致）：
 - Phase A 的 `ct-` 任务就是 manager `pkg/task` 的任务，只是 ID 前缀由 `t-` 变为 `ct-`（`task.CreatePrefix("ct-", …)`）。响应字段为现有任务形状：`{id,op,target,user,state,stage,progress,error,errorCode,items,createdAt,startedAt,finishedAt}`，**没有** `node`/`members[]` 字段；成员信息在环境记录里。
 - 任务列表/详情只过滤 `ct-` 前缀：`GET /api/v1/cluster/tasks`、`GET /api/v1/cluster/tasks/{ct-id}`；非管理员只能看到自己的任务，`t-`/不存在返回 404。CLI 没有单独的 `cluster tasks` 子命令，`cluster environment create/clone` 会打印 `ct-`，可用 curl 查询任务进度。
 - Phase A 的任务 stage 只有 `create`（进行中）与 `done`；错误码取节点错误映射（`node_auth`/`node_unavailable`/`node_timeout`/`node_error`/`capability_missing` 等）。
-- Phase A **节点侧不产生 `t-` 任务**：manager 调用 `/api/v1/node/automation/environments` 时节点同步创建；manager 的 `ct-` 是唯一任务。等 Phase B/C 把成员创建改成节点异步任务后，再把节点 `t-` ID 记入 `members[]`。
+- 节点同步创建时，manager 的 `ct-` 任务完成表示客户机已创建。继续查询成员的 `/log`，以 `bootstrap.state` 的 `done` 或 `failed` 判断引导结果。PolarStar 使用已登记的节点凭据按 UUID 核对客户机并读取 `/api/v1/instance/{uuid}/logs/bootstrap`。节点凭据须能读取该实例和日志。
+- `env:rw` 支持[本账号成员客户机读写](api-permissions.md#54-聚合读与-typed-写)。读取 SSH 连接信息不授予 WebSSH 或通用代理权限。
 - `GET /api/v1/cluster/events`（P2）把各节点 SSE 按 `ce-<seq>` 合并；Phase A 只轮询任务/环境详情，不依赖集群事件。
 
 ### 4.4 节点自动化联邦 API（Phase A）
@@ -492,12 +499,12 @@ Phase B/C 目标：
 
 Phase A 实际：
 
-- **scope**：manager 环境 API 走 `clusterAccessAllowed`（管理员会话 / `admin` 或 `cluster:rw` 用户 token；读需 `cluster:r`；manager guest 会话只读，GET/HEAD 放行、写拒绝）；节点 automation 联邦用 `node:instances:r/rw` 节点 service token（`nodeScopeAllowed`，管理员会话也放行）。**不**把 `cluster:*` 下发给节点。
+- **scope**：manager 环境 API 接受 `env:rw` 或相应的集群读写权限（见第 4.1 节），guest 密码会话只读；节点 automation 联邦用 `node:instances:r/rw` 节点 service token（`nodeScopeAllowed`，管理员会话也放行）。**不**把 `cluster:*` 下发给节点。
 - **归属**：`owner` 由 manager 写入成员环境；manager 列表/删除接口当前对所有 manager 管理员开放（不按 owner 隐藏，与 P1 集群页一致）。节点侧环境归属仍按 owner 与实例标签判定。
 - **审计**：manager 的集群 API 走统一审计中间件（`X-LightStar-Request-Id`、node）；节点 automation 调用由节点 API 审计记录 token/动作/结果。Phase A 尚未把 requestId 透传到节点 automation 调用，两端 requestId 对账是 Phase B 目标。
 - **无 libvirt 越权**：manager 不直连节点 libvirt、不进入数据面；成员创建全部经节点公开 API。
 - **生命周期**：Phase A 显式 `node` 为 disabled/quarantined/legacy 时返回 409 `node_not_placeable`；未显式指定时简单放置已排除这些节点与 `unreachable`。`maintenance` 节点目前未单独拦截（节点侧写策略会拒绝），Phase B 把放置过滤接到 lifecycle 状态。
-- **干净删除**：删除先节点后 manager；节点 404 容忍。无 `cleanupPolicy`，失败不会自动回收已建资源。
+- **删除**：先删除节点成员，再移除管理面记录。创建失败后再次清理时，只删除已确认实例 ID 且归属一致的成员。未收到实例 ID 的成员需在节点上核实，避免误删同名资源。
 
 Phase B/C 目标：
 
@@ -543,13 +550,13 @@ starctl --url https://<manager>:10011 cluster environment clone sandbox-123 --na
 
 | 层 | 现状 | 多节点后的角色 |
 | --- | --- | --- |
-| AITD Guard | 唯一持有 `instance:rw` 的写入口 | 仍持有 run 级写凭据；调用 PolarStar `cluster:rw` token 创建/删除集群环境视为一次受控行动（工具集登记、幂等、事务补偿由 AITD 记录） |
+| AITD Guard | 唯一持有 `instance:rw` 的写入口 | 仍持有 run 级写凭据；使用 PolarStar `env-automation` token 创建/删除集群环境视为一次受控行动（工具集登记、幂等、事务补偿由 AITD 记录） |
 | PolarStar 自动化控制面 | Phase A 已实现（单成员） | 执行「集群环境 → 成员客户机」的编排；不绕过节点本地 Guard/授权；Phase C 起支持跨节点拓扑 |
 | 节点 Automation Center | 本地执行器 | 只执行 manager 下发的成员创建/回收；节点本地策略仍生效 |
 | Facts Sidecar | 每节点只读 | P2 起可订阅 `/api/v1/cluster/events` + 轮询 `/cluster/environments/{name}`，不直连节点写 |
 | 证据 | 节点 bundle | 成员级 bundle 仍由节点产生；集群级证据聚合属 P2/P3 |
 
-硬边界：AITD 的写行动仍只能经 Guard；Guard 的 PolarStar 凭据只用于环境编排（`cluster:rw` 且限定环境端点，若未来支持按资源 scope 再收紧），不得持有节点 libvirt 凭据。节点本地 Guard 仍是该节点唯一写入口，manager 的 service token 只做节点自动化联邦（P2 的身份断言/授权快照落地后进一步收敛）。
+硬边界：AITD 的写行动仍只能经 Guard；Guard 的 PolarStar 凭据只用于环境编排（`env-automation`），不得持有节点 libvirt 凭据。节点本地 Guard 仍是该节点唯一写入口，manager 的 service token 只做节点自动化联邦（P2 的身份断言/授权快照落地后进一步收敛）。
 
 ## 11. 阶段 A–D
 

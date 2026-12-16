@@ -177,6 +177,36 @@ ls.secret_delete("app-deploy")              # 被环境引用时抛 409 in_use
 `{"taskId": ...}`，用 `ls.wait_task(taskId)` 等任务结束。创建前的 `git ls-remote`
 预检失败会抛 `LightStarError`，`code == "project_unreachable"`。
 
+### 在 PolarStar 跟踪环境和成员
+
+`env:rw` 可读写本账号托管环境中的成员。使用环境详情返回的节点和 UUID 定位客户机。
+多成员环境要用成员名选择日志，单成员环境可以省略 `member`。
+
+```python
+import os
+from lightstar import LightStar
+
+polar = LightStar(os.environ["POLARSTAR_URL"], token=os.environ["LIGHTSTAR_TOKEN"])
+name = "app-env"
+env = polar.cluster_environment(name)
+print(env["state"], env.get("taskId"))
+member = env["members"][0]
+log = polar.cluster_environment_log_follow(name, member=member["name"], timeout=600)
+print(log["bootstrap"])
+print(log["log"])
+env = polar.cluster_environment(name)
+member = next(m for m in env["members"] if m["name"] == member["name"])
+guest = polar.cluster_guest(member["instance"], member["node"])
+print(guest["uuid"], guest["state"])
+```
+
+用 `polar.cluster_environment_create(spec)` 提交[环境创建请求](../docs/automation-multi-node.md)。
+环境变为 `ready` 后，克隆和初始化脚本仍可能运行。只读当前进度时使用
+`polar.cluster_environment_log(name, member=...)`。引导失败时检查 `bootstrap` 和 `log`。
+
+电源操作使用 `polar.cluster_guest_action(uuid, node, "start")`。
+`polar.cluster_guest_delete(uuid, node)` 只删除已关机的成员，环境随后标记为 `degraded`。
+
 ### 批量创建与任务
 
 ```python

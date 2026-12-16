@@ -357,6 +357,11 @@ export class ClusterApi extends V1Api {
         this.getJSON(`/cluster/environments/${segment(name)}`, done, fail);
     }
 
+    environmentLog(name, member, done, fail) {
+        const query = member ? `?member=${segment(member)}` : "";
+        this.getJSON(`/cluster/environments/${segment(name)}/log${query}`, done, fail);
+    }
+
     // Removes the environment and its members. The manager rejects a delete
     // with 409 while the environment is still being created.
     deleteEnvironment(name, done, fail) {

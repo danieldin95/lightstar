@@ -124,6 +124,9 @@ test-time: ## Dashboard timestamp formatting checks (Node.js 20+)
 test-chart: ## Dashboard chart rendering checks (Node.js 20+)
 	node tests/linechart.mjs
 
+test-log: ## Dashboard ANSI log rendering checks (Node.js 20+)
+	node tests/ansilog.mjs
+
 scenario: test-e2e ## alias of test-e2e
 
 test-all: test test-e2e ## run the unit test and the API scenario

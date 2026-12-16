@@ -4,6 +4,7 @@ import {Toast} from "../../lib/toast.js";
 import {hideModal} from "../../lib/modal.js";
 import {GuestConsoleLogApi} from "../../api/automationapi.js";
 import {formatTime} from "../../lib/time.js";
+import {ansiToHtml} from "../../lib/ansilog.js";
 
 // Downloading asks for the largest window the API allows so the file keeps as
 // much boot output as possible.
@@ -127,7 +128,14 @@ export class ConsoleLogWid extends Widget {
             node.scrollHeight - node.scrollTop - node.clientHeight < 24;
         if (text !== this.text) {
             this.text = text;
-            this.view.find("[data-console-content]").text(text || I18N.i("console log empty"));
+            const content = this.view.find("[data-console-content]");
+            if (text) {
+                // The serial transcript carries terminal control sequences;
+                // replay them so colours and progress lines render cleanly.
+                content.html(ansiToHtml(text));
+            } else {
+                content.text(I18N.i("console log empty"));
+            }
             if (node && (reset || nearBottom)) {
                 node.scrollTop = node.scrollHeight;
             }

@@ -80,19 +80,11 @@ func StartClusterJanitor(interval time.Duration) {
 
 // RenewClusterEnvironment extends the manager-owned lifetime of one environment.
 func (Cluster) RenewClusterEnvironment(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
-		return
-	}
-	name, _ := GetArg(r, "name")
-	record, ok := clusterEnvironmentStore().Get(name)
+	_, record, ok := requestedClusterEnvironment(w, r)
 	if !ok {
-		ErrorJson(w, http.StatusNotFound, "not_found", "cluster environment not found")
 		return
 	}
-	if user, ok := GetUser(r); ok && user.Token == "" && !IsAdmin(user) && record.Owner != user.Name {
-		ErrorJson(w, http.StatusNotFound, "not_found", "cluster environment not found")
-		return
-	}
+	name := record.Name
 	req := struct {
 		TTL       string `json:"ttl"`
 		ExpiresAt string `json:"expiresAt"`

@@ -107,7 +107,8 @@ class LightStar:
                                          context=self._context) as response:
                 payload = response.read()
         except urllib.error.HTTPError as exc:
-            raise self._error(exc.code, exc.read()) from None
+            with exc:
+                raise self._error(exc.code, exc.read()) from None
         except urllib.error.URLError as exc:
             raise LightStarError(0, "connection_error", str(exc.reason)) from None
         if raw:
@@ -659,10 +660,13 @@ class LightStar:
 
     def environment_log_follow(self, name, timeout=600, interval=3):
         """Poll the bootstrap transcript until it reaches done or failed."""
+        return self._follow_log(name, lambda: self.environment_log(name), timeout, interval)
+
+    def _follow_log(self, name, fetch, timeout, interval):
         deadline = time.monotonic() + timeout
         last = None
         while time.monotonic() < deadline:
-            last = self.environment_log(name)
+            last = fetch()
             state = ((last or {}).get("bootstrap") or {}).get("state")
             if state in ("done", "failed"):
                 return last
@@ -671,6 +675,43 @@ class LightStar:
 
     def environment_delete(self, name):
         return self.request("DELETE", "/api/v1/environment/" + _quote(name))
+
+    # ------------------------------------------------------------- PolarStar ---
+
+    def cluster_environment_create(self, spec):
+        """Submit a PolarStar environment spec and return its task reference."""
+        return self.request("POST", "/api/v1/cluster/environments", spec)
+
+    def cluster_environment(self, name):
+        """Read the managed deployment state and its member placements."""
+        return self.request("GET", "/api/v1/cluster/environments/" + _quote(name))
+
+    def cluster_environment_log(self, name, member=None):
+        """Read the bootstrap transcript of one PolarStar environment member."""
+        path = "/api/v1/cluster/environments/%s/log" % _quote(name)
+        if member is not None:
+            path += "?member=" + _quote(member)
+        return self.request("GET", path)
+
+    def cluster_environment_log_follow(self, name, member=None, timeout=600, interval=3):
+        """Wait for the member's bootstrap, independently of the create task."""
+        return self._follow_log(name, lambda: self.cluster_environment_log(name, member),
+                                timeout, interval)
+
+    def cluster_guest(self, guest_id, node):
+        """Read one member using its recorded UUID and node."""
+        path = "/api/v1/cluster/instances/%s?node=%s" % (_quote(guest_id), _quote(node))
+        return self.request("GET", path)
+
+    def cluster_guest_action(self, guest_id, node, action):
+        """Request a power operation on the named node."""
+        path = "/api/v1/cluster/instances/%s/action" % _quote(guest_id)
+        return self.request("POST", path, {"node": node, "action": action})
+
+    def cluster_guest_delete(self, guest_id, node):
+        """Remove one stopped guest without shutting it down or deleting its peers."""
+        path = "/api/v1/cluster/instances/%s?node=%s" % (_quote(guest_id), _quote(node))
+        return self.request("DELETE", path)
 
     # ----------------------------------------------------------------- audit ---
 

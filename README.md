@@ -253,7 +253,7 @@ delete everything again without touching the Dashboard.
 | --- | --- | --- |
 | Image library | Register an existing qcow2/raw datastore file, or export a shut-off guest's system disk as a standalone image; detect format and record sha256 | `starctl image ...`, `/api/v1/image`, `/api/v1/instance/{id}/export` |
 | Guest templates | Image, CPU/memory, NIC and initial-user defaults; protected while guests or environments reference it | `starctl template ...`, `/api/v1/template` |
-| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from node permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`, `node-service`) or the manager-only `cluster-read`/`cluster-write` presets; also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `starctl token ...`, `/api/v1/token` |
+| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from node permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`, `node-service`) or the PolarStar presets `cluster-read`, `cluster-write` and `env-automation`; also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `starctl token ...`, `/api/v1/token` |
 | Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries (process-local cache), wait for SSH | `starctl guest ...`, `/api/v1/instance` |
 | SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding (listens on `0.0.0.0` by default; narrow with `--bind`), WebSSH | `starctl guest ssh` / `starctl guest portmap`, `/api/v1/instance/{id}/ssh` |
 | Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `starctl environment ...`, `/api/v1/environment` |
@@ -305,11 +305,14 @@ capability name so the label matches what the group really grants:
 | `catalog-read` | `template:r`, `image:r`, `secret:r` | Catalog & deploy keys · read only |
 | `catalog-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
 | `node-service` | `node:identity:r`, `node:facts:r`, `node:instances:r/rw`, `node:networks:r/rw`, `node:datastores:r/rw`, `node:catalog:r`, `template:r/rw`, `image:r/rw`, `secret:r/rw` | Node service |
-| `cluster-read` | `cluster:r` | `cluster:r` |
-| `cluster-write` | `cluster:r`, `cluster:rw` | `cluster:rw` |
+| `cluster-read` | `cluster:r` | Cluster · read only |
+| `cluster-write` | `cluster:r`, `cluster:rw` | Cluster · read/write |
+| `env-automation` | `catalog:r`, `env:rw` | Environment automation |
 
-The `cluster-*` presets are offered only on the PolarStar manager (port 10011);
-the node Dashboard lists the five node presets.
+The last three presets are available on PolarStar (port 10011). For environment
+jobs, select only **Environment automation**. The token can read the catalog,
+manage its owner's environments and check their tasks. It has no node proxy
+or cluster-wide access.
 
 Group names are accepted wherever a scope is: `starctl token create ci
 --scope instance-write --scope catalog-read ...` or the checkboxes in the Dashboard create

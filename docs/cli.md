@@ -508,16 +508,20 @@ starctl token create polarstar-node --scope node-service --expires 720h
 # 管理面（PolarStar 10011）的 CI/AI token：cluster-read 只读，cluster-write 读写
 starctl --url https://<manager>:10011 token create cluster-ci --scope cluster-read --expires 24h
 starctl --url https://<manager>:10011 token create cluster-ops --scope cluster-write --expires 24h
+# 在 PolarStar 上只授予目录读取、本账号环境管理和相关任务查询权限
+starctl --url https://polarstar.example.com:10011 token create env-ci --group env-automation --expires 24h
 # 输出中的 token 只显示一次，请立即保存
 export LIGHTSTAR_TOKEN=lst_...
-starctl --token "$LIGHTSTAR_TOKEN" health
+# 确认 env-ci 只有 catalog:r 和 env:rw
+starctl --url https://polarstar.example.com:10011 --token "$LIGHTSTAR_TOKEN" token whoami
 ```
 
 - 也可以使用全局参数 `--token`；设置后不再需要密码或会话。
-- 权限组：`instance-read`（客户机实例只读，展开为 `instance:r`）、`instance-write`（客户机实例读写，`instance:rw`）、`catalog-read`（目录与部署密钥只读，`template:r`、`image:r`、`secret:r`）、`catalog-write`（目录与部署密钥读写，`template:rw`、`image:rw`、`secret:rw`）、`node-service`（节点联邦 + 管理面 Catalog 代理，`node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`、`template:r/rw`、`image:r/rw`、`secret:r/rw`）、`cluster-read`（管理面只读，`cluster:r`）、`cluster-write`（管理面读写，`cluster:r`+`cluster:rw`）。Dashboard 显示实际能力名称；旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受。权限组可直接作为 `--scope` 或 `--group` 使用，也可与下面的细粒度 scope 混用（创建时展开并去重）；`token create` 会额外输出展开后的 scope 与匹配的 `groups`，`token list` 有 `GROUPS` 列，`token whoami` 同时显示 `groups` 与 scopes。
-- scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`secret:r`、`secret:rw`、`node:identity:r`、`node:facts:r`、`node:instances:r`、`node:instances:rw`、`node:networks:r`、`node:networks:rw`、`node:datastores:r`、`node:datastores:rw`、`node:catalog:r`、`cluster:r`、`cluster:rw`、`admin`。
-- scope 强制点：实例写接口需要 `instance:rw`；镜像注册/删除需要 `image:rw`；模板创建/删除需要 `template:rw`；deploy-key secret 的读取需要 `secret:r`，创建/删除需要 `secret:rw`；Token 管理仍要求管理员且具备 `admin` scope。`admin` scope 覆盖全部资源。管理面的 `/api/v1/nodes*` 与 `/api/v1/cluster*`：`GET/HEAD` 需要 `cluster:r`，写需要 `cluster:rw`（管理员会话不受这些 scope 限制）；节点 service token 的 `node:*` scope 与管理面用户 token 是两套凭据。
-- **角色隔离**：`cluster-read`/`cluster-write` 只在 PolarStar（10011）有效，管理面自己的 Token API 在 10011 的 `/api/v1/token`，所以请用 `starctl --url https://<manager>:10011 token create ...` 创建；节点（10010）的 Token API 会拒绝 `cluster:*`，节点 Dashboard 的 Token 页面也不再显示这两个预设组。反过来，PolarStar 的 Token API 会拒绝 `instance:*`/`node:*` 等节点侧 scope。PolarStar Dashboard 的 Users 页（Users/Access Tokens 两个标签）使用管理面自己的用户与 Token 库，Token 弹窗只显示 cluster 预设。Catalog 页为跨节点聚合只读视图（`/api/v1/cluster/templates|images|secrets|node-tasks`，每条带 `node`），节点侧创建/删除仍在节点 Automation Center。
+- 权限组：`instance-read`（客户机实例只读，展开为 `instance:r`）、`instance-write`（客户机实例读写，`instance:rw`）、`catalog-read`（目录与部署密钥只读，`template:r`、`image:r`、`secret:r`）、`catalog-write`（目录与部署密钥读写，`template:rw`、`image:rw`、`secret:rw`）、`node-service`（节点联邦 + 管理面 Catalog 代理，`node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`、`template:r/rw`、`image:r/rw`、`secret:r/rw`）、`cluster-read`（管理面只读，`cluster:r`）、`cluster-write`（管理面读写，`cluster:r`+`cluster:rw`）、`env-automation`（环境自动化，`catalog:r`+`env:rw`）。Dashboard 显示实际能力名称；旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受。权限组可直接作为 `--scope` 或 `--group` 使用，也可与下面的细粒度 scope 混用（创建时展开并去重）；`token create` 会额外输出展开后的 scope 与匹配的 `groups`，`token list` 有 `GROUPS` 列，`token whoami` 同时显示 `groups` 与 scopes。
+- scope 取值：`instance:rw`（默认）、`instance:r`、`template:r`、`template:rw`、`image:r`、`image:rw`、`secret:r`、`secret:rw`、`node:identity:r`、`node:facts:r`、`node:instances:r`、`node:instances:rw`、`node:networks:r`、`node:networks:rw`、`node:datastores:r`、`node:datastores:rw`、`node:catalog:r`、`cluster:r`、`cluster:rw`、`catalog:r`、`env:rw`、`admin`。
+- scope 强制点：实例写接口需要 `instance:rw`；镜像注册/删除需要 `image:rw`；模板创建/删除需要 `template:rw`；deploy-key secret 的读取需要 `secret:r`，创建/删除需要 `secret:rw`；Token 管理仍要求管理员且具备 `admin` scope。`admin` scope 覆盖全部资源。管理面集群级读取用 `cluster:r`，读写用 `cluster:rw`。环境自动化只需 `env-automation`。
+- `cluster-read`、`cluster-write` 和 `env-automation` 仅在 PolarStar（10011）签发。节点（10010）拒绝上述组及其 scope。PolarStar 拒绝节点专用组，如 `catalog-read` 和 `node-service`。
+- `catalog:r` 允许查询聚合模板、镜像和密钥公开信息。`env:rw` 允许管理所属账号的托管环境，并查询该账号的环境任务。权限组可以叠加。只跑环境自动化时，单独指定 `--group env-automation`，等价于 `--scope catalog:r --scope env:rw`。
 - 镜像/模板的读接口对已认证身份开放；`template:r`、`image:r` 目前不改变读取权限，保留给未来的按资源读取隔离。secret 的读接口要求 `secret:r` 或 `secret:rw`。
 - `token whoami` 读取当前 Token 的名称、owner、scope 与过期时间（`GET /api/v1/token/self`），非管理员 Token 也能用，便于 CI 自检。
 - `token list` 只显示元信息（不含明文与哈希）；`token delete <id>` 立即吊销，吊销后携带该 token 的请求返回 401。
@@ -674,6 +678,7 @@ starctl environment delete app-dev
 
 - **实例模板提供镜像、CPU、内存与初始用户**：环境只补充项目与用户 SSH 公钥，避免和 Create Guest 重复配置；`--clone linked|full` 单独选择盘克隆方式，默认 `linked`（完整克隆不依赖模板镜像的 backing file，便于独立保留环境）。
 - 创建前会在宿主机执行 `git ls-remote` 预检 URL 与凭据，失败直接返回 422，不创建客户机。
+- 分支、标签和 Gerrit 补丁共用 `project.ref`。指定补丁时，单节点使用 `--ref refs/changes/18/98518/1`，集群使用 `--project-ref refs/changes/18/98518/1`。节点预检完整引用，客户机通过 `git fetch` 拉取并检出该补丁。独立自动化仓库的 `--auto-ref` 也支持相同格式。
 - REST API 可加 `?async=true`：立即返回 202 与 `taskId`，使用 `GET /api/v1/task/{id}` 或 `starctl task show <taskId>` 查看 `environment.create` 的目标、阶段、进度和错误。Dashboard 的 New Environment 使用此模式；不加参数的同步 API 和现有 CLI 创建流程保持兼容。
 - 兼容旧调用：仍可用 `--image/--cpu/--mem`，但新用法应使用 `--template`（两者不能同时传）。
 - `environment clone <source> <new-name>` 调用 `POST /api/v1/environment/{name}/clone`：复制源环境的模板/镜像、clone 方式、项目（URL/ref/path/postCreate/auth）与 SSH 公钥，新环境重新 clone 仓库并跑引导；客户机磁盘不复制，源环境保持不变。
@@ -703,7 +708,7 @@ starctl task delete <taskId>
 
 ## 11. 集群管理（PolarStar）
 
-PolarStar 是独立的集群管理面（默认监听 10011）。`starctl cluster …` 只连接管理面，不直连节点；节点自身的命令（`guest`/`network`/`datastore` 等）仍指向节点 10010。管理面使用管理员会话，或带 `cluster:r`/`cluster:rw` 的用户 token：
+PolarStar 是独立的集群管理面（默认监听 10011）。`starctl cluster …` 只连接管理面，不直连节点；节点自身的命令（`guest`/`network`/`datastore` 等）仍指向节点 10010。集群级操作可使用管理员会话或带 `cluster:r`/`cluster:rw` 的用户 token。只跑环境自动化时使用 `env-automation`。
 
 ```bash
 # 管理员会话
@@ -776,7 +781,7 @@ starctl --url https://<manager>:10011 cluster environment delete app-dev
 starctl --url https://<manager>:10011 cluster environment clone app-dev --name app-dev-2
 ```
 
-- 权限：`create`/`delete`/`clone` 需要 `cluster:rw`（或管理员会话）；`list`/`show` 用 `cluster:r` 即可。
+- `env-automation` 可创建、列出、查看、克隆和删除所属账号的托管环境。管理员会话或 `cluster:rw` 可管理全部环境，`cluster:r` 可读取全部环境。
 - `create` 参数：`--name`、`--project-url` 必填；`--template` 与 `--image` 二选一（优先 `--template`）；可选 `--node`、`--clone linked|full`、`--project-ref`、`--project-path`、`--post-create`、`--secret`（节点上已存在的 deploy key 名）、`--ssh-key`（可重复，公钥文本或公钥文件路径）、`--cpu`、`--mem`（MiB，作为资源提示）。
 - `create`/`clone` 打印 `ct-` 任务 ID 与 `state`；任务进度可用 `curl -H "Authorization: Bearer $LIGHTSTAR_TOKEN" https://<manager>:10011/api/v1/cluster/tasks/<ct-id>` 查看（CLI 暂未提供 `cluster tasks` 子命令）。
 - `delete` 没有 `--force`；环境仍在创建中时 manager 返回 409，命令会把原因打印到 stderr，稍后重试即可。`clone` 沿用源环境的节点/模板/项目/SSH key，并创建新的 `ct-` 任务。

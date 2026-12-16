@@ -3,7 +3,8 @@ import {I18N} from "./i18n.js";
 // Token permission groups are coarse presets. The server stores the expanded
 // fine-grained scopes and the API reports both scopes and the derived groups.
 // The mapping below must stay in sync with pkg/service/tokens.go.
-const GROUP_ORDER = ["instance-read", "instance-write", "catalog-read", "catalog-write", "node-service", "cluster-read", "cluster-write"];
+const NODE_GROUPS = ["instance-read", "instance-write", "catalog-read", "catalog-write", "node-service"];
+const MANAGER_GROUPS = ["cluster-read", "cluster-write", "env-automation"];
 
 const GROUP_SCOPE_MAP = {
     "instance-read": ["instance:r"],
@@ -18,6 +19,7 @@ const GROUP_SCOPE_MAP = {
     ],
     "cluster-read": ["cluster:r"],
     "cluster-write": ["cluster:r", "cluster:rw"],
+    "env-automation": ["catalog:r", "env:rw"],
 };
 
 // The pre-rename identifiers are still accepted by the API and may appear in
@@ -38,6 +40,7 @@ const GROUP_SHORT_LABELS = {
     "node-service": "node:svc",
     "cluster-read": "cluster:r",
     "cluster-write": "cluster:rw",
+    "env-automation": "catalog:r + env:rw",
 };
 
 function canonicalGroup(name) {
@@ -45,23 +48,15 @@ function canonicalGroup(name) {
 }
 
 // The same static token form is loaded by the node dashboard and PolarStar.
-// cluster-* scopes are manager-only, so only the manager shell (which sets
-// data-manager on <html>) offers them; the node API rejects them anyway.
 function isManagerShell() {
     return document.documentElement.getAttribute("data-manager") === "true";
 }
 
 function visibleGroups() {
-    if (isManagerShell()) {
-        // PolarStar's token API accepts only cluster scopes (+ admin, which is
-        // not a preset); node-side presets would be rejected, so do not offer
-        // them in the manager's token dialog.
-        return GROUP_ORDER.filter((name) => name.indexOf("cluster-") === 0);
-    }
-    return GROUP_ORDER.filter((name) => name.indexOf("cluster-") !== 0);
+    return (isManagerShell() ? MANAGER_GROUPS : NODE_GROUPS).slice();
 }
 
-export const GROUPS = GROUP_ORDER;
+export const GROUPS = [...NODE_GROUPS, ...MANAGER_GROUPS];
 
 export const GROUP_SCOPES = GROUP_SCOPE_MAP;
 
@@ -181,13 +176,27 @@ export class Permission {
         return this.isAdmin() || this.isToken();
     }
 
-    // Cluster writes (node registry, guests, networks, datastores and
-    // environments) require the cluster:rw scope. A password administrator
-    // session has it, a password guest session and a cluster:r token do not;
-    // the server enforces the same rule in clusterAccessAllowed(). Both the
-    // PolarStar pages and their row/batch actions gate on this single answer.
+    // Password guests can browse PolarStar. A resource-scoped token can
+    // only open its own sections, even if the owner is an administrator.
+    static canReadCluster() {
+        return !this.isToken() || this.hasAny("cluster:r", "cluster:rw");
+    }
+
     static canWriteCluster() {
         return this.has("cluster:rw");
+    }
+
+    static canReadCatalog() {
+        return this.canReadCluster() || this.has("catalog:r");
+    }
+
+    static canWriteEnvironments(owner) {
+        return this.canWriteCluster() ||
+            (this.has("env:rw") && (owner === undefined || owner === $("hyper").attr("user")));
+    }
+
+    static canReadEnvironments() {
+        return this.canReadCluster() || this.has("env:rw");
     }
 
     // Scope check. Non-token identities fall back to the administrator role;

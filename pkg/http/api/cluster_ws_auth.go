@@ -17,12 +17,12 @@ import (
 // gate that keeps a guest from opening another account's console or SSH tunnel.
 
 // ClusterConsoleAllowed reports whether the signed-in identity may open the
-// console of one cluster guest. Administrators (and administrator-owned token
-// sessions) may open any console; a guest account only a guest recorded as its
+// console of one cluster guest. Administrators (and administrator-owned cluster
+// tokens) may open any console; a guest account only a guest recorded as its
 // own in the manager-local ownership ledger.
 func ClusterConsoleAllowed(user schema.User, node, id string) bool {
 	if IsAdmin(user) {
-		return true
+		return CanReadCluster(user)
 	}
 	if user.Token != "" || user.Name == "" {
 		return false
@@ -37,7 +37,7 @@ func ClusterConsoleAllowed(user schema.User, node, id string) bool {
 // is accepted; administrators may tunnel any target the node exposes.
 func ClusterSSHAllowed(user schema.User, node, target string) bool {
 	if IsAdmin(user) {
-		return true
+		return CanReadCluster(user)
 	}
 	if user.Token != "" || user.Name == "" {
 		return false

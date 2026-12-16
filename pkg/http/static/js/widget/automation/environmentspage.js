@@ -8,6 +8,7 @@ import {DiagnosticsWid} from "../instance/diagnostics.js";
 import {SavedSSHKeysWid} from "./savedsshkeys.js";
 import {Location} from "../../lib/location.js";
 import {Utils} from "../../lib/utils.js";
+import {ansiToHtml} from "../../lib/ansilog.js";
 
 const BOOTSTRAP_STATES = ["pending", "running", "done", "failed"];
 
@@ -39,24 +40,21 @@ class EnvironmentCreateWid extends FormModalWid {
         this.loading();
         const input = this.view.find("textarea[name=sshKeys]");
         this.sshKeyPicker = new SavedSSHKeysWid({parent: input.parent(), input, items: []});
-        this.view.find("input[name='projectUrl']").on("input", (e) => {
+        this.view.find("input[name=projectUrl], input[name=autoUrl]").on("input", (e) => {
             const input = $(e.currentTarget);
-            const value = String(input.val() || "").trim();
-            const normalized = Utils.repositoryURL(value);
-            if (normalized !== value) {
-                input.val(normalized);
+            const auto = e.currentTarget.name === "autoUrl";
+            const {url, ref} = Utils.repositoryInput(input.val());
+            if (url !== input.val().trim()) {
+                input.val(url);
             }
-            this.resetBranchSelect(this.view.find("select[name='ref']"));
-            this.updateRepositoryHints();
-        });
-        this.view.find("input[name='autoUrl']").on("input", (e) => {
-            const input = $(e.currentTarget);
-            const value = String(input.val() || "").trim();
-            const normalized = Utils.repositoryURL(value);
-            if (normalized !== value) {
-                input.val(normalized);
+            const select = this.view.find(auto ? "select[name=autoRef]" : "select[name=ref]");
+            this.resetBranchSelect(select);
+            this.setBranchValue(select, ref);
+            if (auto) {
+                this.view.find("[data-auto-preflight-result]").addClass("d-none").text("");
+            } else {
+                this.updateRepositoryHints();
             }
-            this.resetBranchSelect(this.view.find("select[name='autoRef']"));
         });
         this.view.find("select[name='provider']").on("change", () => {
             this.providerTouched = true;
@@ -860,7 +858,13 @@ export class EnvironmentsPage extends AutomationPage {
             const text = (resp && resp.log) || "";
             if (text !== this.logPrinted) {
                 const content = this.q("[data-log-content]");
-                content.text(text || I18N.i("bootstrap log empty"));
+                if (text) {
+                    // The transcript is serial console output, so replay its
+                    // terminal sequences instead of showing them as garbage.
+                    content.html(ansiToHtml(text));
+                } else {
+                    content.text(I18N.i("bootstrap log empty"));
+                }
                 const node = content[0];
                 if (node) {
                     node.scrollTop = node.scrollHeight;

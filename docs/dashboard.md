@@ -236,12 +236,9 @@ CLI; the dialog and badges show the capability name:
 | `catalog-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
 | `node-service` | `node:identity:r`, `node:facts:r`, `node:instances:r/rw`, `node:networks:r/rw`, `node:datastores:r/rw`, `node:catalog:r`, `template:r/rw`, `image:r/rw`, `secret:r/rw` | Node service |
 
-`cluster-read` (`cluster:r`) and `cluster-write` (`cluster:r` + `cluster:rw`)
-are manager-only presets: the node Dashboard does not offer them and the node
-API rejects `cluster:*`. Issue them on the PolarStar Dashboard (see
-[Users and access tokens](#users-and-access-tokens)); PolarStar's token dialog
-likewise offers only the cluster presets and its API rejects
-`instance:*`/`node:*`.
+Issue `cluster-read`, `cluster-write` and `env-automation` on the
+[PolarStar Dashboard](#users-and-access-tokens). The node API rejects these
+presets and their scopes. PolarStar rejects node presets and scopes.
 
 The create dialog offers one checkbox per group and defaults to
 `instance-write`; the token list and detail dialog show the groups as badges
@@ -360,9 +357,16 @@ place instead of being scattered across the Dashboard:
 | --- | --- |
 | **Guest Templates** | List guest templates, create one from a registered image (name, version, operating system, default CPU, memory in GB, minimum disk with a unit selector defaulting to GiB, initial user, network interfaces, protected flag), instantiate a selected template as a background task, and delete unused templates. The template's minimum disk grows the cloned guest disk; an image that is already larger keeps its own size. Templates referenced by guests or environments automatically show Protected and reject ordinary deletion. Automatic protection clears when all references are removed; manual protection remains. Explicit administrator force deletion is still available. |
 | **Image Library** | Register a qcow2/raw file that already lives in a datastore, or use **Upload Image** to stream a local file into the datastore or download a remote image from a URL. **Upload Image** offers a **Check url** reachability probe before submission, rejects a duplicate image or file with 409, and rejects loopback, link-local and multicast URLs with `422 url_not_allowed` (private addresses are still allowed as an internal image source). The API detects the format, records the size and SHA-256, and refuses to remove an image that a template still uses. A shut-off guest's system disk can also be exported from its detail page with **Export Image**; the resulting standalone qcow2 (linked-clone backing chains flattened) appears here immediately and can be used to build a template. |
-| **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory and initial user, so those fields are not duplicated; the dialog asks for the project, the git ref (branch or tag), deploy key, the user's SSH keys and the clone mode (linked by default, full for a guest that does not depend on the template image). GitHub, Gerrit and other Git URLs are detected automatically: the guest path is derived from the repository name and initial user, an existing deploy key is selected for SSH URLs, and provider-specific guidance is shown. **Test access** runs the same repository preflight with the selected key before creation and reports reachability inline. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. **Actions → Clone environment** (also available in the detail dialog) opens the same dialog pre-filled from the selected environment, so a duplicate only needs a new name; the server copies the project, git ref, template, clone mode, deploy key, SSH keys and post-create commands, then clones the repository and bootstraps a fresh guest. The optional **Automation repository** section accepts a separate git repository for the `.star/auto` stage scripts (URL, git ref, guest path, scripts directory and deploy key). It is preflighted and cloned in its own `clone-auto` bootstrap stage; an empty automation deploy key reuses the project deploy key. The stage scripts still run in the project checkout and receive `AUTO` pointing at the automation scripts directory. |
+| **Project Environments** | Create a guest from a **Guest Template** plus a git project. The template supplies image, CPU, memory and initial user, so those fields are not duplicated; the dialog asks for the project, the Git ref (branch, tag or Gerrit patch set), deploy key, the user's SSH keys and the clone mode (linked by default, full for a guest that does not depend on the template image). GitHub, Gerrit and other Git URLs are detected automatically: the guest path is derived from the repository name and initial user, an existing deploy key is selected for SSH URLs, and provider-specific guidance is shown. **Test access** runs the same repository preflight with the selected key before creation and reports reachability inline. The server preflights the repository, cloud-init clones the project on first boot, and the SSH panel opens for remote access. **Actions → Clone environment** (also available in the detail dialog) opens the same dialog pre-filled from the selected environment, so a duplicate only needs a new name; the server copies the project, git ref, template, clone mode, deploy key, SSH keys and post-create commands, then clones the repository and bootstraps a fresh guest. The optional **Automation repository** section accepts a separate git repository for the `.star/auto` stage scripts (URL, git ref, guest path, scripts directory and deploy key). It is preflighted and cloned in its own `clone-auto` bootstrap stage; an empty automation deploy key reuses the project deploy key. The stage scripts still run in the project checkout and receive `AUTO` pointing at the automation scripts directory. |
 | **Deploy Keys** | Generate repository deploy keys or import SSH login public keys by pasting a key or choosing a `.pub` file. View, copy and download any public key later; see its type and fingerprint, and delete unused records. |
 | **Task Center** | Inspect background operations such as template instantiation and environment creation, including state, progress, failure reason and the created instances. |
+
+In both Dashboard and PolarStar, paste a Gerrit checkout command such as
+`git fetch ssh://user@review.example.org:29418/team/app refs/changes/18/98518/1 && git checkout FETCH_HEAD`
+into the project or automation repository URL field. The form extracts the URL and
+selects `refs/changes/18/98518/1` in the same **Git ref** field used for branches.
+**Test access** checks that the patch set exists and keeps it selected when
+branches load. The guest fetches that patch set and checks it out with a detached HEAD.
 
 The submenu is deep-linkable: each tab has its own URL
 (`#/automation?tab=templates`, `?tab=images`, `?tab=environments`,
@@ -579,9 +583,14 @@ navigation or page graph. It has its own mark and favicon (`polarstar.svg`, the
 silver-white mark and `polarstar-favicon.svg`) and its own login page. Sign in
 with a PolarStar administrator account — the manager has its own accounts,
 separate from node accounts — or with a manager access token through the same
-password / access-token switch. A `cluster:r` token opens the read-only shell;
-administrators and `cluster:rw` tokens get the write entries. A node token is
-not accepted by the manager API.
+password / access-token switch. A `cluster:r` token opens the read-only shell.
+Administrator sessions and `cluster:rw` tokens can manage the cluster.
+An `env-automation` token opens **Environments** and can also browse **Catalog**.
+In an environment owned by your account, use the log icon to follow a member's
+bootstrap output. Open the member to inspect usage, snapshots and the SSH
+command, control power or delete a stopped guest. The cluster guest list and
+WebSSH remain unavailable to this token.
+The manager rejects node-specific tokens.
 
 Pages are hash routes: `#/dashboard` (the default), `#/cluster`, `#/guests`,
 `#/networks`, `#/datastores`, `#/environments`, `#/catalog`, plus the
@@ -809,21 +818,24 @@ member (named `<environment>-<member>`), creates them sequentially in one
 deletes all member environments together. The request without extra members
 keeps the original flat single-VM shape.
 
-A cluster writer gets a selection column, a per-page select-all and a batch bar
+Users with environment write access get a selection column, a per-page select-all and a batch bar
 with **Delete**: only manager-owned environments that are not creating or
 deleting are eligible, so node-local rows are skipped. The batch asks once and
 deletes each eligible managed environment sequentially, reporting created /
 skipped / failed counts and clearing the selection afterwards. A read-only
 session sees the same rows without selection or batch controls. Managed
 environments also offer **Clone environment** in the detail dialog and on the
-detail page: the dialog asks for a new name and submits a manager `ct-` task
-that copies the template, project, clone mode, deploy key and SSH keys from the
-source (`POST /api/v1/cluster/environments/{name}/clone`).
+detail page: it opens the create wizard pre-filled from the source with every
+field editable (name, node, template, members, project URL/ref/path, deploy
+keys, automation repository, post-create commands and SSH keys), then submits
+the edited definition as a new manager `ct-` task. The source-copy API
+(`POST /api/v1/cluster/environments/{name}/clone`) remains available for
+name-only clones.
 
 The detail dialog shows the state and owner, the cluster task, template and
 clone mode, the instance link, the project definition and a **Members** table
-for managed environments. Users with cluster write access can select **Delete**
-for a managed environment and confirm removal of the record and its member
+for managed environments. Users can select **Delete** for a managed environment
+they can write and confirm removal of the record and its member
 guests. If the creation task is still running, PolarStar explains why deletion
 is blocked. Direct links to `#/environments/<name>` still open the detail page.
 
@@ -940,20 +952,24 @@ but only the manager presets are offered:
 | --- | --- |
 | `cluster-read` | `cluster:r` |
 | `cluster-write` | `cluster:r`, `cluster:rw` |
+| `env-automation` | `catalog:r`, `env:rw` |
+
+Select only **Environment automation** for a runner. Its dashboard opens
+**Environments** and also offers **Catalog**. It can read templates, images
+and public key information, manage environments owned by its account and
+check their tasks. The wizard gets node names from the template catalog.
+Enter Git refs directly. The node checks repository access during creation.
 
 The dialog also asks for the owner, token name and expiry (default `720h`), and
 shows the expanded scopes. A manager token created without a group defaults to
 `cluster:r`. The secret is shown exactly once with a copy button, and
-revocation takes effect immediately. Manager and node tokens are not
-interchangeable: the node API rejects `cluster:*`, the manager API rejects
-`instance:*`/`node:*`, and the node Dashboard's token dialog hides the cluster
-presets. In the token list the group badges abbreviate to `cluster:r` and
-`cluster:rw`.
+revocation takes effect immediately. The automation badge shows
+`catalog:r + env:rw`.
 
 ### Read-only access
 
-PolarStar admits read-only sessions: a password account with the **Guest** role,
-and any manager token without the write capability (`cluster:rw` or `admin`).
+A **Guest** password session or a token with only `cluster:r` can browse the
+cluster in read-only mode.
 The shell renders the same data views but hides every write entry — **Add
 node**, create dialogs, row action menus, batch bars, owner and lifecycle
 actions — with the role-gated Audit and Users pages as the only exceptions (see
@@ -965,13 +981,13 @@ A Guest-role password session additionally sees only the guests and
 environments whose automation metadata owner is its PolarStar username:
 aggregated lists are filtered before pagination, and a direct read of a guest it
 does not own returns `instance_not_found`. Networks, datastores and catalog are
-not owner-filtered, and administrator and token sessions are not owner-filtered
-at all. The **Audit** and **Users** pages (and the Users token tab) follow the
-owning account's role rather than cluster scopes: a token owned by a Guest
-account does not see them, while a `cluster:r` token owned by an administrator
-still opens them, including user/token management and the audit trail, which the
-underlying APIs also gate on the administrator role. The remote console is
-administrator-only too, so the read-only shell does not expose it.
+not owner-filtered. Administrator sessions and tokens with cluster-wide read
+access see all environments. **Audit** and **Users** require an administrator
+account. Tokens also need cluster-wide read access to open those pages.
+An administrator's `cluster:r` token can still open both, while a token with
+only `env-automation` cannot open either page, the remote console or WebSSH.
+Guests signed in with a password can open the console and WebSSH for guests
+they own.
 
 ### Manager API and refresh behaviour
 

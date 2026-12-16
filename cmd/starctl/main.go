@@ -132,7 +132,7 @@ Commands:
   network autostart <id|name> <true|false>
   network leases [id|name]       list DHCP leases for one or all networks
 
-  token create <name> [--scope <scope>] [--expires <duration>]
+  token create <name> [--scope <scope> | --group <group>] [--expires <duration>]
                                  create an API token; the secret is printed once
   token list                     list API tokens
   token whoami                   show the scopes and expiry of the current token
@@ -233,8 +233,8 @@ Commands:
                                  clone an environment definition as a new task
   cluster health                 cluster-wide node health summary
 
-  Tokens for manager API access use the cluster:r (reads) and cluster:rw
-  (writes) scopes, e.g. starctl token create ops --scope cluster:r
+  For environment automation on PolarStar, use --group env-automation
+  (catalog:r, env:rw). Cluster-wide access uses cluster:r or cluster:rw.
 `
 
 type options struct {

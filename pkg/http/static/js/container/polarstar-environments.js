@@ -2,9 +2,11 @@ import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 import {ClusterApi} from "../api/clusterapi.js";
 import {Alert} from "../lib/alert.js";
 import {I18N} from "../lib/i18n.js";
+import {Permission} from "../lib/permission.js";
 import {hideModal} from "../lib/modal.js";
 import {formatShortTime} from "../lib/time.js";
 import {Utils} from "../lib/utils.js";
+import {ansiToHtml} from "../lib/ansilog.js";
 import {SavedSSHKeysWid} from "../widget/automation/savedsshkeys.js";
 
 // Environment states are manager task phases; map them onto the shared status
@@ -62,7 +64,12 @@ function uniqueValues(values) {
     return result;
 }
 
-function environmentMember(member) {
+// The detail page and the Environments list are two routes of the same module.
+// Cloning from the detail page sends the source definition to the list, where
+// the shared create wizard can open pre-filled and editable.
+let pendingEnvironmentClone = null;
+
+function environmentMember(member, canReadGuest) {
     member = member || {};
     const node = member.node ? String(member.node) : "";
     const instance = member.instance ? String(member.instance) : "";
@@ -73,9 +80,10 @@ function environmentMember(member) {
         template: member.template ? String(member.template) : "",
         image: member.image ? String(member.image) : "",
         clone: member.clone ? String(member.clone) : "",
+        resources: member.resources && typeof member.resources === "object" ? {...member.resources} : null,
         instance,
         instanceName: member.instanceName ? String(member.instanceName) : "",
-        instanceHref: instance
+        instanceHref: instance && state !== "deleted" && canReadGuest
             ? `#/guests/${encodeURIComponent(node)}/${encodeURIComponent(instance)}`
             : "",
         instanceText: member.instanceName ? String(member.instanceName) : instance,
@@ -92,8 +100,12 @@ function environmentMember(member) {
 // links, and only http(s) project URLs become anchors.
 function normalizeEnvironment(item) {
     item = item || {};
-    const members = (Array.isArray(item.members) ? item.members : []).map(environmentMember);
     const managed = item.managed === true;
+    const canReadGuest = Permission.canReadCluster() ||
+        (managed && item.owner && Permission.canWriteEnvironments(item.owner) &&
+            ["ready", "degraded"].includes(item.state));
+    const members = (Array.isArray(item.members) ? item.members : [])
+        .map((member) => environmentMember(member, canReadGuest));
     const first = members[0] || {};
     const node = item.node
         ? String(item.node)
@@ -118,13 +130,17 @@ function normalizeEnvironment(item) {
     return {
         members,
         managed,
+        writable: Permission.canWriteEnvironments(owner),
         name,
         node: node || "—",
+        nodeName: first.node || (item.node ? String(item.node) : ""),
         local: node === "localhost",
         owner: owner || "—",
         template: template || "—",
         image: item.image ? String(item.image) : "",
         clone: item.clone ? String(item.clone) : "",
+        resources: item.resources && typeof item.resources === "object" ? {...item.resources} : null,
+        sshKeys: Array.isArray(item.sshKeys) ? item.sshKeys.map((key) => String(key)) : [],
         projectURL,
         projectRef,
         projectPath: project.path ? String(project.path) : "",
@@ -141,7 +157,7 @@ function normalizeEnvironment(item) {
         projectTitle: projectURL,
         instance,
         instanceName,
-        instanceHref: instance
+        instanceHref: instance && first.state !== "deleted" && canReadGuest
             ? `#/guests/${encodeURIComponent(instanceNode)}/${encodeURIComponent(instance)}`
             : "",
         instanceText: instanceName || instance || "—",
@@ -194,16 +210,98 @@ const ENVIRONMENT_MEMBERS_TEMPLATE = `
                         {{if member.instanceHref}}
                         <a href="{{member.instanceHref}}"
                            title="{{member.instance}}">{{member.instanceText}}</a>
-                        {{else}}—{{/if}}
+                        {{else}}{{member.instanceText || '—'}}{{/if}}
+                        {{if member.instanceHref && managed}}
+                        <button type="button" class="btn btn-link btn-sm p-0 ml-1"
+                                data-member-log="{{member.name}}" title="{{'view bootstrap log' | i}}"
+                                aria-label="{{'view bootstrap log' | i}}">
+                            <i class="bi bi-file-text" aria-hidden="true"></i>
+                        </button>
+                        {{/if}}
                     </td>
                     <td class="text-danger small">{{member.error}}</td>
                 </tr>
                 {{/each}}
                 </tbody>
             </table>
+        </div>
+        <div class="d-none mt-2" data-log-panel>
+            <div class="d-flex align-items-center">
+                <strong>{{'bootstrap log' | i}}</strong>
+                <span class="ml-2 small" data-log-status role="status"></span>
+                <button type="button" class="close ml-auto" data-hide-log aria-label="{{'close' | i}}">&times;</button>
+            </div>
+            <pre class="bootstrap-log mt-2 mb-0" data-log-output></pre>
         </div>`;
 
 class EnvironmentPage extends PolarStarPage {
+    constructor(props) {
+        super(props);
+        this.writer = Permission.canWriteEnvironments();
+        this.canCreate = this.writer && Permission.canReadCatalog();
+    }
+
+    // Both the dialog and the deep-linked detail view show one live log.
+    // Stop following when the panel closes, the member changes or we navigate.
+    bindMemberLogs(root, name) {
+        const panel = root.find("[data-log-panel]");
+        const status = panel.find("[data-log-status]");
+        const output = panel.find("[data-log-output]");
+        let timer, current;
+        const close = () => {
+            clearTimeout(timer);
+            current = null;
+            panel.addClass("d-none");
+            output.empty();
+        };
+        panel.find("[data-hide-log]").on("click", close);
+        root.one("hide.bs.modal", close);
+        root.find("[data-member-log]").on("click", (e) => {
+            close();
+            const member = e.currentTarget.dataset.memberLog;
+            const active = () => this.alive && current === poll && panel[0].isConnected;
+            const poll = () => {
+                if (!active()) {
+                    return;
+                }
+                this.api.environmentLog(name, member, (resp) => {
+                    if (!active()) {
+                        return;
+                    }
+                    const boot = resp.bootstrap || {};
+                    const parts = [member, boot.stage, taskStateLabel(boot.state)];
+                    if (boot.state === "failed") {
+                        parts.push(`${I18N.i("bootstrap exit code")} ${boot.exitCode}`);
+                    }
+                    if (resp.truncated) {
+                        parts.push(I18N.i("bootstrap log truncated"));
+                    }
+                    status.text(parts.filter(Boolean).join(" · "));
+                    const text = resp.log || "";
+                    if (text) {
+                        // The transcript comes from the guest serial console;
+                        // replay its terminal colours and progress lines.
+                        output.html(ansiToHtml(text));
+                    } else {
+                        output.text(I18N.i("bootstrap log empty"));
+                    }
+                    if (["running", "pending"].includes(boot.state)) {
+                        timer = setTimeout(poll, 3000);
+                    }
+                }, (err) => {
+                    if (active()) {
+                        status.text(I18N.i("bootstrap log unavailable"));
+                        output.text(this.reason(err));
+                    }
+                });
+            };
+            current = poll;
+            panel.removeClass("d-none");
+            status.text(I18N.i("loading"));
+            poll();
+        });
+    }
+
     // The record already has a task ID. The task endpoint adds live progress.
     loadTask(taskID, state) {
         if (!taskID) {
@@ -327,7 +425,7 @@ class EnvironmentPage extends PolarStarPage {
     // task on the same node. Only a new name is requested; the backend copies
     // template, project, clone mode, deploy key and SSH keys from the source.
     openClone(item) {
-        if (!this.writer || !item || !item.managed) {
+        if (!item || !item.writable || !item.managed) {
             return;
         }
         const modal = this.formModal("#environment-clone-modal");
@@ -403,12 +501,22 @@ export class Environments extends EnvironmentPage {
         this.createStep = 0;
         this.createNodes = [];
         this.createTemplates = [];
+        this.pendingClone = null;
+        this.cloneResources = null;
+        this.createFromClone = false;
+        this.cloneSelectionApplied = false;
+        this.cloneSecretsApplied = false;
         this.render();
         this.loading();
+        if (pendingEnvironmentClone) {
+            const source = pendingEnvironmentClone;
+            pendingEnvironmentClone = null;
+            this.openCreate(source);
+        }
     }
 
     toolbar() {
-        if (!this.writer) {
+        if (!this.canCreate) {
             return "";
         }
         return `
@@ -418,7 +526,7 @@ export class Environments extends EnvironmentPage {
     }
 
     modals() {
-        const create = this.writer
+        const create = this.canCreate
             ? '<div id="create-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>'
             : "";
         const clone = this.writer ? this.cloneModalHTML() : "";
@@ -444,8 +552,10 @@ export class Environments extends EnvironmentPage {
         if (!this.writer) {
             return;
         }
-        this.renderCreate();
-        $(this.id("#create")).off("click").on("click", () => this.openCreate());
+        if (this.canCreate) {
+            this.renderCreate();
+            $(this.id("#create")).off("click").on("click", () => this.openCreate());
+        }
         this.bindCloneModal();
     }
 
@@ -526,8 +636,8 @@ export class Environments extends EnvironmentPage {
             <tr class="js-row" data-search="{{v.search}}" data-node="{{v.node}}" data-name="{{v.name}}"
                 data-state="{{v.state}}" data-managed="{{v.managed ? 'true' : 'false'}}">
                 {{if writer}}
-                <td class="cell-select"><input class="js-select" type="checkbox"
-                    aria-label="{{'select row' | i}}"></td>
+                <td class="cell-select">{{if v.writable}}<input class="js-select" type="checkbox"
+                    aria-label="{{'select row' | i}}">{{/if}}</td>
                 {{/if}}
                 <td class="cell-node-name text-nowrap">
                     <span class="node-name">{{v.node}}</span>
@@ -570,13 +680,27 @@ export class Environments extends EnvironmentPage {
             </tr>`, {items: items, writer: this.writer, columnCount: this.columnCount()}));
     }
 
+    // Cloning opens the same create wizard pre-filled from the source, so every
+    // copied field (name, node, template, members, project, deploy keys and
+    // post-create commands) stays editable before the copy is submitted.
+    openClone(item) {
+        if (!item || !item.writable || !item.managed) {
+            return;
+        }
+        if (this.canCreate && item.template && item.template !== "—") {
+            this.openCreate(item);
+            return;
+        }
+        super.openClone(item);
+    }
+
     openDetail(item, trigger) {
         const host = $(this.id("#environment-detail-host"));
         if (host.children().length) {
             return;
         }
-        const canDelete = this.writer && item.managed;
-        const canClone = this.writer && item.managed;
+        const canDelete = item.writable && item.managed;
+        const canClone = item.writable && item.managed;
         host.html(this.detailModalHTML(item, canDelete, canClone));
         const modal = host.children();
         modal.one("hidden.bs.modal", () => {
@@ -603,6 +727,7 @@ export class Environments extends EnvironmentPage {
             hideModal(modal);
         });
         this.openModal(modal);
+        this.bindMemberLogs(modal, item.name);
         this.loadTask(item.taskID, modal.find("[data-environment-task-state]"));
     }
 
@@ -905,6 +1030,9 @@ export class Environments extends EnvironmentPage {
             </div>
         </div>`));
         this.bindFormDismiss(modal);
+        modal.off("hidden.bs.modal.polarstar").on("hidden.bs.modal.polarstar", () => {
+            this.clearCloneDraft();
+        });
         const sshInput = modal.find("textarea[name=sshKeys]");
         this.sshKeyPicker = new SavedSSHKeysWid({parent: sshInput.parent(), input: sshInput, items: []});
         modal.find("#create-env-steps a").off("click").on("click", (e) => {
@@ -927,25 +1055,31 @@ export class Environments extends EnvironmentPage {
             .on("click", "[data-remove-member]", (e) => {
                 $(e.currentTarget).closest("[data-env-member-row]").remove();
             });
-        modal.find("[data-test-project]").off("click").on("click", () => this.testCreateRepository("project"));
-        modal.find("[data-test-auto]").off("click").on("click", () => this.testCreateRepository("auto"));
-        modal.find("input[name=projectUrl]").off("input.branches").on("input.branches", (e) => {
+        if (Permission.canWriteCluster()) {
+            modal.find("[data-test-project]").off("click").on("click", () => this.testCreateRepository("project"));
+            modal.find("[data-test-auto]").off("click").on("click", () => this.testCreateRepository("auto"));
+        } else {
+            // Listing branches uses the node proxy. A runner can still
+            // specify a ref directly and creation performs the preflight.
+            modal.find("[data-test-project], [data-test-auto]").closest(".input-group-append").remove();
+            modal.find("select[name=projectRef], select[name=autoRef]").each((_, select) => {
+                $(select).next("small").remove();
+                $(select).replaceWith($("<input>", {
+                    id: select.id, name: select.name, class: select.className,
+                    type: "text", placeholder: I18N.i("default branch"),
+                }));
+            });
+        }
+        modal.find("input[name=projectUrl], input[name=autoUrl]").off("input.branches").on("input.branches", (e) => {
             const input = $(e.currentTarget);
-            const value = String(input.val() || "").trim();
-            const normalized = Utils.repositoryURL(value);
-            if (normalized !== value) {
-                input.val(normalized);
+            const auto = e.currentTarget.name === "autoUrl";
+            const {url, ref} = Utils.repositoryInput(input.val());
+            if (url !== input.val().trim()) {
+                input.val(url);
             }
-            this.resetCreateBranches("projectRef");
-        });
-        modal.find("input[name=autoUrl]").off("input.branches").on("input.branches", (e) => {
-            const input = $(e.currentTarget);
-            const value = String(input.val() || "").trim();
-            const normalized = Utils.repositoryURL(value);
-            if (normalized !== value) {
-                input.val(normalized);
-            }
-            this.resetCreateBranches("autoRef");
+            this.resetCreateBranches(auto ? "autoRef" : "projectRef", ref);
+            modal.find(auto ? "[data-auto-preflight-result]" : "[data-project-preflight-result]")
+                .addClass("d-none").text("");
         });
         modal.find("[name=node]").off("change").on("change", () => {
             this.loadCreateTemplates();
@@ -1016,7 +1150,20 @@ export class Environments extends EnvironmentPage {
             });
     }
 
-    addCreateMember() {
+    // ensureOption keeps a copied value selectable even when the node catalog
+    // no longer lists it; the server still validates the submitted request.
+    ensureOption(select, value) {
+        if (!select || !select.length || !value) {
+            return;
+        }
+        const present = select.find("option").filter((i, el) => String(el.value) === String(value)).length > 0;
+        if (!present) {
+            select.append(new Option(String(value), String(value)));
+        }
+        select.val(String(value));
+    }
+
+    addCreateMember(member = null) {
         const modal = this.formModal("#create-modal");
         const rows = modal.find("#create-env-members");
         const seq = rows.children().length + 2;
@@ -1040,13 +1187,25 @@ export class Environments extends EnvironmentPage {
                 </div>
             </div>`);
         row.find("select[name=memberClone]").val(String(modal.find("select[name=clone]").val() || "linked"));
+        if (member) {
+            row.find("input[name=memberName]").val(String(member.name || ""));
+            row.find("select[name=memberClone]").val(member.clone === "full" ? "full" : "linked");
+            if (member.resources && typeof member.resources === "object") {
+                row.data("resources", {...member.resources});
+            }
+        }
         rows.append(row);
         this.fillMemberTemplates();
-        const topTemplate = String(modal.find("select[name=template]").val() || "");
-        if (topTemplate) {
-            row.find("select[name=memberTemplate]").val(topTemplate);
+        const select = row.find("select[name=memberTemplate]");
+        const wanted = member && member.template
+            ? String(member.template)
+            : String(modal.find("select[name=template]").val() || "");
+        if (wanted) {
+            this.ensureOption(select, wanted);
         }
-        row.find("input[name=memberName]").trigger("focus");
+        if (!member) {
+            row.find("input[name=memberName]").trigger("focus");
+        }
     }
 
     readCreateMembers() {
@@ -1054,11 +1213,16 @@ export class Environments extends EnvironmentPage {
         const members = [];
         modal.find("#create-env-members [data-env-member-row]").each((i, el) => {
             const row = $(el);
-            members.push({
+            const member = {
                 name: String(row.find("input[name=memberName]").val() || "").trim(),
                 template: String(row.find("select[name=memberTemplate]").val() || "").trim(),
                 clone: String(row.find("select[name=memberClone]").val() || "linked"),
-            });
+            };
+            const resources = row.data("resources");
+            if (resources && typeof resources === "object" && Object.keys(resources).length > 0) {
+                member.resources = resources;
+            }
+            members.push(member);
         });
         return members;
     }
@@ -1109,7 +1273,17 @@ export class Environments extends EnvironmentPage {
         return true;
     }
 
-    openCreate() {
+    clearCloneDraft() {
+        this.pendingClone = null;
+        this.cloneResources = null;
+        this.createFromClone = false;
+        this.cloneSelectionApplied = false;
+        this.cloneSecretsApplied = false;
+    }
+
+    // Clone opens the normal create wizard with every source field filled in.
+    // The fields stay editable; submitting posts the edited definition.
+    openCreate(source = null) {
         const modal = this.openForm("#create-modal");
         const form = modal.find("form");
         if (form.length > 0 && typeof form[0].reset === "function") {
@@ -1130,8 +1304,75 @@ export class Environments extends EnvironmentPage {
         if (this.sshKeyPicker) {
             this.sshKeyPicker.setItems([]);
         }
+        this.pendingClone = source || null;
+        this.cloneResources = source && source.resources && typeof source.resources === "object" &&
+            Object.keys(source.resources).length > 0 ? {...source.resources} : null;
+        this.createFromClone = Boolean(source);
+        this.cloneSelectionApplied = false;
+        this.cloneSecretsApplied = false;
+        if (source) {
+            this.applyCloneFields(modal);
+        }
         this.loadCreateNodes();
         this.loadCreateSecrets();
+    }
+
+    // Text fields and repository URLs can be placed immediately. Node, template,
+    // members and deploy keys are filled as their async option lists arrive.
+    applyCloneFields(modal) {
+        const source = this.pendingClone;
+        if (!source) {
+            return;
+        }
+        modal.find("[name=name]").val(`${source.name}-copy`);
+        modal.find("[name=clone]").val(source.clone === "full" ? "full" : "linked");
+        modal.find("[name=projectUrl]").val(source.projectURL || "");
+        modal.find("[name=projectPath]").val(source.projectPath || "");
+        modal.find("[name=postCreate]").val(source.postCreate || "");
+        modal.find("[name=autoUrl]").val(source.autoURL || "");
+        modal.find("[name=autoPath]").val(source.autoPath || "");
+        modal.find("[name=autoDir]").val(source.autoDir || "");
+        modal.find("[name=sshKeys]").val((source.sshKeys || []).join("\n"));
+        this.resetCreateBranches("projectRef", source.projectRef || "");
+        this.resetCreateBranches("autoRef", source.autoRef || "");
+    }
+
+    applyCloneSelection(modal) {
+        const source = this.pendingClone;
+        if (!source || this.cloneSelectionApplied) {
+            return;
+        }
+        this.cloneSelectionApplied = true;
+        if (source.nodeName) {
+            this.ensureOption(modal.find("[name=node]"), source.nodeName);
+        }
+        const template = modal.find("[name=template]");
+        if (source.template && source.template !== "—") {
+            this.ensureOption(template, source.template);
+            template.prop("disabled", false);
+        }
+        this.fillMemberTemplates();
+        for (const member of (source.members || []).slice(1)) {
+            this.addCreateMember(member);
+        }
+    }
+
+    applyCloneSecrets() {
+        const source = this.pendingClone;
+        if (!source || this.cloneSecretsApplied) {
+            return;
+        }
+        const modal = this.formModal("#create-modal");
+        if (!modal.length) {
+            return;
+        }
+        this.cloneSecretsApplied = true;
+        if (source.secretRef) {
+            this.ensureOption(modal.find("select[name=secretRef]"), source.secretRef);
+        }
+        if (source.autoSecretRef) {
+            this.ensureOption(modal.find("select[name=autoSecretRef]"), source.autoSecretRef);
+        }
     }
 
     // Deploy keys and saved login public keys live on the nodes; the manager's
@@ -1207,6 +1448,7 @@ export class Environments extends EnvironmentPage {
         if (this.sshKeyPicker) {
             this.sshKeyPicker.setItems(savedKeys);
         }
+        this.applyCloneSecrets();
     }
 
     fillKeySelect(select, placeholder, keys) {
@@ -1228,6 +1470,11 @@ export class Environments extends EnvironmentPage {
     loadCreateNodes() {
         const modal = this.formModal("#create-modal");
         const select = modal.find("[name=node]");
+        if (!Permission.canReadCluster()) {
+            select.empty().append(new Option(I18N.i("auto select node"), ""));
+            this.loadCreateTemplates();
+            return;
+        }
         const seq = ++this.nodeSeq;
         select.prop("disabled", true).empty()
             .append(new Option(I18N.i("loading nodes"), ""));
@@ -1245,6 +1492,10 @@ export class Environments extends EnvironmentPage {
                 select.append(new Option(name, name));
             }
             select.prop("disabled", false);
+            if (this.pendingClone && this.pendingClone.nodeName) {
+                this.ensureOption(select, this.pendingClone.nodeName);
+                this.populateCreateSecrets();
+            }
             this.loadCreateTemplates();
         }, (err) => {
             if (!this.alive || seq !== this.nodeSeq) {
@@ -1276,6 +1527,14 @@ export class Environments extends EnvironmentPage {
                 .filter((item) => node === "" || String(item.node || "") === node)
                 .sort((a, b) => String(a.name).localeCompare(String(b.name)));
             this.createTemplates = templates;
+            if (!Permission.canReadCluster() && node === "") {
+                // Offer only the node names already present in the catalog.
+                const nodes = modal.find("[name=node]");
+                nodes.find("option:not(:first)").remove();
+                for (const name of uniqueValues(templates.map((item) => item.node))) {
+                    nodes.append(new Option(name, name));
+                }
+            }
             const seen = new Set();
             select.empty();
             for (const item of templates) {
@@ -1295,6 +1554,8 @@ export class Environments extends EnvironmentPage {
                 select.val(Array.from(seen)[0]);
             }
             this.fillMemberTemplates();
+            this.applyCloneSelection(modal);
+            this.applyCloneSecrets();
         }, (err) => {
             if (!this.alive || seq !== this.templateSeq) {
                 return;
@@ -1306,9 +1567,15 @@ export class Environments extends EnvironmentPage {
         });
     }
 
-    resetCreateBranches(name) {
-        const select = this.formModal("#create-modal").find(`select[name=${name}]`);
-        select.empty().append(new Option(I18N.i("default branch"), ""));
+    resetCreateBranches(name, ref = "") {
+        const field = this.formModal("#create-modal").find(`[name=${name}]`);
+        if (field.is("select")) {
+            field.empty().append(new Option(I18N.i("default branch"), ""));
+            if (ref) {
+                field.append(new Option(ref, ref));
+            }
+        }
+        field.val(ref);
     }
 
     setCreateBranches(name, branches) {
@@ -1478,19 +1745,24 @@ export class Environments extends EnvironmentPage {
         if (sshKeys.length > 0) {
             body.sshKeys = sshKeys;
         }
+        if (this.cloneResources) {
+            body.resources = {...this.cloneResources};
+        }
         const errorBox = modal.find("[data-environment-error]");
         errorBox.addClass("d-none").text("");
+        const queuedKey = this.createFromClone ? "environment clone queued" : "environment create queued";
         this.setFormBusy("#create-modal", true);
         this.api.createEnvironment(body, (resp) => {
             if (!this.alive) {
                 return;
             }
             this.setFormBusy("#create-modal", false);
+            this.clearCloneDraft();
             this.closeForm("#create-modal");
             resp = resp || {};
             const taskID = resp.taskId ? String(resp.taskId) : "";
             Alert.success(this.api.tasks,
-                I18N.i("environment create queued").replace("{task}", taskID || "—"));
+                I18N.i(queuedKey).replace("{task}", taskID || "—"));
             document.dispatchEvent(new Event("polarstar:stats"));
             this.refresh();
         }, (err) => {
@@ -1537,6 +1809,20 @@ export class EnvironmentDetail extends EnvironmentPage {
         $(this.id("#refresh")).off("click").on("click", () => this.refresh());
         this.bindCloneModal();
         this.refresh();
+    }
+
+    // The detail route has no create wizard; hand the source definition to the
+    // Environments route so the copy opens in the same editable wizard.
+    openClone(item) {
+        if (!item || !item.writable || !item.managed) {
+            return;
+        }
+        if (this.canCreate && item.template && item.template !== "—") {
+            pendingEnvironmentClone = item;
+            window.location.hash = "#/environments";
+            return;
+        }
+        super.openClone(item);
     }
 
     template() {
@@ -1614,6 +1900,7 @@ export class EnvironmentDetail extends EnvironmentPage {
         $(this.id("#env-state")).attr("class", `res-state ${view.stateClass}`)
             .attr("data-state", view.state).text(view.stateLabel);
         $(this.id("#env-body")).html(this.compile(this.detailTemplate, view));
+        this.bindMemberLogs($(this.id("#env-body")), name);
         this.bindActions();
         this.loadTask(view.taskID, $(this.id("#env-task-state")));
     }
@@ -1621,7 +1908,7 @@ export class EnvironmentDetail extends EnvironmentPage {
     get detailTemplate() {
         return `
         <div class="row card-body-hdl">
-            ${this.writer ? `<div id="env-actions" class="col-auto mr-auto">
+            ${this.view?.writable ? `<div id="env-actions" class="col-auto mr-auto">
                 {{if managed}}
                 <button data-action="clone" type="button" class="btn btn-outline-info btn-sm">
                     <i class="bi bi-files" aria-hidden="true"></i>{{'clone environment' | i}}
@@ -1661,7 +1948,7 @@ export class EnvironmentDetail extends EnvironmentPage {
                 <div class="res-metric">
                     <span class="res-metric-label">{{'instance' | i}}</span>
                     <span class="res-metric-value">
-                        {{if instanceHref}}<a href="{{instanceHref}}">{{instanceText}}</a>{{else}}—{{/if}}
+                        {{if instanceHref}}<a href="{{instanceHref}}">{{instanceText}}</a>{{else}}{{instanceText}}{{/if}}
                     </span>
                     <span class="res-metric-sub">{{createdText}}</span>
                 </div>

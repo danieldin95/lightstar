@@ -47,6 +47,8 @@ const (
 	// used by CI/AI get exactly the direction they need.
 	ScopeClusterR  = "cluster:r"
 	ScopeClusterRW = "cluster:rw"
+	ScopeCatalogR  = "catalog:r"
+	ScopeEnvRW     = "env:rw"
 )
 
 // TokenPlainPrefix marks API tokens so a leaked value is easy to recognise.
@@ -75,6 +77,8 @@ var tokenScopes = map[string]struct{}{
 	ScopeNodeCatalogR:     {},
 	ScopeClusterR:         {},
 	ScopeClusterRW:        {},
+	ScopeCatalogR:         {},
+	ScopeEnvRW:            {},
 }
 
 // Token permission groups are coarse presets. A token always stores the
@@ -95,8 +99,9 @@ const (
 	GroupNodeService = "node-service"
 
 	// GroupClusterRead/Write are manager-side presets for CI/AI tokens.
-	GroupClusterRead  = "cluster-read"
-	GroupClusterWrite = "cluster-write"
+	GroupClusterRead   = "cluster-read"
+	GroupClusterWrite  = "cluster-write"
+	GroupEnvAutomation = "env-automation"
 )
 
 // Deprecated: the original identifiers are still accepted as aliases so API
@@ -110,7 +115,10 @@ const (
 
 // scopeGroupOrder is the canonical ordering used for expansion and for the
 // groups reported by the API.
-var scopeGroupOrder = []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService, GroupClusterRead, GroupClusterWrite}
+var scopeGroupOrder = []string{
+	GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService,
+	GroupClusterRead, GroupClusterWrite, GroupEnvAutomation,
+}
 
 var scopeGroups = map[string][]string{
 	GroupInstanceRead:  {ScopeInstanceR},
@@ -137,8 +145,9 @@ var scopeGroups = map[string][]string{
 		ScopeSecretR,
 		ScopeSecretRW,
 	},
-	GroupClusterRead:  {ScopeClusterR},
-	GroupClusterWrite: {ScopeClusterR, ScopeClusterRW},
+	GroupClusterRead:   {ScopeClusterR},
+	GroupClusterWrite:  {ScopeClusterR, ScopeClusterRW},
+	GroupEnvAutomation: {ScopeCatalogR, ScopeEnvRW},
 }
 
 // legacyScopeGroupAliases maps the pre-rename identifiers to the canonical
@@ -282,10 +291,8 @@ func (t *Tokens) Save() error {
 }
 
 // NormalizeScopes validates the requested scopes and applies the default.
-// Permission groups (instance-read, instance-write, catalog-read, catalog-write;
-// the legacy ci-*/admin-* aliases are also accepted) expand to their
-// fine-grained scopes; groups and scopes may be mixed and duplicates are dropped
-// in input order.
+// Groups and legacy aliases expand to fine-grained scopes. Groups and scopes
+// may be mixed and duplicates are dropped in input order.
 func NormalizeScopes(scopes []string) ([]string, error) {
 	out := make([]string, 0, len(scopes))
 	seen := make(map[string]struct{}, len(scopes))
@@ -340,19 +347,29 @@ func NormalizeScopesForRole(scopes []string, manager bool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, scope := range out {
+	if err := ValidateTokenScopesForRole(out, manager); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ValidateTokenScopesForRole checks an expanded token against a listener.
+// The embedded manager and the node share a token and session store.
+func ValidateTokenScopesForRole(scopes []string, manager bool) error {
+	for _, scope := range scopes {
 		if scope == ScopeAdmin {
 			continue
 		}
-		clusterScope := scope == ScopeClusterR || scope == ScopeClusterRW
-		if manager && !clusterScope {
-			return nil, fmt.Errorf("scope %q is node-only; create that token on a LightStar node", scope)
+		managerScope := scope == ScopeClusterR || scope == ScopeClusterRW ||
+			scope == ScopeCatalogR || scope == ScopeEnvRW
+		if manager && !managerScope {
+			return fmt.Errorf("scope %q is node-only; create that token on a LightStar node", scope)
 		}
-		if !manager && clusterScope {
-			return nil, fmt.Errorf("scope %q is manager-only; create that token on PolarStar", scope)
+		if !manager && managerScope {
+			return fmt.Errorf("scope %q is manager-only; create that token on PolarStar", scope)
 		}
 	}
-	return out, nil
+	return nil
 }
 
 // Create stores a new token and returns it together with its plaintext value.

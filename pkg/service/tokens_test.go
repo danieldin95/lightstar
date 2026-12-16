@@ -279,7 +279,7 @@ func assertStrings(t *testing.T, label string, got, want []string) {
 // The permission groups are fixed presets over the existing fine scopes; the
 // helpers describe them in canonical order and return copies.
 func TestScopeGroupDefinitions(t *testing.T) {
-	want := []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService, GroupClusterRead, GroupClusterWrite}
+	want := []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService, GroupClusterRead, GroupClusterWrite, GroupEnvAutomation}
 	names := ScopeGroupNames()
 	assertStrings(t, "ScopeGroupNames", names, want)
 	// The caller must not be able to mutate the canonical order.
@@ -297,8 +297,9 @@ func TestScopeGroupDefinitions(t *testing.T) {
 			ScopeNodeCatalogR, ScopeTemplateR, ScopeTemplateRW, ScopeImageR, ScopeImageRW,
 			ScopeSecretR, ScopeSecretRW,
 		},
-		GroupClusterRead:  {ScopeClusterR},
-		GroupClusterWrite: {ScopeClusterR, ScopeClusterRW},
+		GroupClusterRead:   {ScopeClusterR},
+		GroupClusterWrite:  {ScopeClusterR, ScopeClusterRW},
+		GroupEnvAutomation: {"catalog:r", "env:rw"},
 	}
 	for _, group := range want {
 		if !IsScopeGroup(group) {
@@ -352,6 +353,9 @@ func TestScopeGroupDefinitions(t *testing.T) {
 		}, []string{GroupCatalogRead, GroupCatalogWrite, GroupNodeService}},
 		{"canonical order", []string{ScopeInstanceRW, ScopeInstanceR}, []string{GroupInstanceRead, GroupInstanceWrite}},
 		{"incomplete catalog-read", []string{ScopeTemplateR, ScopeImageR}, nil},
+		{"env-automation", []string{ScopeEnvRW, ScopeCatalogR}, []string{"env-automation"}},
+		{"env only", []string{ScopeEnvRW}, nil},
+		{"catalog only", []string{ScopeCatalogR}, nil},
 		{"no match", []string{ScopeImageR}, nil},
 		{"admin scope alone", []string{ScopeAdmin}, nil},
 		{"all scopes", []string{
@@ -446,9 +450,14 @@ func TestNormalizeScopesForRole(t *testing.T) {
 	}{
 		{"node instance write", []string{"instance-write"}, false, []string{ScopeInstanceRW}, false},
 		{"node cluster read rejected", []string{"cluster-read"}, false, nil, true},
+		{"node automation rejected", []string{"env-automation"}, false, nil, true},
+		{"node env scope rejected", []string{"env:rw"}, false, nil, true},
+		{"node catalog scope rejected", []string{"catalog:r"}, false, nil, true},
 		{"node empty defaults instance:rw", nil, false, []string{ScopeInstanceRW}, false},
 		{"manager cluster read", []string{"cluster-read"}, true, []string{ScopeClusterR}, false},
 		{"manager cluster write", []string{"cluster-write"}, true, []string{ScopeClusterR, ScopeClusterRW}, false},
+		{"manager automation", []string{"env-automation", "catalog:r", "env:rw"}, true, []string{ScopeCatalogR, ScopeEnvRW}, false},
+		{"manager node catalog group rejected", []string{"catalog-read"}, true, nil, true},
 		{"manager empty defaults cluster:r", nil, true, []string{ScopeClusterR}, false},
 		{"manager node scope rejected", []string{"instance-write"}, true, nil, true},
 		{"manager admin allowed", []string{"admin"}, true, []string{ScopeAdmin}, false},

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -115,6 +116,9 @@ type PreflightResult struct {
 	Branches   []string
 }
 
+// A Gerrit patch set is a remote ref, outside refs/heads and refs/tags.
+var gerritPatchSet = regexp.MustCompile("^refs/changes/[0-9]{2}/[0-9]+/[0-9]+$")
+
 // Preflight verifies the project URL and credentials on the LightStar host
 // before a guest is created, so a bad deploy key or unreachable host fails
 // fast. It returns the known_hosts entry captured during the run.
@@ -149,13 +153,26 @@ func preflight(repoURL, ref, privateKeyPEM string, withBranches bool) (Preflight
 		env = append(env, "GIT_SSH_COMMAND=ssh -i "+keyPath+
 			" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="+knownPath)
 	}
+	ref = strings.TrimSpace(ref)
+	patchSet := gerritPatchSet.MatchString(ref)
 	args := []string{"ls-remote", "--heads", repoURL}
-	if ref = strings.TrimSpace(ref); ref != "" && !withBranches {
+	if patchSet {
+		args = []string{"ls-remote", "--refs", "--", repoURL, ref}
+		if withBranches {
+			args = append(args, "refs/heads/*")
+		}
+	} else if strings.HasPrefix(ref, "refs/changes/") {
+		return PreflightResult{}, fmt.Errorf("invalid Gerrit patch set ref %q", ref)
+	} else if ref != "" && !withBranches {
 		args = append(args, ref)
 	}
 	out, err := runGit(work, env, args...)
 	if err != nil {
 		return PreflightResult{}, fmt.Errorf("git ls-remote %s: %v: %s", repoURL, err, strings.TrimSpace(string(out)))
+	}
+	// ls-remote can succeed with only branches or a suffix match.
+	if patchSet && !strings.Contains(string(out)+"\n", "\t"+ref+"\n") {
+		return PreflightResult{}, fmt.Errorf("Gerrit patch set %s not found in %s", ref, repoURL)
 	}
 	known := ""
 	if data, err := os.ReadFile(knownPath); err == nil {
@@ -168,7 +185,7 @@ func preflight(repoURL, ref, privateKeyPEM string, withBranches bool) (Preflight
 	return result, nil
 }
 
-// parseBranches extracts sorted branch names from `git ls-remote --heads`.
+// parseBranches extracts sorted branch names from `git ls-remote`.
 func parseBranches(out []byte) []string {
 	seen := make(map[string]bool)
 	branches := make([]string, 0)
@@ -423,15 +440,22 @@ else console=; fi`,
 	}
 
 	cloneCommand := func(url, ref, dest, gitEnv string) string {
+		if gitEnv != "" {
+			gitEnv += " "
+		}
+		if gerritPatchSet.MatchString(ref) {
+			// Fetch just the patch set, even if the default branch is unrelated.
+			return "git init -- " + shellQuote(dest) +
+				" && cd " + shellQuote(dest) +
+				" && git remote add origin " + shellQuote(url) +
+				" && " + gitEnv + "git fetch --depth 1 origin " + shellQuote(ref) +
+				" && git checkout --detach FETCH_HEAD"
+		}
 		clone := "git clone --depth 1"
-		if ref = strings.TrimSpace(ref); ref != "" {
+		if ref != "" {
 			clone += " --branch " + shellQuote(ref)
 		}
-		clone += " " + shellQuote(url) + " " + shellQuote(dest)
-		if gitEnv != "" {
-			clone = gitEnv + " " + clone
-		}
-		return clone
+		return gitEnv + clone + " " + shellQuote(url) + " " + shellQuote(dest)
 	}
 	backupExisting := func(dest, label string) []string {
 		quoted := shellQuote(dest)
@@ -445,19 +469,32 @@ else console=; fi`,
 		}
 	}
 	cloneBlock := func(stage, url, ref, dest, gitEnv, label string) []string {
+		ref = strings.TrimSpace(ref)
 		lines := []string{"mark " + stage + " running"}
 		command := cloneCommand(url, ref, dest, gitEnv)
 		command = "su - " + user + " -c " + shellQuote(command) + " || { rc=$?; mark " + stage + " failed $rc; exit $rc; }"
 		if cfg.Rerun {
 			// Reuse a checkout that is already complete: a failed post-create must
 			// not need the remote again, and re-cloning would discard local work.
+			existing := "[ -d " + shellQuote(path.Join(dest, ".git")) + " ]"
+			if gerritPatchSet.MatchString(ref) {
+				// A failed fetch leaves an initialized repository without a HEAD.
+				verify := "git -C " + shellQuote(dest) + " rev-parse --verify HEAD"
+				existing += " && su - " + user + " -c " + shellQuote(verify) + " >/dev/null 2>&1"
+			}
 			lines = append(lines,
-				"if [ -d "+shellQuote(path.Join(dest, ".git"))+" ]; then",
+				"if "+existing+"; then",
 				`echo "bootstrap: reusing the existing `+label+` checkout"`,
 				"else")
 			lines = append(lines, backupExisting(dest, label)...)
 			lines = append(lines, command, "fi")
 		} else {
+			// A template or exported image can already carry the checkout path
+			// (for example an image made from a bootstrapped guest). Move any
+			// existing non-empty path aside so the first-boot clone still runs
+			// against the requested repository and ref instead of failing with
+			// "destination path already exists and is not an empty directory".
+			lines = append(lines, backupExisting(dest, label)...)
 			lines = append(lines, command)
 		}
 		return append(lines, "mark "+stage+" done")

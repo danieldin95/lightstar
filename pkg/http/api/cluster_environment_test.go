@@ -26,6 +26,8 @@ func clusterEnvironmentFixture(t *testing.T) (*service.ClusterEnvironments, *htt
 	}
 	service.SERVICE.ClusterEnvs = store
 	var created, deleted int32
+	var environments sync.Map
+	const prefix = "/api/v1/node/automation/environments/"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/node/automation/environments":
@@ -45,10 +47,19 @@ func clusterEnvironmentFixture(t *testing.T) (*service.ClusterEnvironments, *htt
 			env.Instance = "uuid-" + env.Name
 			env.InstanceName = env.Name
 			env.CreatedAt = time.Now().Format(time.RFC3339)
+			environments.Store(env.Name, env)
+			writeTestJSON(t, w, map[string]interface{}{"environment": env})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, prefix):
+			env, ok := environments.Load(strings.TrimPrefix(r.URL.Path, prefix))
+			if !ok {
+				ErrorJson(w, http.StatusNotFound, "not_found", "environment not found")
+				return
+			}
 			writeTestJSON(t, w, map[string]interface{}{"environment": env})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/node/environments":
 			writeTestJSON(t, w, schema.ListEnvironment{Items: []schema.Environment{}})
-		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/node/automation/environments/"):
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, prefix):
+			environments.Delete(strings.TrimPrefix(r.URL.Path, prefix))
 			atomic.AddInt32(&deleted, 1)
 			writeTestJSON(t, w, map[string]string{"message": "deleted"})
 		default:

@@ -79,6 +79,9 @@ const (
 
 func cachePolicy(path string) (time.Duration, time.Duration, bool) {
 	switch {
+	case path == "/api/me":
+		// Different tokens of the same account carry different permissions.
+		return 0, 0, false
 	case strings.HasPrefix(path, "/api/v1/"):
 		// The automation API is intentionally not cached: callers expect
 		// every GET to reflect the current state, and it also carries the SSE

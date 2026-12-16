@@ -94,16 +94,16 @@ func (l Login) Router(router *mux.Router) {
 }
 
 func (l Login) Login(w http.ResponseWriter, r *http.Request) {
-	loginPage(w, r, "ui/login.html")
+	loginPage(w, r, false)
 }
 
 // PolarStarLogin is the cluster manager's login page: same session handling,
 // its own brand and shell.
 func (l PolarStarLogin) Login(w http.ResponseWriter, r *http.Request) {
-	loginPage(w, r, "ui/polarstar-login.html")
+	loginPage(w, r, true)
 }
 
-func loginPage(w http.ResponseWriter, r *http.Request, templateFile string) {
+func loginPage(w http.ResponseWriter, r *http.Request, manager bool) {
 	w.Header().Set("Cache-Control", "no-cache")
 	data := struct {
 		Error string
@@ -126,6 +126,7 @@ func loginPage(w http.ResponseWriter, r *http.Request, templateFile string) {
 		)
 		if tokenLogin {
 			user, ident, ok = api.AuthenticateTokenValue(value)
+			ok = ok && service.ValidateTokenScopesForRole(ident.Scopes, manager) == nil
 		} else {
 			user, ok = service.SERVICE.Users.Authenticate(name, pass)
 		}
@@ -213,6 +214,10 @@ func loginPage(w http.ResponseWriter, r *http.Request, templateFile string) {
 			http.Error(w, "cannot revoke session", http.StatusInternalServerError)
 			return
 		}
+	}
+	templateFile := "ui/login.html"
+	if manager {
+		templateFile = "ui/polarstar-login.html"
 	}
 	file := api.GetFile(templateFile)
 	if err := api.ParseFiles(w, file, data); err != nil {

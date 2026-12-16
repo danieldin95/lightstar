@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/service"
 )
 
 // Detail reads for the PolarStar dashboards. Each handler resolves the owning
@@ -19,6 +20,14 @@ func writeDetailError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeClusterOpError(w, err)
+}
+
+func writeGuestDetailError(w http.ResponseWriter, target *environmentGuest, err error) {
+	if target != nil {
+		writeEnvironmentGuestError(w, err)
+		return
+	}
+	writeDetailError(w, err)
 }
 
 // Network returns one network plus its node.
@@ -71,15 +80,13 @@ func (Cluster) Datastore(w http.ResponseWriter, r *http.Request) {
 
 // InstanceSnapshots returns one guest's snapshots.
 func (Cluster) InstanceSnapshots(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
-		return
-	}
-	id, _ := GetArg(r, "id")
-	node, ok := clusterTargetNode(w, r, "")
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
 	if !ok {
 		return
 	}
-	if !clusterGuestReadable(w, r, node, id) {
+	id, _ := GetArg(r, "id")
+	node, target, ok := scopedGuestTarget(w, r, user, "", id)
+	if !ok {
 		return
 	}
 	list := schema.ListSnapshot{}
@@ -90,7 +97,7 @@ func (Cluster) InstanceSnapshots(w http.ResponseWriter, r *http.Request) {
 		err = nodeGetJSON(node, "/api/v1/node/instances/"+url.PathEscape(id)+"/snapshots", &list)
 	}
 	if err != nil {
-		writeDetailError(w, err)
+		writeGuestDetailError(w, target, err)
 		return
 	}
 	ResponseJson(w, list)
@@ -98,15 +105,13 @@ func (Cluster) InstanceSnapshots(w http.ResponseWriter, r *http.Request) {
 
 // InstanceUsage returns the newest usage sample of one guest.
 func (Cluster) InstanceUsage(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
-		return
-	}
-	id, _ := GetArg(r, "id")
-	node, ok := clusterTargetNode(w, r, "")
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
 	if !ok {
 		return
 	}
-	if !clusterGuestReadable(w, r, node, id) {
+	id, _ := GetArg(r, "id")
+	node, target, ok := scopedGuestTarget(w, r, user, "", id)
+	if !ok {
 		return
 	}
 	list := guestUsageList{}
@@ -117,8 +122,18 @@ func (Cluster) InstanceUsage(w http.ResponseWriter, r *http.Request) {
 		err = nodeGetJSON(node, "/api/v1/node/instances/"+url.PathEscape(id)+"/usage", &list)
 	}
 	if err != nil {
-		writeDetailError(w, err)
+		writeGuestDetailError(w, target, err)
 		return
+	}
+	// The node accepts both UUIDs and names. A stale sample or a guest
+	// whose name matches this UUID must never broaden an environment read.
+	if target != nil {
+		for _, item := range list.Items {
+			if item.UUID != target.guest.UUID {
+				guestNotFound(w)
+				return
+			}
+		}
 	}
 	ResponseJson(w, list)
 }
@@ -126,15 +141,13 @@ func (Cluster) InstanceUsage(w http.ResponseWriter, r *http.Request) {
 // InstanceSSH returns the SSH access bundle of one guest, including the
 // node-local target that the manager's WebSSH proxy tunnels to.
 func (Cluster) InstanceSSH(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
-		return
-	}
-	id, _ := GetArg(r, "id")
-	node, ok := clusterTargetNode(w, r, "")
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
 	if !ok {
 		return
 	}
-	if !clusterGuestReadable(w, r, node, id) {
+	id, _ := GetArg(r, "id")
+	node, target, ok := scopedGuestTarget(w, r, user, "", id)
+	if !ok {
 		return
 	}
 	info := sshInfo{}
@@ -145,8 +158,15 @@ func (Cluster) InstanceSSH(w http.ResponseWriter, r *http.Request) {
 		err = nodeGetJSON(node, "/api/v1/node/instances/"+url.PathEscape(id)+"/ssh", &info)
 	}
 	if err != nil {
-		writeDetailError(w, err)
+		writeGuestDetailError(w, target, err)
 		return
+	}
+	if target != nil {
+		if info.UUID != target.guest.UUID {
+			guestNotFound(w)
+			return
+		}
+		info.BindAddresses, info.DefaultBind, info.WebSSH = nil, "", ""
 	}
 	ResponseJson(w, info)
 }

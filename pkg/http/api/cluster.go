@@ -231,6 +231,7 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/cluster/environments", Cluster{}.Environments).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/environments", Cluster{}.CreateClusterEnvironment).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/environments/{name}", Cluster{}.ClusterEnvironment).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/environments/{name}/log", Cluster{}.ClusterEnvironmentLog).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/environments/{name}", Cluster{}.DeleteClusterEnvironment).Methods("DELETE")
 	router.HandleFunc("/api/v1/cluster/environments/{name}/clone", Cluster{}.CloneClusterEnvironment).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/environments/{name}/renew", Cluster{}.RenewClusterEnvironment).Methods("POST")
@@ -254,15 +255,22 @@ func (Cluster) Router(router *mux.Router) {
 		Methods("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 }
 
-// clusterAccessAllowed authorizes the manager API for one request.
-//
-// Administrators may read and write. A password session authenticated by a
-// guest account is a read-only viewer of the cluster: every GET/HEAD is
-// allowed and every mutation is rejected. Token identities are authorized by
-// their cluster scopes instead: admin or cluster:rw covers writes, while
-// cluster:r covers reads. The node's guest permission file is not consulted:
-// the manager has its own account store and authorization model.
+// CanReadCluster reports whether an authenticated identity has general
+// cluster read access. Password guests are viewers. Resource-only tokens
+// never inherit their owner's general access.
+func CanReadCluster(user schema.User) bool {
+	return HasAnyScope(user, service.ScopeClusterR, service.ScopeClusterRW)
+}
+
 func clusterAccessAllowed(w http.ResponseWriter, r *http.Request) bool {
+	_, ok := authorizeCluster(w, r, "")
+	return ok
+}
+
+// authorizeCluster lets a typed handler opt into one additional resource
+// scope. The node registry, proxy and other cluster operations stay closed
+// to resource-only tokens. Handlers enforce any object-level restrictions.
+func authorizeCluster(w http.ResponseWriter, r *http.Request, resourceScope string) (schema.User, bool) {
 	// Every cluster response is user-scoped and must never be cached by an
 	// intermediary. The request id is echoed to the caller and recorded by the
 	// server audit middleware, which is what lets manager and node records be
@@ -278,29 +286,32 @@ func clusterAccessAllowed(w http.ResponseWriter, r *http.Request) bool {
 	user, ok := GetUser(r)
 	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
-		return false
+		return schema.User{}, false
 	}
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if user.Token != "" {
-		if HasScope(user, service.ScopeAdmin) || HasScope(user, service.ScopeClusterRW) {
-			return true
+		if (read && CanReadCluster(user)) || HasScope(user, service.ScopeClusterRW) {
+			return user, true
 		}
-		if read && HasScope(user, service.ScopeClusterR) {
-			return true
+		required := service.ScopeClusterRW
+		if read {
+			required = service.ScopeClusterR + " or " + required
 		}
-		ErrorJson(w, http.StatusForbidden, "forbidden",
-			"cluster:r (read) or cluster:rw (write) scope required")
-		return false
+		if resourceScope != "" {
+			if HasScope(user, resourceScope) {
+				return user, true
+			}
+			required = resourceScope + " or " + required
+		}
+		ErrorJson(w, http.StatusForbidden, "forbidden", required+" scope required")
+		return schema.User{}, false
 	}
-	if IsAdmin(user) {
-		return true
-	}
-	if read {
-		return true
+	if IsAdmin(user) || read {
+		return user, true
 	}
 	ErrorJson(w, http.StatusForbidden, "forbidden",
 		"administrator or cluster:rw access required")
-	return false
+	return schema.User{}, false
 }
 
 // clusterOwnerVisible enforces manager-side guest ownership for password
@@ -786,10 +797,11 @@ func localNodeView() schema.ClusterNode {
 // ---- probe helpers -------------------------------------------------------
 
 type probeError struct {
-	status  int
-	code    string
-	message string
-	legacy  bool
+	status   int
+	nodeCode string // Original v1 code, e.g. log_not_found on a node that supports logs.
+	code     string
+	message  string
+	legacy   bool
 }
 
 func (e *probeError) Error() string { return e.message }
@@ -1038,6 +1050,14 @@ func nodeRequestRawWithClient(ctx context.Context, node schema.ClusterNode, clie
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		reply, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		probe := &probeError{status: resp.StatusCode}
+		var envelope struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(reply, &envelope) == nil {
+			probe.nodeCode = envelope.Error.Code
+		}
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
 			probe.code = "node_auth"
@@ -1491,7 +1511,7 @@ func clusterTargetNode(w http.ResponseWriter, r *http.Request, name string) (sch
 		ErrorJson(w, http.StatusConflict, "node_quarantined", "node is quarantined")
 		return schema.ClusterNode{}, false
 	}
-	if node.Status.Maintenance && r.Method != http.MethodGet && r.Method != http.MethodHead {
+	if (node.Status.Maintenance || node.Status.State == schema.NodeStateMaintenance) && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		ErrorJson(w, http.StatusConflict, "node_maintenance",
 			"node is in maintenance; only lifecycle operations are allowed")
 		return schema.ClusterNode{}, false
@@ -1562,11 +1582,17 @@ func writeClusterOpError(w http.ResponseWriter, err error) {
 // that node; without one it resolves the UUID across the cluster, as the
 // design requires (a duplicate UUID is ambiguous and rejected).
 func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	if !ok {
 		return
 	}
-	user, _ := GetUser(r)
 	id, _ := GetArg(r, "id")
+	if needsEnvironmentGuest(user, r.Method) {
+		if target, ok := requestedEnvironmentGuest(w, r, user, "", id, false); ok {
+			ResponseJson(w, schema.ClusterInstance{Node: target.node.Name, Instance: target.guest})
+		}
+		return
+	}
 	if name := strings.TrimSpace(r.URL.Query().Get("node")); name != "" {
 		node, ok := clusterTargetNode(w, r, name)
 		if !ok {
@@ -1662,13 +1688,20 @@ func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
 // InstanceByName resolves a node-scoped guest name. Names are not globally
 // unique, so ?node= is mandatory.
 func (Cluster) InstanceByName(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	if !ok {
 		return
 	}
 	id, _ := GetArg(r, "id")
 	if strings.TrimSpace(r.URL.Query().Get("node")) == "" {
 		ErrorJson(w, http.StatusConflict, "ambiguous_name",
 			"guest names are node-scoped; pass ?node= to disambiguate")
+		return
+	}
+	if needsEnvironmentGuest(user, r.Method) {
+		if target, ok := requestedEnvironmentGuest(w, r, user, "", id, true); ok {
+			ResponseJson(w, schema.ClusterInstance{Node: target.node.Name, Instance: target.guest})
+		}
 		return
 	}
 	node, ok := clusterTargetNode(w, r, "")
@@ -1680,7 +1713,7 @@ func (Cluster) InstanceByName(w http.ResponseWriter, r *http.Request) {
 		writeInstanceLookupError(w, err)
 		return
 	}
-	if user, ok := GetUser(r); ok && !clusterOwnerVisible(user, instance.Owner) {
+	if !clusterOwnerVisible(user, instance.Owner) {
 		ErrorJson(w, http.StatusNotFound, "instance_not_found", "instance not found")
 		return
 	}
@@ -1737,7 +1770,8 @@ func writeInstanceLookupError(w http.ResponseWriter, err error) {
 
 // InstanceAction runs a power action on the guest's owning node.
 func (Cluster) InstanceAction(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	if !ok {
 		return
 	}
 	id, _ := GetArg(r, "id")
@@ -1749,7 +1783,11 @@ func (Cluster) InstanceAction(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
 		return
 	}
-	node, ok := clusterTargetNode(w, r, body.Node)
+	if needsEnvironmentGuest(user, r.Method) && (!guestActionAllowed(body.Action) || body.Action == "undefine") {
+		ErrorJson(w, http.StatusBadRequest, "unsupported_action", "expected a guest power action")
+		return
+	}
+	node, target, ok := scopedGuestTarget(w, r, user, body.Node, id)
 	if !ok {
 		return
 	}
@@ -1772,7 +1810,11 @@ func (Cluster) InstanceAction(w http.ResponseWriter, r *http.Request) {
 		path := "/api/v1/node/instances/" + url.PathEscape(id) + "/action"
 		if err := nodeRequestJSON(node, http.MethodPost, path,
 			map[string]string{"action": body.Action}, nil); err != nil {
-			writeClusterOpError(w, err)
+			if target != nil {
+				writeEnvironmentGuestError(w, err)
+			} else {
+				writeClusterOpError(w, err)
+			}
 			return
 		}
 	}
@@ -1782,11 +1824,12 @@ func (Cluster) InstanceAction(w http.ResponseWriter, r *http.Request) {
 
 // DeleteInstance removes an inactive guest from its owning node.
 func (Cluster) DeleteInstance(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	if !ok {
 		return
 	}
 	id, _ := GetArg(r, "id")
-	node, ok := clusterTargetNode(w, r, "")
+	node, target, ok := scopedGuestTarget(w, r, user, "", id)
 	if !ok {
 		return
 	}
@@ -1802,12 +1845,29 @@ func (Cluster) DeleteInstance(w http.ResponseWriter, r *http.Request) {
 	} else {
 		path := "/api/v1/node/instances/" + url.PathEscape(id)
 		if err := nodeRequestJSON(node, http.MethodDelete, path, nil, nil); err != nil {
-			writeClusterOpError(w, err)
+			if target != nil {
+				writeEnvironmentGuestError(w, err)
+			} else {
+				writeClusterOpError(w, err)
+			}
+			return
+		}
+	}
+	if target != nil {
+		if err := target.markDeleted(); err != nil && !errors.Is(err, os.ErrNotExist) {
+			ErrorJson(w, http.StatusInternalServerError, "environment_store", "guest removed but environment update failed")
 			return
 		}
 	}
 	if store := clusterOwnerStore(); store != nil {
-		if err := store.Del(node.Name, id); err != nil {
+		var err error
+		if target != nil {
+			// Del also matches names. Remove only this exact node and UUID.
+			err = store.Set(node.Name, target.guest.UUID, "", "", "")
+		} else {
+			err = store.Del(node.Name, id)
+		}
+		if err != nil {
 			libstar.Warn("cluster owner delete %s/%s: %s", node.Name, id, err)
 		}
 	}
@@ -2214,11 +2274,24 @@ func newClusterMeta(total, size, offset int, results []schema.ClusterNodeResult,
 
 // Environments aggregates automation environments across nodes.
 func (Cluster) Environments(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	if !ok {
 		return
 	}
 	q := parseClusterQuery(r)
 	items := make([]schema.ClusterEnvironment, 0, 32)
+	// A scoped runner only needs its manager records. Avoid fetching node
+	// environments or revealing unrelated totals in the per-node metadata.
+	if !CanReadCluster(user) {
+		for _, record := range clusterEnvironmentStore().List(user.Name) {
+			item := managedClusterEnvironmentItem(record)
+			if selected(q.nodes, item.Node) {
+				items = append(items, item)
+			}
+		}
+		writeClusterEnvironments(w, q, items, nil, nil)
+		return
+	}
 	var itemsLock sync.Mutex
 	results, errs := aggregateNodeRead(r, q,
 		func() (int, error) {
@@ -2252,7 +2325,7 @@ func (Cluster) Environments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items = mergeManagedClusterEnvironments(items)
-	if user, ok := GetUser(r); ok && user.Token == "" && !IsAdmin(user) {
+	if user.Token == "" && !IsAdmin(user) {
 		owned := make([]schema.ClusterEnvironment, 0, len(items))
 		for _, item := range items {
 			if item.Owner == user.Name {
@@ -2261,6 +2334,11 @@ func (Cluster) Environments(w http.ResponseWriter, r *http.Request) {
 		}
 		items = owned
 	}
+	writeClusterEnvironments(w, q, items, results, errs)
+}
+
+func writeClusterEnvironments(w http.ResponseWriter, q clusterQuery, items []schema.ClusterEnvironment,
+	results []schema.ClusterNodeResult, errs []schema.ClusterError) {
 	sortClusterList(items, q.sort,
 		func(item schema.ClusterEnvironment) string { return item.Node },
 		func(item schema.ClusterEnvironment) string { return item.Name },
@@ -2276,7 +2354,7 @@ func (Cluster) Environments(w http.ResponseWriter, r *http.Request) {
 
 // Templates aggregates the template catalog across nodes.
 func (Cluster) Templates(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeCatalogR); !ok {
 		return
 	}
 	q := parseClusterQuery(r)
@@ -2325,7 +2403,7 @@ func (Cluster) Templates(w http.ResponseWriter, r *http.Request) {
 
 // Images aggregates the image catalog across nodes.
 func (Cluster) Images(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeCatalogR); !ok {
 		return
 	}
 	q := parseClusterQuery(r)
@@ -2376,7 +2454,7 @@ func (Cluster) Images(w http.ResponseWriter, r *http.Request) {
 // public metadata the node API already returns; creating or deleting a key
 // still targets the owning node.
 func (Cluster) Secrets(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeCatalogR); !ok {
 		return
 	}
 	q := parseClusterQuery(r)

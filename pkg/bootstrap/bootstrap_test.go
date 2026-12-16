@@ -128,6 +128,7 @@ func TestUserDataProjectAutomation(t *testing.T) {
 				t.Fatal(err)
 			}
 			runScript(t, data, dir, `install() { return 0; }
+mv() { return 0; }
 su() { case "$4" in *"git clone"*) return 0;; *) bash -c "$4";; esac; }
 `)
 			logText, err := os.ReadFile(logPath)
@@ -192,6 +193,7 @@ func TestUserDataFailingStageNamesTheScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	runScriptError(t, data, dir, `install() { return 0; }
+mv() { return 0; }
 su() { case "$4" in *"git clone"*) return 0;; *) bash -c "$4";; esac; }
 `)
 	text, err := os.ReadFile(logPath)
@@ -258,6 +260,7 @@ func TestUserDataMultilinePostCommands(t *testing.T) {
 			// Execute the generated shell and quoting. Replace host setup and
 			// cloning with no-ops; post commands run in a temporary directory.
 			shim := `install() { return 0; }
+mv() { return 0; }
 su() { case "$4" in *"git clone"*) return 0;; *) /bin/sh -c "$4";; esac; }
 rm() { printf '%s\n' "$2" > "$POST_TEST_CLEANUP"; }
 `
@@ -320,6 +323,7 @@ func TestUserDataLogCapturesPostCreateOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := runScript(t, data, dir, `install() { return 0; }
+mv() { return 0; }
 su() { case "$4" in *"git clone"*) return 0;; *) /bin/sh -c "$4";; esac; }
 `)
 	logText, err := os.ReadFile(logPath)
@@ -505,6 +509,76 @@ func TestPreflightRealGit(t *testing.T) {
 	_ = known
 }
 
+func TestGerritPatchSet(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := t.TempDir()
+	git := func(repo string, args ...string) string {
+		t.Helper()
+		command := []string{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false"}
+		out, err := exec.Command("git", append(command, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	const ref = "refs/changes/18/98518/1"
+	const missing = "refs/changes/18/98518/2"
+	source := filepath.Join(dir, "source")
+	url := "file://" + source
+	git(dir, "init", "-q", source)
+	git(source, "symbolic-ref", "HEAD", "refs/heads/main")
+	git(source, "commit", "--allow-empty", "-qm", "base")
+	git(source, "checkout", "-q", "--detach")
+	git(source, "commit", "--allow-empty", "-qm", "patch set")
+	patch := git(source, "rev-parse", "HEAD")
+	git(source, "update-ref", ref, patch)
+	git(source, "checkout", "-q", "main")
+
+	result, err := PreflightWithBranches(url, ref, "")
+	if err != nil || strings.Join(result.Branches, ",") != "main" {
+		t.Fatalf("patch set and branches: %+v, %v", result, err)
+	}
+	if _, err := Preflight(url, ref, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PreflightWithBranches(url, missing, ""); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("existing branch masked missing patch set: %v", err)
+	}
+	if _, err := Preflight(url, missing, ""); err == nil {
+		t.Fatal("missing patch set passed creation preflight")
+	}
+
+	project := filepath.Join(dir, "project with space's")
+	auto := filepath.Join(dir, "auto")
+	// A previous fetch failed after git init. A rerun must retry it.
+	git(dir, "init", "-q", project)
+	data, err := UserData(Config{
+		RepoURL: url, Ref: ref, RepoPath: project, Rerun: true,
+		Auto:    &AutoRepo{URL: url, Ref: ref, Path: auto},
+		LogPath: filepath.Join(dir, "bootstrap.log"), PostCreate: "git rev-parse HEAD > checked-out",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = strings.ReplaceAll(data, StagingDir, filepath.Join(dir, "staging"))
+	runScript(t, data, dir, `install() { return 0; }
+su() { /bin/sh -c "$4"; }
+`)
+	for _, repo := range []string{project, auto} {
+		if head := git(repo, "rev-parse", "HEAD"); head != patch {
+			t.Fatalf("checkout %s = %s, want %s", repo, head, patch)
+		}
+		if name := git(repo, "rev-parse", "--abbrev-ref", "HEAD"); name != "HEAD" {
+			t.Fatalf("expected detached HEAD, got %s", name)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(project, "checked-out")); err != nil || strings.TrimSpace(string(got)) != patch {
+		t.Fatalf("post-create saw %q, want %s: %v", got, patch, err)
+	}
+}
+
 // TestRerunCommandStagesCredentialsAndRunsScript checks the guest side of a
 // bootstrap rerun: cloud-init is not there to stage the deploy keys, so the
 // command restores them and runs the same setup script as the first boot.
@@ -665,11 +739,81 @@ su() { case "$4" in *"git clone"*) dest=${4##* }; dest=${dest#\'}; dest=${dest%\
 	}
 }
 
+// TestUserDataBacksUpExistingCheckout covers a first-boot cloud-init run on a
+// template or image that already carries the checkout path (for example an
+// image exported from a bootstrapped guest). The existing path is moved to a
+// timestamped backup and the requested repository is cloned instead of git
+// failing with "destination path already exists and is not an empty directory".
+func TestUserDataBacksUpExistingCheckout(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		hasGit bool
+	}{
+		{name: "complete checkout in image", hasGit: true},
+		{name: "stale non-empty directory", hasGit: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			repo := filepath.Join(dir, "repo")
+			if err := os.MkdirAll(repo, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.hasGit {
+				if err := os.Mkdir(filepath.Join(repo, ".git"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(repo, "stale.txt"), []byte("keep"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			logPath := filepath.Join(dir, "bootstrap.log")
+			data, err := UserData(Config{
+				User: "ubuntu", RepoURL: "https://example.com/repo.git", RepoPath: repo,
+				PostCreate: "echo first-boot-post-create-ran", LogPath: logPath,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			shim := `install() { return 0; }
+su() { case "$4" in *"git clone"*) dest=${4##* }; dest=${dest#\'}; dest=${dest%\'}; mkdir -p "$dest";; *) /bin/sh -c "$4";; esac; }
+`
+			runScript(t, data, dir, shim)
+			text, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, transcript, cut := ParseConsole(string(text))
+			if cut || status.State != "done" || status.Stage != "post-create" {
+				t.Fatalf("status = %+v truncated=%v transcript = %q", status, cut, transcript)
+			}
+			if !strings.Contains(transcript, "moved the existing project checkout") ||
+				!strings.Contains(transcript, "first-boot-post-create-ran") {
+				t.Fatalf("backup + post-create stages missing: %q", transcript)
+			}
+			if strings.Contains(transcript, "reusing the existing project checkout") {
+				t.Fatalf("first boot must clone the requested repository: %q", transcript)
+			}
+			matches, err := filepath.Glob(repo + ".bak-*")
+			if err != nil || len(matches) != 1 {
+				t.Fatalf("backup directories = %v, %v", matches, err)
+			}
+			kept, err := os.ReadFile(filepath.Join(matches[0], "stale.txt"))
+			if err != nil || string(kept) != "keep" {
+				t.Fatalf("backup did not preserve the old path: %q, %v", kept, err)
+			}
+			if _, err := os.Stat(repo); err != nil {
+				t.Fatalf("clone destination was not recreated: %v", err)
+			}
+		})
+	}
+}
+
 // runBootstrapScript executes a rendered bootstrap script with the host setup
 // replaced by no-ops, so tests stay off /var/log, the network and root.
 func runBootstrapScript(t *testing.T, script, dir string) string {
 	t.Helper()
 	shim := `install() { return 0; }
+mv() { return 0; }
 su() { case "$4" in *"git clone"*) return 0;; *) /bin/sh -c "$4";; esac; }
 `
 	cmd := exec.Command("bash", "-euc", shim+script)
@@ -743,6 +887,7 @@ func TestUserDataSeparateAutoRepo(t *testing.T) {
 				}
 			}
 			runScript(t, data, dir, `install() { return 0; }
+mv() { return 0; }
 su() { case "$4" in *"git clone"*) return 0;; *) bash -c "$4";; esac; }
 `)
 			text, err := os.ReadFile(logPath)
@@ -864,6 +1009,7 @@ func TestUserDataAutoTemplateWorksInBothModes(t *testing.T) {
 				t.Fatal(err)
 			}
 			runScript(t, data, dir, `install() { return 0; }
+mv() { return 0; }
 su() { case "$4" in *"git clone"*) return 0;; *) bash -c "$4";; esac; }
 `)
 			// The postCreate runs after `cd project`, so relative output lands here.

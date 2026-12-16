@@ -151,6 +151,7 @@ curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application
 - 因此每个长步骤都必须用 `timeout` 兜底，失败路径要**同时写 `/dev/ttyS0` 和 `status.json`** 再 `exit`（绕过可能阻塞的 stdout tee），见下节。
 - 部署密钥在 bootstrap 结束后被删除；需要 clone 子模块/私有依赖时在 `postCreate` 里自行处理凭据。
 - 克隆是 `--depth 1` 且不取子模块；依赖子模块的项目要在 postCreate 里 `git submodule update --init`。
+- 目标路径已存在且非空时（常见于从已引导客户机导出镜像后再建环境，或模板里自带 `/home/<user>/repo`），首次引导会先把旧路径移到 `<路径>.bak-<UTC 时间戳>` 再执行 clone，不会因 `destination path ... already exists and is not an empty directory` 失败；bootstrap rerun 遇到完整 `.git` 工作区仍直接复用。
 
 ## 项目 hook：`.star/auto/`
 

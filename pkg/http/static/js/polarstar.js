@@ -39,7 +39,23 @@ const PAGES = {
     users: Users,
 };
 
-const DEFAULT_PAGE = "dashboard";
+function canOpenPage(page) {
+    if (page === "environments") {
+        return Permission.canReadEnvironments();
+    }
+    if (page === "catalog") {
+        return Permission.canReadCatalog();
+    }
+    const adminOnly = page === "users" || page === "audit";
+    return Permission.canReadCluster() && (!adminOnly || Role.isAdmin());
+}
+
+function defaultPage() {
+    if (Permission.canReadCluster()) {
+        return "dashboard";
+    }
+    return Permission.canReadEnvironments() ? "environments" : "catalog";
+}
 
 // Navigation labels reuse the page names where the catalog already has them
 // and the short form otherwise.
@@ -70,13 +86,11 @@ function parseRoute() {
 // networks/<node>/<name>, datastores/<node>/<name> and
 // environments/<name> (the manager records an environment by name).
 function resolveRoute(route) {
-    // Users/access tokens (/api/user, /api/v1/token) and the audit trail
-    // (/api/audit, /api/audit/meta) are manager-local data behind
-    // administrator-only endpoints, so a guest shell has neither page even when
-    // the hash was typed by hand: it falls back to the cluster overview.
-    const adminOnly = route && (route.page === "users" || route.page === "audit");
-    const page = route && PAGES[route.page] && (adminOnly ? Role.isAdmin() : true)
-        ? route.page : "";
+    if (route?.page === "guests" && route.parts?.length === 2 && route.parts.every(Boolean) &&
+        !Permission.canReadCluster() && Permission.has("env:rw")) {
+        return {page: "environments", view: "guest-detail", parts: route.parts};
+    }
+    const page = route && PAGES[route.page] && canOpenPage(route.page) ? route.page : "";
     if (!page) {
         return null;
     }
@@ -106,7 +120,7 @@ function resolveRoute(route) {
 // cluster:r token). The pages themselves hide every write entry; this only adds
 // the visible read-only marker and the CSS fallback for the selection column.
 function applyReadOnlyShell() {
-    const readOnly = !Permission.canWriteCluster();
+    const readOnly = !Permission.canWriteEnvironments();
     document.documentElement.classList.toggle("polarstar-readonly", readOnly);
     if (!readOnly) {
         return;
@@ -156,8 +170,12 @@ export class PolarStarRouter {
         }
         let resolved = resolveRoute(route);
         if (!resolved) {
-            window.history.replaceState(null, "", `#/${DEFAULT_PAGE}`);
-            resolved = resolveRoute({page: DEFAULT_PAGE, parts: []});
+            const page = defaultPage();
+            window.history.replaceState(null, "", `#/${page}`);
+            resolved = resolveRoute({page, parts: []});
+            if (!resolved) {
+                return;
+            }
         }
         // The users page switches between "users" and "access tokens" via the
         // hash query; include it in the identity so a tab change re-creates
@@ -228,6 +246,10 @@ $(function () {
         // Replace only the label: the icon markup stays part of the shell.
         $("#polarstar-tabs .polarstar-tab").each(function () {
             const tab = $(this);
+            if (!canOpenPage(tab.attr("data-tab"))) {
+                tab.remove();
+                return;
+            }
             const key = TAB_LABELS[tab.attr("data-tab")];
             if (key) {
                 tab.find(".polarstar-tab-label").text(I18N.i(key));

@@ -104,18 +104,26 @@ export class Utils {
         return str.substring(idx + 1);
     }
 
-    // Accept a repository URL copied directly from a git host. Providers often
-    // copy a full command such as:
-    //   git clone "ssh://user@host:29418/project"
-    // Keep only the repository URL for the project.auto/project.url fields.
     static repositoryURL(value) {
-        let text = String(value === undefined || value === null ? "" : value).trim();
-        if (!text) {
-            return "";
+        return Utils.repositoryInput(value).url;
+    }
+
+    // Gerrit's "Checkout" command supplies both fields. FETCH_HEAD is a local
+    // alias, so only keep the remote patch set ref and never run the command.
+    static repositoryInput(value) {
+        const text = String(value ?? "").trim();
+        const fetch = /^(?:\$\s*)?git\s+fetch\s+([\s\S]+)$/.exec(text);
+        if (fetch) {
+            const args = fetch[1].replace(/\s*&&\s*git\s+checkout\s+(?:--detach\s+)?FETCH_HEAD$/, "").split(/\s+/);
+            const [url, ref] = args.map(arg => arg.replace(/^(["'])(.*)\1$/, "$2"));
+            if (args.length === 2 && url && !url.startsWith("-") && /^refs\/changes\/\d{2}\/\d+\/\d+$/.test(ref)) {
+                return {url, ref};
+            }
+            return {url: "", ref: ""};
         }
         const command = /^(?:\$\s*)?git\s+clone(?:\s+([\s\S]*))?$/i.exec(text);
         if (!command) {
-            return text.replace(/^["']|["']$/g, "").trim();
+            return {url: text.replace(/^["']|["']$/g, "").trim(), ref: ""};
         }
         const tokens = (command[1] || "").match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
         const takesValue = new Set([
@@ -135,8 +143,8 @@ export class Utils {
                 }
                 continue;
             }
-            return token.replace(/^["']|["']$/g, "").trim();
+            return {url: token.replace(/^["']|["']$/g, "").trim(), ref: ""};
         }
-        return "";
+        return {url: "", ref: ""};
     }
 }

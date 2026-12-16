@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -128,6 +129,9 @@ func (e *ClusterEnvironments) Update(name string, fn func(*schema.ClusterEnviron
 		return os.ErrNotExist
 	}
 	old := *record
+	// Readers hold member snapshots after releasing the store lock. Publish a
+	// new slice so a concurrent create or guest removal cannot change one.
+	record.Members = slices.Clone(record.Members)
 	fn(record)
 	record.UpdatedAt = time.Now().Format(time.RFC3339)
 	if err := e.saveLocked(); err != nil {

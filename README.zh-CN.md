@@ -204,7 +204,7 @@ Dashboard。
 | --- | --- | --- |
 | 镜像库 | 把数据存储中已有的 qcow2/raw 文件注册为镜像，或把关机客户机的系统盘导出为独立镜像；识别格式并记录 sha256 | `starctl image ...`、`/api/v1/image`、`/api/v1/instance/{id}/export` |
 | 实例模板 | 固化镜像、CPU/内存、网卡与初始用户；被实例或环境引用时自动受保护 | `starctl template ...`、`/api/v1/template` |
-| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write`/`node-service` 以及管理面专用的 `cluster-read`/`cluster-write` 等权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`starctl token ...`、`/api/v1/token` |
+| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write`/`node-service` 以及管理面专用的 `cluster-read`、`cluster-write`、`env-automation` 等权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`starctl token ...`、`/api/v1/token` |
 | 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试（进程内缓存）与等待 SSH | `starctl guest ...`、`/api/v1/instance` |
 | SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发（默认监听 `0.0.0.0`，可用 `--bind` 收窄）与 WebSSH | `starctl guest ssh`、`starctl guest portmap`、`/api/v1/instance/{id}/ssh` |
 | 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `starctl environment ...`、`/api/v1/environment` |
@@ -247,11 +247,13 @@ Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 | `catalog-read` | `template:r`、`image:r`、`secret:r` | 目录与部署密钥 · 只读 |
 | `catalog-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
 | `node-service` | `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`、`template:r/rw`、`image:r/rw`、`secret:r/rw` | 节点服务 |
-| `cluster-read` | `cluster:r` | `cluster:r` |
-| `cluster-write` | `cluster:r`、`cluster:rw` | `cluster:rw` |
+| `cluster-read` | `cluster:r` | 集群 · 只读 |
+| `cluster-write` | `cluster:r`、`cluster:rw` | 集群 · 读写 |
+| `env-automation` | `catalog:r`、`env:rw` | 环境自动化 |
 
-`cluster-*` 预设只在 PolarStar 管理面（`10011` 端口）提供；节点 Dashboard 只列出
-五个节点侧预设。
+最后三个预设仅在 PolarStar 管理面（`10011` 端口）提供。跑环境自动化时只勾选
+**环境自动化**，即可读取目录、管理令牌所属账号的托管环境并查看相关任务。
+该组不授予节点代理或集群级权限。
 
 凡接受 scope 的地方都可以直接使用权限组名：`starctl token create ci
 --scope instance-write --scope catalog-read ...`，或 Dashboard 创建对话框里的复选

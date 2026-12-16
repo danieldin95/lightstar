@@ -36,6 +36,7 @@ export class GuestDetail extends PolarStarPage {
         }));
         this.node = String(props.node || "");
         this.uuid = String(props.uuid || "");
+        this.environmentOnly = !Permission.canReadCluster() && Permission.has("env:rw");
         this.instance = null;
         // Bridge/name -> network name for this node. The instance interface
         // only carries the bridge (for a virtual network) or a host device, so
@@ -66,8 +67,8 @@ export class GuestDetail extends PolarStarPage {
             <div class="card-header">
                 <div class="row align-items-center">
                     <div class="col-auto mr-2">
-                        <a class="btn btn-outline-dark btn-sm" href="#/guests">
-                            <i class="bi bi-arrow-left" aria-hidden="true"></i>{{'guests' | i}}
+                        <a class="btn btn-outline-dark btn-sm" href="#/{{backPage}}">
+                            <i class="bi bi-arrow-left" aria-hidden="true"></i>{{backPage | i}}
                         </a>
                     </div>
                     <div class="col-auto mr-auto">
@@ -95,7 +96,7 @@ export class GuestDetail extends PolarStarPage {
         <div id="guest-export-modal" class="modal fade detail-modal" tabindex="-1" role="dialog"
              aria-hidden="true"></div>
         ${this.ownerModal()}
-        </div>`, {uuid: this.uuid});
+        </div>`, {uuid: this.uuid, backPage: this.environmentOnly ? "environments" : "guests"});
     }
 
     refresh() {
@@ -136,6 +137,10 @@ export class GuestDetail extends PolarStarPage {
     // The manager serves the aggregate to every signed-in viewer; a failed
     // lookup only leaves the source cells as plain text.
     loadNetworkIndex(seq, done) {
+        if (this.environmentOnly) {
+            done();
+            return;
+        }
         this.api.networks((resp) => {
             if (!this.alive || seq !== this.seq) {
                 done();
@@ -205,15 +210,14 @@ export class GuestDetail extends PolarStarPage {
             canDelete: state === "shutoff",
             canConsole: state === "running" && Array.isArray(inst.graphics) && inst.graphics.length > 0,
         });
-        // The action bar is writer-only for lifecycle/ownership changes. A
-        // manager guest account additionally gets the interactive channels
-        // (console and SSH) of the guests recorded as its own; the manager
-        // enforces the same ownership in /ui/console and the WebSocket proxy.
+        // Environment tokens can operate the verified member. Only cluster
+        // writers can change its assignment or export an image.
         const me = String($("hyper").attr("user") || "").trim();
-        const guestOwner = !Role.isAdmin() && me !== "" && String(inst.owner || "") === me;
-        view.canOperate = this.writer;
+        const guestOwner = !Permission.isToken() && !Role.isAdmin() && me !== "" && String(inst.owner || "") === me;
+        view.canOperate = this.writer || this.environmentOnly;
+        view.clusterWriter = this.writer;
         view.showConsole = this.writer || (guestOwner && view.canConsole);
-        view.showSSH = this.writer || guestOwner;
+        view.showSSH = this.writer || guestOwner || this.environmentOnly;
         // The node proxy accepts an administrator session or a cluster token;
         // a password guest owner cannot read node-local diagnostics yet.
         view.showDiagnostics = this.writer || Permission.has("cluster:r");
@@ -385,7 +389,7 @@ export class GuestDetail extends PolarStarPage {
             sourceTitle: source || "—",
             sourceStore: store ? store.store : "",
             sourceSuffix: store ? store.suffix : "",
-            sourceHref: store && this.node
+            sourceHref: store && this.node && !this.environmentOnly
                 ? `#/datastores/${encodeURIComponent(this.node)}/${encodeURIComponent(store.store)}` : "",
             nameText: name || "—",
         });
@@ -429,16 +433,20 @@ export class GuestDetail extends PolarStarPage {
                         {{if !canReset}}disabled{{/if}}>
                     <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'reset' | i}}
                 </button>
+                {{if clusterWriter}}
                 <button data-action="owner" type="button" class="btn btn-outline-dark btn-sm">
                     <i class="bi bi-person-badge" aria-hidden="true"></i>{{'set owner' | i}}
                 </button>
+                {{/if}}
                 <button data-action="destroy" type="button" class="btn btn-outline-danger btn-sm"
                         {{if !canDestroy}}disabled{{/if}}>
                     <i class="bi bi-x-octagon" aria-hidden="true"></i>{{'force off' | i}}
                 </button>
+                {{if clusterWriter}}
                 <button data-action="export" type="button" class="btn btn-outline-dark btn-sm">
                     <i class="bi bi-box-arrow-up" aria-hidden="true"></i>{{'export image' | i}}
                 </button>
+                {{/if}}
                 <button data-action="delete" type="button" class="btn btn-outline-danger btn-sm"
                         {{if !canDelete}}disabled{{/if}}>
                     <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
@@ -467,6 +475,7 @@ export class GuestDetail extends PolarStarPage {
                 {{'node' | i}} <span class="node-name">{{node}}</span>
             </div>
         </div>
+        <pre id="guest-ssh-command" class="d-none bg-light p-2 small"></pre>
         <div class="card-tab">
             <ul class="nav nav-pills justify-content-start pb-1 card-header" id="guest-detail-tabs" role="tablist">
                 <li class="nav-item" role="presentation">
@@ -688,6 +697,12 @@ export class GuestDetail extends PolarStarPage {
                 return;
             }
             const port = Number(info.port) > 0 ? Number(info.port) : 22;
+            if (this.environmentOnly) {
+                const user = info.user ? `${info.user}@` : "";
+                $(this.id("#guest-ssh-command")).removeClass("d-none")
+                    .text(info.command || `ssh -p ${port} ${user}${host}`);
+                return;
+            }
             const target = `${host}:${port}`;
             const query = new URLSearchParams({target, node: this.node});
             if (info.user) {
@@ -713,11 +728,10 @@ export class GuestDetail extends PolarStarPage {
         if (!action || button.prop("disabled")) {
             return;
         }
-        // Console and SSH are the only actions a read-only owner account may
-        // use; lifecycle, export and ownership stay writer-only even if a stale
-        // page still shows the buttons.
-        const writeActions = ["start", "shutdown", "reset", "destroy", "delete", "owner", "export"];
-        if (!this.writer && writeActions.indexOf(action) >= 0) {
+        if (this.environmentOnly && !["start", "shutdown", "reset", "destroy", "delete", "ssh"].includes(action)) {
+            return;
+        }
+        if (!this.writer && !this.environmentOnly && !["console", "ssh", "diagnostics"].includes(action)) {
             return;
         }
         const name = this.instance && this.instance.name ? String(this.instance.name) : this.uuid;
@@ -752,7 +766,7 @@ export class GuestDetail extends PolarStarPage {
                 this.api.deleteInstance(this.uuid, this.node, () => {
                     Alert.success(this.api.tasks, I18N.i("action completed"));
                     document.dispatchEvent(new Event("polarstar:stats"));
-                    window.location.hash = "#/guests";
+                    window.location.hash = this.environmentOnly ? "#/environments" : "#/guests";
                 }, (err) => {
                     Alert.danger(this.api.tasks, this.reason(err));
                 });

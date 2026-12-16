@@ -7,6 +7,7 @@ import {AuditApi} from "../api/auditapi.js";
 import {UsersApi} from "../api/usersapi.js";
 import {I18N} from "../lib/i18n.js";
 import {Role} from "../lib/role.js";
+import {Permission} from "../lib/permission.js";
 
 const COLLAPSED_KEY = "polarstar.nav-collapsed";
 const STATS_INTERVAL = 30000;
@@ -104,7 +105,19 @@ function countText(value) {
 export function refreshPolarStarStats() {
     const seq = ++statsSeq;
     const api = new ClusterApi({silent: true});
+    if (Permission.canReadCluster()) {
+        refreshClusterStats(api, seq);
+        refreshAdminStats(seq);
+    }
+    if (Permission.canReadEnvironments()) {
+        refreshEnvironmentStats(api, seq);
+    }
+    if (Permission.canReadCatalog()) {
+        refreshCatalogStats(api, seq);
+    }
+}
 
+function refreshClusterStats(api, seq) {
     api.nodes((resp) => {
         if (seq !== statsSeq) {
             return;
@@ -162,7 +175,9 @@ export function refreshPolarStarStats() {
             unavailable("datastores");
         }
     });
+}
 
+function refreshEnvironmentStats(api, seq) {
     api.environments((resp) => {
         if (seq !== statsSeq) {
             return;
@@ -175,9 +190,10 @@ export function refreshPolarStarStats() {
             unavailable("environments");
         }
     });
+}
 
-    // Catalog status is the aggregated catalog size (templates + images)
-    // across nodes; deploy keys/tasks live behind the node proxy.
+function refreshCatalogStats(api, seq) {
+    // Catalog status is the aggregated catalog size across nodes.
     let catalogs = {done: 0, total: 0};
     const bumpCatalog = (resp) => {
         catalogs.done++;
@@ -205,7 +221,9 @@ export function refreshPolarStarStats() {
             unavailable("catalog");
         }
     });
+}
 
+function refreshAdminStats(seq) {
     // Users are manager-local, not an aggregated node list; the Users page and
     // the UsersApi already use /api/user. That endpoint stays administrator-only
     // (PolarStar admits read-only guests), so a non-admin shell must not probe

@@ -313,7 +313,9 @@ Linked clone 依赖源镜像作为 backing file，迁移时必须保留依赖链
    `POST /api/v1/environment/{name}/clone` 按已有环境记录重放同一套创建参数（模板/镜像、
    clone 方式、项目与凭据、SSH 公钥），只替换名字并使用新的客户机与引导运行。
 6. 客户机首次启动执行 cloud-init，克隆项目并运行初始化命令，成功执行到清理步骤后
-   删除客户机中的临时 deploy key 文件。
+   删除客户机中的临时 deploy key 文件。若镜像/模板里已带有非空的仓库目标路径，引导
+   脚本先把它移到 `<路径>.bak-<UTC 时间戳>` 再克隆，避免 `git clone` 因目标目录已
+   存在而失败。
 7. 实例 XML 为每个客户机声明 `<serial type='pty'><log file='...'/></serial>`，
    串口输出落盘到数据存储目录下的 `<guest>/console.log`；引导脚本把克隆与
    `postCreate` 的输出和阶段标记（`== star-bootstrap stage=... state=... rc=...`）

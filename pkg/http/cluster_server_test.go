@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -149,5 +150,80 @@ func TestClusterServerAuditAPI(t *testing.T) {
 	w = get("/api/audit", "bob", "bob-secret")
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"forbidden"`) {
 		t.Fatalf("guest audit = %d (%s)", w.Code, w.Body.String())
+	}
+}
+
+// An administrator can issue an automation token to their own account.
+// Neither a bearer request nor a dashboard login should inherit that role.
+func TestClusterAutomationTokenAccess(t *testing.T) {
+	authFixture(t)
+	server := NewClusterServer("", "static", "")
+	server.LoadClusterRouter()
+	router := server.Router()
+	_, plain := fixtureToken(t, "runner", "admin", []string{service.GroupEnvAutomation})
+	form := url.Values{"token": {plain}}
+	login := httptest.NewRequest("POST", "/ui/login", strings.NewReader(form.Encode()))
+	login.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	result := httptest.NewRecorder()
+	router.ServeHTTP(result, login)
+	cookie := sessionCookie(result)
+	if result.Code != http.StatusMovedPermanently || cookie == nil {
+		t.Fatalf("manager token login failed: %d %s", result.Code, result.Body.String())
+	}
+	if sessionCookie(postLogin(t, form)) != nil {
+		t.Fatal("node login accepted the manager token")
+	}
+	node := NewServer("", "static", "")
+	node.LoadRouter()
+	for _, path := range []string{"/api/user", "/api/v1/token/self", "/ui/console", "/ext/ws/graphics"} {
+		if w := withSession(node.Router(), "GET", path, cookie); w.Code != http.StatusForbidden {
+			t.Fatalf("node %s accepted manager session: %d", path, w.Code)
+		}
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer "+plain)
+		w := httptest.NewRecorder()
+		node.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("node %s accepted manager token: %d", path, w.Code)
+		}
+	}
+	// Prime the username-based cache with an administrator response first.
+	req := httptest.NewRequest("GET", "/api/user", nil)
+	req.SetBasicAuth("admin", "login-secret")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatal(w.Body.String())
+	}
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{"GET", "/api/me", http.StatusOK},
+		{"GET", "/api/v1/token/self", http.StatusOK},
+		{"GET", "/api/v1/cluster/tasks", http.StatusOK},
+		{"GET", "/api/v1/nodes", http.StatusForbidden},
+		{"GET", "/api/user", http.StatusForbidden},
+		{"POST", "/api/user/admin/token", http.StatusForbidden},
+		{"GET", "/api/audit", http.StatusForbidden},
+		{"GET", "/ui/console?node=node-a&id=guest", http.StatusForbidden},
+	} {
+		for _, useCookie := range []bool{false, true} {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			if useCookie {
+				req.AddCookie(cookie)
+			} else {
+				req.Header.Set("Authorization", "Bearer "+plain)
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != tc.want {
+				t.Fatalf("%s %s (cookie %t) = %d, want %d: %s", tc.method, tc.path, useCookie, w.Code, tc.want, w.Body.String())
+			}
+		}
+	}
+	user, ok := api.AuthenticateToken(plain)
+	if !ok || api.ClusterSSHAllowed(user, "node-a", "example.org:22") {
+		t.Fatal("expected an authenticated automation token without WebSSH access")
 	}
 }

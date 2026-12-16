@@ -10,10 +10,7 @@ import (
 	"github.com/gorilla/mux"
 )
 
-// Token manages API tokens used by automation.
-// Token manages API tokens. Manager marks the PolarStar listener, where only
-// cluster scopes are valid; the node listener keeps node/instance scopes and
-// rejects manager-only cluster scopes.
+// Token manages API tokens. Manager selects PolarStar's scope set and defaults.
 type Token struct {
 	Manager bool
 }
@@ -48,7 +45,7 @@ func parseTokenExpiry(value string) (time.Time, error) {
 
 // decodeTokenRequest parses and validates a token creation body. It writes the
 // v1 error envelope and reports false when the request is invalid.
-func decodeTokenRequest(w http.ResponseWriter, r *http.Request) (tokenRequest, time.Time, bool) {
+func decodeTokenRequest(w http.ResponseWriter, r *http.Request, manager bool) (tokenRequest, time.Time, bool) {
 	body := tokenRequest{}
 	if err := GetData(r, &body); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
@@ -57,6 +54,11 @@ func decodeTokenRequest(w http.ResponseWriter, r *http.Request) (tokenRequest, t
 	expires, err := parseTokenExpiry(body.Expires)
 	if err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_expires", err.Error())
+		return tokenRequest{}, time.Time{}, false
+	}
+	body.Scopes, err = service.NormalizeScopesForRole(body.Scopes, manager)
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_token", err.Error())
 		return tokenRequest{}, time.Time{}, false
 	}
 	return body, expires, true
@@ -127,16 +129,10 @@ func (t Token) Post(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role and admin scope required")
 		return
 	}
-	body, expires, ok := decodeTokenRequest(w, r)
+	body, expires, ok := decodeTokenRequest(w, r, t.Manager)
 	if !ok {
 		return
 	}
-	scopes, err := service.NormalizeScopesForRole(body.Scopes, t.Manager)
-	if err != nil {
-		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_token", err.Error())
-		return
-	}
-	body.Scopes = scopes
 	owner := user.Name
 	if requested := strings.TrimSpace(body.User); requested != "" {
 		if _, exists := service.SERVICE.Users.Get(requested); !exists {

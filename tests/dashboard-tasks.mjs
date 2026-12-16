@@ -145,7 +145,6 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
     <script src="/static/asset/template-web.js"></script>
     <script type="module">
         import {TasksPage} from '/static/js/widget/automation/taskspage.js';
-        import {Api} from '/static/js/api/api.js';
         import {NavigationWid} from '/static/js/widget/navigation.js';
         import {Template} from '/static/js/lib/template.js';
         import {DeployKeysPage} from '/static/js/widget/automation/deploykeyspage.js';
@@ -164,7 +163,6 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
         const locale = new URLSearchParams(location.search).get('lang') || 'zh-CN';
         const dictionary = await (await fetch('/static/i18n/' + locale + '.json')).json();
         $.i18n = (key, value) => (dictionary[key] || key).replace('$1', value);
-        Api.host('edge');
         new Template();
         const params = new URLSearchParams(location.search);
         if (params.has('keys')) {
@@ -254,7 +252,7 @@ const guestConsoleLog = [
 ].join('\n') + '\n';
 const server = createServer(async (req, res) => {
     const pathname = new URL(req.url, "http://localhost").pathname;
-    if (pathname === '/host/edge/api/v1/environment/preflight' && req.method === 'POST') {
+    if (pathname === '/api/v1/environment/preflight' && req.method === 'POST') {
         let body = '';
         for await (const chunk of req) body += chunk;
         preflightRequests.push(JSON.parse(body));
@@ -266,7 +264,7 @@ const server = createServer(async (req, res) => {
         }
         return;
     }
-    if (pathname === '/host/edge/api/v1/environment') {
+    if (pathname === '/api/v1/environment') {
         if (req.method === 'POST') {
             let body = '';
             for await (const chunk of req) body += chunk;
@@ -285,7 +283,7 @@ const server = createServer(async (req, res) => {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({items: environments}));
         return;
     }
-    if (pathname.startsWith('/host/edge/api/v1/environment/') && pathname.endsWith('/log')) {
+    if (pathname.startsWith('/api/v1/environment/') && pathname.endsWith('/log')) {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             name: decodeURIComponent(pathname.split('/').at(-2)),
             bootstrap: {stage: 'post-create', state: 'done', exitCode: 0, at: '2026-12-04T10:01:00Z'},
@@ -293,11 +291,11 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
-    if (pathname === '/host/edge/api/v1/secret' && req.method === 'GET') {
+    if (pathname === '/api/v1/secret' && req.method === 'GET') {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({items: savedKeys}));
         return;
     }
-    if (pathname === '/host/edge/api/v1/secret' && req.method === 'POST') {
+    if (pathname === '/api/v1/secret' && req.method === 'POST') {
         let body = '';
         for await (const chunk of req) body += chunk;
         const request = JSON.parse(body);
@@ -311,7 +309,7 @@ const server = createServer(async (req, res) => {
         }
         return;
     }
-    if (pathname.startsWith('/host/edge/api/v1/secret/') && pathname.endsWith('/public-key')) {
+    if (pathname.startsWith('/api/v1/secret/') && pathname.endsWith('/public-key')) {
         const name = decodeURIComponent(pathname.split('/').at(-2));
         const item = savedKeys.find(item => item.name === name);
         if (!item) { res.writeHead(404).end(); return; }
@@ -319,21 +317,16 @@ const server = createServer(async (req, res) => {
         res.end(item.publicKey + '\n');
         return;
     }
-    if (pathname.startsWith('/host/edge/api/v1/secret/') && req.method === 'DELETE') {
+    if (pathname.startsWith('/api/v1/secret/') && req.method === 'DELETE') {
         savedKeys = savedKeys.filter(item => item.name !== decodeURIComponent(pathname.split('/').pop()));
         res.writeHead(200, {'Content-Type': 'application/json'}).end('{}');
         return;
     }
-    if (pathname === "/host/edge/api/v1/image" && req.method === "GET") {
+    if (pathname === "/api/v1/image" && req.method === "GET") {
         res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify({items: images}));
         return;
     }
-    if (pathname === "/host/edge/api/v1/token" && req.method === "GET") {
-        res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify({items: tokenListPayload(tokens)}));
-        return;
-    }
-    // Local token API used by the Users page Access Tokens tab (no /host
-    // prefix): the list honours ?user=, the create body carries the owner.
+    // Both token views use the local API. The Users page can filter by owner.
     if (pathname === "/api/user" && req.method === "GET") {
         res.writeHead(200, {"Content-Type": "application/json"})
             .end(JSON.stringify({items: usersFixture, metadata: {size: usersFixture.length, total: usersFixture.length}}));
@@ -376,17 +369,17 @@ const server = createServer(async (req, res) => {
         res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify({message: "revoked"}));
         return;
     }
-    if (pathname === "/host/edge/api/bridge" && req.method === "GET") {
+    if (pathname === "/api/bridge" && req.method === "GET") {
         res.writeHead(200, {"Content-Type": "application/json"})
             .end(JSON.stringify([{name: "virbr0", network: "default"}]));
         return;
     }
-    if (pathname === "/host/edge/api/datastore" && req.method === "GET") {
+    if (pathname === "/api/datastore" && req.method === "GET") {
         res.writeHead(200, {"Content-Type": "application/json"})
             .end(JSON.stringify({items: [{name: "datastore@01"}], metadata: {size: 1, total: 1}}));
         return;
     }
-    if (pathname === "/host/edge/api/v1/template") {
+    if (pathname === "/api/v1/template") {
         if (req.method === "POST") {
             let body = "";
             for await (const chunk of req) body += chunk;
@@ -400,7 +393,7 @@ const server = createServer(async (req, res) => {
         res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify({items: templates}));
         return;
     }
-    if (pathname === "/host/edge/api/v1/instance" && req.method === "POST") {
+    if (pathname === "/api/v1/instance" && req.method === "POST") {
         let data = "";
         for await (const chunk of req) data += chunk;
         const request = JSON.parse(data);
@@ -412,9 +405,9 @@ const server = createServer(async (req, res) => {
         res.end(JSON.stringify({taskId, name: request.name, status: "pending"}));
         return;
     }
-    if (pathname.startsWith("/host/edge/api/v1/task")) {
+    if (pathname.startsWith("/api/v1/task")) {
         calls.push(pathname);
-        const isList = pathname === "/host/edge/api/v1/task";
+        const isList = pathname === "/api/v1/task";
         const item = items.find((item) => item.id === decodeURIComponent(pathname.split("/").pop()));
         if (req.method === 'DELETE') {
             taskDeletes.push(item?.id);
@@ -437,7 +430,7 @@ const server = createServer(async (req, res) => {
         else reply();
         return;
     }
-    if (pathname === '/host/edge/api/instance/uuid-1' && req.method === 'GET') {
+    if (pathname === '/api/instance/uuid-1' && req.method === 'GET') {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             name: 'ci-1', uuid: 'uuid-1', state: 'running', maxCpu: 2, maxMem: 2097152,
             memory: 1048576, cpuMode: 'host-passthrough', cpuTime: 1234, arch: 'x86_64',
@@ -445,7 +438,7 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
-    if (pathname === '/host/edge/api/instance/usage') {
+    if (pathname === '/api/instance/usage') {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             at: 1700000000,
             items: [{name: 'ci-1', state: 'running', vcpu: 2, cpu: 42.5,
@@ -454,11 +447,11 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
-    if (/^\/host\/edge\/api\/instance\/uuid-1\/(disk|interface|graphics|snapshot)$/.test(pathname)) {
+    if (/^\/api\/instance\/uuid-1\/(disk|interface|graphics|snapshot)$/.test(pathname)) {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({items: []}));
         return;
     }
-    if (pathname === '/host/edge/api/v1/instance/uuid-1/diagnostics') {
+    if (pathname === '/api/v1/instance/uuid-1/diagnostics') {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             classifier: 'lightstar/env/1', instanceUuid: 'uuid-1', instanceName: 'ci-1',
             environment: '', errorClass: 'ssh_unreachable', stage: 'ssh', exitCode: 0,
@@ -469,12 +462,12 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
-    if (pathname === '/host/edge/api/v1/environment/app-dev/bootstrap/rerun' && req.method === 'POST') {
+    if (pathname === '/api/v1/environment/app-dev/bootstrap/rerun' && req.method === 'POST') {
         bootstrapRerunRequests.push(pathname);
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({status: 'rerunning'}));
         return;
     }
-    if (pathname === '/host/edge/api/v1/environment/app-dev/diagnostics') {
+    if (pathname === '/api/v1/environment/app-dev/diagnostics') {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             classifier: 'lightstar/env/1', instanceUuid: 'uuid-1', instanceName: 'app-dev-1',
             environment: 'app-dev', errorClass: 'none', stage: '', exitCode: 0,
@@ -483,7 +476,7 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
-    if (pathname === '/host/edge/api/v1/instance/uuid-1/logs') {
+    if (pathname === '/api/v1/instance/uuid-1/logs') {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             instance: 'ci-1', uuid: 'uuid-1', state: 'running', environment: '',
             capturedAt: '2026-12-10T09:20:00Z',
@@ -498,13 +491,13 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
-    if (pathname === '/host/edge/api/v1/instance/uuid-1/logs/console' ||
-        pathname === '/host/edge/api/v1/instance/uuid-1/logs/bootstrap') {
+    if (pathname === '/api/v1/instance/uuid-1/logs/console' ||
+        pathname === '/api/v1/instance/uuid-1/logs/bootstrap') {
         res.writeHead(200, {'Content-Type': 'text/plain; charset=utf-8'}).end(guestConsoleLog);
         return;
     }
-    if (pathname === '/host/edge/api/v1/instance/uuid-1/diff' ||
-        pathname === '/host/edge/api/v1/environment/app-dev/diff') {
+    if (pathname === '/api/v1/instance/uuid-1/diff' ||
+        pathname === '/api/v1/environment/app-dev/diff') {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             instance: 'ci-1', uuid: 'uuid-1', generatedAt: '2026-12-10T09:20:00Z',
             equal: false,
@@ -517,8 +510,8 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
-    if (pathname === '/host/edge/api/v1/instance/uuid-1/bundle' ||
-        pathname === '/host/edge/api/v1/environment/app-dev/bundle') {
+    if (pathname === '/api/v1/instance/uuid-1/bundle' ||
+        pathname === '/api/v1/environment/app-dev/bundle') {
         if (req.method === 'POST') {
             bundleRequests.push(new URL(req.url, 'http://localhost').search || '');
             const bundle = {
@@ -538,10 +531,10 @@ const server = createServer(async (req, res) => {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({items: bundles, total: bundles.length}));
         return;
     }
-    if (pathname.startsWith('/host/edge/api/v1/bundle/')) {
+    if (pathname.startsWith('/api/v1/bundle/')) {
         const parts = pathname.split('/');
-        const id = decodeURIComponent(parts[6] || '');
-        if (parts[7] === 'entries') {
+        const id = decodeURIComponent(parts[4] || '');
+        if (parts[5] === 'entries') {
             res.writeHead(200, {'Content-Type': 'text/plain'}).end('evidence');
             return;
         }
@@ -559,22 +552,22 @@ const server = createServer(async (req, res) => {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify(bundle));
         return;
     }
-    if (pathname === '/host/edge/api/v1/instance/uuid-1/console-log') {
+    if (pathname === '/api/v1/instance/uuid-1/console-log') {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             name: 'ci-1', uuid: 'uuid-1', state: 'running', size: 2048, limit: 131072,
             truncated: true, updatedAt: '2026-12-09T06:00:00Z', checkedAt: '2026-12-09T06:00:01Z',
-            log: 'Linux version 5.15.0\ncloud-init: finished\nlogin: <img src=x onerror="window.injected=true">\n',
+            log: '\u001b[0;31mLinux version 5.15.0\u001b[0m\ncloud-init: finished\nlogin: <img src=x onerror="window.injected=true">\n',
         }));
         return;
     }
-    if (pathname === '/host/edge/api/network' && req.method === 'POST') {
+    if (pathname === '/api/network' && req.method === 'POST') {
         let body = '';
         for await (const chunk of req) body += chunk;
         networkRequests.push(JSON.parse(body));
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({message: 'lab success'}));
         return;
     }
-    if (pathname === '/host/edge/api/network/net-1/stats') {
+    if (pathname === '/api/network/net-1/stats') {
         const base = Math.floor(Date.now() / 1000) - 3600;
         const points = [];
         for (let i = 0; i <= 120; i++) {
@@ -590,7 +583,7 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
-    if (pathname === '/host/edge/api/network' || pathname === '/host/edge/api/network/net-1') {
+    if (pathname === '/api/network' || pathname === '/api/network/net-1') {
         if (pathname.endsWith('/net-1') && req.method === 'PUT') {
             let body = '';
             for await (const chunk of req) body += chunk;
@@ -609,14 +602,14 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
-    if (pathname === '/host/edge/api/network/net-1/lease' ||
-        pathname === '/host/edge/api/network/ltbrlab/interface') {
+    if (pathname === '/api/network/net-1/lease' ||
+        pathname === '/api/network/ltbrlab/interface') {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             items: [], metadata: {size: 0, total: 0},
         }));
         return;
     }
-    if (pathname === '/host/edge/api/instance/usage/history') {
+    if (pathname === '/api/instance/usage/history') {
         // One hour of flat samples per guest so the rows are predictable.
         const base = Math.floor(Date.now() / 1000) - 3600;
         const series = (name, state, vcpu, cpu, read, write) => {
@@ -636,7 +629,7 @@ const server = createServer(async (req, res) => {
         }));
         return;
     }
-    if (pathname === '/host/edge/api/hyper/history') {
+    if (pathname === '/api/hyper/history') {
         const range = new URL(req.url, 'http://localhost').searchParams.get('range') || '2h';
         const base = Math.floor(Date.now() / 1000) - 3600;
         const points = [];
@@ -1135,18 +1128,26 @@ try {
             $('#envProvider').val() === 'github' && $('[data-repo-provider]').text() === 'GitHub' &&
             $('#envPath').val() === '/home/ubuntu/app' && $('#envSecret').val() === '' &&
             $('[data-repo-key-hint]').hasClass('d-none') && $('[data-repo-hint]').text().includes('GitHub')`);
-        await evaluate("$('#envProject').val('ssh://user@gerrit.example.com:29418/demo').trigger('input')");
+        await evaluate(`$('#envProject').val('git fetch "ssh://user@gerrit.example.com:29418/demo" refs/changes/18/98518/1 && git checkout FETCH_HEAD').trigger('input')`);
         await check('Gerrit SSH URL selects a deploy key and derives its path', `
             $('#envProvider').val() === 'gerrit' && $('[data-repo-provider]').text() === 'Gerrit' &&
             $('#envSecret').val() === 'gh-deploy' && $('#envPath').val() === '/home/ubuntu/demo' &&
             $('[data-path-hint]').text().includes('自动生成')`);
         await click('[data-test-project]');
         await waitFor("$('[data-preflight-result]').text().includes('仓库可访问')");
-        assert.deepEqual(preflightRequests[0], {url: 'ssh://user@gerrit.example.com:29418/demo', ref: '', secretRef: 'gh-deploy', branches: true});
+        assert.deepEqual(preflightRequests[0], {url: 'ssh://user@gerrit.example.com:29418/demo', ref: 'refs/changes/18/98518/1', secretRef: 'gh-deploy', branches: true});
+        await evaluate(`$('#envAutoUrl').val('git fetch https://gerrit.example.com/auto refs/changes/42/142/3').trigger('input')`);
+        await check('project and automation refs are independent and survive form serialization', `
+            $('#envRef').val() === 'refs/changes/18/98518/1' &&
+            environmentPage.createWid.data().project.ref === 'refs/changes/18/98518/1' &&
+            environmentPage.createWid.data().project.auto.url === 'https://gerrit.example.com/auto' &&
+            environmentPage.createWid.data().project.auto.ref === 'refs/changes/42/142/3'`);
+        await evaluate("$('#envAutoUrl').val('').trigger('input')");
         await check('project access test reports a reachable repository', `
             $('[data-preflight-result]').hasClass('text-success') && $('#envProject').val().includes('gerrit')`);
         preflightFailure = true;
         await evaluate("$('#envProject').val('git@github.com:acme/missing.git').trigger('input')");
+        await check('changing repositories clears pasted patch sets', `$('#envRef').val() === '' && $('#envAutoRef').val() === ''`);
         await click('[data-test-project]');
         await waitFor("$('[data-preflight-result]').hasClass('text-danger') && $('[data-preflight-result]').text().includes('仓库不可访问')");
         assert.equal(preflightRequests.length, 2, 'second access test must reach the preflight endpoint');
@@ -1335,8 +1336,9 @@ try {
         await check('token create dialog offers an owner select for every user', `
             $('#tokenOwner').length === 1 && $('#tokenOwner option').length === 2 &&
             $('#tokenOwner').val() === 'admin' && $('#tokenOwner').prop('disabled') === false`);
-        await check('token create dialog uses the four permission groups', `
-            $('#users-content #createDialogModal input[name="scopes"]').length === 4 &&
+        await check('token create dialog only offers node permission groups', `
+            $('#users-content #createDialogModal input[name="scopes"]').map((_, el) => el.value).get().join(',') ===
+                'instance-read,instance-write,catalog-read,catalog-write,node-service' &&
             $('#users-content #createDialogModal input[name="scopes"]:checked').length === 1 &&
             $('#users-content #createDialogModal input[value="instance-write"]').prop('checked') === true &&
             $('#users-content #createDialogModal input[value="catalog-read"]').prop('checked') === false`);
@@ -1355,7 +1357,8 @@ try {
         await waitFor("$('#users-content #createDialogModal').hasClass('show') && !$('#users-content #createDialogModal').data('bs.modal')._isTransitioning");
         await check('token create dialog locks the filtered owner', `
             $('#tokenOwner').val() === 'bob' && $('#tokenOwner').prop('disabled') === true &&
-            $('#users-content #createDialogModal input[name="scopes"]').length === 4`);
+            $('#users-content #createDialogModal input[name="scopes"]').length === 5 &&
+            $('#tokenGroup-env-automation').length === 0`);
         await evaluate("$('#tokenName').val('bob-ui'); $('#users-content #createDialogModal [name=finish-btn]').click()");
         await waitFor("window.usersPage.tokenPage.items.some(item => item.name === 'bob-ui') && $('#tokenRevealModal').hasClass('show')");
         assert.equal(localTokenRequests.length, 1, 'one local token create request');
@@ -1504,6 +1507,8 @@ try {
             $('#consoleLogModal [data-console-title]').text().includes('ci-1') &&
             $('#consoleLogModal [data-console-content]').text().includes('Linux version 5.15.0') &&
             $('#consoleLogModal [data-console-content]').text().includes('<img') &&
+            !$('#consoleLogModal [data-console-content]').text().includes('[0;31m') &&
+            $('#consoleLogModal [data-console-content] span[style*="color"]').text().includes('Linux version 5.15.0') &&
             $('#consoleLogModal [data-console-content] img').length === 0 && !window.injected &&
             $('#consoleLogModal [data-console-status]').text().includes('运行中') &&
             $('#consoleLogModal [data-console-status]').text().includes('仅显示最近的输出')`);
@@ -1747,7 +1752,7 @@ try {
             $('.perf-chart-wide path.line-chart-line').length === 2 &&
             window.perfWidget.range === '24h'`);
     }
-    assert(calls.every((path) => path.startsWith("/host/edge/api/v1/task")));
+    assert(calls.every((path) => path.startsWith("/api/v1/task")));
     console.log("All Dashboard browser checks passed.");
 } finally {
     if (ws) ws.close();
@@ -1755,6 +1760,7 @@ try {
         chrome.kill();
         await new Promise((done) => chrome.once("exit", done));
     }
+    chrome?.stderr?.destroy();
     server.closeAllConnections();
     await new Promise((done) => server.close(done));
     await rm(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});

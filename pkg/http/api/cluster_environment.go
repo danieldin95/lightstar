@@ -32,10 +32,10 @@ func clusterEnvironmentStore() *service.ClusterEnvironments {
 // node-side worker runs the git preflight and guest creation; the manager only
 // owns placement, the cluster record and the ct- task.
 func (Cluster) CreateClusterEnvironment(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	if !ok {
 		return
 	}
-	user, _ := GetUser(r)
 	req := schema.ClusterEnvironmentCreate{}
 	if err := GetData(r, &req); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
@@ -459,19 +459,30 @@ func runClusterEnvironmentCreate(taskID, name, owner string) {
 	})
 }
 
-// ClusterEnvironment returns one managed environment record.
-func (Cluster) ClusterEnvironment(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
-		return
+// An env:rw token acts on its owner's managed environments. Adding cluster:r
+// broadens reads only, even when the token belongs to an administrator.
+func requestedClusterEnvironment(w http.ResponseWriter, r *http.Request) (schema.User, schema.ClusterEnvironmentRecord, bool) {
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	if !ok {
+		return schema.User{}, schema.ClusterEnvironmentRecord{}, false
 	}
 	name, _ := GetArg(r, "name")
-	record, ok := clusterEnvironmentStore().Get(name)
-	if !ok {
-		ErrorJson(w, http.StatusNotFound, "not_found", "cluster environment not found")
-		return
+	record, found := clusterEnvironmentStore().Get(name)
+	all := IsAdmin(user)
+	if user.Token != "" {
+		all = HasScope(user, service.ScopeClusterRW) || (r.Method == http.MethodGet && CanReadCluster(user))
 	}
-	if user, ok := GetUser(r); ok && user.Token == "" && !IsAdmin(user) && record.Owner != user.Name {
+	if !found || (!all && record.Owner != user.Name) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "cluster environment not found")
+		return schema.User{}, schema.ClusterEnvironmentRecord{}, false
+	}
+	return user, record, true
+}
+
+// ClusterEnvironment returns one managed environment record.
+func (Cluster) ClusterEnvironment(w http.ResponseWriter, r *http.Request) {
+	_, record, ok := requestedClusterEnvironment(w, r)
+	if !ok {
 		return
 	}
 	ResponseJson(w, managedClusterEnvironmentItem(record))
@@ -504,11 +515,30 @@ func deleteClusterEnvironmentRecord(record schema.ClusterEnvironmentRecord) erro
 	}
 	for _, member := range record.Members {
 		node := nodes[member.Node]
+		path := "/api/v1/node/automation/environments/" + clusterMemberEnvironmentName(record.Name, member.Name)
+		// A failed create may never have owned the name. Even a previously
+		// ready member can have been removed and replaced on the node.
+		if member.Instance == "" {
+			continue
+		}
+		if assigned := clusterOwnerFor(member.Node, member.Instance); assigned != "" && assigned != record.Owner {
+			continue
+		}
+		var current environmentCreationResult
+		if err := nodeGetJSON(node, path, &current); err != nil {
+			if probe := asProbeError(err); probe.status == http.StatusNotFound && probe.nodeCode == "not_found" {
+				continue
+			}
+			return err
+		}
+		if current.Environment.Instance != member.Instance || current.Environment.Owner != record.Owner ||
+			(member.InstanceName != "" && current.Environment.InstanceName != member.InstanceName) ||
+			(current.SSH.UUID != "" && current.SSH.UUID != member.Instance) {
+			continue
+		}
 		var ignored interface{}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		err := nodeRequestJSONLongContext(ctx, node, http.MethodDelete,
-			"/api/v1/node/automation/environments/"+clusterMemberEnvironmentName(record.Name, member.Name),
-			nil, &ignored, 5*time.Minute)
+		err := nodeRequestJSONLongContext(ctx, node, http.MethodDelete, path, nil, &ignored, 5*time.Minute)
 		cancel()
 		if err != nil {
 			if probe := asProbeError(err); probe.status != http.StatusNotFound {
@@ -524,13 +554,8 @@ func deleteClusterEnvironmentRecord(record schema.ClusterEnvironmentRecord) erro
 // record. A record that is still creating is rejected instead of racing the
 // create goroutine.
 func (Cluster) DeleteClusterEnvironment(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
-		return
-	}
-	name, _ := GetArg(r, "name")
-	record, ok := clusterEnvironmentStore().Get(name)
+	_, record, ok := requestedClusterEnvironment(w, r)
 	if !ok {
-		ErrorJson(w, http.StatusNotFound, "not_found", "cluster environment not found")
 		return
 	}
 	switch err := deleteClusterEnvironmentRecord(record); {
@@ -551,14 +576,8 @@ func (Cluster) DeleteClusterEnvironment(w http.ResponseWriter, r *http.Request) 
 // CloneClusterEnvironment creates a copy of a managed environment on its
 // original node.
 func (Cluster) CloneClusterEnvironment(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
-		return
-	}
-	user, _ := GetUser(r)
-	name, _ := GetArg(r, "name")
-	source, ok := clusterEnvironmentStore().Get(name)
+	user, source, ok := requestedClusterEnvironment(w, r)
 	if !ok {
-		ErrorJson(w, http.StatusNotFound, "not_found", "cluster environment not found")
 		return
 	}
 	body := struct {
@@ -605,19 +624,26 @@ func (Cluster) CloneClusterEnvironment(w http.ResponseWriter, r *http.Request) {
 	Cluster{}.createClusterEnvironment(w, r, user, req)
 }
 
+func clusterTaskVisible(user schema.User, item task.Task) bool {
+	if !CanReadCluster(user) {
+		return item.User == user.Name && strings.HasPrefix(item.Op, "cluster.environment.")
+	}
+	return IsAdmin(user) || item.User == user.Name
+}
+
 // ClusterTasks lists ct- tasks only; node tasks use a different prefix and
 // live on the nodes.
 func (Cluster) ClusterTasks(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	if !ok {
 		return
 	}
-	user, _ := GetUser(r)
 	items := make([]task.Task, 0, 16)
 	for _, item := range task.List("") {
 		if !strings.HasPrefix(item.Id, "ct-") {
 			continue
 		}
-		if !IsAdmin(user) && item.User != user.Name {
+		if !clusterTaskVisible(user, item) {
 			continue
 		}
 		items = append(items, item)
@@ -630,7 +656,8 @@ func (Cluster) ClusterTasks(w http.ResponseWriter, r *http.Request) {
 
 // ClusterTask returns one ct- task.
 func (Cluster) ClusterTask(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	if !ok {
 		return
 	}
 	id, _ := GetArg(r, "id")
@@ -643,9 +670,8 @@ func (Cluster) ClusterTask(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "cluster task not found")
 		return
 	}
-	user, _ := GetUser(r)
-	if !IsAdmin(user) && item.User != user.Name {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "task belongs to another user")
+	if !clusterTaskVisible(user, item) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "task is outside the caller's permissions")
 		return
 	}
 	ResponseJson(w, item)
