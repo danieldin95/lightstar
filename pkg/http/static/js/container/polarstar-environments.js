@@ -751,6 +751,17 @@ export class Environments extends EnvironmentPage {
                                             </select>
                                         </div>
                                     </div>
+                                    <div class="form-group mb-0 mt-3">
+                                        <div class="d-flex align-items-center justify-content-between mb-1">
+                                            <label class="mb-0">{{'environment members' | i}}</label>
+                                            <button id="create-env-add-member" type="button"
+                                                    class="btn btn-outline-info btn-sm">
+                                                <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'add member' | i}}
+                                            </button>
+                                        </div>
+                                        <div id="create-env-members" class="form-row"></div>
+                                        <small class="form-text text-muted mb-0">{{'environment members hint' | i}}</small>
+                                    </div>
                                 </div>
                             </section>
                         </div>
@@ -911,6 +922,11 @@ export class Environments extends EnvironmentPage {
             }
         });
         modal.find("#env-wizard-submit").off("click").on("click", () => this.submitCreate());
+        modal.find("#create-env-add-member").off("click").on("click", () => this.addCreateMember());
+        modal.find("#create-env-members").off("click", "[data-remove-member]")
+            .on("click", "[data-remove-member]", (e) => {
+                $(e.currentTarget).closest("[data-env-member-row]").remove();
+            });
         modal.find("[data-test-project]").off("click").on("click", () => this.testCreateRepository("project"));
         modal.find("[data-test-auto]").off("click").on("click", () => this.testCreateRepository("auto"));
         modal.find("input[name=projectUrl]").off("input.branches").on("input.branches", (e) => {
@@ -969,6 +985,105 @@ export class Environments extends EnvironmentPage {
         box.toggleClass("d-none", !message).text(message || "");
     }
 
+    fillMemberTemplates() {
+        const modal = this.formModal("#create-modal");
+        const templates = Array.isArray(this.createTemplates) ? this.createTemplates : [];
+        const seen = new Set();
+        for (const item of templates) {
+            const name = String((item && item.name) || "").trim();
+            if (name) {
+                seen.add(name);
+            }
+        }
+        modal.find("#create-env-members [data-env-member-row] select[name=memberTemplate]")
+            .each((i, el) => {
+                const select = $(el);
+                const current = String(select.val() || "");
+                select.empty();
+                if (seen.size === 0) {
+                    select.append(new Option(I18N.i("no available templates"), ""));
+                } else {
+                    for (const name of seen) {
+                        select.append(new Option(name, name));
+                    }
+                }
+                select.prop("disabled", seen.size === 0);
+                if (current !== "" && seen.has(current)) {
+                    select.val(current);
+                } else {
+                    select.val(Array.from(seen)[0] || "");
+                }
+            });
+    }
+
+    addCreateMember() {
+        const modal = this.formModal("#create-modal");
+        const rows = modal.find("#create-env-members");
+        const seq = rows.children().length + 2;
+        const row = $(`<div class="col-12 col-md-6 mb-2" data-env-member-row>
+                <div class="input-group input-group-sm">
+                    <input type="text" class="form-control" name="memberName" autocomplete="off"
+                           placeholder="vm${seq}" aria-label="${I18N.i("member")}">
+                    <select class="select-twice-md" name="memberTemplate"
+                            aria-label="${I18N.i("template")}"></select>
+                    <select class="select-twice-md" name="memberClone"
+                            aria-label="${I18N.i("clone mode")}">
+                        <option value="linked" selected>${I18N.i("linked clone")}</option>
+                        <option value="full">${I18N.i("full clone")}</option>
+                    </select>
+                    <div class="input-group-append">
+                        <button type="button" class="btn btn-outline-danger" data-remove-member
+                                title="${I18N.i("remove member")}" aria-label="${I18N.i("remove member")}">
+                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>`);
+        row.find("select[name=memberClone]").val(String(modal.find("select[name=clone]").val() || "linked"));
+        rows.append(row);
+        this.fillMemberTemplates();
+        const topTemplate = String(modal.find("select[name=template]").val() || "");
+        if (topTemplate) {
+            row.find("select[name=memberTemplate]").val(topTemplate);
+        }
+        row.find("input[name=memberName]").trigger("focus");
+    }
+
+    readCreateMembers() {
+        const modal = this.formModal("#create-modal");
+        const members = [];
+        modal.find("#create-env-members [data-env-member-row]").each((i, el) => {
+            const row = $(el);
+            members.push({
+                name: String(row.find("input[name=memberName]").val() || "").trim(),
+                template: String(row.find("select[name=memberTemplate]").val() || "").trim(),
+                clone: String(row.find("select[name=memberClone]").val() || "linked"),
+            });
+        });
+        return members;
+    }
+
+    validateCreateMembers(name) {
+        const members = this.readCreateMembers();
+        const seen = new Set([name]);
+        for (const member of members) {
+            if (member.name === "") {
+                this.showCreateError(I18N.i("member name required"));
+                return false;
+            }
+            if (seen.has(member.name)) {
+                this.showCreateError(I18N.i("duplicate member name"));
+                return false;
+            }
+            seen.add(member.name);
+            if (member.template === "") {
+                this.showCreateError(I18N.i("template required"));
+                return false;
+            }
+        }
+        return true;
+    }
+
     validateCreateStep(pos) {
         const modal = this.formModal("#create-modal");
         const value = (name) => String(modal.find(`[name=${name}]`).val() || "").trim();
@@ -980,6 +1095,9 @@ export class Environments extends EnvironmentPage {
             }
             if (value("template") === "") {
                 this.showCreateError(I18N.i("template required"));
+                return false;
+            }
+            if (!this.validateCreateMembers(value("name"))) {
                 return false;
             }
         } else if (pos === 1 && value("projectUrl") === "") {
@@ -998,6 +1116,7 @@ export class Environments extends EnvironmentPage {
             form[0].reset();
         }
         modal.find("[data-environment-error]").addClass("d-none").text("");
+        modal.find("#create-env-members").empty();
         modal.find("[name=template]").prop("disabled", true).empty()
             .append(new Option(I18N.i("select template"), ""));
         this.showCreateStep(0);
@@ -1175,12 +1294,14 @@ export class Environments extends EnvironmentPage {
             if (seen.size > 0) {
                 select.val(Array.from(seen)[0]);
             }
+            this.fillMemberTemplates();
         }, (err) => {
             if (!this.alive || seq !== this.templateSeq) {
                 return;
             }
             this.createTemplates = [];
             select.empty().append(new Option(I18N.i("failed to load templates"), ""));
+            this.fillMemberTemplates();
             this.alertFailure(err);
         });
     }
@@ -1290,6 +1411,10 @@ export class Environments extends EnvironmentPage {
             this.showCreateError(I18N.i(name === "" ? "environment name required" : "template required"));
             return;
         }
+        if (!this.validateCreateMembers(name)) {
+            this.showCreateStep(0);
+            return;
+        }
         if (projectURL === "") {
             this.showCreateStep(1);
             this.showCreateError(I18N.i("project url required"));
@@ -1336,12 +1461,17 @@ export class Environments extends EnvironmentPage {
             .split(/\r?\n/)
             .map((key) => key.trim())
             .filter(Boolean);
+        const cloneMode = String(modal.find("[name=clone]").val() || "linked");
         const body = {
             name: name,
             template: template,
-            clone: String(modal.find("[name=clone]").val() || "linked"),
+            clone: cloneMode,
             project: project,
         };
+        const extraMembers = this.readCreateMembers();
+        if (extraMembers.length > 0) {
+            body.members = [{name: name, template: template, clone: cloneMode}, ...extraMembers];
+        }
         if (node !== "") {
             body.node = node;
         }

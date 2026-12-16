@@ -797,7 +797,15 @@ environment copy), project URL, git ref, guest path, deploy key name,
 post-create commands and SSH public keys. The manager queues a cluster task and
 returns its ID, so creation continues in the background; the list shows the
 task ID under the state, and the detail dialog shows the task's state, stage,
-progress and error.
+progress and error. **Add member** creates additional VMs in the same
+environment: every extra row supplies a member name, template and clone mode,
+while the first member uses the template and clone mode above the list. All
+members share the node, project, deploy key, automation repository, post-create
+commands and SSH keys; the manager creates one single-VM node environment per
+member (named `<environment>-<member>`), creates them sequentially in one
+`ct-` task, cleans up already-created members when a later member fails, and
+deletes all member environments together. The request without extra members
+keeps the original flat single-VM shape.
 
 A cluster writer gets a selection column, a per-page select-all and a batch bar
 with **Delete**: only manager-owned environments that are not creating or

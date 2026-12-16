@@ -1,7 +1,7 @@
 # LightStar 多节点自动化与拓扑环境设计（PolarStar 自动化控制面）
 
 > 语言：本文档仅有简体中文版本。
-> 状态：**设计稿 + Phase A 已实现（2026-12-13，代码落地）**。Phase A（单成员集群环境 CRUD + `ct-` 任务 + UI/CLI）与 PolarStar P1 增量同期实现；Phase B–D 尚未开始。现状以[多节点统一管理设计](multi-node-management.md)、[产品路线图](product-roadmap.md)和代码为准。
+> 状态：**设计稿 + Phase A 已实现（2026-12-13）+ Phase B1 已实现（2026-12-16，单节点多 VM `members[]`）**。Phase A（单成员集群环境 CRUD + `ct-` 任务 + UI/CLI）与 PolarStar P1 增量同期实现；Phase B1 增加 manager 多成员创建/删除/克隆、顺序节点创建与失败清理和 PolarStar 创建弹窗成员行；B2（networks/links/IPAM）与 Phase C–D 尚未开始。现状以[多节点统一管理设计](multi-node-management.md)、[产品路线图](product-roadmap.md)和代码为准。
 > 基线：LightStar 2.1.0（`VERSION`），2026-12-13；PolarStar P1 已实现（见 `multi-node-management.md` §13.1.1）。
 > 范围：在单节点 Automation Center 保持本地执行器的前提下，为 PolarStar 增加**集群自动化控制面**：把「环境」从单台客户机升级为可跨物理节点的**拓扑环境**（成员、网络、链路、放置与清理策略），并提供集群环境 API、`ct-` 集群任务与阶段化编排。
 > 关联：[多节点统一管理设计](multi-node-management.md)、[多节点管理 MVP](multi-node-mvp.md)、[产品路线图](product-roadmap.md) §4 M13、[AI 原生测试与交付架构](ai-native-test-delivery.md)、[自动化指南](automation.md)。
@@ -46,7 +46,7 @@
 | C9 | 放置确定性 | 复用多节点设计的「硬约束过滤 + 整数打分 + tie-break」；Phase A 只支持显式 `node` 或单候选，跨节点放置 Phase C 才启用 |
 | C10 | 分阶段交付 | A：单成员集群环境 CRUD + `ct-`；B：单节点多 VM 拓扑；C：跨节点 VXLAN 放置；D：OpenLAN/provider 插件与 HA |
 
-**当前状态（2026-12-13）**：Phase A 已实现——单成员集群环境 CRUD、`ct-` 任务、节点 automation 联邦、PolarStar Environments 页面（列表/创建/详情/删除）与 `starctl cluster environment`；跨节点拓扑（Phase B/C）尚未开始。
+**当前状态（2026-12-16）**：Phase A 已实现——单成员集群环境 CRUD、`ct-` 任务、节点 automation 联邦、PolarStar Environments 页面（列表/创建/详情/删除）与 `starctl cluster environment`。Phase B1 已实现——`members[]` 多成员单节点环境：manager 把每个成员映射为一个单 VM 节点环境（`<env>-<member>`），按顺序创建并记录成员进度，失败时清理已创建成员，删除/克隆遍历全部成员，PolarStar 创建弹窗支持添加成员行。Phase B 的网络/链路/静态 IPAM（B2）与跨节点拓扑（C）尚未开始。
 
 ## 1. 目标与非目标
 
@@ -67,7 +67,7 @@
 - 不做任意跨节点二层/三层互联；只做自动化拓扑环境所需的**受控 overlay 段**（见 C7 与 `multi-node-management.md` D11 修订）。
 - 不做跨节点热迁移、分布式存储、统一 libvirt 资源池。
 - 不在 manager 上跑 libvirt 或复制节点数据面流量（拓扑段是节点间直连转发，不经 manager）。
-- Phase A 不支持多成员/跨节点拓扑；那是 Phase B/C 的范围。
+- Phase B1 支持单节点多成员（每个成员一个单 VM 节点环境）；跨节点拓扑（B2/C）尚未开始。
 
 ## 2. 现状与缺口
 
@@ -209,7 +209,7 @@ P1 的 `pkg/http/api/cluster.go` 的 `Cluster.Environments` 只做 fan-out 聚�
 实现要点（与代码一致）：
 
 - manager 记录 `schema.ClusterEnvironmentRecord`（`{name,owner,state,taskId,error,spec,members,createdAt,updatedAt}`），API 返回时把 `spec`（`schema.Environment`）展平为 `ClusterEnvironment` 并附加 `node/managed/state/taskId/error/members`；`updatedAt` 只在 manager 落盘记录里，不在列表/详情响应中。
-- Phase A 只接受一个成员：`members` 数组可出现在请求里（字段为 `name/node/template/image/clone`），长度 >1 返回 422 `unsupported_topology`；不传 `members` 时用扁平 `template/image/clone` 生成隐式成员。
+- Phase B1 支持 `members[]` 多成员（字段为 `name/node/template/image/clone/resources`），每个成员映射为一个单 VM 节点环境，环境名为 `<环境>-<成员>`（单成员隐式成员仍为环境名）；不传 `members` 时继续用扁平 `template/image/clone` 生成隐式成员。成员名重复/非法返回 422 `invalid_member`，成员指定不同节点返回 422 `unsupported_topology`。
 - 成员状态只有 `creating/ready/failed`；manager 记录状态只有 `creating/ready/failed`（`deleting` 为后续阶段预留）。
 - 没有 `networks[]`/`links[]`/`cleanupPolicy`/`status` 嵌套；这些是 Phase B/C 的增量字段，Phase A 请求里出现会被忽略。
 - `managed:true` 只表示 manager 托管记录；节点本地未托管环境在列表里 `managed:false` 并保留 `node` 字段。
@@ -262,7 +262,7 @@ Phase A 的 manager 侧文件：`pkg/schema/cluster_environment.go`、`pkg/servi
 
 | 方法 | 路径 | 语义 | 关键约束 |
 | --- | --- | --- | --- |
-| POST | `/api/v1/cluster/environments` | 创建托管环境（Phase A 单成员） | **同步校验/放置后**返回 202 `{taskId:"ct-…",name,state:"pending"}`；创建异步执行；manager 账本同名 409 `already_exists`（节点侧同名会让 `ct-` 任务失败并带节点消息）；`members` >1 返回 422 `unsupported_topology` |
+| POST | `/api/v1/cluster/environments` | 创建托管环境（单成员/多成员） | **同步校验/放置后**返回 202 `{taskId:"ct-…",name,state:"pending"}`；创建异步执行；manager 账本同名 409 `already_exists`（节点侧同名会让 `ct-` 任务失败并带节点消息）；多成员在 Phase B1 必须共享一个节点（否则 422 `unsupported_topology`） |
 | GET | `/api/v1/cluster/environments` | 聚合列表：托管环境 + 节点本地未托管环境 | 复用聚合读参数（`nodes`/`node`、`label`、`state`、`tenant`、`sort`、`limit`、`offset`、`partial`、`fresh`、`timeoutMs`）；托管记录 `managed:true`，同名节点本地项被隐藏 |
 | GET | `/api/v1/cluster/environments/{name}` | 托管环境详情（成员/状态/任务） | 只查 manager 账本；未托管（仅节点本地）返回 404 `not_found` |
 | DELETE | `/api/v1/cluster/environments/{name}` | 删除托管环境并回收成员 | 创建中返回 409 `environment_busy`；先调节点 automation 删除成员（节点 404 容忍），再删 manager 记录 |
@@ -297,11 +297,11 @@ Phase A 行为细节（与代码一致）：
 
 1. **同步拒绝**：`name` 非法 400 `invalid_name`；`clone` 非 linked/full 422 `invalid_clone`；缺 template/image 422 `invalid_template`；缺 `project.url` 422 `invalid_project`；显式 `node` 不存在 404 `node_not_found`；显式 node 为 disabled/quarantined/legacy 409 `node_not_placeable`；没有可放置节点 422 `unsatisfiable_constraints`。这些错误不创建 `ct-` 任务。
 2. **简单放置**：显式 `node` 优先；否则在 ready（排除 disabled/quarantined/legacy/unreachable）节点里优先选 facts `include=catalog` 命中的节点，否则退回第一个 ready 候选——模板/镜像缺失由节点创建时精确报错，而不是 manager 预检拦截。
-3. **异步创建**：`ct-` 任务 stage 只有 `create` → `done`（progress 0 → 100），manager 用 15 分钟 deadline 调节点 `POST /api/v1/node/automation/environments`；成功回填成员 `instance/instanceName/state=ready`，失败把记录和成员标 `failed` 并把节点错误码写入任务。
+3. **异步创建**：`ct-` 任务 stage 只有 `create` → `done`（progress 按成员数递增到 100），manager 逐个成员调节点 `POST /api/v1/node/automation/environments`（每个成员 15 分钟 deadline）；成功回填成员 `instance/instanceName/state=ready`，成员失败时清理已创建成员并把记录和成员标 `failed`，节点错误码写入任务。
 4. **删除**：不排队；创建中 409；节点删除失败直接返回（节点 404 视为已不存在），成功才删 manager 记录。
-5. **不支持 Phase A 的能力**：`Idempotency-Key`（后续接入）、`cleanupPolicy`、跨节点/多成员、拓扑段、VNI/IPAM、集群事件（P2）。
+5. **Phase B1 尚未支持的能力**：`Idempotency-Key`、`cleanupPolicy`（当前固定清理已创建成员）、跨节点成员、`networks[]`/`links[]`、拓扑段、VNI/IPAM、集群事件（P2）。
 
-成员名与客户机名：Phase A 隐式成员名 = 环境名，客户机名 = 环境名；环境/成员名复用 `service.ValidCatalogName` 规则，禁止路径分隔符与保留名。
+成员名与客户机名：隐式成员名 = 环境名；多成员时节点环境/客户机名 = `<环境>-<成员>`；环境/成员名复用 `service.ValidCatalogName` 规则，禁止路径分隔符与保留名。
 
 ### 4.3 集群任务与事件
 
@@ -342,7 +342,7 @@ Phase A 已实现（manager / 节点）：
 | `invalid_body` | 400 | manager/节点 | JSON 解析失败 |
 | `invalid_name` | 400 | manager/节点 | 环境名非法 |
 | `already_exists` | 409 | manager/节点 | 环境名已存在（manager 账本或节点环境） |
-| `unsupported_topology` | 422 | manager | Phase A 只支持一个成员（`members` >1） |
+| `unsupported_topology` | 422 | manager | Phase B1 多成员必须共享同一个节点 |
 | `invalid_clone` / `invalid_template` / `invalid_project` | 422 | manager/节点 | 与节点本地环境 API 同语义 |
 | `node_not_found` | 404 | manager | 显式指定的节点未登记 |
 | `node_not_placeable` | 409 | manager | 显式 node 为 disabled/quarantined/legacy |
@@ -556,7 +556,8 @@ starctl --url https://<manager>:10011 cluster environment clone sandbox-123 --na
 | 阶段 | 主题 | 交付物 | 验收 | 回滚 |
 | --- | --- | --- | --- | --- |
 | **A（已实现，2026-12-13）** | 集群环境 CRUD（单成员） | manager 环境账本（`cluster/environments.json`）+ `POST/GET/DELETE/clone /api/v1/cluster/environments` + `ct-` 任务（`/cluster/tasks`）+ 节点 `/api/v1/node/automation/environments` + PolarStar Environments 页（create/list/detail/delete + 任务轮询）+ `starctl cluster environment create/list/show/delete/clone` | 单成员环境创建到 `ready`；`ct-` 任务 `create`→`done` 可见；list 合并托管/未托管且隐藏同名节点本地项；delete/clone 正常；显式节点 disabled/quarantined/legacy 返回 409 `node_not_placeable`；缺模板/密钥由节点报错（manager 收口为 `node_error` 原文）；既有节点本地环境 API 不变 | 删除 `cluster/environments.json` 与托管记录；用节点 automation DELETE 或节点本地 API 回收成员；用户仍可用节点本地环境 |
-| **B（未开始）** | 单节点多 VM 拓扑 | `members[]`/`networks[]`/`links[]` + 节点内多成员编排 + 静态 IPAM + 拓扑详情视图 + 连通性校验 | 单节点上 2–N 成员按声明建网络并互通；失败补偿正确；删除无残留；UI 详情显示成员/网络 | 删除环境；provider=none；回到单成员 |
+| **B1（已实现，2026-12-16）** | 单节点多 VM（无自定义网络） | `members[]` 多成员创建/删除/克隆、顺序节点创建与失败清理、PolarStar 创建弹窗成员行 | 单节点上 2–N 成员创建到 `ready`；失败清理已创建成员；删除无残留；详情显示成员 | 删除环境；回到单成员 |
+| **B2（未开始）** | 单节点拓扑网络 | `networks[]`/`links[]` + 节点内网络编排 + 静态 IPAM + 连通性校验 | 成员按声明建网络并互通；拓扑详情显示成员/网络 | provider=none；回到 B1 |
 | **C（未开始）** | 跨节点 VXLAN 放置 | 跨节点 placement + vxlan-mesh provider + `/node/topology/segments` + 集群事件聚合 | 2+ 节点拓扑创建成功，成员跨节点互通（ping/SSH）；节点失联时 `partial`/`unknown` 正确、隐藏残留可对账；drain 节点不参与放置 | 删除环境回收段/VNI；provider 切回 `none`；manager 环境账本可手工清理 |
 | **D（未开始）** | OpenLAN/provider 插件与 HA | `openlan` provider、镜像/密钥预置、集群事件/任务持久化增强、多 manager/HA 与拓扑对账 | OpenLAN 拓扑创建/回收；provider 插件可配置切换；HA 切换后环境账本无重复/无丢失；SLO/演练达到多节点设计 P3 要求 | 关闭 provider/副本，退回 vxlan-mesh + 单 manager；删除 provider 段 |
 

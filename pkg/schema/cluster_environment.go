@@ -1,19 +1,20 @@
 package schema
 
 // ClusterEnvironmentMember is one virtual machine of a cluster environment.
-// Phase A only creates one member, but the object is modeled as a list so the
-// topology phases can add more without changing the API shape.
+// A member is materialised as its own single-VM environment on the node, named
+// <environment>-<member> (or just <environment> for the legacy single member).
 type ClusterEnvironmentMember struct {
-	Name         string `json:"name"`
-	Node         string `json:"node,omitempty"`
-	Template     string `json:"template,omitempty"`
-	Image        string `json:"image,omitempty"`
-	Clone        string `json:"clone,omitempty"`
-	Instance     string `json:"instance,omitempty"`
-	InstanceName string `json:"instanceName,omitempty"`
-	Owner        string `json:"owner,omitempty"`
-	State        string `json:"state,omitempty"`
-	Error        string `json:"error,omitempty"`
+	Name         string               `json:"name"`
+	Node         string               `json:"node,omitempty"`
+	Template     string               `json:"template,omitempty"`
+	Image        string               `json:"image,omitempty"`
+	Clone        string               `json:"clone,omitempty"`
+	Resources    EnvironmentResources `json:"resources,omitempty"`
+	Instance     string               `json:"instance,omitempty"`
+	InstanceName string               `json:"instanceName,omitempty"`
+	Owner        string               `json:"owner,omitempty"`
+	State        string               `json:"state,omitempty"`
+	Error        string               `json:"error,omitempty"`
 }
 
 // ClusterEnvironmentRecord is the manager-owned record of one cluster
@@ -35,9 +36,9 @@ type ClusterEnvironmentRecord struct {
 	ExpiresAt string `json:"expiresAt,omitempty"`
 }
 
-// ClusterEnvironmentCreate is the Phase A request. Flat fields are accepted
-// for compatibility with the single-VM environment API; Members is reserved
-// for the topology phases (Phase A requires exactly one member).
+// ClusterEnvironmentCreate is the environment create request. Flat fields are
+// accepted for compatibility with the single-VM environment API; Members joins
+// several single-VM environments on one node into one cluster environment.
 type ClusterEnvironmentCreate struct {
 	Name      string                     `json:"name"`
 	Node      string                     `json:"node,omitempty"`

@@ -1700,6 +1700,49 @@ try {
         `${toastText}.includes('ct-env-1')`);
     console.log("PASS create environment posts the definition and reports its task");
 
+    // A second member row turns the create request into the members[] form so
+    // one cluster environment can create several VMs on the same node.
+    await click("#create");
+    await waitFor("$('#create-modal').hasClass('show') && " +
+        "$('#create-env-template option').length === 3");
+    await evaluate(`$('#create-env-name').val('env-multi');
+        $('#create-env-node').val('node-a').trigger('change')`);
+    await waitFor("$('#create-env-template option').length === 2 && " +
+        "$('#create-env-template').val() === 'ubuntu-24.04'");
+    await click("#create-env-add-member");
+    await evaluate("$('#create-env-members [data-env-member-row] input[name=memberName]').val('vm2')");
+    await check("the create dialog adds a member row with node templates", `
+        $('#create-env-members [data-env-member-row]').length === 1 &&
+        $('#create-env-members select[name=memberTemplate]').val() === 'ubuntu-24.04' &&
+        $('#create-env-members select[name=memberTemplate] option').map((i, el) => el.value).get().join(',') ===
+            'ubuntu-24.04,ubuntu-24.10'`);
+    await click("#env-wizard-next");
+    await waitFor("!$('#create-env-pane-repository').hasClass('d-none')");
+    await evaluate("$('#create-env-project').val('https://github.com/acme/app.git')");
+    await click("#env-wizard-next");
+    await waitFor("!$('#create-env-pane-automation').hasClass('d-none')");
+    await click("#env-wizard-next");
+    await waitFor("!$('#create-env-pane-guest').hasClass('d-none')");
+    await click("#create-modal [name=finish-btn]");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/environments" &&
+            JSON.parse(item.body).name === "env-multi"), "multi environment create");
+        const post = tally.find((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/environments" &&
+            JSON.parse(item.body).name === "env-multi");
+        assert.deepEqual(JSON.parse(post.body), {
+            name: "env-multi", node: "node-a", template: "ubuntu-24.04", clone: "linked",
+            project: {url: "https://github.com/acme/app.git"},
+            members: [
+                {name: "env-multi", template: "ubuntu-24.04", clone: "linked"},
+                {name: "vm2", template: "ubuntu-24.04", clone: "linked"},
+            ],
+        });
+    }
+    await waitFor("$('#create-modal').hasClass('show') === false");
+    console.log("PASS create environment submits multiple members");
+
     await evaluate("location.hash = '#/environments/env-1'");
     await waitFor("$('#env-title').text() === 'env-1' && " +
         "$('#env-task-state').text().includes('Completed')");

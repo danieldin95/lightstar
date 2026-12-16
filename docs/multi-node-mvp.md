@@ -1150,3 +1150,16 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 管理面镜像：`lightstar:2.1.0-polarstar-20261215-171018`（id `cca671f61f25`，构建串 `44d4a26c-polar-image-export`），只 force-recreate `polarstar`。
 - 节点镜像：`lightstar:2.1.0-polarstar-20261215-171255`（id `02b2f87b18fa`，同时打 `lightstar:2.1.0`，构建串 `44d4a26c-node-export-scope`），更新节点 compose 后只 force-recreate `lightstar`。两容器 healthy；10011 代理实测运行中客户机导出返回节点 409 `guest_active`（权限已通过），不再报 `node rejected the service token`。
 - 备份/回滚：`/root/polarstar-deploy/20261215-171018/` 与 `/root/polarstar-deploy/20261215-171255/`。管理面回滚 `docker tag lightstar:2.1.0-polarstar-20261215-170555 lightstar:2.1.0` 再 force-recreate `polarstar`；节点 compose image 指回 `lightstar:2.1.0-polarstar-20261215-170555` 再 force-recreate `lightstar`。
+
+### 11.72 2026-12-16 升级记录：254 管理面 → `...-20261216-110549`（环境 B1 多 VM）
+
+- 内容：实现 Phase B1 单节点多 VM 环境：
+  - `schema.ClusterEnvironmentMember` 增加 `resources`；
+  - `prepareClusterEnvironment` 支持 `members[]` 多成员（不传 members 仍为隐式单成员），成员名唯一校验（`invalid_member`）、成员模板/镜像/克隆/资源可覆盖或继承顶层、成员必须共享一个节点（跨节点 `unsupported_topology`）、`<环境>-<成员>` 作为节点环境/客户机名（单成员保持环境名）；
+  - `runClusterEnvironmentCreate` 按成员顺序调用节点 automation 创建，记录每个成员 instance/instanceName/state，任务进度按成员推进；后续成员失败时清理已创建成员并把记录/成员标 failed；
+  - 删除遍历全部成员并按成员环境名回收；克隆复制全部成员（单成员克隆保持旧行为）；`mergeManagedClusterEnvironments` 隐藏所有成员对应的节点本地环境，避免未托管重复项；
+  - PolarStar 创建环境弹窗环境基本信息页新增成员列表：最多按需添加额外成员行（成员名/模板/克隆方式），第一成员沿用顶部模板与克隆方式；无额外成员时请求保持原扁平结构；i18n 新增成员提示/校验文案；详情页已有成员表显示多成员状态/实例/错误。
+- 测试：`GOCACHE="$PWD/.gocache" GOFLAGS=-mod=vendor GOPROXY=off go test ./pkg/http/api -run 'TestClusterEnvironment|TestMergeManagedClusterEnvironments' -count=1` 通过（含多成员生命周期、克隆、失败清理、成员隐藏、非法成员/跨节点节点校验）；`node --check` 与 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过（含新增成员行与 `members[]` 请求断言）。
+- 镜像：`lightstar:2.1.0-polarstar-20261216-110549`（id `e753bb611efd`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `9c420b80-env-multivm`）。只 force-recreate `polarstar`；节点仍为 `lightstar:2.1.0-polarstar-20261215-171255`（构建串 `44d4a26c-node-export-scope`），未重启。
+- 验证：两容器 healthy；10010 `/api/health` 返回 `44d4a26c-node-export-scope`，10011 返回 `9c420b80-env-multivm`；10011 线上 `polarstar-environments.js` sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`。
+- 备份/回滚：`/root/polarstar-deploy/20261216-110549/`。管理面回滚 `docker tag lightstar:2.1.0-polarstar-20261215-171018 lightstar:2.1.0` 再 force-recreate `polarstar`。

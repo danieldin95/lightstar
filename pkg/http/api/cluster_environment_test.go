@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -150,6 +151,234 @@ func TestClusterEnvironmentLifecycle(t *testing.T) {
 	}
 }
 
+func TestClusterEnvironmentMultiMemberLifecycle(t *testing.T) {
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	store, nodeServer, created, deleted := clusterEnvironmentFixture(t)
+	router := federationRouter()
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-a", URL: nodeServer.URL, Token: "tok",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	call := func(method, target, body string) *httptest.ResponseRecorder {
+		return serveAPI(router, basicRequest(method, "http://lightstar"+target, "admin", password, body))
+	}
+	body := `{"name":"lab","node":"node-a","template":"ubuntu","project":{"url":"git@example.com:acme/app.git"},
+		"members":[{"name":"client"},{"name":"server","template":"rocky","resources":{"cpu":2,"mem":2048}}]}`
+	w := call("POST", "/api/v1/cluster/environments", body)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("multi create = %d %s", w.Code, w.Body.String())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var record schema.ClusterEnvironmentRecord
+	for {
+		var ok bool
+		record, ok = store.Get("lab")
+		if ok && record.State == "ready" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("multi environment did not become ready: %+v", record)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(record.Members) != 2 {
+		t.Fatalf("members = %+v", record.Members)
+	}
+	for index, want := range []struct {
+		name, template, instanceName string
+		cpu                          uint
+	}{
+		{"client", "ubuntu", "lab-client", 0},
+		{"server", "rocky", "lab-server", 2},
+	} {
+		member := record.Members[index]
+		if member.Name != want.name || member.Node != "node-a" ||
+			member.Template != want.template || member.InstanceName != want.instanceName ||
+			member.Resources.Cpu != want.cpu || member.State != "ready" {
+			t.Fatalf("member[%d] = %+v", index, member)
+		}
+		if member.Instance != "uuid-"+want.instanceName {
+			t.Fatalf("member[%d] instance = %q", index, member.Instance)
+		}
+	}
+	if got := atomic.LoadInt32(created); got != 2 {
+		t.Fatalf("node create calls = %d", got)
+	}
+	w = call("GET", "/api/v1/cluster/environments/lab", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"client"`) ||
+		!strings.Contains(w.Body.String(), `"server"`) {
+		t.Fatalf("detail = %d %s", w.Code, w.Body.String())
+	}
+	if w = call("DELETE", "/api/v1/cluster/environments/lab", ""); w.Code != http.StatusOK {
+		t.Fatalf("multi delete = %d %s", w.Code, w.Body.String())
+	}
+	if got := atomic.LoadInt32(deleted); got != 2 {
+		t.Fatalf("node delete calls = %d", got)
+	}
+	if _, ok := store.Get("lab"); ok {
+		t.Fatal("multi environment record was not removed")
+	}
+}
+
+func TestClusterEnvironmentMultiMemberCreationCleansUp(t *testing.T) {
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	store := &service.ClusterEnvironments{}
+	if err := store.Load(filepath.Join(t.TempDir(), "environments.json")); err != nil {
+		t.Fatal(err)
+	}
+	old := service.SERVICE.ClusterEnvs
+	service.SERVICE.ClusterEnvs = store
+	t.Cleanup(func() { service.SERVICE.ClusterEnvs = old })
+	var created, deleted []string
+	var calls sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/node/automation/environments":
+			env := schema.Environment{}
+			if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			calls.Lock()
+			created = append(created, env.Name)
+			calls.Unlock()
+			if env.Name == "lab-server" {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				writeTestJSON(t, w, map[string]interface{}{"error": map[string]string{
+					"code": "invalid_template", "message": "missing template",
+				}})
+				return
+			}
+			env.Instance = "uuid-" + env.Name
+			env.InstanceName = env.Name
+			writeTestJSON(t, w, map[string]interface{}{"environment": env})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/node/automation/environments/"):
+			calls.Lock()
+			deleted = append(deleted, strings.TrimPrefix(r.URL.Path, "/api/v1/node/automation/environments/"))
+			calls.Unlock()
+			writeTestJSON(t, w, map[string]string{"message": "deleted"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	router := federationRouter()
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-a", URL: server.URL, Token: "tok",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	body := `{"name":"lab","node":"node-a","template":"ubuntu","project":{"url":"git@example.com:acme/app.git"},
+		"members":[{"name":"client"},{"name":"server"}]}`
+	w := serveAPI(router, basicRequest("POST", "http://lightstar/api/v1/cluster/environments", "admin", password, body))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("create = %d %s", w.Code, w.Body.String())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		record, ok := store.Get("lab")
+		if ok && record.State == "failed" {
+			if len(record.Members) != 2 || record.Members[0].State != "failed" {
+				t.Fatalf("failed record members = %+v", record.Members)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("environment did not fail: %+v", record)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	calls.Lock()
+	gotCreated := append([]string(nil), created...)
+	gotDeleted := append([]string(nil), deleted...)
+	calls.Unlock()
+	if len(gotCreated) != 2 || gotCreated[0] != "lab-client" || gotCreated[1] != "lab-server" {
+		t.Fatalf("node create sequence = %v", gotCreated)
+	}
+	if len(gotDeleted) != 1 || gotDeleted[0] != "lab-client" {
+		t.Fatalf("cleanup deletes = %v", gotDeleted)
+	}
+}
+
+func TestClusterEnvironmentMultiMemberClone(t *testing.T) {
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	store, nodeServer, created, _ := clusterEnvironmentFixture(t)
+	router := federationRouter()
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-a", URL: nodeServer.URL, Token: "tok",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	if err := store.Add(schema.ClusterEnvironmentRecord{
+		Name: "lab", Owner: "admin", State: "ready",
+		Spec: schema.Environment{
+			Name: "lab", Template: "ubuntu", Clone: "linked",
+			Project: schema.EnvironmentProject{Url: "https://github.com/acme/app.git"},
+		},
+		Members: []schema.ClusterEnvironmentMember{
+			{Name: "client", Node: "node-a", Template: "ubuntu", Clone: "linked", State: "ready"},
+			{Name: "server", Node: "node-a", Template: "rocky", Clone: "full", State: "ready"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w := serveAPI(router, basicRequest("POST",
+		"http://lightstar/api/v1/cluster/environments/lab/clone", "admin", password,
+		`{"name":"lab-copy"}`))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("clone = %d %s", w.Code, w.Body.String())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var copied schema.ClusterEnvironmentRecord
+	for {
+		var ok bool
+		copied, ok = store.Get("lab-copy")
+		if ok && copied.State == "ready" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("clone did not become ready: %+v", copied)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(copied.Members) != 2 ||
+		copied.Members[0].InstanceName != "lab-copy-client" ||
+		copied.Members[1].InstanceName != "lab-copy-server" ||
+		copied.Members[1].Template != "rocky" ||
+		copied.Members[1].Clone != "full" {
+		t.Fatalf("cloned members = %+v", copied.Members)
+	}
+	if got := atomic.LoadInt32(created); got != 2 {
+		t.Fatalf("node create calls = %d", got)
+	}
+}
+
+func TestMergeManagedClusterEnvironmentsHidesMembers(t *testing.T) {
+	old := service.SERVICE.ClusterEnvs
+	t.Cleanup(func() { service.SERVICE.ClusterEnvs = old })
+	service.SERVICE.ClusterEnvs = &service.ClusterEnvironments{Items: map[string]*schema.ClusterEnvironmentRecord{}}
+	if err := service.SERVICE.ClusterEnvs.Add(schema.ClusterEnvironmentRecord{
+		Name: "lab", Owner: "admin", State: "ready",
+		Members: []schema.ClusterEnvironmentMember{{Name: "client"}, {Name: "server"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items := []schema.ClusterEnvironment{
+		{Environment: schema.Environment{Name: "lab-client"}},
+		{Environment: schema.Environment{Name: "lab-server"}},
+		{Environment: schema.Environment{Name: "manual"}},
+	}
+	out := mergeManagedClusterEnvironments(items)
+	names := make([]string, 0, len(out))
+	for _, item := range out {
+		names = append(names, item.Name)
+	}
+	if len(names) != 2 || names[0] != "manual" || names[1] != "lab" {
+		t.Fatalf("merged environment names = %v", names)
+	}
+}
+
 func TestClusterEnvironmentCloneDropsResolvedImage(t *testing.T) {
 	password := v1Fixture(t)
 	cluster := clusterApiFixture(t)
@@ -221,7 +450,10 @@ func TestClusterEnvironmentValidation(t *testing.T) {
 		{"missing project", `{"name":"env-1","node":"node-a","template":"ubuntu"}`, "invalid_project"},
 		{"missing template", `{"name":"env-1","node":"node-a","project":{"url":"x"}}`, "invalid_template"},
 		{"unknown node", `{"name":"env-1","node":"missing","template":"ubuntu","project":{"url":"x"}}`, "node_not_found"},
-		{"too many members", `{"name":"env-1","members":[{"name":"a"},{"name":"b"}]}`, "unsupported_topology"},
+		{"duplicate member", `{"name":"env-1","project":{"url":"x"},"template":"ubuntu","members":[{"name":"a"},{"name":"a"}]}`, "invalid_member"},
+		{"empty member name", `{"name":"env-1","project":{"url":"x"},"template":"ubuntu","members":[{"name":"a"},{"name":""}]}`, "invalid_member"},
+		{"member missing template", `{"name":"env-1","project":{"url":"x"},"members":[{"name":"a"},{"name":"b"}]}`, "invalid_template"},
+		{"members on different nodes", `{"name":"env-1","project":{"url":"x"},"template":"ubuntu","members":[{"name":"a","node":"node-a"},{"name":"b","node":"node-b"}]}`, "unsupported_topology"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
