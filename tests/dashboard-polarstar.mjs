@@ -1220,9 +1220,11 @@ try {
         $('#guest-interfaces').text().includes('net-a') &&
         $('#guest-interfaces a[href="#/networks/node-a/net-a"]').length === 1`);
     await evaluate(`window.__diagIntervals = [];
+        window.__diagTimers = [];
         window.__origSetInterval = window.setInterval;
         window.setInterval = (fn, ms) => {
             window.__diagIntervals.push(ms);
+            window.__diagTimers.push({fn, ms});
             return window.__origSetInterval(fn, ms);
         }`);
     await click("#guest-actions [data-action=diagnostics]");
@@ -1236,6 +1238,30 @@ try {
         "$('#guest-diagnostics-modal [data-diag-log]').text().includes('boot log line')");
     await check("diagnostics logs schedule a 10 second refresh", `
         window.__diagIntervals.includes(10000)`);
+    {
+        const logBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/nodes/node-a/proxy/api/v1/instance/g-1/logs/console");
+        await evaluate(`(() => {
+            const timer = window.__diagTimers.find((item) => item.ms === 10000);
+            window.__diagLoadingSeen = false;
+            const pane = $('#guest-diagnostics-modal [data-pane=logs]')[0];
+            window.__diagObserver = new MutationObserver(() => {
+                if ($('#guest-diagnostics-modal [data-diag-log]').text().includes('Loading')) {
+                    window.__diagLoadingSeen = true;
+                }
+            });
+            window.__diagObserver.observe(pane, {subtree: true, childList: true, characterData: true});
+            timer.fn();
+        })()`);
+        await waitRequests((items) => count(items, "GET",
+            "/api/v1/nodes/node-a/proxy/api/v1/instance/g-1/logs/console") > logBefore,
+            "diagnostics log auto-refresh");
+        await waitFor("$('#guest-diagnostics-modal [data-diag-log]').text().includes('boot log line')");
+        await check("diagnostics auto-refresh keeps the transcript without a loading flash", `
+            window.__diagLoadingSeen === false &&
+            $('#guest-diagnostics-modal [data-diag-log]').text().includes('boot log line')`);
+        await evaluate("window.__diagObserver.disconnect()");
+    }
     await click("#guest-diagnostics-modal [data-diag-close]");
     await waitFor("!$('#guest-diagnostics-modal').hasClass('show')");
     await evaluate("window.setInterval = window.__origSetInterval");

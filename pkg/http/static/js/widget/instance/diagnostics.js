@@ -54,6 +54,7 @@ export class DiagnosticsWid extends Widget {
         this.active = false;
         this.tab = "verdict";
         this.logs = [];
+        this.logIndexSignature = "";
         this.bundles = [];
         this.selectedLog = "";
         this.bundleDetail = null;
@@ -160,7 +161,7 @@ export class DiagnosticsWid extends Widget {
         this.view.off(".diagview")
             .on("click.diagview", "[data-diag-close]", () => hideModal(modal))
             .on("click.diagview", "[data-diag-tab]", (e) => this.showTab($(e.currentTarget).attr("data-diag-tab")))
-            .on("click.diagview", "[data-diag-refresh]", () => this.loadAll())
+            .on("click.diagview", "[data-diag-refresh]", () => this.loadAll(true))
             .on("click.diagview", "[data-log-view]", (e) => this.viewLog($(e.currentTarget).attr("data-log-view")))
             .on("click.diagview", "[data-bundle-open]", (e) => this.openBundle($(e.currentTarget).attr("data-bundle-open")))
             .on("click.diagview", "[data-bundle-capture]", () => this.capture())
@@ -187,7 +188,7 @@ export class DiagnosticsWid extends Widget {
             if (!this.active || this.tab !== "logs") {
                 return;
             }
-            this.loadLogs();
+            this.loadLogs(true);
         }, LOG_REFRESH_MS);
     }
 
@@ -206,6 +207,7 @@ export class DiagnosticsWid extends Widget {
 
     reset() {
         this.logs = [];
+        this.logIndexSignature = "";
         this.bundles = [];
         this.selectedLog = "";
         this.bundleDetail = null;
@@ -240,12 +242,12 @@ export class DiagnosticsWid extends Widget {
         this.view.find("[data-diag-status]").text(text || "");
     }
 
-    loadAll() {
+    loadAll(silent) {
         if (!this.active) {
             return;
         }
         this.loadVerdict();
-        this.loadLogs();
+        this.loadLogs(silent);
         this.loadDrift();
         this.loadBundles();
     }
@@ -441,7 +443,7 @@ export class DiagnosticsWid extends Widget {
         this.logScrollPending = false;
     }
 
-    loadLogs() {
+    loadLogs(silent) {
         if (!this.uuid) {
             this.pane("logs").html(this.emptyBlock(I18N.i("no guest for environment")));
             return;
@@ -450,15 +452,31 @@ export class DiagnosticsWid extends Widget {
             if (!this.active) {
                 return;
             }
-            this.logs = Array.isArray(resp && resp.items) ? resp.items : [];
-            this.renderLogs(resp || {});
+            const items = Array.isArray(resp && resp.items) ? resp.items : [];
+            const signature = JSON.stringify({
+                items: items.map((item) => [item.name, item.size, item.sha256, item.updatedAt]),
+                notes: Array.isArray(resp && resp.notes) ? resp.notes : [],
+            });
+            const changed = signature !== this.logIndexSignature;
+            const pane = this.pane("logs");
+            const hasTable = pane.find("[data-logs-table]").length > 0;
+            this.logs = items;
+            if (!silent || changed || !hasTable) {
+                this.renderLogs(resp || {}, silent);
+                this.logIndexSignature = signature;
+            }
             if (this.logs.length) {
                 const names = this.logs.map((item) => item.name);
                 const selected = names.includes(this.selectedLog) ? this.selectedLog : names[0];
-                this.viewLog(selected);
+                this.viewLog(selected, silent);
             }
         }, (e, reason) => {
             if (!this.active) {
+                return;
+            }
+            if (silent) {
+                this.status(`${I18N.i("load logs failed")}: ${reason || ""}`);
+                this.fail(e, reason);
                 return;
             }
             this.pane("logs").html(this.errorBlock(I18N.i("load logs failed"), reason));
@@ -466,7 +484,7 @@ export class DiagnosticsWid extends Widget {
         });
     }
 
-    renderLogs(resp) {
+    renderLogs(resp, silent) {
         const notes = Array.isArray(resp.notes) ? resp.notes : [];
         const rows = this.logs.map((item) => `
             <tr class="${item.name === this.selectedLog ? "active" : ""}">
@@ -494,14 +512,27 @@ export class DiagnosticsWid extends Widget {
                 </tr></thead>
                 <tbody>${rows}</tbody>
             </table></div>` : this.emptyBlock(I18N.i("no logs"));
-        this.pane("logs").html(`
-            ${notes.length ? `<div class="alert alert-warning py-2 px-3 small">${notes.map((note) => this.esc(note)).join("<br>")}</div>` : ""}
-            ${table}
+        const notesHTML = notes.length
+            ? `<div class="alert alert-warning py-2 px-3 small">${notes.map((note) => this.esc(note)).join("<br>")}</div>`
+            : "";
+        const pane = this.pane("logs");
+        if (silent) {
+            const notesHost = pane.find("[data-logs-notes]");
+            const tableHost = pane.find("[data-logs-table]");
+            if (notesHost.length > 0 && tableHost.length > 0) {
+                notesHost.html(notesHTML);
+                tableHost.html(table);
+                return;
+            }
+        }
+        pane.html(`
+            <div data-logs-notes>${notesHTML}</div>
+            <div data-logs-table>${table}</div>
             <pre class="bootstrap-log diag-log" data-diag-log></pre>`);
         this.view.find("[data-diag-log]").text(I18N.i("select log"));
     }
 
-    viewLog(name) {
+    viewLog(name, silent) {
         if (!name || !this.uuid) {
             return;
         }
@@ -510,15 +541,37 @@ export class DiagnosticsWid extends Widget {
             $(button).closest("tr").toggleClass("active", $(button).attr("data-log-view") === name);
         });
         const out = this.view.find("[data-diag-log]");
-        out.text(`${I18N.i("loading")}…`);
+        if (!out.length) {
+            return;
+        }
+        const node = out[0];
+        const atBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+        const scrollTop = node.scrollTop;
+        if (!silent) {
+            out.text(`${I18N.i("loading")}…`);
+        }
         this.guestFacts().log(this.uuid, name, LOG_DOWNLOAD_BYTES, (text) => {
             if (!this.active || this.selectedLog !== name) {
                 return;
             }
-            out.text(text || I18N.i("log empty"));
-            this.scrollLog();
+            const next = text || I18N.i("log empty");
+            if (out.text() !== next) {
+                out.text(next);
+                if (!silent || atBottom) {
+                    this.scrollLog();
+                } else {
+                    node.scrollTop = scrollTop;
+                }
+            } else if (!silent) {
+                this.scrollLog();
+            }
         }, (e, reason) => {
             if (!this.active || this.selectedLog !== name) {
+                return;
+            }
+            if (silent) {
+                this.status(`${I18N.i("log unavailable")}: ${reason || ""}`);
+                this.fail(e, reason);
                 return;
             }
             out.text(`${I18N.i("log unavailable")}: ${reason || ""}`);

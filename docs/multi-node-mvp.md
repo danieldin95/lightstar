@@ -1173,3 +1173,17 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 部署：`docker tag lightstar:2.1.0-polarstar-20261216-111301 lightstar:2.1.0`；只 force-recreate `polarstar`；升级前 manager 无 pending/running 任务。
 - 验证：两容器 healthy；10010 `/api/health` 返回 `44d4a26c-node-export-scope`，10011 返回 `eb15735b-diagnos-logs`；10011 线上 `diagnostics.js` sha256 与工作区一致；manager 日志 `cluster probe node-250/node-254 recovered`。
 - 备份/回滚：`/root/polarstar-deploy/20261216-111301/`。回滚：`docker tag lightstar:2.1.0-polarstar-20261216-110549 lightstar:2.1.0`，再 force-recreate `polarstar`。
+
+### 11.74 2026-12-16 升级记录：254 管理面 → `...-20261216-112009`（诊断日志静默刷新，消除 loading 闪屏）
+
+- 问题：上一版 Diagnostics 日志每 10 秒自动刷新时走完整 `loadLogs()`/`renderLogs()`，会把日志页替换成“select log/loading…”再重新拉取，造成每 10 秒闪屏并重置滚动。
+- 修复：`pkg/http/static/js/widget/instance/diagnostics.js` 增加静默刷新路径：
+  - 定时器和手动 Refresh 使用 `loadLogs(true)`；
+  - 日志索引签名未变时只更新当前选中的 transcript，不再重建整块日志页；
+  - transcript 内容未变时不改 DOM；变化时保留用户滚动位置（未在底部时），仅在底部时自动跟随；
+  - 静默刷新失败只更新状态行/触发错误回调，不清空当前日志；首次打开仍保留正常 loading 状态；
+  - 日志表格容器拆分为 `data-logs-notes`/`data-logs-table`，静默刷新只替换表格与提示，保留 `<pre data-diag-log>` 元素。
+- 测试：`node --check` 与 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 通过；新增手动触发 10 秒定时器并观察日志节点，断言整个刷新过程没有出现 `Loading` 文案且 transcript 保留 `boot log line`。
+- 镜像：`lightstar:2.1.0-polarstar-20261216-112009`（id `9f8e90a1ea77`，同时打 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `69911179-diag-silent`）。只 force-recreate `polarstar`；节点仍为 `lightstar:2.1.0-polarstar-20261215-171255`，未重启。
+- 验证：两容器 healthy；10010 `/api/health` 返回 `44d4a26c-node-export-scope`，10011 返回 `69911179-diag-silent`；10011 线上 `diagnostics.js` sha256 与工作区一致。
+- 备份/回滚：`/root/polarstar-deploy/20261216-112009/`。回滚：`docker tag lightstar:2.1.0-polarstar-20261216-111301 lightstar:2.1.0`，再 force-recreate `polarstar`。
