@@ -1444,3 +1444,10 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 验证：`tests/dashboard-tasks.mjs` 通过（204 PASS，新增弹窗高度断言）；`tests/dashboard-polarstar.mjs` 通过（308 PASS）。
 - 254 部署：`lightstar:2.1.0-polarstar-20261217-200633`（构建标识 `e5edf020-diag-logs-height`）；两容器 `healthy`，`/api/health` 返回 `2.1.0`/`e5edf020-diag-logs-height`，`modal.css`/`main.css` 已包含新高度规则，探测 `node-250/node-254 recovered`，客户机列表未变化。
 - 备份与回滚：254 `/root/polarstar-deploy/20261217-200633/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-195907`。
+
+### 11.109 2026-12-17 诊断日志文本区去掉底部外边距
+
+- 变更：诊断日志的 transcript `<pre>` 增加 `mb-0`，去掉浏览器默认的底部外边距；日志框仍保留原有内边距和圆角。
+- 验证：`tests/dashboard-tasks.mjs` 通过（204 PASS，新增日志文本区 `margin-bottom: 0` 断言）；`tests/dashboard-polarstar.mjs` 通过（308 PASS）。
+- 254 部署：`lightstar:2.1.0-polarstar-20261217-201143`（构建标识 `8d78886a-log-margin`）；两容器 `healthy`，`/api/health` 返回 `2.1.0`/`8d78886a-log-margin`，静态 JS 已包含 `bootstrap-log diag-log mb-0`，探测 `node-250/node-254 recovered`，客户机列表未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-201143/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-200633`。

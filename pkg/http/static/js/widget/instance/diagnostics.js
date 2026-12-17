@@ -531,7 +531,7 @@ export class DiagnosticsWid extends Widget {
         pane.html(`
             <div data-logs-notes>${notesHTML}</div>
             <div data-logs-table>${table}</div>
-            <pre class="bootstrap-log diag-log" data-diag-log></pre>`);
+            <pre class="bootstrap-log diag-log mb-0" data-diag-log></pre>`);
         // The transcript node was just replaced; force the next viewLog to
         // render even when the selected log's text has not changed.
         this.selectedLogText = "";

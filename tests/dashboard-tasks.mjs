@@ -1604,7 +1604,8 @@ try {
             $('#diagnosticsModal [data-pane=logs]').text().includes(${JSON.stringify('a'.repeat(12))}) &&
             $('#diagnosticsModal [data-pane=logs] a[download]').attr('href').includes('/logs/console') &&
             $('#diagnosticsModal [data-pane=logs] [data-diag-log]').text().includes('<img') &&
-            $('#diagnosticsModal [data-pane=logs] [data-diag-log] img').length === 0 && !window.injected`);
+            $('#diagnosticsModal [data-pane=logs] [data-diag-log] img').length === 0 && !window.injected &&
+            getComputedStyle($('#diagnosticsModal [data-pane=logs] [data-diag-log]')[0]).marginBottom === '0px'`);
 
         await check('guest diagnostics log scrolls horizontally for long lines', `
             (() => {
