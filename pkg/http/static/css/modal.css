@@ -359,8 +359,9 @@
    dimensions to what the widest and tallest panes need:
    - 960px lets the log table and the drift/bundle tables render without a
      horizontal scrollbar;
-   - 700px covers the tallest pane (logs: table plus transcript) so the body
-     only scrolls on unusually long content or short viewports. */
+   - 860px/90vh gives the logs pane (table plus transcript) more room while
+     keeping the dialog stable across tabs; shorter viewports still get the
+     larger 90vh share. */
 .diag-dialog {
     width: min(960px, 94vw);
     max-width: min(960px, 94vw);
@@ -369,7 +370,7 @@
 /* .diagnostics-modal sits on .modal-content itself (the widget's template
    puts both classes on one element), so target it directly. */
 .modal-content.diagnostics-modal {
-    height: min(80vh, 700px);
+    height: min(90vh, 860px);
 }
 
 .diagnostics-modal .modal-body {

@@ -1594,6 +1594,9 @@ try {
 
         await click('#diagnosticsModal [data-diag-tab="logs"]');
         await waitFor("$('#diagnosticsModal [data-pane=logs] [data-diag-log]').text().includes('Linux version')");
+        await check('diagnostics dialog reserves height for the logs pane', `
+            Math.abs($('#diagnosticsModal .modal-content')[0].getBoundingClientRect().height -
+                Math.min(window.innerHeight * 0.9, 860)) < 2`);
         await check('guest diagnostics dialog lists logs and renders the transcript as text', `
             $('#diagnosticsModal [data-pane=logs]').text().includes('console') &&
             $('#diagnosticsModal [data-pane=logs]').text().includes('bootstrap') &&

@@ -3739,7 +3739,7 @@ select {
 
 .diag-log {
     min-height: 12rem;
-    max-height: 26rem;
+    max-height: 32rem;
     white-space: pre;
     word-break: normal;
 }

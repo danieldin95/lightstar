@@ -1437,3 +1437,10 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 重新升级：仍按当前完整工作区重新同步运行时代码目录并重建镜像，避免遗漏后续变更。新镜像 `lightstar:2.1.0-polarstar-20261217-195907`（构建标识 `0e380c2c-all-local`）；两容器 `healthy`，`/api/health` 返回 `2.1.0`/`0e380c2c-all-local`，探测 `node-250/node-254 recovered`，客户机列表未变化，管理面 `catalog.json`/`catalog.key` 保持原样。
 - 未进入运行镜像：`docs/`、`tests/`、`python/`、README、根目录 `.patch`、Go 工具链压缩包、`.gomodcache/`；`docker/libvirtd.Dockerfile` 是独立 libvirtd 镜像构建文件，254 当前运行组合未使用该镜像，未另外构建。
 - 备份与回滚：254 `/root/polarstar-deploy/20261217-195907/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-195623`。
+
+### 11.108 2026-12-17 诊断弹窗高度为日志留出更多空间
+
+- 调整：诊断弹窗（诊断日志/verdict/drift/bundles 共用）高度由 `min(80vh, 700px)` 提高到 `min(90vh, 860px)`；日志 transcript 的 `max-height` 由 `26rem` 提高到 `32rem`，宽度 `min(960px, 94vw)` 保持不变，避免切换页签时弹窗尺寸跳动。
+- 验证：`tests/dashboard-tasks.mjs` 通过（204 PASS，新增弹窗高度断言）；`tests/dashboard-polarstar.mjs` 通过（308 PASS）。
+- 254 部署：`lightstar:2.1.0-polarstar-20261217-200633`（构建标识 `e5edf020-diag-logs-height`）；两容器 `healthy`，`/api/health` 返回 `2.1.0`/`e5edf020-diag-logs-height`，`modal.css`/`main.css` 已包含新高度规则，探测 `node-250/node-254 recovered`，客户机列表未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-200633/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-195907`。
