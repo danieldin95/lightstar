@@ -519,7 +519,9 @@ The **Diagnostics** action opens the environment-facts dialog with four tabs:
   update time. View them inline or download them. The viewer displays guest
   output as text, preserves line breaks and lets you scroll long lines horizontally.
   While the Logs tab is open, its index and the selected transcript refresh
-  every 10 seconds so a running bootstrap stays visible.
+  every 10 seconds so a running bootstrap stays visible. The desktop dialog
+  reserves a taller frame for the Logs tab, and the transcript textarea has no
+  extra bottom margin.
 - **Drift**: the structured difference between the persistent and live domain,
   including disks, NICs and channels, plus checks for the guest agent, console
   log and cloud-init seed.

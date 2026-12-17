@@ -99,21 +99,24 @@ control loop (facts sidecar, guard gateway, evidence and delivery gates).
 The AI-automation testing substrate is in place in the current tree: `/api/v1`
 with scoped tokens, images/templates, cloud-init project environments and
 bootstrap, SSH/port mapping/WebSSH, the environment facts layer (diagnostics,
-log hashes, drift, evidence bundles, event watermark), plus PolarStar P1 and
-single-member cluster environments. The automation skill lives in
-[docs/automation/SKILL.md](docs/automation/SKILL.md). The next capabilities fall
-into four groups:
+log hashes, drift, evidence bundles, event watermark), multi-member PolarStar
+cluster environments, and manager-owned VXLAN networks with static member IPAM.
+Automation skills live under [docs/automation](docs/automation/README.md): the
+direct-node [SKILL.md](docs/automation/SKILL.md) and the packaged
+[PolarStar `polarstar-env` skill](docs/automation/polarstar-env/SKILL.md). The
+next capabilities fall into four groups:
 
 - **Run lifecycle**: TTL/janitor, label-based bulk cleanup, task cancellation,
   failure compensation and a bounded task queue (environments still require an
   explicit delete; TTL and bulk cleanup are not implemented).
 - **Run outputs**: artifact API, structured results and log follow (reports are
   still pulled by CI/AI over SSH/rsync).
-- **Test topology**: Sandbox multi-VM, a `/api/v1` network API, static IP/DNS
-  (an environment is still a single guest).
+- **Test topology**: environment links, multiple networks, a topology editor
+  and node-segment reconciliation are still planned; a shared VXLAN network with
+  static member IPAM is implemented.
 - **Observability and governance**: Prometheus `/metrics`, quotas/rate limits,
-  OpenAPI/webhook; PolarStar placement/admission, cluster events and cross-node
-  topology.
+  OpenAPI/webhook; PolarStar admission/placement automation, cluster events and
+  segment reconciliation.
 
 The development-environment track adds persistence and ergonomics: `persistent`
 lifecycle, idle shutdown, durable port maps, snapshot rollback, deploy-key
@@ -190,10 +193,12 @@ proxy or console action can be shown or performed.
 Cluster automation (environment/topology orchestration across nodes) is built on
 the same control plane; see the
 [multi-node automation design](docs/automation-multi-node.md) for its scope and
-phases: Phase A single-member cluster environments, Phase B1 single-node
-multi-member environments, and a Phase C base implementation of cross-node
-environments over one shared VXLAN network. Links, multiple networks and node
-segment reconciliation are still planned.
+phases. Phase A added single-member cluster environments, Phase B1 multi-member
+environments, and Phase C manager-owned VXLAN networks (Networks → Create
+Network), template network selection, static member IPAM and node segment APIs.
+Links, multiple networks, a topology editor and node-segment reconciliation are
+still planned; the VXLAN mesh implementation is described in the
+[VXLAN mesh note](docs/vxlan-mesh.md).
 
 ### Upgrade
 
@@ -259,11 +264,19 @@ delete everything again without touching the Dashboard.
 | Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries (process-local cache), wait for SSH | `starctl guest ...`, `/api/v1/instance` |
 | SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding (listens on `0.0.0.0` by default; narrow with `--bind`), WebSSH | `starctl guest ssh` / `starctl guest portmap`, `/api/v1/instance/{id}/ssh` |
 | Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `starctl environment ...`, `/api/v1/environment` |
+| Agent auth | Store Codex API-key/auth.json, DeepSeek and codex-lb credentials together; the selected default, model and think mode are applied by bootstrap | PolarStar **Catalog → Codex Auth**, `starctl catalog auth ...`, `/api/v1/catalog/auth` |
+| Cluster networks | Manager-owned VXLAN networks with per-node segments, template selection and static IP allocation for environment members | PolarStar **Networks**, `/api/v1/cluster/networks` |
 | Environment diagnostics | Environment-side `errorClass`, stage, exit code and `suggestedAction`; never a business verdict | `starctl guest diagnostics`, `/api/v1/instance/{id}/diagnostics`, `/api/v1/environment/{name}/diagnostics` |
 | Log index | Console and bootstrap transcripts with sha256, size and first-seen, for read-only facts consumers | `starctl guest logs` / `guest log`, `/api/v1/instance/{id}/logs` |
 | Evidence bundle | One verifiable capture: snapshot id, redacted domain XML, transcript, readiness facts and diagnostics | `starctl guest bundle`, `/api/v1/instance/{id}/bundle`, `/api/v1/instance/{id}/forensics` |
 | Configuration drift | Structured diff between the persistent and live domain (disks, NICs, channels, console) | `starctl guest diff`, `/api/v1/instance/{id}/diff` |
 | Tasks and events | Persisted background tasks for batch and async creates, plus an SSE event stream with resumable ids | `starctl task ...`, `/api/v1/task`, `/api/v1/events` |
+
+The manager catalog also holds the Codex, DeepSeek and codex-lb agent
+credentials. All three can be stored at once; the default selected in the
+Dashboard, together with its model and think mode, is what bootstrap writes into
+the guest's `~/.codex`. See the [Dashboard guide](docs/dashboard.md#catalog) and
+the [CLI guide](docs/cli.md) for the fields and `catalog auth` commands.
 
 The diagnostics, log, diff and bundle endpoints are the read-only facts a
 control loop consumes before it acts; the corresponding writes keep flowing
@@ -465,6 +478,7 @@ Both are described in [tests/README.md](tests/README.md) and
 lightstar/
 ├── cmd/
 │   ├── lightstar/       # Server entry point
+│   ├── polarstar/       # PolarStar cluster manager entry point
 │   └── starctl/        # HTTP command line client
 ├── pkg/                 # Backend modules and shared data models
 │   └── http/

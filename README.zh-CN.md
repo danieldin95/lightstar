@@ -77,17 +77,19 @@ sidecar、护栏网关、证据与交付门禁）见
 
 AI 自动化测试的底座在当前代码库中已经具备：`/api/v1` 与限权 Token、镜像/模板、cloud-init
 项目环境与 bootstrap、SSH/端口映射/WebSSH、环境事实层（诊断/日志哈希/漂移/
-证据包/事件水位），以及 PolarStar P1 与单成员集群环境；自动化 skill 见
-[docs/automation/SKILL.md](docs/automation/SKILL.md)。下一阶段补齐四类能力：
+证据包/事件水位）、PolarStar 多成员集群环境，以及管理面 VXLAN 网络与成员静态 IP
+分配。自动化 skill 位于 [docs/automation](docs/automation/README.md)：直连节点用的
+[SKILL.md](docs/automation/SKILL.md) 和打包给 PolarStar 的
+[`polarstar-env` skill](docs/automation/polarstar-env/SKILL.md)。下一阶段补齐四类能力：
 
 - **运行闭环**：TTL/janitor、按 label 批量回收、任务取消、失败补偿与任务队列
   并发上限（当前环境仍需显式删除，TTL 与批量回收尚未实现）。
 - **运行产物**：产物 API、结构化运行结果与日志 follow（当前报告仍由 CI/AI
   通过 SSH/rsync 回收）。
-- **测试拓扑**：Sandbox 多 VM、`/api/v1` 网络 API、静态 IP/DNS（当前环境仍是
-  单客户机）。
+- **测试拓扑**：环境 link、多网络、拓扑编辑器与节点段状态对账仍待实现；
+  共享 VXLAN 网络与成员静态 IP 分配已经实现。
 - **可观测与治理**：Prometheus `/metrics`、配额/限流、OpenAPI/webhook；
-  PolarStar 的放置/准入、集群事件与跨节点拓扑。
+  PolarStar 的放置/准入自动化、集群事件与节点段对账。
 
 开发环境方向补"持久化与体验"：`persistent` 生命周期、空闲关机、端口映射持久化、
 快照回滚、deploy key 复用/轮换。完整差异、优先级与实施顺序见
@@ -152,9 +154,11 @@ PolarStar 自己用户库里 `guest` 角色的账号也能登录，但只是**�
 能看到统一视图，看不到也不会执行写操作、用户/token 管理、通用代理与控制台。
 
 集群自动化（跨节点环境/拓扑编排）建立在同一控制面之上，范围与阶段见
-[多节点自动化与拓扑环境设计](docs/automation-multi-node.md)（Phase A 单成员集群
-环境；Phase B1 单节点多成员；Phase C 已实现单共享 VXLAN 跨节点组网基础版，links、
-多网段与节点段状态对账仍属后续）。
+[多节点自动化与拓扑环境设计](docs/automation-multi-node.md)。Phase A 增加单成员集群
+环境，Phase B1 增加多成员环境，Phase C 增加管理面 VXLAN 网络（Networks → Create
+Network）、模板网络选择、成员静态 IP 分配与节点段 API；环境 link、多网络、拓扑编辑器
+与节点段状态对账仍属后续。VXLAN mesh 实现细节见
+[VXLAN Mesh 实现说明](docs/vxlan-mesh.md)。
 
 ### 升级
 
@@ -209,11 +213,18 @@ Dashboard。
 | 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试（进程内缓存）与等待 SSH | `starctl guest ...`、`/api/v1/instance` |
 | SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发（默认监听 `0.0.0.0`，可用 `--bind` 收窄）与 WebSSH | `starctl guest ssh`、`starctl guest portmap`、`/api/v1/instance/{id}/ssh` |
 | 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `starctl environment ...`、`/api/v1/environment` |
+| Agent 认证 | 同时保存 Codex API Key/auth.json、DeepSeek 与 codex-lb 凭据；引导使用所选默认项及其模型/思考模式 | PolarStar **资源目录 → Codex 认证**、`starctl catalog auth ...`、`/api/v1/catalog/auth` |
+| 集群网络 | 管理面 VXLAN 网络：按节点维护段，模板可选择网络，环境成员静态分配 IP | PolarStar **网络**、`/api/v1/cluster/networks` |
 | 环境诊断 | 环境侧 `errorClass`、阶段、退出码与 `suggestedAction`，不输出业务结论 | `starctl guest diagnostics`、`/api/v1/instance/{id}/diagnostics`、`/api/v1/environment/{name}/diagnostics` |
 | 日志索引 | 串口与引导日志的 sha256、大小、首次出现时间，供只读事实消费方同步 | `starctl guest logs` / `guest log`、`/api/v1/instance/{id}/logs` |
 | 证据包 | 一次可校验的现场采集：快照 id、脱敏后的 domain XML、日志、就绪事实与诊断 | `starctl guest bundle`、`/api/v1/instance/{id}/bundle`、`/api/v1/instance/{id}/forensics` |
 | 配置漂移 | 持久化定义与运行态 domain 的结构化 diff（磁盘、网卡、通道、串口） | `starctl guest diff`、`/api/v1/instance/{id}/diff` |
 | 任务与事件 | 批量与异步创建的持久化后台任务，以及带可续传 id 的 SSE 事件流 | `starctl task ...`、`/api/v1/task`、`/api/v1/events` |
+
+管理面 catalog 还保存 Codex、DeepSeek 与 codex-lb 的 Agent 认证。三者可以同时保存；
+Dashboard 选择的默认项及其模型/思考模式由 bootstrap 写入客户机 `~/.codex`。字段与
+`catalog auth` 命令见 [Dashboard 指南](docs/dashboard.zh-CN.md#资源目录) 和
+[CLI 指南](docs/cli.md)。
 
 诊断、日志、漂移与证据包是控制循环行动前消费的只读事实；写操作仍走普通的
 客户机与环境 API。诊断只判定环境侧故障（磁盘、启动、cloud-init、网络、SSH、
@@ -388,6 +399,7 @@ LIGHTSTAR_PASSWORD=<password> make test-e2e
 lightstar/
 ├── cmd/
 │   ├── lightstar/       # 服务端入口
+│   ├── polarstar/       # PolarStar 集群管理面入口
 │   └── starctl/        # HTTP 命令行客户端
 ├── pkg/                 # 后端模块与公共数据模型
 │   └── http/
