@@ -535,8 +535,19 @@ starctl health                            # 认证，包含 libvirt 可达性与
 
 ### 镜像与模板
 
+`image register`、`image upload` 和 `image download` 支持 `--arch x86_64` 或
+`--arch arm64`，也接受 `amd64` 和 `aarch64`。默认使用目标宿主机架构。旧版未标明架构的
+镜像按 `x86_64` 处理。导出镜像保留客户机架构，分发镜像保留源镜像架构。
+
+`guest create` 从模板或已登记的系统盘继承架构，显式指定的 `--arch` 必须与其一致。
+使用 ISO 或空盘时默认跟随宿主机。相同架构使用 KVM，x86 节点可用 QEMU TCG 模拟
+ARM64，ARM64 节点拒绝 x86 客户机。运行 ARM64 客户机需要 ARM64 QEMU 和 UEFI 固件。
+
 ```bash
 # 注册数据存储里已有的镜像文件（qcow2 或 raw，自动校验格式与 sha256）
+starctl image register ubuntu-arm64 --datastore datastore@01 --file ubuntu-arm64.img \
+  --arch arm64 --os-family ubuntu --user ubuntu
+starctl guest create arm-vm --image ubuntu-arm64 --cpu 2 --mem 2048 --start
 starctl image register ubuntu-24.04 --datastore datastore@01 --file ubuntu.qcow2 \
   --os-family ubuntu --user ubuntu
 starctl image list
@@ -585,7 +596,7 @@ cloud-init 参数：`--ssh-key` 可重复（路径或公钥字符串），`--clo
 ### SSH 接入与端口映射
 
 ```bash
-# 查看 SSH 接入信息：状态、IP、建议用户、ssh 命令、WebSSH 链接、现有映射
+# 查看 SSH 接入信息：状态、IP、建议用户、ssh 命令、known_hosts 行、WebSSH 链接、现有映射
 starctl guest ssh ci-123-1
 
 # 把实例的 22 端口映射到宿主 9000+ 的可用端口（默认绑 0.0.0.0，即所有网卡）
@@ -595,6 +606,7 @@ starctl guest portmap add ci-123-1 --guest-port 22 --bind 0.0.0.0   # 也可指�
 starctl guest portmap remove ci-123-1 <mapping-id>
 ```
 
+- `guest ssh` 返回的 `knownHosts` 是当前客户机 sshd 的主机公钥（`known_hosts` 格式，非 22 端口写成 `[host]:port`）。客户机重装/重建后同一 IP 的主机密钥会变，客户端会报 `REMOTE HOST IDENTIFICATION HAS CHANGED`；此时先 `ssh-keygen -R <host>` 清掉旧记录，再连接确认新指纹。Dashboard 的 SSH 接入面板直接提供 known_hosts 条目和“复制主机密钥修复命令”按钮，一条命令完成删除旧条目 + 追加当前密钥（`GET /api/v1/instance/{id}/ssh` 与 `/api/v1/environment/{name}/ssh` 都以 `knownHosts` 字段返回）。
 - `guest ssh` 的 `webssh` 地址可直接在浏览器打开，使用 sshy 在浏览器内完成端到端加密的 SSH 登录。登录页提供两种方式，认证成功后在浏览器内打开终端：
   - **密码**：输入实例内该用户的密码；
   - **私钥**：选择或粘贴 Ed25519 / RSA 私钥，签名在浏览器内完成，私钥不会上传到服务器。支持 OpenSSH、PKCS#1、PKCS#8 格式；带口令保护的私钥与 ECDSA 私钥暂不支持。
@@ -684,13 +696,50 @@ starctl environment delete app-dev
 - `environment clone <source> <new-name>` 调用 `POST /api/v1/environment/{name}/clone`：复制源环境的模板/镜像、clone 方式、项目（URL/ref/path/postCreate/auth）与 SSH 公钥，新环境重新 clone 仓库并跑引导；客户机磁盘不复制，源环境保持不变。
 - deploy key 由服务端生成并以 AES-GCM 加密保存在 `secrets.json`（主密钥为 `secret.key`）；API 只返回公钥，私钥不外泄。
 - Deploy Key 的读（列表/下载公钥）需要 `secret:r`，创建/删除需要 `secret:rw`；`admin` scope 覆盖两者。这样 CI Token 不必拿 `admin` 也能管理自己的 deploy key。
-- cloud-init 在首次启动时写入 deployment key、`known_hosts` 并克隆项目仓库；配置 `--auto-url` 时再克隆独立自动化仓库（`--auto-ref/--auto-path/--auto-dir/--auto-secret`，路径默认 `/home/<user>/star-auto`，脚本目录默认先找 `.star/auto` 再回退仓库根目录；**省略 `--auto-secret` 时沿用 `--secret` 的项目部署密钥**），随后删除私钥；`--post-create` 在项目仓库目录内执行，此时 `AUTO` 指向自动化脚本目录。
-- `--post-create` 支持多行，Bash/zsh 示例：`--post-create $'sudo apt install -y make\nmake test'`。各行在同一 shell 中以初始用户依次执行，失败即停止；临时 Deploy Key 在成功或失败退出时都会清理。
+- cloud-init 在首次启动时写入 deployment key、`known_hosts` 并克隆项目仓库；配置 `--auto-url` 时再克隆独立自动化仓库（`--auto-ref/--auto-path/--auto-dir/--auto-secret`，路径默认在登录用户 home 下的 `star-auto`（root 为 `/root/star-auto`），脚本目录默认先找 `.star/auto` 再回退仓库根目录；**省略 `--auto-secret` 时沿用 `--secret` 的项目部署密钥**），deploy key 会安装到登录用户的 `~/.ssh/lightstar_deploy_key`（自动化仓库单独 key 为 `lightstar_auto_deploy_key`）并保留；`--post-create` 在项目仓库目录内执行，此时 `AUTO` 指向自动化脚本目录。
+- `--post-create` 支持多行，Bash/zsh 示例：`--post-create $'sudo apt install -y make\nmake test'`。各行在同一 shell 中以初始用户依次执行，失败即停止；bootstrap 退出时只清理 `/var/lib/lightstar-bootstrap` 下的暂存副本，`~/.ssh` 下已安装的 Deploy Key 保留。
+- 默认 postCreate 在运行项目的 `.star/auto` 阶段脚本之前，会尽力执行官方安装脚本 `curl -fsSL https://chatgpt.com/codex/install.sh | sh` 安装 Codex CLI（`codex`，写入登录用户的 `~/.local/bin/codex`，无需 Node.js/npm），失败只在引导日志中告警，不阻塞 clone 与用例；设置 `LIGHTSTAR_HARNESS_INSTALL=0` 可跳过。DeepSeek 与 codex-lb 不单独安装 CLI，而是作为 Codex 的模型后端。自定义 `--post-create` 会取代默认 runner，因此不会自动执行这一步。
+- 默认 postCreate 在 `case` 阶段完成并执行 `post` 收尾之后，调用 `codex exec` 复核引导与测试日志：以 `--dangerously-bypass-approvals-and-sandbox` 运行（最高权限），但 prompt 只允许分析、核对和验证测试结论，禁止修改源码、测试、日志或产物，唯一允许写入的是项目仓库内的 `.star/ai-report.md`；报告结论为 `AGREE` / `DISAGREE` / `UNCONFIRMED`，并引用日志证据。测试 `RESULT` 与退出码不受分析影响，分析失败只告警。`prepare`/`build` 失败导致 `case` 未执行时不会启动分析。`LIGHTSTAR_ANALYZE=0` 关闭分析，`LIGHTSTAR_TIMEOUT_AI` 控制超时（默认 1800 秒），codex 输出写在 `$HOME/star-ai.log`（`LIGHTSTAR_AI_LOG` 可覆盖）。
 - `environment ... --wait` / `environment wait` 以 SSH 可达为就绪标准；克隆完成与否不在 ready 中体现，用 `environment log` 查看克隆与 `--post-create` 的实际输出（`GET /api/v1/environment/{name}/log`）。
 - `environment log` 从宿主侧串口控制台日志读取：每个客户机在数据存储目录下保留 `<guest>/console.log`（实例 XML 中的 `<serial><log .../></serial>`），引导脚本把 clone/创建后命令的输出和阶段标记写进串口，因此不依赖客户机内的 agent 或 SSH。客户机尚无输出时返回 `state=pending`；早期创建、没有串口日志的客户机返回 409 `console_log_unavailable`，重建环境即可。
 - 服务端需要 `git`、`ssh-keygen`（openssh-client）与 `genisoimage`（或 `mkisofs`/`xorriso`）；客户机镜像需要 cloud-init 与 sshd，bootstrap 会用 cloud-init 安装 `git`；引导日志走串口控制台，不要求镜像内装 agent。
 - 目前只支持 SSH deploy key 认证；公开仓库可不带 `--secret`。PAT/用户自带私钥留到后续阶段。
-- 安全提示：cloud-init seed ISO 会随实例保留到删除，其中包含一次性 deploy key；请使用只读、可轮换的 Deploy Key，并在环境销毁后确认清理。
+- 安全提示：cloud-init seed ISO 会随实例保留到删除，其中包含 deploy key 与 catalog 同步的 Agent 认证；同时 bootstrap 会把 key 安装到登录用户 `~/.ssh` 下并保留。请使用只读、可轮换的 Deploy Key，并在环境销毁后确认清理。
+
+### Agent 认证（Codex / DeepSeek / codex-lb）
+
+Codex 认证（Codex API Key 或 auth.json、DeepSeek、codex-lb）保存在独立的 catalog 配置中（`catalog.json` + `catalog.key`），每次创建环境或重新引导时写入登录用户 home，早于 clone 与 postCreate。三个提供方可以同时配置，`active` 字段决定 bootstrap 使用哪一个；只安装 active 提供方的文件。
+
+| 提供方 | 保存内容 | 客户机落点 |
+| --- | --- | --- |
+| Codex | API Key（`authMode=apikey`）或 `~/.codex/auth.json` 原文（`authMode=authjson`） | API Key 模式生成 `~/.codex/auth.json`（`auth_mode=apikey`）和 `~/.codex/config.toml`（`model_provider=codex-api`、`requires_openai_auth=true`）；auth.json 模式写入原文，并用 `config.toml` 设置 model/think。两者都会写入所选模型和思考模式。 |
+| DeepSeek | API Key、服务器地址、模型、思考模式 | `~/.codex/config.toml` 中 `[model_providers.deepseek]` 的 `experimental_bearer_token`，以及 `~/.codex/models.json` 模型目录 |
+| codex-lb | Token、服务器地址、模型、思考模式 | `~/.codex/config.toml` 中 `[model_providers.codex-lb]` 的 `experimental_bearer_token` |
+
+默认值：Codex API Key 模式 `base_url = "https://api.openai.com/v1"`、`model = "gpt-6.3-astra"`；DeepSeek `https://api.deepseek.com/`、`deepseek-flash`；codex-lb `http://codex.easystack.cn:2455/backend-api/codex`、`gpt-6.3-astra`。三者默认 `model_reasoning_effort = "high"`，模型名可输入自定义值；思考模式可填 `minimal|low|medium|high|xhigh|max|ultra`，Dashboard 会按后端给出常用选项（DeepSeek 默认列出 `low/high/max`，Codex/codex-lb 列出 `low/medium/high/xhigh/max/ultra`）。服务器地址留空使用默认地址；只修改地址、模型或思考模式而不填新 key 时保留已保存凭据。
+
+首次保存且尚未选择默认时，自动把该提供方设为 `active`；之后保存其他提供方不会改变默认。清除非默认提供方不影响默认；清除默认提供方时自动回退到另一个已配置提供方，全部清除后默认才为空。bootstrap 只安装 active 提供方的认证/配置，并清理本功能写入的旧 `auth.json`（通过 `.lightstar-auth.managed` 标记）、`config.toml` 和 `models.json`；用户自行创建且无标记的文件不受影响。Codex 不安装 `dsh`。
+
+```bash
+# Codex API Key（推荐）或 auth.json 原文；默认读取 ~/.codex/auth.json
+starctl catalog auth set-codex --auth-mode apikey --api-key "$OPENAI_API_KEY" \
+  --base-url https://api.openai.com/v1 --model gpt-6.3-astra --reasoning-effort high
+starctl catalog auth set-codex --file ~/.codex/auth.json --model gpt-6.3-astra --reasoning-effort high
+# 后端 API Key / Token；也支持 --file 或环境变量 DEEPSEEK_API_KEY / CODEX_LB_TOKEN
+starctl catalog auth set-deepseek --api-key "$DEEPSEEK_API_KEY" \
+  --base-url https://api.deepseek.com/ --model deepseek-flash --reasoning-effort high
+starctl catalog auth set-codex-lb --api-key "$CODEX_LB_TOKEN" \
+  --base-url http://codex.easystack.cn:2455/backend-api/codex --model gpt-6.3-astra --reasoning-effort high
+starctl catalog auth use codex|deepseek|codex-lb
+starctl catalog auth show
+starctl catalog auth clear codex|deepseek|codex-lb
+```
+
+- Dashboard：PolarStar 的 **资源目录 → Codex 认证**（`#/catalog?tab=auth`）同时展示三个配置卡片，均可保存/清除；顶部 **默认认证方式** 单选只列出已配置项，点选即保存默认。Codex 卡片可在 API Key 与 auth.json 之间切换（auth.json 支持文件上传/粘贴），三个卡片都可编辑服务器地址、模型和思考模式；输入只写不回显。每个卡片提供 **测试后端** 按钮（Codex 仅在 API Key 模式显示），用当前表单值（凭据留空用已保存 key，地址留空用保存值/默认地址）发送最小流式 Responses API 请求并显示结果，不会保存或修改 catalog。管理员和 `cluster:rw` 可写，只读会话只能查看状态、模型/思考和服务器地址摘要。
+- 权限：节点上读取需要 `secret:r`、写入/清除/默认切换需要 `secret:rw`；PolarStar 管理面上读取接受 `catalog:r` / `cluster:r`，写需要 `cluster:rw`；`admin` 在两边都可用。
+- API：`GET /api/v1/catalog/auth`、`PUT /api/v1/catalog/auth/active`、`PUT|DELETE /api/v1/catalog/auth/codex`、`PUT|DELETE /api/v1/catalog/auth/deepseek`、`PUT|DELETE /api/v1/catalog/auth/codex-lb`；`GET /api/v1/catalog/auth/export` 需要写入权限，返回三个提供方的明文/设置和 `active`，供目录同步。Codex PUT body 支持 `{"authMode":"apikey|authjson","apiKey"...}` 或 `{"authMode":"authjson","content":"..."}`，并可选 `baseUrl`、`model`、`reasoningEffort`；DeepSeek/codex-lb 的 PUT body 支持 `{"apiKey":"...","baseUrl":"...","model":"...","reasoningEffort":"..."}`。`POST /api/v1/catalog/auth/codex/test`（仅 API Key 模式或带覆盖 key）、`deepseek/test`、`codex-lb/test` 需要写入权限，body 可覆盖 `apiKey/baseUrl/model/reasoningEffort`，返回 `{ok,provider,model,reasoningEffort,baseUrl,latencyMs}`，后端失败为 502 + `error`，不修改 catalog。
+- 凭据值以 AES-GCM 加密存储在 `catalog.json`，主密钥 `catalog.key`（模式 0600）；API 不返回凭据本身。API Key/Token 必须单行、无空白且不含双引号/反斜杠；模型必须单行且不含空白/双引号/反斜杠；base URL 必须是绝对 http(s) 地址且不含用户名密码、空白或控制字符；思考模式必须在上面的支持列表内。
+- 所有环境默认同步：节点创建的本地环境读取节点 catalog；PolarStar 创建的集群环境会把管理面 catalog 的全部认证/设置和默认项随节点创建请求下发，管理面未配置时回退到节点 catalog。新建环境在首次引导时安装，重新引导会重新读取当前 catalog 值；只写入 `active` 提供方，并清理本功能写入的旧文件。认证文件在 bootstrap 的 clone/postCreate 之前就位。
 
 ### 标签、幂等与批量（REST v1）
 
@@ -764,9 +813,9 @@ starctl --url https://<manager>:10011 cluster node release node-a
 - `quarantined` 期间该节点不参与代理与聚合读，聚合结果标记 `partial` 并带 `node_quarantined`；排查后用 `release` 解除。
 - `disable`/`enable` 仍然完全停用/恢复探测与聚合；`remove` 只注销注册表，不删除节点数据；节点仍上报实例时返回 409 `node_has_instances`，需显式 `remove <name> --force` 才注销。
 
-### 集群环境（Phase A）
+### 集群环境（Phase A–C）
 
-Phase A 的集群环境由 manager 托管：创建请求立即返回 `ct-` 任务，manager 负责放置（可显式 `--node`，否则选一个就绪且具备模板/镜像的节点），节点侧同步创建客户机。详见[多节点自动化与拓扑环境](automation-multi-node.md)。
+集群环境由 manager 托管：创建请求立即返回 `ct-` 任务，manager 负责放置（可显式 `--node`，否则选一个就绪且具备模板/镜像的节点），节点侧同步创建客户机。Phase B1 起支持多成员；VXLAN 网络建议先在 PolarStar **Create Network** 创建并在 Catalog 模板中选择，`--vxlan` 作为环境私有网段的兼容入口仍可用。详见[多节点自动化与拓扑环境](automation-multi-node.md)。
 
 ```bash
 # 创建：返回 cluster task id（ct-...）与 state；--json 输出原始 202 响应
@@ -779,14 +828,19 @@ starctl --url https://<manager>:10011 cluster environment list  [--node <name>] 
 starctl --url https://<manager>:10011 cluster environment show app-dev
 starctl --url https://<manager>:10011 cluster environment delete app-dev
 starctl --url https://<manager>:10011 cluster environment clone app-dev --name app-dev-2
+
+# 两个节点上的双成员 + 10.88.0.0/24 共享 VXLAN 网段
+starctl --url https://<manager>:10011 cluster environment create --name mesh \
+  --template ubuntu-24.04 --project-url git@github.com:acme/app.git \
+  --member client@node-a --member server@node-b --vxlan 10.88.0.0/24
 ```
 
 - `env-automation` 可创建、列出、查看、克隆和删除所属账号的托管环境。管理员会话或 `cluster:rw` 可管理全部环境，`cluster:r` 可读取全部环境。
-- `create` 参数：`--name`、`--project-url` 必填；`--template` 与 `--image` 二选一（优先 `--template`）；可选 `--node`、`--clone linked|full`、`--project-ref`、`--project-path`、`--post-create`、`--secret`（节点上已存在的 deploy key 名）、`--ssh-key`（可重复，公钥文本或公钥文件路径）、`--cpu`、`--mem`（MiB，作为资源提示）。
+- `create` 参数：`--name`、`--project-url` 必填；`--template` 与 `--image` 二选一（优先 `--template`）；可选 `--node`、`--clone linked|full`、`--project-ref`、`--project-path`、`--post-create`、`--secret`（节点上已存在的 deploy key 名）、`--ssh-key`（可重复，公钥文本或公钥文件路径）、`--cpu`、`--mem`（MiB，作为资源提示）、`--member <name[@node]>`（可重复，替代隐式成员并可指定节点）、`--vxlan <IPv4-CIDR>`（声明一个共享 `vxlan-mesh` 网段，名称 `lab`、MTU 1450）。
 - `create`/`clone` 打印 `ct-` 任务 ID 与 `state`；任务进度可用 `curl -H "Authorization: Bearer $LIGHTSTAR_TOKEN" https://<manager>:10011/api/v1/cluster/tasks/<ct-id>` 查看（CLI 暂未提供 `cluster tasks` 子命令）。
-- `delete` 没有 `--force`；环境仍在创建中时 manager 返回 409，命令会把原因打印到 stderr，稍后重试即可。`clone` 沿用源环境的节点/模板/项目/SSH key，并创建新的 `ct-` 任务。
+- `delete` 没有 `--force`；环境仍在创建中时 manager 返回 409，命令会把原因打印到 stderr，稍后重试即可。`clone` 沿用源环境的节点/模板/项目/SSH key，并创建新的 `ct-` 任务；源环境有共享 VXLAN 网段时会复制网段定义但重新分配 VNI/IP。`show` 输出网段名/VNI/前缀/MTU 和成员 `PRIVATE-IP`。
 - **命令区分**：`cluster environments`（复数、无子命令）仍是旧的**节点本地环境聚合只读列表**；`cluster environment <action>`（单数）才是 Phase A 的**托管集群环境** CRUD。
-- Phase A 只有单成员环境；多成员拓扑、跨节点网络（VXLAN）与拓扑编辑属 Phase B/C，见[多节点自动化与拓扑环境](automation-multi-node.md)。
+- 当前推荐流程是在 PolarStar **Create Network** 创建 VXLAN 网络，并在 Catalog 模板中选择该网络；环境成员由模板自动挂网并静态分配 IP。`cluster environment create --vxlan` 仍保留为环境私有网段的兼容入口；`links[]`、多网段、拓扑编辑器和 OpenLAN 尚未实现，见[多节点自动化与拓扑环境](automation-multi-node.md)。
 
 ### 聚合视图与单实例查询
 

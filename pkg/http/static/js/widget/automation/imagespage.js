@@ -1,3 +1,4 @@
+import {architectureOptions} from "../../lib/architecture.js";
 import {AutomationPage} from "./page.js";
 import {I18N} from "../../lib/i18n.js";
 import {Option} from "../option.js";
@@ -39,6 +40,7 @@ class ImageRegisterWid extends FormModalWid {
             name: (values.name || "").trim(),
             datastore: values.datastore || "",
             file: (values.file || "").trim(),
+            arch: values.arch || "",
             osFamily: values.osFamily || "",
             defaultUser: (values.defaultUser || "").trim(),
             sha256: (values.sha256 || "").trim(),
@@ -76,6 +78,10 @@ class ImageRegisterWid extends FormModalWid {
                         <label for="imageFile" class="col-form-label-sm">{{'file' | i}}</label>
                         <input type="text" class="form-control form-control-sm" id="imageFile"
                                name="file" value="" placeholder="ubuntu-24.04.qcow2"/>
+                    </div>
+                    <div class="form-group col-12 col-md-4">
+                        <label for="imageArch" class="col-form-label-sm">{{'arch' | i}}</label>
+                        <select class="select-lg" id="imageArch" name="arch">${architectureOptions}</select>
                     </div>
                 </div>
                     </div>
@@ -179,6 +185,7 @@ class ImageUploadWid extends FormModalWid {
             name: (values.name || "").trim(),
             datastore: values.datastore || "",
             file: (values.file || "").trim(),
+            arch: values.arch || "",
             osFamily: values.osFamily || "",
             defaultUser: (values.defaultUser || "").trim(),
             sha256: (values.sha256 || "").trim(),
@@ -233,7 +240,11 @@ class ImageUploadWid extends FormModalWid {
                             <option value="url">{{'remote url' | i}}</option>
                         </select>
                     </div>
-                    <div class="form-group col-12 col-md-8">
+                    <div class="form-group col-12 col-md-4">
+                        <label for="uploadArch" class="col-form-label-sm">{{'arch' | i}}</label>
+                        <select class="select-lg" id="uploadArch" name="arch">${architectureOptions}</select>
+                    </div>
+                    <div class="form-group col-12 col-md-4">
                         <label for="uploadDatastore" class="col-form-label-sm">{{'datastore' | i}}</label>
                         <select class="select-lg" id="uploadDatastore" name="datastore"></select>
                     </div>
@@ -312,7 +323,7 @@ class ImageUploadWid extends FormModalWid {
 export class ImagesPage extends AutomationPage {
     constructor(props) {
         super(props);
-        this.columns = 7;
+        this.columns = 8;
         this.api = new ImageCatalogApi();
         this.datastores = [];
         this.items = [];
@@ -336,6 +347,7 @@ export class ImagesPage extends AutomationPage {
                 <div id="uploadImageModal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>`,
             head: `
                 <th>${I18N.i("name")}</th>
+                <th>${I18N.i("arch")}</th>
                 <th>${I18N.i("datastore")}</th>
                 <th>${I18N.i("file")}</th>
                 <th>${I18N.i("format")}</th>
@@ -440,6 +452,7 @@ export class ImagesPage extends AutomationPage {
                 url: data.url,
                 datastore: data.datastore,
                 file: data.file,
+                arch: data.arch,
                 osFamily: data.osFamily,
                 defaultUser: data.defaultUser,
                 sha256: data.sha256,
@@ -458,6 +471,7 @@ export class ImagesPage extends AutomationPage {
             datastore: data.datastore,
             name: data.name,
             file: data.file,
+            arch: data.arch,
             osFamily: data.osFamily,
             defaultUser: data.defaultUser,
             sha256: data.sha256,
@@ -502,6 +516,7 @@ export class ImagesPage extends AutomationPage {
     detailFields(item) {
         return [
             ["name", this.esc(item.name)],
+            ["arch", this.esc(item.arch || "—")],
             ["datastore", this.esc(item.datastore)],
             ["file", `<code>${this.esc(item.file)}</code>`],
             ["format", `<span class="badge badge-info">${this.esc(item.format)}</span>`],
@@ -524,6 +539,7 @@ export class ImagesPage extends AutomationPage {
             <tr data-detail="${index}">
                 ${this.rowSelection(index, item.name)}
                 <td class="font-weight-bold">${this.esc(item.name)}</td>
+                <td>${this.esc(item.arch || "—")}</td>
                 <td>${this.esc(item.datastore)}</td>
                 <td><code>${this.esc(item.file)}</code></td>
                 <td><span class="badge badge-info">${this.esc(item.format)}</span></td>

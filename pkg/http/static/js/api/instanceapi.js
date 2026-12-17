@@ -234,6 +234,7 @@ export class InstanceApi extends Api {
         return {
             name: data.name,
             family: data.family,
+            arch: data.arch || "",
             datastore: data.datastore,
             boots: 'hd,cdrom,network',
             maxCpu: parseInt(data.cpu),

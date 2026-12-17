@@ -5,6 +5,25 @@ import (
 	"strings"
 )
 
+const (
+	ArchX86 = "x86_64"
+	ArchARM = "aarch64"
+)
+
+// NormalizeArch accepts common image names and returns libvirt's spelling.
+// An empty value lets the caller inherit the image or hypervisor architecture.
+func NormalizeArch(value string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "":
+		return "", nil
+	case "x86", "x86_64", "x86-64", "amd64":
+		return ArchX86, nil
+	case "arm64", "aarch64":
+		return ArchARM, nil
+	}
+	return "", fmt.Errorf("unsupported architecture %q: expected x86_64 or aarch64", value)
+}
+
 // Guest lifecycle. An ephemeral guest is a one-shot machine that the node may
 // reclaim once it is idle or expired; a persistent guest is a development
 // machine kept across idle periods and woken again on connect.
@@ -64,7 +83,7 @@ type Instance struct {
 	Family      string       `json:"family,omitempty"` // linux, windows or others
 	State       string       `json:"state,omitempty"`
 	Auto        bool         `json:"autostart"`
-	Arch        string       `json:"arch,omitempty"` // x86_64 or i386
+	Arch        string       `json:"arch,omitempty"` // x86_64 or aarch64
 	Type        string       `json:"type,omitempty"`
 	Boots       string       `json:"boots,omitempty"`
 	DataStore   string       `json:"datastore,omitempty"`
@@ -94,6 +113,7 @@ type Instance struct {
 
 	// Creation hints used by the v1 API; they are not desired state.
 	Template string `json:"template,omitempty"`
+	Image    string `json:"image,omitempty"`
 	Clone    string `json:"clone,omitempty"` // linked | full
 	// TTL is a creation hint ("30m"); it is resolved into ExpiresAt at create
 	// time and only ExpiresAt is persisted.

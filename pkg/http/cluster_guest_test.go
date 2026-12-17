@@ -50,10 +50,10 @@ func clusterGuestFixture(t *testing.T) (http.Handler, *http.Cookie) {
 	for _, c := range w.Result().Cookies() {
 		// ClearSession first expires the old cookie; the new session cookie is
 		// the one with a value.
-		if c.MaxAge < 0 || (c.Name == "token" && c.Value == "") {
+		if c.MaxAge < 0 || (c.Name == "polarstar_token" && c.Value == "") {
 			continue
 		}
-		if c.Name == "token" {
+		if c.Name == "polarstar_token" {
 			cookie = c
 		}
 	}

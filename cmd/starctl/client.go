@@ -166,6 +166,7 @@ func (c *Client) upload(path, filename string) ([]byte, error) {
 // ---------------------------------------------------------------- payloads --
 
 type Item struct {
+	Arch       string `json:"arch"`
 	UUID       string `json:"uuid"`
 	Name       string `json:"name"`
 	State      string `json:"state"`
@@ -209,6 +210,7 @@ type guestDisk struct {
 }
 
 type guestCreate struct {
+	Arch       string             `json:"arch,omitempty"`
 	Name       string             `json:"name"`
 	Family     string             `json:"family"`
 	DataStore  string             `json:"datastore"`
@@ -220,6 +222,7 @@ type guestCreate struct {
 	Disks      []guestDisk        `json:"disks,omitempty"`
 	Interfaces []schema.Interface `json:"interfaces,omitempty"`
 	Template   string             `json:"template,omitempty"`
+	Image      string             `json:"image,omitempty"`
 	Clone      string             `json:"clone,omitempty"`
 	Labels     map[string]string  `json:"labels,omitempty"`
 	CloudInit  *schema.CloudInit  `json:"cloudInit,omitempty"`

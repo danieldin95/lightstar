@@ -127,10 +127,10 @@
 
 | 编号 | 能力 | 现状 | 缺口/建议 | 优先级 |
 | --- | --- | --- | --- | --- |
-| LS-3a | Sandbox / 多 VM 拓扑 | 无 `/api/v1/sandbox`；环境仍是单客户机；`members>1` 在 PolarStar 返回 422 | 单节点 `sandbox`：一次调用创建“隔离网络 + N 台 VM + 等待就绪”，返回拓扑与 IP；删除整体回收。优先实现单节点多成员（Phase B） | P0 |
+| LS-3a | Sandbox / 多 VM 拓扑 | 无 `/api/v1/sandbox`；PolarStar Phase B1 已支持 `members[]` 多成员，Phase C 已支持一个共享 VXLAN 网段、静态 IP 和跨节点成员；`links[]`/多网络仍未实现 | 面向 CI 的单次 `sandbox` 入口（隔离网络 + N 台 VM + 等待就绪，返回拓扑与 IP）和整体回收；补齐多网络/链路 | P0 |
 | LS-3b | v1 网络 API | 网络创建/查询只在 legacy `/api/network*`（admin）与节点联邦 `/api/v1/node/networks`（service token）；CI Token 无法建网 | 在 `/api/v1` 提供网络 CRUD 与 attach/detach，纳入 `instance:rw`/新 scope；支持“每测试自动建网/回收” | P0 |
 | LS-3c | 静态 IP / DHCP 保留 / DNS 名 | 只有 NAT DHCP 与网络级 DNS domain/forwarder；无地址保留与主机记录 API | 地址池/保留、静态 IP 分配、内置 DNS 名（或明确依赖 dnsmasq 配置）；多机测试可直接按名互访 | P1 |
-| LS-3d | 拓扑段与跨节点 | PolarStar Phase B/C 未开始；无 VNI/IPAM/拓扑段 | 见 PS-4；节点侧先提供拓扑所需的 bridge/VXLAN 成员 API 与幂等语义 | P2 |
+| LS-3d | 拓扑段与跨节点 | Phase C 已实现：PolarStar Create Network 的 VXLAN 网络（节点/子网/MTU/VNI/显式 remote）、`nolearning` VXLAN 设备 + permanent FDB、模板网络下拉、环境静态 IPAM、`/api/v1/node/topology/segments`、失败回收/`partial`；无 links/多段、段状态漂移对账、OpenLAN | 见 PS-4；补齐段状态对账、多网段/链路与 OpenLAN provider | P2 |
 
 **验收**：一次调用得到 `1 client + 1 server + isolated network`，两台互通、按名可达、删除无残留；CI 无需接触宿主机网络命令。
 
@@ -210,8 +210,8 @@
 
 | 编号 | 能力 | 现状 | 缺口/建议 | 优先级 |
 | --- | --- | --- | --- | --- |
-| PS-4a | Phase B 单节点多成员 | 未开始；`members>1` → 422 | `members[]/networks[]/links[]`、单节点多成员编排、静态 IPAM、连通性校验、拓扑详情、失败补偿 | P1 |
-| PS-4b | Phase C 跨节点 | 未开始；依赖 PS-1/PS-3 | 跨节点放置 + `vxlan-mesh` provider + `/node/topology/segments` + `partial/unknown` + drain 排除；VNI 账本/回收 | P2 |
+| PS-4a | Phase B 单节点多成员 | B1 已实现（2026-12-16）：`members[]` 创建/删除/克隆、失败清理；Phase C 的 VXLAN 网络/静态 IPAM 已落地；`links[]`/多 `networks[]` 未实现 | 补齐多网络/链路、拓扑在线校验（ping/SSH）和拓扑详情 | P1 |
+| PS-4b | Phase C 跨节点 | 已实现（2026-12-17）：PolarStar Create Network VXLAN、模板选择网络、环境模板解析与静态 IP 分配、显式 remote + `nolearning`、显式跨节点放置、`partial/unknown`、drain 排除、VNI/IPAM 分配/回收；未做 provider 配置切换、节点段状态轮询对账、集群事件 | 补齐段状态对账/漂移修复、放置打分与目录预检、集群事件 | P2 |
 | PS-4c | Phase D/Provider | 未开始；无 OpenLAN 代码 | OpenLAN provider 插件、镜像/密钥预热、集群事件/任务持久化增强、多 manager/HA | P2 |
 
 ### 3.5 目录与凭据分发（P1）
@@ -308,7 +308,7 @@
 | 生命周期 | 持久、停止/挂起/恢复、空闲自动关机、连接即唤醒；不能按 TTL 删除 | TTL/janitor、批量回收、取消、失败补偿 | 同一状态机两种策略；先做 `persistent` 再上 janitor，避免误删开发环境 |
 | 访问与网络 | SSH/WebSSH + 稳定 DNS 名 + 端口映射持久化 + 浏览器 IDE/端口暴露 | SSH/端口映射 + 事件/webhook + 拓扑内互访 | 共用 SSH bundle 与 portmap；优先补 DNS 名与映射持久化 |
 | 持久化与快照 | 家目录持久化、快照/回滚、共享目录、OVA 导出 | 测试前打点、live/内存快照、证据包 | 共用 v1 快照 API；开发环境更依赖“恢复”，测试更依赖“取证” |
-| 项目与凭据 | deploy key 可复用/轮换以支持日常 `git pull`；dotfiles/凭据注入 | deploy key 一次性、clone 后清理、secret 轮换 | 当前 bootstrap 后删除 deploy key，开发环境需要“长期凭据”策略或短期 key 重取 |
+| 项目与凭据 | deploy key 可复用/轮换以支持日常 `git pull`；dotfiles/凭据注入 | deploy key 下发、secret 轮换与清理 | 当前 bootstrap 会把 deploy key 安装到登录用户 `~/.ssh` 并保留；缺少轮换、自动清理和长期凭据管理策略 |
 | 计算形态 | GPU/PCI/vGPU、nested（Docker/K8s）、Windows、热插拔 | GPU/Windows 测试目标、嵌套虚拟化 | 共用 hostdev/nested/镜像能力；按测试矩阵决定优先级 |
 | 隔离 | 每环境隔离网段、静态 IP/DNS、按需暴露端口 | 每测试隔离网络、Sandbox 多 VM 拓扑、跨节点 VXLAN | 共用 `network` 原语；AI 测试先要 Sandbox/拓扑 |
 | 多用户与配额 | 每用户环境数/CPU/内存配额、共享环境/协作者 | 租户隔离、批量配额、限流 | 共用项目/配额模型；当前只有 owner，无项目与配额 |

@@ -4,6 +4,9 @@ import {hideModal} from "../../lib/modal.js";
 import {Toast} from "../../lib/toast.js";
 import {SshInfoApi, PortMapApi} from "../../api/automationapi.js";
 
+const escapeHtml = (value) => $("<div>").text(value == null ? "" : String(value)).html();
+const shellQuote = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'";
+
 // SSH access modal for one guest: readiness, ssh command, WebSSH terminal and
 // userspace port mappings.
 export class SshInfoWid extends Widget {
@@ -65,6 +68,26 @@ export class SshInfoWid extends Widget {
         if (mappingRows === "") {
             mappingRows = `<tr><td colspan="4" class="text-center text-muted">${I18N.i("no port mappings")}</td></tr>`;
         }
+        const knownHosts = String(info.knownHosts || "").trim();
+        const fixCommand = this.hostKeyFixCommand(info);
+        const knownHostsBlock = knownHosts === "" ? "" : `
+            <div class="form-group mb-2">
+                <label class="col-form-label-sm">known_hosts</label>
+                <textarea id="sshKnownHosts" class="form-control form-control-sm" rows="3"
+                          readonly>${escapeHtml(knownHosts)}</textarea>
+                <div class="mt-1 d-flex flex-wrap">
+                    <button id="sshKnownHostsCopy" type="button" class="btn btn-outline-info btn-sm mr-2">
+                        <i class="bi bi-clipboard" aria-hidden="true"></i>${I18N.i("copy")}
+                    </button>
+                    ${fixCommand === "" ? "" : `<button id="sshHostKeyFix" type="button"
+                            class="btn btn-outline-warning btn-sm">
+                        <i class="bi bi-shield-exclamation" aria-hidden="true"></i>${I18N.i("copy host key fix")}
+                    </button>`}
+                </div>
+                ${fixCommand === "" ? "" : `<pre id="sshHostKeyFixCommand"
+                        class="mt-2 mb-0 small text-muted">${escapeHtml(fixCommand)}</pre>`}
+                <small class="form-text text-muted">${I18N.i("known hosts hint")}</small>
+            </div>`;
         const bindOptions = this.bindOptions(info);
         this.body().html(`
             <div class="card-body-hdl mb-2">
@@ -89,6 +112,7 @@ export class SshInfoWid extends Widget {
                 </div>
                 ${info.configSnippet ? `<pre class="mt-2 mb-0 small text-muted">${info.configSnippet}</pre>` : ""}
             </div>
+            ${knownHostsBlock}
             <div class="form-group mb-2">
                 <label class="col-form-label-sm">
                     ${I18N.i("ssh address")}
@@ -137,6 +161,8 @@ export class SshInfoWid extends Widget {
                 </div>
             </div>`);
         this.view.find("#sshCopy").off("click").on("click", () => this.copy());
+        this.view.find("#sshKnownHostsCopy").off("click").on("click", () => this.copyText(knownHosts));
+        this.view.find("#sshHostKeyFix").off("click").on("click", () => this.copyText(fixCommand));
         this.view.find("#sshOpen").off("click").on("click", () => this.openTerminal());
         this.view.find("#sshAddrSave").off("click").on("click", () => this.setAddress());
         this.view.find("#sshAddrClear").off("click").on("click", () => this.clearAddress());
@@ -175,16 +201,52 @@ export class SshInfoWid extends Widget {
             return;
         }
         input.select();
+        this.copyText(input.value);
+    }
+
+    copyText(value) {
         try {
             if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(input.value);
+                navigator.clipboard.writeText(String(value || ""));
             } else {
+                const area = document.createElement("textarea");
+                area.value = String(value || "");
+                area.style.position = "fixed";
+                area.style.opacity = "0";
+                document.body.appendChild(area);
+                area.select();
                 document.execCommand("copy");
+                area.remove();
             }
             Toast.show("success", I18N.i("copied"));
         } catch (e) {
             Toast.show("warning", I18N.i("copy failed"));
         }
+    }
+
+    // knownHostsHost is the known_hosts host field for the endpoint a client
+    // dials. OpenSSH brackets the host only when the port is not 22.
+    knownHostsHost(info) {
+        const host = String((info.host || info.ip) || "").trim();
+        if (!host) {
+            return "";
+        }
+        const port = parseInt(info.port, 10) || 22;
+        return port === 22 ? host : `[${host}]:${port}`;
+    }
+
+    // hostKeyFixCommand repairs a stale known_hosts entry: ssh-keygen -R drops
+    // the old keys for the endpoint and the current keys the guest offers are
+    // appended, so a rebuilt guest at a reused address reconnects without the
+    // host-key-changed warning.
+    hostKeyFixCommand(info) {
+        const target = this.knownHostsHost(info);
+        const lines = String((info && info.knownHosts) || "").trim().split("\n").filter(Boolean);
+        if (!target || lines.length === 0) {
+            return "";
+        }
+        const keys = lines.map((line) => shellQuote(line)).join(" ");
+        return `ssh-keygen -R ${shellQuote(target)} && printf '%s\\n' ${keys} >> ~/.ssh/known_hosts`;
     }
 
     openTerminal() {

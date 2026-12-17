@@ -24,7 +24,10 @@ func TestInstance2XMLCpuMode(t *testing.T) {
 				CpuMode: tc.mode,
 			}
 			var created []string
-			dom, err := Instance2XML(conf, t.TempDir(), &created)
+			if err := prepareGuestPlatform(conf, schema.ArchX86); err != nil {
+				t.Fatal(err)
+			}
+			dom, err := buildInstanceXML(conf, t.TempDir(), &created)
 			if err != nil {
 				t.Fatal(err)
 			}

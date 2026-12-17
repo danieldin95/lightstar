@@ -12,13 +12,13 @@ var (
 	PciDomain       = "0x00"
 	PciDiskBus      = "0x01"
 	PciInterfaceBus = "0x02"
-	PciFunc         = "0x00"
+	PciFunc         = "0x0"
 )
 
 type DomainXML struct {
 	XMLName  xml.Name    `xml:"domain" json:"-"`
-	Id       string      `xml:"id,attr" json:"id"`
-	Type     string      `xml:"type,attr" json:"type"` // kvm
+	Id       string      `xml:"id,attr,omitempty" json:"id"`
+	Type     string      `xml:"type,attr" json:"type"` // kvm or qemu
 	Name     string      `xml:"name" json:"name"`
 	UUID     string      `xml:"uuid" json:"uuid"`
 	OS       OSXML       `xml:"os" json:"os"`
@@ -35,6 +35,7 @@ type CPUXML struct {
 	Mode    string   `xml:"mode,attr,omitempty" json:"mode"`   // host-model, host-passthrough
 	Check   string   `xml:"check,attr,omitempty" json:"check"` // partial, full
 	Match   string   `xml:"match,attr,omitempty" json:"match"` // exact
+	Model   string   `xml:"model,omitempty" json:"model,omitempty"`
 }
 
 func NewDomainXMLFromDom(dom *Domain, secure bool) *DomainXML {
@@ -81,6 +82,11 @@ type FeaturesXML struct {
 	Acpi    *ACPIXML `xml:"acpi,omitempty" json:"acpi"`
 	Apic    *APICXML `xml:"apic,omitempty" json:"apic"`
 	Pae     *PaeXML  `xml:"pae,omitempty" json:"pae"`
+	GIC     *GICXML  `xml:"gic,omitempty" json:"gic,omitempty"`
+}
+
+type GICXML struct {
+	Version string `xml:"version,attr" json:"version"`
 }
 
 type ACPIXML struct {
@@ -112,6 +118,8 @@ type CurMemXML struct {
 
 type OSXML struct {
 	XMLName  xml.Name      `xml:"os" json:"-"`
+	Firmware string        `xml:"firmware,attr,omitempty" json:"firmware,omitempty"`
+	NVRAM    string        `xml:"nvram,omitempty" json:"nvram,omitempty"`
 	Type     OSTypeXML     `xml:"type" json:"type"`
 	Boot     []OSBootXML   `xml:"boot" json:"boot"` //<bootmenu enable='yes'/>
 	BootMenu OSBootMenuXML `xml:"bootmenu" json:"bootmenu"`
@@ -119,8 +127,8 @@ type OSXML struct {
 
 type OSTypeXML struct {
 	XMLName xml.Name `xml:"type" json:"-"`
-	Arch    string   `xml:"arch,attr" json:"arch"` // x86_64
-	Machine string   `xml:"machine,attr" json:"machine"`
+	Arch    string   `xml:"arch,attr" json:"arch"` // x86_64 or aarch64
+	Machine string   `xml:"machine,attr,omitempty" json:"machine"`
 	Value   string   `xml:",chardata" json:"value"` // hvm
 }
 
@@ -142,7 +150,7 @@ type DevicesXML struct {
 	HostDevs    []HostDevXML       `xml:"hostdev" json:"hostdev,omitempty"`
 	Controllers []ControllerXML    `xml:"controller" json:"controller"`
 	Inputs      []InputDeviceXML   `xml:"input" json:"input"`
-	Sound       SoundDeviceXML     `xml:"sound" json:"sound"`
+	Sound       *SoundDeviceXML    `xml:"sound,omitempty" json:"sound,omitempty"`
 	Video       VideoDeviceXML     `xml:"video" json:"video"`
 	Channels    []ChannelDeviceXML `xml:"channel" json:"channel"`
 	Serials     []SerialXML        `xml:"serial" json:"serial,omitempty"`
@@ -275,6 +283,16 @@ type InterfaceMacXML struct {
 	Address string   `xml:"address,attr,omitempty" json:"address"`
 }
 
+// Leave MAC and tap allocation to libvirt when creating an interface.
+// Empty mac and target elements are invalid in the domain schema.
+func (mac InterfaceMacXML) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	if mac.Address == "" {
+		return nil
+	}
+	type value InterfaceMacXML
+	return e.EncodeElement(value(mac), start)
+}
+
 type InterfaceSourceXML struct {
 	XMLName xml.Name    `xml:"source" json:"-"`
 	Type    string      `xml:"type,attr,omitempty" json:"type"`
@@ -301,6 +319,14 @@ type InterfaceTargetXML struct {
 	XMLName xml.Name `xml:"target" json:"-"`
 	Bus     string   `xml:"bus,attr,omitempty" json:"bus"`
 	Dev     string   `xml:"dev,attr,omitempty" json:"dev"`
+}
+
+func (target InterfaceTargetXML) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	if target.Dev == "" && target.Bus == "" {
+		return nil
+	}
+	type value InterfaceTargetXML
+	return e.EncodeElement(value(target), start)
 }
 
 type InterfaceVirPortXML struct {
@@ -367,6 +393,6 @@ type ChannelTargetXML struct {
 
 type ChannelSourceXML struct {
 	XMLName xml.Name `xml:"source" json:"-"`
-	Channel string   `xml:"channel,attr" json:"channel"`
+	Channel string   `xml:"channel,attr,omitempty" json:"channel"`
 	Mode    string   `xml:"mode,attr,omitempty" json:"mode,omitempty"`
 }

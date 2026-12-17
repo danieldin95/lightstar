@@ -28,7 +28,7 @@ type Node struct{}
 
 var nodeStartedAt = time.Now().Format(time.RFC3339)
 
-var nodeCapabilities = []string{"identity", "facts", "instances", "networks", "datastores", "environments", "automation", "actions"}
+var nodeCapabilities = []string{"identity", "facts", "instances", "networks", "datastores", "environments", "automation", "actions", "vxlan-mesh"}
 
 // SetNodeStartedAt lets the process record its real start time once at boot.
 func SetNodeStartedAt(value string) {
@@ -71,6 +71,8 @@ func (Node) Router(router *mux.Router) {
 	// Cluster-managed automation environments live under their own prefix so
 	// they cannot be confused with the read-only /node/environments view.
 	NodeAutomation{}.Router(router)
+	router.HandleFunc(segmentsPath, Node{}.TopologySegment).Methods("POST")
+	router.HandleFunc(segmentsPath+"/{vni}", Node{}.TopologySegment).Methods("GET", "DELETE", "PUT")
 }
 
 // nodeScopeAllowed accepts an administrator session or a service token that
@@ -197,6 +199,7 @@ func collectLocalFactsUncached() schema.NodeFacts {
 		Version:      schema.NewVersion(),
 		Capabilities: nodeCapabilities,
 		CPU: schema.NodeCPU{
+			Arch:    nodeCPUArch(hyper),
 			Model:   cpuModel,
 			Sockets: 1,
 			Cores:   int(hyper.CpuNum),

@@ -41,7 +41,7 @@ func fixtureToken(t *testing.T, name, owner string, scopes []string) (schema.Tok
 
 func sessionCookie(w *httptest.ResponseRecorder) *http.Cookie {
 	for _, cookie := range w.Result().Cookies() {
-		if cookie.Name == "token" && cookie.Value != "" {
+		if (cookie.Name == "token" || cookie.Name == "polarstar_token") && cookie.Value != "" {
 			return cookie
 		}
 	}

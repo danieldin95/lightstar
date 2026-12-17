@@ -22,7 +22,7 @@ export class TemplateInstantiateWid extends FormModalWid {
         const template = this.templateData || {};
         const networkSources = (template.interfaces || []).map((nic) => nic.source).filter(Boolean).join(", ");
         this.view.find("#instantiateSummary").text(
-            [template.image, template.defaultCpu ? `${template.defaultCpu} vCPU` : "",
+            [template.image, template.arch, template.defaultCpu ? `${template.defaultCpu} vCPU` : "",
              template.defaultMem ? Utils.memInG(template.defaultMem) : "",
              template.minDisk ? `${I18N.i("minimum disk")}: ${Utils.diskInG(template.minDisk)}` : "",
              template.defaultUser ? `${I18N.i("initial user")}: ${template.defaultUser}` : "",

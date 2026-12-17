@@ -238,6 +238,7 @@ func (c *commands) environment(args []string) int {
 			Command       string `json:"command"`
 			DirectCommand string `json:"directCommand"`
 			ConfigSnippet string `json:"configSnippet"`
+			KnownHosts    string `json:"knownHosts"`
 			WebSSH        string `json:"webssh"`
 		}
 		if err := json.Unmarshal(raw, &info); err != nil {
@@ -252,6 +253,10 @@ func (c *commands) environment(args []string) int {
 		if info.Command != "" {
 			fmt.Printf("ssh      %s\n", info.Command)
 		}
+		if info.ConfigSnippet != "" {
+			fmt.Printf("config   %s\n", info.ConfigSnippet)
+		}
+		printKnownHosts(info.KnownHosts)
 		if info.WebSSH != "" {
 			fmt.Printf("webssh   %s%s\n", c.client.Base, info.WebSSH)
 		}

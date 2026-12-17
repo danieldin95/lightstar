@@ -303,7 +303,7 @@ func (Catalog) ImagePreflight(w http.ResponseWriter, r *http.Request) {
 
 // ImageUpload streams a multipart "file" part into the datastore and registers
 // it as an image. Metadata travels in the query string (name, datastore, file,
-// osFamily, defaultUser, sha256) so the body stays a single streamed file.
+// arch, osFamily, defaultUser, sha256) so the body stays a single streamed file.
 func (Catalog) ImageUpload(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireScope(w, r, service.ScopeImageRW); !ok {
 		return
@@ -311,11 +311,16 @@ func (Catalog) ImageUpload(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	req := imageRequest{
 		Name:        strings.TrimSpace(query.Get("name")),
+		Arch:        query.Get("arch"),
 		Datastore:   strings.TrimSpace(query.Get("datastore")),
 		File:        strings.TrimSpace(query.Get("file")),
 		OsFamily:    strings.TrimSpace(query.Get("osFamily")),
 		DefaultUser: strings.TrimSpace(query.Get("defaultUser")),
 		Sha256:      strings.TrimSpace(query.Get("sha256")),
+	}
+	if _, err := schema.NormalizeArch(req.Arch); err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_arch", err.Error())
+		return
 	}
 	if req.Datastore == "" {
 		ErrorJson(w, http.StatusBadRequest, "invalid_file", "datastore is required")
@@ -434,6 +439,7 @@ func removeUploadTemp(file *os.File) {
 // imageDownloadRequest is the JSON body of POST /api/v1/image/download.
 type imageDownloadRequest struct {
 	Name        string `json:"name"`
+	Arch        string `json:"arch"`
 	URL         string `json:"url"`
 	Datastore   string `json:"datastore"`
 	File        string `json:"file"`
@@ -452,6 +458,10 @@ func (Catalog) ImageDownload(w http.ResponseWriter, r *http.Request) {
 	req := imageDownloadRequest{}
 	if err := GetData(r, &req); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	if _, err := schema.NormalizeArch(req.Arch); err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_arch", err.Error())
 		return
 	}
 	req.URL = strings.TrimSpace(req.URL)
@@ -583,6 +593,7 @@ func downloadImage(taskID string, req imageDownloadRequest, target string) {
 	}
 	image, status, code, err := registerImage(imageRequest{
 		Name:        req.Name,
+		Arch:        req.Arch,
 		Datastore:   req.Datastore,
 		File:        req.File,
 		OsFamily:    req.OsFamily,

@@ -7,8 +7,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/danieldin95/lightstar/pkg/schema"
 	"gopkg.in/yaml.v2"
 )
+
+// TestMain keeps the default post-create runner from installing the Codex CLI
+// or invoking Codex on the machine running the tests. Individual tests
+// re-enable the step they cover.
+func TestMain(m *testing.M) {
+	os.Setenv("LIGHTSTAR_HARNESS_INSTALL", "0")
+	os.Setenv("LIGHTSTAR_ANALYZE", "0")
+	os.Exit(m.Run())
+}
 
 // flatten joins every scalar of a decoded YAML document so assertions are not
 // affected by the YAML style chosen for quoting.
@@ -57,7 +67,7 @@ func TestUserDataIncludesDeployKeyAndClone(t *testing.T) {
 	for _, want := range []string{
 		"lightstar_deploy_key", "0600", "git@github.com:acme/app.git",
 		"--branch", "main", "make setup", "known_hosts",
-		"StrictHostKeyChecking=yes", "trap", "rm -f", "/home/ubuntu/.ssh/lightstar_deploy_key",
+		"StrictHostKeyChecking=yes", "trap", "rm -f", "/var/lib/lightstar-bootstrap/deploy_key",
 		DefaultLogPath, ConsoleMarker + " start", "mark clone running", "mark post-create running",
 		"/dev/ttyS0", "while IFS= read -r line", "2>/dev/null || true", ">/dev/null", StagingDir,
 	} {
@@ -65,10 +75,46 @@ func TestUserDataIncludesDeployKeyAndClone(t *testing.T) {
 			t.Fatalf("user-data missing %q:\n%s", want, flat)
 		}
 	}
+	// The installed key stays under ~/.ssh; only its staging copy is removed.
+	hasStagingCleanup := false
+	for _, line := range strings.Split(flat, "\n") {
+		if strings.Contains(line, "rm -f") && strings.Contains(line, "/home/ubuntu/.ssh/lightstar_deploy_key") {
+			t.Fatalf("bootstrap removes the installed deploy key:\n%s", line)
+		}
+		if strings.Contains(line, "rm -f") && strings.Contains(line, "/var/lib/lightstar-bootstrap/deploy_key") {
+			hasStagingCleanup = true
+		}
+	}
+	if !hasStagingCleanup {
+		t.Fatalf("bootstrap does not clean the staged deploy key:\n%s", flat)
+	}
 	// cloud-init writes these files before it creates the login user on stock
 	// cloud images, so write_files must not name that user as the owner.
 	if strings.Contains(string(data), "owner:") {
 		t.Fatalf("write_files must not set owner:\n%s", data)
+	}
+}
+
+func TestUserDataRootHome(t *testing.T) {
+	data, err := UserData(Config{
+		User:       "root",
+		RepoURL:    "https://github.com/acme/app.git",
+		DeployKey:  "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n-----END OPENSSH PRIVATE KEY-----",
+		KnownHosts: "github.com ssh-ed25519 AAAA",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := flatten(t, data)
+	for _, want := range []string{
+		"/root/.ssh/lightstar_deploy_key", "/root/repo", "/root/.ssh/known_hosts",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("root user-data missing %q:\n%s", want, flat)
+		}
+	}
+	if strings.Contains(flat, "/home/root") {
+		t.Fatalf("root user-data uses /home/root:\n%s", flat)
 	}
 }
 
@@ -262,7 +308,7 @@ func TestUserDataMultilinePostCommands(t *testing.T) {
 			shim := `install() { return 0; }
 mv() { return 0; }
 su() { case "$4" in *"git clone"*) return 0;; *) /bin/sh -c "$4";; esac; }
-rm() { printf '%s\n' "$2" > "$POST_TEST_CLEANUP"; }
+rm() { printf '%s\n' "$@" > "$POST_TEST_CLEANUP"; }
 `
 			command := config.Commands[0]
 			cmd := exec.Command(command[0], command[1], shim+command[2])
@@ -303,8 +349,23 @@ rm() { printf '%s\n' "$2" > "$POST_TEST_CLEANUP"; }
 				t.Fatalf("result = %q, %v; want %q", result, readErr, tc.want)
 			}
 			removed, err := os.ReadFile(cleanup)
-			if err != nil || strings.TrimSpace(string(removed)) != "/home/ubuntu/.ssh/lightstar_deploy_key" {
-				t.Fatalf("temporary deploy key was not cleaned up: %q, %v", removed, err)
+			if err != nil {
+				t.Fatalf("cleanup paths were not recorded: %v", err)
+			}
+			fields := strings.Fields(string(removed))
+			contains := func(want string) bool {
+				for _, field := range fields {
+					if field == want {
+						return true
+					}
+				}
+				return false
+			}
+			if !contains("/var/lib/lightstar-bootstrap/deploy_key") {
+				t.Fatalf("staged deploy key was not cleaned up: %q", removed)
+			}
+			if contains("/home/ubuntu/.ssh/lightstar_deploy_key") {
+				t.Fatalf("installed deploy key must stay under ~/.ssh: %q", removed)
 			}
 		})
 	}
@@ -1042,5 +1103,813 @@ func TestPreflightWithBranches(t *testing.T) {
 	joined := strings.Join(gotArgs, " ")
 	if joined != "ls-remote --heads https://example.com/repo.git" {
 		t.Fatalf("args = %v", gotArgs)
+	}
+}
+
+// TestDefaultPostCreateHarnessRunsBeforeAutoScripts checks the default runner
+// installs the Codex CLI with the official installer before it starts the
+// project's auto scripts.
+func TestDefaultPostCreateHarnessRunsBeforeAutoScripts(t *testing.T) {
+	call := strings.LastIndex(DefaultPostCreate, "install_harness")
+	prepare := strings.Index(DefaultPostCreate, `say "step 1/3: prepare"`)
+	if call < 0 || prepare < 0 || call > prepare {
+		t.Fatalf("install_harness call = %d, prepare = %d", call, prepare)
+	}
+	for _, want := range []string{
+		"curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+		"harness: codex installed",
+	} {
+		if !strings.Contains(DefaultPostCreate, want) {
+			t.Fatalf("default post-create missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{
+		"npm install", "nodesource", "@openai/codex", "@deepseek-ai/dsh", "harness_install_node",
+	} {
+		if strings.Contains(DefaultPostCreate, unwanted) {
+			t.Fatalf("default post-create still references %q; Codex uses the official installer", unwanted)
+		}
+	}
+}
+
+// defaultPostCreateRun is one default post-create runner execution.
+type defaultPostCreateRun struct {
+	Output string
+	Log    string
+	Repo   string
+	Err    error
+}
+
+// runDefaultPostCreateProject runs the default post-create runner against a
+// temporary project. Extra auto scripts override the default passing case
+// script. Shims are placed first on PATH.
+func runDefaultPostCreateProject(t *testing.T, env, shims, scripts map[string]string) defaultPostCreateRun {
+	t.Helper()
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	auto := filepath.Join(repo, ".star", "auto")
+	bin := filepath.Join(dir, "bin")
+	for _, p := range []string{auto, bin} {
+		if err := os.MkdirAll(p, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(dir, name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(bin, "timeout", "#!/bin/sh\nshift\nexec \"$@\"\n")
+	for name, body := range shims {
+		write(bin, name, body)
+	}
+	write(auto, "30-case.sh", "#!/bin/sh\necho case-ran\n")
+	for name, body := range scripts {
+		write(auto, name, body)
+	}
+	logPath := filepath.Join(dir, "star-auto.log")
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("AUTO", "")
+	t.Setenv("LIGHTSTAR_JOB", "test-auto")
+	t.Setenv("LIGHTSTAR_LOG", logPath)
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	scriptPath := filepath.Join(dir, "post-create.sh")
+	if err := os.WriteFile(scriptPath, []byte(DefaultPostCreate), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", scriptPath)
+	cmd.Dir = repo
+	out, err := cmd.CombinedOutput()
+	logText, readErr := os.ReadFile(logPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	return defaultPostCreateRun{Output: string(out), Log: string(logText), Repo: repo, Err: err}
+}
+
+// runDefaultPostCreate runs the default post-create runner and fails the test
+// when the runner exits non-zero.
+func runDefaultPostCreate(t *testing.T, env, shims map[string]string) (string, string) {
+	t.Helper()
+	run := runDefaultPostCreateProject(t, env, shims, nil)
+	if run.Err != nil {
+		t.Fatalf("post-create runner: %v\n%s", run.Err, run.Output)
+	}
+	return run.Output, run.Log
+}
+
+func TestDefaultPostCreateHarnessWarnsAndContinues(t *testing.T) {
+	out, _ := runDefaultPostCreate(t, map[string]string{
+		"LIGHTSTAR_HARNESS_INSTALL": "1",
+		"HOME":                      t.TempDir(),
+	}, map[string]string{
+		"sudo": "#!/bin/sh\nexit 127\n",
+		"curl": "#!/bin/sh\nexit 1\n",
+	})
+	for _, want := range []string{"warn: harness:", "case-ran", "test-auto_RESULT rc=0"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestDefaultPostCreateHarnessCanBeSkipped(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "curl-called")
+	out, _ := runDefaultPostCreate(t, map[string]string{
+		"LIGHTSTAR_HARNESS_INSTALL": "0",
+	}, map[string]string{
+		"curl": "#!/bin/sh\necho called > '" + marker + "'\nexit 1\n",
+	})
+	if !strings.Contains(out, "harness: installation skipped") {
+		t.Fatalf("skip message missing:\n%s", out)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("curl was invoked while the harness step was disabled: %v", err)
+	}
+}
+
+func TestDefaultPostCreateHarnessInstallsWithCurl(t *testing.T) {
+	home := t.TempDir()
+	argsFile := filepath.Join(t.TempDir(), "curl-args")
+	npmMarker := filepath.Join(t.TempDir(), "npm-called")
+	configPath := filepath.Join(home, ".codex", "config.toml")
+	configBefore := "model = \"deepseek-flash\"\n"
+	if err := os.MkdirAll(filepath.Dir(configPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte(configBefore), 0600); err != nil {
+		t.Fatal(err)
+	}
+	curlShim := `#!/bin/sh
+printf '%s\n' "$*" >> '` + argsFile + `'
+cat <<'LIGHTSTAR_CODEX_INSTALLER'
+mkdir -p "$HOME/.local/bin"
+printf '%s\n' '#!/bin/sh' 'exit 0' > "$HOME/.local/bin/codex"
+chmod +x "$HOME/.local/bin/codex"
+LIGHTSTAR_CODEX_INSTALLER
+`
+	out, _ := runDefaultPostCreate(t, map[string]string{
+		"LIGHTSTAR_HARNESS_INSTALL": "1",
+		"HOME":                      home,
+	}, map[string]string{
+		"curl": curlShim,
+		"npm":  "#!/bin/sh\necho called > '" + npmMarker + "'\nexit 1\n",
+	})
+	if !strings.Contains(out, "harness: codex installed") {
+		t.Fatalf("install message missing:\n%s", out)
+	}
+	if strings.Contains(out, "harness: dsh installed") {
+		t.Fatalf("dsh must not be installed:\n%s", out)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("curl was not invoked: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(args)); got != "-fsSL https://chatgpt.com/codex/install.sh" {
+		t.Fatalf("curl args = %q, want the official installer", got)
+	}
+	codex := filepath.Join(home, ".local", "bin", "codex")
+	if _, err := os.Stat(codex); err != nil {
+		t.Fatalf("installer did not produce %s: %v\n%s", codex, err, out)
+	}
+	if _, err := os.Stat(npmMarker); !os.IsNotExist(err) {
+		t.Fatalf("npm was invoked by the Codex installer path: %v", err)
+	}
+	configAfter, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("config.toml was removed by the harness install: %v", err)
+	}
+	if string(configAfter) != configBefore {
+		t.Fatalf("config.toml changed during harness install: %q", configAfter)
+	}
+}
+
+func TestUserDataCatalogAuth(t *testing.T) {
+	codexAuth := `{"auth_mode":"chatgpt","tokens":{"access_token":"sk-codex-test"}}`
+	deepSeekKey := "sk-deepseek-test"
+	data, err := UserData(Config{
+		User: "dev", RepoURL: "https://example.com/repo.git",
+		ActiveAuth:              schema.AuthProviderDeepSeek,
+		CodexAuth:               codexAuth,
+		DeepSeekKey:             deepSeekKey,
+		DeepSeekBaseURL:         "https://ds.example/v1",
+		DeepSeekModel:           "deepseek-v4-pro",
+		DeepSeekReasoningEffort: "max",
+		CodexLBToken:            "sk-clb-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := flatten(t, data)
+	for _, want := range []string{
+		"/var/lib/lightstar-bootstrap/codex_config.toml",
+		"/var/lib/lightstar-bootstrap/codex_models.json",
+		"/home/dev/.codex/config.toml",
+		"/home/dev/.codex/models.json",
+		deepSeekKey,
+		`[model_providers.deepseek]`,
+		`experimental_bearer_token = "sk-deepseek-test"`,
+		`model = "deepseek-v4-pro"`,
+		`model_reasoning_effort = "max"`,
+		`base_url = "https://ds.example/v1"`,
+		`model_provider = "deepseek"`,
+		`model_catalog_json = "~/.codex/models.json"`,
+		codexConfigMarker,
+		`"deepseek-flash"`, `"deepseek-v4-pro"`,
+		`/home/dev/.codex/.lightstar-auth.managed`,
+	} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("user-data missing %q:\n%s", want, flat)
+		}
+	}
+	if strings.Contains(flat, "codex_auth.json") ||
+		strings.Contains(flat, "sk-codex-test") ||
+		strings.Contains(flat, "sk-clb-test") {
+		t.Fatalf("user-data staged an inactive provider:\n%s", flat)
+	}
+	if strings.Contains(flat, ".dsh") {
+		t.Fatalf("user-data still references dsh:\n%s", flat)
+	}
+	var config struct {
+		Commands [][]string `yaml:"runcmd"`
+	}
+	if err := yaml.Unmarshal([]byte(data), &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Commands) != 1 || len(config.Commands[0]) != 3 {
+		t.Fatalf("runcmd = %+v", config.Commands)
+	}
+	script := config.Commands[0][2]
+	// The bootstrap script only moves the staged files into home; it must not
+	// embed the credentials themselves (the script is kept on disk in the guest).
+	for _, secret := range []string{"sk-codex-test", "sk-deepseek-test", "sk-clb-test"} {
+		if strings.Contains(script, secret) {
+			t.Fatalf("bootstrap script embeds secret %q:\n%s", secret, script)
+		}
+	}
+	for _, want := range []string{
+		"/home/dev/.codex/auth.json", "/home/dev/.codex/config.toml",
+		"/home/dev/.codex/models.json",
+		"/home/dev/.codex/.lightstar-auth.managed",
+		"install -d -m 0700 -o dev -g dev",
+		"rm -f '/home/dev/.codex/config.toml' '/home/dev/.codex/models.json'",
+		"rm -f '/home/dev/.codex/auth.json' '/home/dev/.codex/.lightstar-auth.managed'",
+		"rm -f", "codex_config.toml", "codex_models.json",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("bootstrap script missing %q:\n%s", want, script)
+		}
+	}
+}
+
+func TestRerunCommandStagesCatalogAuth(t *testing.T) {
+	command, err := RerunCommand(Config{
+		User: "dev", RepoURL: "https://example.com/repo.git", RepoPath: "/home/dev/repo",
+		PostCreate:              "echo done",
+		ActiveAuth:              schema.AuthProviderDeepSeek,
+		CodexAuth:               `{"OPENAI_API_KEY":"sk-codex-test"}`,
+		DeepSeekKey:             "sk-deepseek-test",
+		DeepSeekBaseURL:         "https://ds.example/v1",
+		DeepSeekModel:           "deepseek-v4-pro",
+		DeepSeekReasoningEffort: "max",
+		CodexLBToken:            "sk-clb-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"cat > '/var/lib/lightstar-bootstrap/codex_config.toml' <<'LIGHTSTAR_CODEX_CONFIG'",
+		"cat > '/var/lib/lightstar-bootstrap/codex_models.json' <<'LIGHTSTAR_CODEX_MODELS'",
+		"sk-deepseek-test",
+		`[model_providers.deepseek]`, `experimental_bearer_token = "sk-deepseek-test"`,
+		`model_reasoning_effort = "max"`,
+		`model_catalog_json = "~/.codex/models.json"`, `"deepseek-flash"`,
+		`base_url = "https://ds.example/v1"`,
+	} {
+		if !strings.Contains(command, want) {
+			t.Fatalf("rerun command missing %q:\n%s", want, command)
+		}
+	}
+	for _, unwanted := range []string{"codex_auth.json", "sk-codex-test", "sk-clb-test"} {
+		if strings.Contains(command, unwanted) {
+			t.Fatalf("rerun command staged inactive provider %q:\n%s", unwanted, command)
+		}
+	}
+	if strings.Contains(command, "deepseek_credentials.yaml") {
+		t.Fatalf("rerun command still stages the dsh credentials file:\n%s", command)
+	}
+}
+
+func TestDefaultPostCreateRunsCodexAnalysisAfterCase(t *testing.T) {
+	work := t.TempDir()
+	caseMarker := filepath.Join(work, "case-finished")
+	promptFile := filepath.Join(work, "prompt.txt")
+	argsFile := filepath.Join(work, "args.txt")
+	bootLog := filepath.Join(work, "bootstrap.log")
+	aiLog := filepath.Join(work, "ai.log")
+	if err := os.WriteFile(bootLog, []byte("== star-bootstrap start\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	shim := "#!/bin/sh\nout=\"\"\nprev=\"\"\nfor a in \"$@\"; do\n" +
+		"  if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n  prev=\"$a\"\ndone\n" +
+		"printf '%s\\n' \"$*\" > '" + argsFile + "'\n" +
+		"cat > '" + promptFile + "'\n" +
+		"if [ ! -f '" + caseMarker + "' ]; then exit 9; fi\n" +
+		"if [ -n \"$out\" ]; then printf '# AI report\\n\\nAGREE\\n' > \"$out\"; fi\n" +
+		"exit 0\n"
+	caseScript := "#!/bin/sh\necho case-ran\nprintf done > '" + caseMarker + "'\n"
+	run := runDefaultPostCreateProject(t,
+		map[string]string{
+			"LIGHTSTAR_ANALYZE":         "1",
+			"LIGHTSTAR_HARNESS_INSTALL": "0",
+			"LIGHTSTAR_BOOTSTRAP_LOG":   bootLog,
+			"LIGHTSTAR_AI_LOG":          aiLog,
+		},
+		map[string]string{"codex": shim},
+		map[string]string{"30-case.sh": caseScript},
+	)
+	if run.Err != nil {
+		t.Fatalf("runner: %v\n%s", run.Err, run.Output)
+	}
+	report := filepath.Join(run.Repo, ".star", "ai-report.md")
+	content, err := os.ReadFile(report)
+	if err != nil {
+		t.Fatalf("report not written: %v\n%s", err, run.Output)
+	}
+	if !strings.Contains(string(content), "AGREE") {
+		t.Fatalf("report content = %q", content)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("codex args not recorded: %v", err)
+	}
+	for _, want := range []string{
+		"--dangerously-bypass-approvals-and-sandbox",
+		"--skip-git-repo-check", "-o " + report, "-C " + run.Repo,
+	} {
+		if !strings.Contains(string(args), want) {
+			t.Fatalf("codex args missing %q: %s", want, args)
+		}
+	}
+	prompt, err := os.ReadFile(promptFile)
+	if err != nil {
+		t.Fatalf("codex prompt not recorded: %v", err)
+	}
+	for _, want := range []string{
+		"case_exit_code: 0", "job: test-auto",
+		"report_path: " + report, "bootstrap_log: " + bootLog,
+	} {
+		if !strings.Contains(string(prompt), want) {
+			t.Fatalf("codex prompt missing %q: %s", want, prompt)
+		}
+	}
+	caseIdx := strings.Index(run.Output, "case-ran")
+	aiIdx := strings.Index(run.Output, "ai: verifying the test conclusion")
+	if caseIdx < 0 || aiIdx < 0 || caseIdx > aiIdx {
+		t.Fatalf("analysis did not run after the case stage:\n%s", run.Output)
+	}
+}
+
+func TestDefaultPostCreateAnalysisFailureOnlyWarns(t *testing.T) {
+	work := t.TempDir()
+	bootLog := filepath.Join(work, "bootstrap.log")
+	run := runDefaultPostCreateProject(t, map[string]string{
+		"LIGHTSTAR_ANALYZE":         "1",
+		"LIGHTSTAR_HARNESS_INSTALL": "0",
+		"LIGHTSTAR_BOOTSTRAP_LOG":   bootLog,
+		"LIGHTSTAR_AI_LOG":          filepath.Join(work, "ai.log"),
+	}, map[string]string{
+		"codex": "#!/bin/sh\ncat >/dev/null\nexit 1\n",
+	}, nil)
+	if run.Err != nil {
+		t.Fatalf("analysis failure changed the runner exit: %v\n%s", run.Err, run.Output)
+	}
+	for _, want := range []string{
+		"case-ran", "test-auto_RESULT rc=0",
+		"warn: ai: codex analysis failed rc=1",
+	} {
+		if !strings.Contains(run.Output, want) {
+			t.Fatalf("output missing %q:\n%s", want, run.Output)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(run.Repo, ".star", "ai-report.md")); !os.IsNotExist(err) {
+		t.Fatalf("report exists after failed analysis: %v", err)
+	}
+}
+
+func TestDefaultPostCreateAnalysisCanBeDisabled(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "codex-called")
+	shim := "#!/bin/sh\nprintf called > '" + marker + "'\ncat >/dev/null\nexit 0\n"
+	run := runDefaultPostCreateProject(t, map[string]string{
+		"LIGHTSTAR_ANALYZE":         "0",
+		"LIGHTSTAR_HARNESS_INSTALL": "0",
+	}, map[string]string{"codex": shim}, nil)
+	if run.Err != nil {
+		t.Fatalf("runner: %v\n%s", run.Err, run.Output)
+	}
+	if !strings.Contains(run.Output, "ai: analysis skipped") {
+		t.Fatalf("skip message missing:\n%s", run.Output)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("codex was called while analysis was disabled: %v", err)
+	}
+}
+
+func TestDefaultPostCreateAnalysisWaitsForTests(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "codex-called")
+	shim := "#!/bin/sh\nprintf called > '" + marker + "'\ncat >/dev/null\nexit 0\n"
+	run := runDefaultPostCreateProject(t, map[string]string{
+		"LIGHTSTAR_ANALYZE":         "1",
+		"LIGHTSTAR_HARNESS_INSTALL": "0",
+	}, map[string]string{
+		"codex": shim,
+		"sudo":  "#!/bin/sh\nexit 127\n",
+	}, map[string]string{
+		"10-prepare.sh": "#!/bin/sh\necho prepare-failed\nexit 2\n",
+	})
+	if run.Err == nil {
+		t.Fatalf("prepare failure returned success:\n%s", run.Output)
+	}
+	if strings.Contains(run.Output, "ai: verifying the test conclusion") {
+		t.Fatalf("analysis ran when the case stage never started:\n%s", run.Output)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("codex was called before the tests ran: %v", err)
+	}
+}
+
+func TestCodexDeepSeekConfig(t *testing.T) {
+	config := codexDeepSeekConfig("sk-deepseek-test", schema.DefaultDeepSeekBaseURL, schema.DefaultDeepSeekModel, schema.DefaultReasoningEffort)
+	for _, want := range []string{
+		`model = "deepseek-flash"`,
+		`model_provider = "deepseek"`,
+		`model_catalog_json = "~/.codex/models.json"`,
+		`[model_providers.deepseek]`,
+		`base_url = "https://api.deepseek.com/"`,
+		`wire_api = "responses"`,
+		`experimental_bearer_token = "sk-deepseek-test"`,
+		codexConfigMarker,
+	} {
+		if !strings.Contains(config, want) {
+			t.Fatalf("config missing %q:\n%s", want, config)
+		}
+	}
+	// Forcing API login would log out the synchronized Codex ChatGPT auth.json.
+	if strings.Contains(config, "forced_login_method") {
+		t.Fatalf("config must not force api login:\n%s", config)
+	}
+	for _, slug := range []string{"deepseek-flash", "deepseek-v4-pro"} {
+		if !strings.Contains(codexDeepSeekModels, `"`+slug+`"`) {
+			t.Fatalf("embedded model catalog missing %q", slug)
+		}
+	}
+	custom := codexDeepSeekConfig("sk-deepseek-test", "https://ds.example/v1", "deepseek-v4-pro", "max")
+	for _, want := range []string{
+		`base_url = "https://ds.example/v1"`,
+		`model = "deepseek-v4-pro"`,
+		`model_reasoning_effort = "max"`,
+	} {
+		if !strings.Contains(custom, want) {
+			t.Fatalf("custom DeepSeek setting %q was not used:\n%s", want, custom)
+		}
+	}
+}
+
+func TestCodexLBConfig(t *testing.T) {
+	config := codexLBConfig("sk-clb-test", schema.DefaultCodexLBBaseURL, schema.DefaultCodexLBModel, schema.DefaultReasoningEffort)
+	for _, want := range []string{
+		`model = "gpt-6.3-astra"`,
+		`model_reasoning_effort = "high"`,
+		`model_provider = "codex-lb"`,
+		`[model_providers.codex-lb]`,
+		`name = "openai"`,
+		`base_url = "http://codex.easystack.cn:2455/backend-api/codex"`,
+		`wire_api = "responses"`,
+		`supports_websockets = true`,
+		`supports_standalone_web_search = true`,
+		`requires_openai_auth = false`,
+		`experimental_bearer_token = "sk-clb-test"`,
+		codexConfigMarker,
+	} {
+		if !strings.Contains(config, want) {
+			t.Fatalf("config missing %q:\n%s", want, config)
+		}
+	}
+	custom := codexLBConfig("sk-clb-test", "http://clb.example/backend-api/codex", "gpt-6.2-sol", "xhigh")
+	for _, want := range []string{
+		`base_url = "http://clb.example/backend-api/codex"`,
+		`model = "gpt-6.2-sol"`,
+		`model_reasoning_effort = "xhigh"`,
+	} {
+		if !strings.Contains(custom, want) {
+			t.Fatalf("custom codex-lb setting %q was not used:\n%s", want, custom)
+		}
+	}
+}
+
+func TestCodexManagedCleanup(t *testing.T) {
+	cases := []struct {
+		name        string
+		config      string
+		matchLegacy bool
+		keepConfig  bool
+		keepModels  bool
+	}{
+		{
+			name:   "marked config",
+			config: codexConfigMarker + "\nmodel_provider = \"deepseek\"\n",
+		},
+		{
+			name: "legacy DeepSeek config when switching",
+			config: "model = \"deepseek-flash\"\nmodel_provider = \"deepseek\"\n" +
+				"base_url = \"https://api.deepseek.com/\"\n",
+			matchLegacy: true,
+		},
+		{
+			name: "legacy codex-lb config when switching",
+			config: "model = \"gpt-6.3-astra\"\n[model_providers.codex-lb]\n" +
+				"base_url = \"http://codex.easystack.cn:2455/backend-api/codex\"\n",
+			matchLegacy: true,
+		},
+		{
+			name: "legacy config left when no method is selected",
+			config: "model = \"deepseek-flash\"\nmodel_provider = \"deepseek\"\n" +
+				"base_url = \"https://api.deepseek.com/\"\n",
+			keepConfig: true,
+			keepModels: true,
+		},
+		{
+			name:        "user-managed config when switching",
+			config:      "model = \"o3\"\n# user settings\n",
+			matchLegacy: true,
+			keepConfig:  true,
+			keepModels:  true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			config := filepath.Join(dir, "config.toml")
+			models := filepath.Join(dir, "models.json")
+			if err := os.WriteFile(config, []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(models, []byte("{}"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", "-c", "set -eu\n"+codexManagedCleanupCommand(config, models, tc.matchLegacy))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("cleanup command failed: %v\n%s", err, out)
+			}
+			_, configErr := os.Stat(config)
+			if (configErr == nil) != tc.keepConfig {
+				t.Fatalf("config kept = %v, want %v (err=%v)", configErr == nil, tc.keepConfig, configErr)
+			}
+			_, modelsErr := os.Stat(models)
+			if (modelsErr == nil) != tc.keepModels {
+				t.Fatalf("models kept = %v, want %v (err=%v)", modelsErr == nil, tc.keepModels, modelsErr)
+			}
+		})
+	}
+}
+
+func TestUserDataCodexAuthCleansManagedBackend(t *testing.T) {
+	data, err := UserData(Config{
+		User: "dev", RepoURL: "https://example.com/repo.git",
+		CodexAuth: `{"auth_mode":"chatgpt","tokens":{}}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := flatten(t, data)
+	if strings.Contains(flat, "codex_models.json") ||
+		strings.Contains(flat, "[model_providers.deepseek]") {
+		t.Fatalf("auth.json mode staged a model backend:\n%s", flat)
+	}
+	for _, want := range []string{
+		"/var/lib/lightstar-bootstrap/codex_auth.json",
+		"/var/lib/lightstar-bootstrap/codex_config.toml",
+		"/home/dev/.codex/auth.json",
+		"/home/dev/.codex/config.toml",
+		"/home/dev/.codex/.lightstar-auth.managed",
+		"rm -f '/home/dev/.codex/config.toml' '/home/dev/.codex/models.json'",
+		codexConfigMarker,
+	} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("auth.json user-data missing %q:\n%s", want, flat)
+		}
+	}
+}
+
+func TestUserDataCodexAPIKeyAuth(t *testing.T) {
+	data, err := UserData(Config{
+		User: "dev", RepoURL: "https://example.com/repo.git",
+		ActiveAuth:           schema.AuthProviderCodex,
+		CodexAPIKey:          "sk-codex-api",
+		CodexAuthMode:        schema.CodexAuthModeAPIKey,
+		CodexBaseURL:         "https://api.example/v1",
+		CodexModel:           "gpt-6.2-sol",
+		CodexReasoningEffort: "xhigh",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := flatten(t, data)
+	for _, want := range []string{
+		"/var/lib/lightstar-bootstrap/codex_auth.json",
+		"/var/lib/lightstar-bootstrap/codex_config.toml",
+		"/home/dev/.codex/auth.json",
+		"/home/dev/.codex/config.toml",
+		"/home/dev/.codex/.lightstar-auth.managed",
+		`"auth_mode":"apikey"`,
+		`"OPENAI_API_KEY":"sk-codex-api"`,
+		`model = "gpt-6.2-sol"`,
+		`model_reasoning_effort = "xhigh"`,
+		`model_provider = "codex-api"`,
+		`[model_providers.codex-api]`,
+		`base_url = "https://api.example/v1"`,
+		`requires_openai_auth = true`,
+		codexConfigMarker,
+	} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("Codex API-key user-data missing %q:\n%s", want, flat)
+		}
+	}
+	if strings.Contains(flat, "codex_models.json") ||
+		strings.Contains(flat, "deepseek-flash") ||
+		strings.Contains(flat, "experimental_bearer_token") {
+		t.Fatalf("Codex API-key user-data leaked another provider:\n%s", flat)
+	}
+}
+
+func TestUserDataCodexAuthJSONSettings(t *testing.T) {
+	data, err := UserData(Config{
+		User: "dev", RepoURL: "https://example.com/repo.git",
+		ActiveAuth:           schema.AuthProviderCodex,
+		CodexAuth:            `{"auth_mode":"chatgpt","tokens":{}}`,
+		CodexAuthMode:        schema.CodexAuthModeAuthJSON,
+		CodexModel:           "gpt-6.1-sol",
+		CodexReasoningEffort: "low",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := flatten(t, data)
+	for _, want := range []string{
+		"/var/lib/lightstar-bootstrap/codex_auth.json",
+		"/var/lib/lightstar-bootstrap/codex_config.toml",
+		`model = "gpt-6.1-sol"`,
+		`model_reasoning_effort = "low"`,
+		codexConfigMarker,
+	} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("Codex auth.json user-data missing %q:\n%s", want, flat)
+		}
+	}
+	if strings.Contains(flat, `model_provider = "codex-api"`) ||
+		strings.Contains(flat, "experimental_bearer_token") {
+		t.Fatalf("auth.json mode added an API-key provider:\n%s", flat)
+	}
+}
+
+func TestUserDataCodexLBBackendTakesPrecedence(t *testing.T) {
+	data, err := UserData(Config{
+		User: "dev", RepoURL: "https://example.com/repo.git",
+		CodexAuth:    `{"OPENAI_API_KEY":"sk-codex"}`,
+		DeepSeekKey:  "sk-deepseek-test",
+		CodexLBToken: "sk-clb-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := flatten(t, data)
+	for _, want := range []string{
+		"/home/dev/.codex/config.toml",
+		`model = "gpt-6.3-astra"`,
+		`model_provider = "codex-lb"`,
+		`[model_providers.codex-lb]`,
+		`experimental_bearer_token = "sk-clb-test"`,
+	} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("user-data missing %q:\n%s", want, flat)
+		}
+	}
+	if strings.Contains(flat, "codex_models.json") ||
+		strings.Contains(flat, "codex_auth.json") ||
+		strings.Contains(flat, "deepseek-flash") {
+		t.Fatalf("codex-lb did not take precedence over the other providers:\n%s", flat)
+	}
+	var config struct {
+		Commands [][]string `yaml:"runcmd"`
+	}
+	if err := yaml.Unmarshal([]byte(data), &config); err != nil {
+		t.Fatal(err)
+	}
+	script := config.Commands[0][2]
+	for _, secret := range []string{"sk-codex", "sk-deepseek-test", "sk-clb-test"} {
+		if strings.Contains(script, secret) {
+			t.Fatalf("bootstrap script embeds secret %q:\n%s", secret, script)
+		}
+	}
+}
+
+func TestRerunCommandStagesCodexLB(t *testing.T) {
+	command, err := RerunCommand(Config{
+		User: "dev", RepoURL: "https://example.com/repo.git", RepoPath: "/home/dev/repo",
+		PostCreate:      "echo done",
+		DeepSeekKey:     "sk-deepseek-test",
+		DeepSeekBaseURL: "https://ds.example/v1",
+		CodexLBToken:    "sk-clb-test",
+		CodexLBBaseURL:  "http://clb.example/backend-api/codex",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"cat > '/var/lib/lightstar-bootstrap/codex_config.toml' <<'LIGHTSTAR_CODEX_CONFIG'",
+		`model = "gpt-6.3-astra"`,
+		`[model_providers.codex-lb]`,
+		`experimental_bearer_token = "sk-clb-test"`,
+		`base_url = "http://clb.example/backend-api/codex"`,
+	} {
+		if !strings.Contains(command, want) {
+			t.Fatalf("rerun command missing %q:\n%s", want, command)
+		}
+	}
+	if strings.Contains(command, "codex_models.json") || strings.Contains(command, "deepseek-flash") {
+		t.Fatalf("codex-lb rerun staged DeepSeek models:\n%s", command)
+	}
+}
+
+func TestUserDataCustomBackendBaseURLs(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  Config
+		want string
+		old  string
+	}{
+		{
+			name: "DeepSeek",
+			cfg: Config{
+				User: "dev", RepoURL: "https://example.com/repo.git",
+				DeepSeekKey: "sk-deepseek-test", DeepSeekBaseURL: "https://ds.example/v1",
+			},
+			want: `base_url = "https://ds.example/v1"`,
+			old:  `base_url = "https://api.deepseek.com/"`,
+		},
+		{
+			name: "codex-lb",
+			cfg: Config{
+				User: "dev", RepoURL: "https://example.com/repo.git",
+				CodexLBToken: "sk-clb-test", CodexLBBaseURL: "http://clb.example/backend-api/codex",
+			},
+			want: `base_url = "http://clb.example/backend-api/codex"`,
+			old:  `base_url = "http://codex.easystack.cn:2455/backend-api/codex"`,
+		},
+		{
+			name: "Codex API key",
+			cfg: Config{
+				User: "dev", RepoURL: "https://example.com/repo.git",
+				ActiveAuth:  schema.AuthProviderCodex,
+				CodexAPIKey: "sk-codex-test", CodexAuthMode: schema.CodexAuthModeAPIKey,
+				CodexBaseURL: "https://api.example/v1",
+			},
+			want: `base_url = "https://api.example/v1"`,
+			old:  `base_url = "https://api.openai.com/v1"`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := UserData(tc.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc struct {
+				WriteFiles []struct {
+					Path    string `yaml:"path"`
+					Content string `yaml:"content"`
+				} `yaml:"write_files"`
+			}
+			if err := yaml.Unmarshal([]byte(data), &doc); err != nil {
+				t.Fatal(err)
+			}
+			content := ""
+			for _, file := range doc.WriteFiles {
+				if file.Path == "/var/lib/lightstar-bootstrap/codex_config.toml" {
+					content = file.Content
+				}
+			}
+			if content == "" {
+				t.Fatalf("codex config was not staged:\n%s", data)
+			}
+			if !strings.Contains(content, tc.want) {
+				t.Fatalf("staged config missing custom URL %q:\n%s", tc.want, content)
+			}
+			if strings.Contains(content, tc.old) {
+				t.Fatalf("staged config still contains default URL %q:\n%s", tc.old, content)
+			}
+		})
 	}
 }

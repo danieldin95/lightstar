@@ -42,9 +42,12 @@ func (NodeAutomation) EnvironmentCreate(w http.ResponseWriter, r *http.Request) 
 	if !nodeScopeAllowed(w, r, service.ScopeNodeInstancesRW) {
 		return
 	}
-	req := schema.Environment{}
+	req := schema.NodeEnvironmentCreate{}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	if req.Attachment != nil && !nodeScopeAllowed(w, r, service.ScopeNodeNetworksRW) {
 		return
 	}
 	owner := strings.TrimSpace(req.Owner)
@@ -98,6 +101,10 @@ func (NodeAutomation) EnvironmentDelete(w http.ResponseWriter, r *http.Request) 
 	environment, ok := service.SERVICE.Environments.Get(name)
 	if !ok {
 		ErrorJson(w, http.StatusNotFound, "not_found", "environment not found")
+		return
+	}
+	if id := r.URL.Query().Get("segmentId"); id != "" && id != environment.SegmentID {
+		ErrorJson(w, http.StatusConflict, "segment_conflict", "member allocation has changed")
 		return
 	}
 	if status, code, err := deleteEnvironmentResources(environment); err != nil {

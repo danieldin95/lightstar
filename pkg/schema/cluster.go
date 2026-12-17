@@ -92,6 +92,7 @@ type ListNode struct {
 // NodeCPU is the CPU summary a node publishes. UtilSampledAt is present when
 // UtilPercent comes from a host CPU sample.
 type NodeCPU struct {
+	Arch          string  `json:"arch,omitempty"`
 	Model         string  `json:"model,omitempty"`
 	Sockets       int     `json:"sockets"`
 	Cores         int     `json:"cores"`
@@ -184,10 +185,12 @@ type NodeBridge struct {
 	Active  int    `json:"active,omitempty"`
 }
 
-// NodeCatalog is the optional image/template name block of node facts.
+// NodeCatalog keeps the original name lists for older managers.
 type NodeCatalog struct {
-	Images    []string `json:"images,omitempty"`
-	Templates []string `json:"templates,omitempty"`
+	Images       []string          `json:"images,omitempty"`
+	Templates    []string          `json:"templates,omitempty"`
+	ImageArch    map[string]string `json:"imageArch,omitempty"`
+	TemplateArch map[string]string `json:"templateArch,omitempty"`
 }
 
 // ClusterInstance is one instance in the aggregated cluster view. The embedded
@@ -245,10 +248,21 @@ type ClusterHealth struct {
 	GeneratedAt string        `json:"generatedAt"`
 }
 
+// ClusterManagerNode names the manager-owned entries in aggregated lists.
+const ClusterManagerNode = "PolarStar"
+
 // ClusterNetwork is one network in the aggregated cluster view.
 type ClusterNetwork struct {
 	Node string `json:"node"`
 	Network
+	Managed  bool                 `json:"managed,omitempty"`
+	Provider string               `json:"provider,omitempty"`
+	DHCP     bool                 `json:"dhcp"`
+	VNI      int                  `json:"vni,omitempty"`
+	MTU      int                  `json:"mtu,omitempty"`
+	Subnet   string               `json:"subnet,omitempty"`
+	Remotes  []string             `json:"remotes,omitempty"`
+	Segments []EnvironmentSegment `json:"segments,omitempty"`
 }
 
 // ListClusterNetwork is the aggregated network list response.
@@ -279,9 +293,25 @@ type ClusterInstanceCreate struct {
 }
 
 // ClusterNetworkCreate is the request body for creating a virtual network.
+// A manager-owned VXLAN network uses Provider and Nodes; the embedded Network
+// keeps the node-local NAT/bridge form unchanged.
 type ClusterNetworkCreate struct {
 	Node string `json:"node"`
 	Network
+	Provider string   `json:"provider,omitempty"`
+	DHCP     *bool    `json:"dhcp,omitempty"`
+	Nodes    []string `json:"nodes,omitempty"`
+	Subnet   string   `json:"subnet,omitempty"`
+	VNI      int      `json:"vni,omitempty"`
+	MTU      int      `json:"mtu,omitempty"`
+	Remotes  []string `json:"remotes,omitempty"`
+}
+
+// ClusterNetworkUpdate edits the participating nodes (and optional extra
+// remotes) of a manager-owned VXLAN network.
+type ClusterNetworkUpdate struct {
+	Nodes   []string `json:"nodes"`
+	Remotes []string `json:"remotes,omitempty"`
 }
 
 // ClusterEnvironment is one automation environment in the aggregated view.
@@ -290,11 +320,12 @@ type ClusterNetworkCreate struct {
 type ClusterEnvironment struct {
 	Node string `json:"node"`
 	Environment
-	Managed bool                       `json:"managed,omitempty"`
-	State   string                     `json:"state,omitempty"`
-	TaskID  string                     `json:"taskId,omitempty"`
-	Error   string                     `json:"error,omitempty"`
-	Members []ClusterEnvironmentMember `json:"members,omitempty"`
+	Managed  bool                       `json:"managed,omitempty"`
+	State    string                     `json:"state,omitempty"`
+	TaskID   string                     `json:"taskId,omitempty"`
+	Error    string                     `json:"error,omitempty"`
+	Members  []ClusterEnvironmentMember `json:"members,omitempty"`
+	Networks []EnvironmentNetwork       `json:"networks,omitempty"`
 }
 
 // ListClusterEnvironment is the aggregated environment list response.

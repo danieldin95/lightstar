@@ -265,6 +265,7 @@ Git 项目、SSH 公钥、所有者及已创建的实例标识。
 | `images.json`、`templates.json` | 镜像与实例模板目录 |
 | `environments.json` | 项目环境记录 |
 | `secrets.json`、`secret.key` | 加密的 deploy key 与本地加密主密钥 |
+| `catalog.json`、`catalog.key` | 加密的 Codex 认证、DeepSeek / codex-lb 后端 API Key、服务器地址、模型/思考模式和默认认证项（引导前只同步默认项到客户机 home）与本地加密主密钥 |
 | `tasks.json` | 后台任务状态、进度和结果 |
 | `bundles/` | 证据包目录（manifest、日志、XML、截图），可用 `-bundle:dir` 或 `LIGHTSTAR_BUNDLE_DIR` 迁移 |
 | `datastores.json` | 本地目录数据存储注册表 |
@@ -273,7 +274,8 @@ Git 项目、SSH 公钥、所有者及已创建的实例标识。
 
 元数据在进程中维护，部分变更立即保存，`service` 还每两秒保存会话、历史、Token、
 镜像、模板和环境。文件间没有统一数据库事务；恢复与迁移需要同时考虑配置文件、
-磁盘数据和 libvirt 定义。`secrets.json` 与 `secret.key` 应成对备份。
+磁盘数据和 libvirt 定义。`secrets.json` 与 `secret.key` 应成对备份；`catalog.json` 与
+`catalog.key` 也应成对备份。
 
 ### 4.3 存储布局与迁移
 
@@ -312,8 +314,10 @@ Linked clone 依赖源镜像作为 backing file，迁移时必须保留依赖链
 5. 保存环境与实例关联并返回初始接入信息；环境记录保存失败时尝试清理已创建的客户机。
    `POST /api/v1/environment/{name}/clone` 按已有环境记录重放同一套创建参数（模板/镜像、
    clone 方式、项目与凭据、SSH 公钥），只替换名字并使用新的客户机与引导运行。
-6. 客户机首次启动执行 cloud-init，克隆项目并运行初始化命令，成功执行到清理步骤后
-   删除客户机中的临时 deploy key 文件。若镜像/模板里已带有非空的仓库目标路径，引导
+6. 客户机首次启动执行 cloud-init，克隆项目并运行初始化命令；deploy key 安装到登录
+   用户的 `~/.ssh/lightstar_deploy_key`（独立自动化仓库单独 key 为
+   `lightstar_auto_deploy_key`）并保留，仅清理 `/var/lib/lightstar-bootstrap` 下的
+   暂存副本。若镜像/模板里已带有非空的仓库目标路径，引导
    脚本先把它移到 `<路径>.bak-<UTC 时间戳>` 再克隆，避免 `git clone` 因目标目录已
    存在而失败。
 7. 实例 XML 为每个客户机声明 `<serial type='pty'><log file='...'/></serial>`，

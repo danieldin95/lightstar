@@ -314,6 +314,9 @@ func tokenMetadataRead(user schema.User, r *http.Request) bool {
 
 func (h *Server) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.clusterOnly {
+			r = r.WithContext(api.WithCookieScope(r.Context(), api.CookieScopeCluster))
+		}
 		h.LogRequest(r)
 		if h.IsAuth(w, r) {
 			user, _ := api.GetUser(r)

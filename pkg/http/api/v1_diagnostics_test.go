@@ -77,6 +77,14 @@ func TestEnvironmentBootstrapConfig(t *testing.T) {
 		cfg.RepoPath != "/home/imguser/repo" {
 		t.Fatalf("config = %+v, err = %v", cfg, err)
 	}
+	// root's home is /root, not /home/root.
+	environment.LoginUser = "root"
+	environment.Project.Path = ""
+	environment.Project.Url = "git@github.com:acme/app.git"
+	if cfg, err = environmentBootstrapConfig(environment); err != nil ||
+		cfg.RepoPath != "/root/repo" || cfg.Auto == nil || cfg.Auto.Path != "/root/star-auto" {
+		t.Fatalf("root config = %+v, err = %v", cfg, err)
+	}
 	environment.Project.Url = ""
 	if _, err = environmentBootstrapConfig(environment); err == nil {
 		t.Fatal("environment without a project url was accepted")

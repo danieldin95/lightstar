@@ -65,7 +65,7 @@ export class Cluster extends Container {
         this.current = "#index";
         this.api = new ClusterApi({silent: true});
         this.nodes = [];
-        // name -> last facts snapshot; the capacity column is filled after the
+        // Architecture and capacity come from each node's facts after the
         // registry renders so a slow or legacy node never blocks the table.
         this.facts = new Map();
         this.updatedAt = "";
@@ -218,6 +218,7 @@ export class Cluster extends Container {
 
     refresh() {
         const seq = ++this.seq;
+        this.facts.clear();
         this.nodesLoaded = false;
         this.clearSelection();
         this.updatedAt = "";
@@ -341,12 +342,10 @@ export class Cluster extends Container {
         return number >= 100 ? String(Math.round(number)) : String(+number.toFixed(1));
     }
 
-    capacityOf(name) {
-        const facts = this.facts.get(name);
-        if (!facts) {
-            return {capacityCpu: "—", capacityMem: "—", capacityDisk: "—"};
-        }
-        const cpu = Number(facts.cpu && facts.cpu.cores) || Number(facts.cpu && facts.cpu.threads) || 0;
+    nodeFactsView(name) {
+        const facts = this.facts.get(name) || {};
+        const cpu = facts.cpu || {};
+        const cores = Number(cpu.cores) || Number(cpu.threads) || 0;
         const allocCpu = Number(facts.instances && facts.instances.allocCpu) || 0;
         const memTotal = (Number(facts.memory && facts.memory.totalMiB) || 0) / 1024;
         const allocMem = (Number(facts.instances && facts.instances.allocMemMiB) || 0) / 1024;
@@ -357,7 +356,8 @@ export class Cluster extends Container {
             diskFree += Number(store && store.freeGiB) || 0;
         }
         return {
-            capacityCpu: cpu ? `${allocCpu} / ${cpu}` : "—",
+            arch: cpu.arch || "",
+            capacityCpu: cores ? `${allocCpu} / ${cores}` : "—",
             capacityMem: memTotal ? `${this.formatGiB(allocMem)} / ${this.formatGiB(memTotal)} GiB` : "—",
             capacityDisk: diskTotal ? `${this.formatGiB(diskTotal - diskFree)} / ${this.formatGiB(diskTotal)} GiB` : "—",
         };
@@ -582,7 +582,7 @@ export class Cluster extends Container {
                 </td></tr>`));
             return;
         }
-        const items = this.nodes.map((node) => Object.assign({}, node, this.capacityOf(node.name)));
+        const items = this.nodes.map((node) => Object.assign({}, node, this.nodeFactsView(node.name)));
         $(this.id("#node-body")).html(this.compile(`
             {{each items v}}
             <tr class="js-node-row" data-name="{{v.name}}">
@@ -591,6 +591,7 @@ export class Cluster extends Container {
                 <td class="cell-node-name">
                     <span class="node-name">{{v.name}}</span>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
+                    {{if v.arch}}<span class="node-role-badge node-arch" title="{{'arch' | i}}">{{v.arch}}</span>{{/if}}
                     {{if v.url}}<span class="node-url" title="{{v.url}}">{{v.url}}</span>{{/if}}
                 </td>
                 <td>

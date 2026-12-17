@@ -70,6 +70,11 @@ func Disk2XML(conf *schema.Disk, dom *compute.Domain) (*compute.DiskXML, error) 
 		return nil, fmt.Errorf("invalid disk slot %q", conf.Seq)
 	}
 	slot := uint8(slotValue)
+	domain := compute.NewDomainXMLFromDom(dom, false)
+	if domain == nil {
+		return nil, fmt.Errorf("cannot read guest architecture")
+	}
+	arm := domain.OS.Type.Arch == schema.ArchARM
 	xml := &compute.DiskXML{}
 	if conf.Source == "" { // create new disk firstly.
 		size := libstar.ToBytes(conf.Size, conf.SizeUnit)
@@ -78,7 +83,10 @@ func Disk2XML(conf *schema.Disk, dom *compute.Domain) (*compute.DiskXML, error) 
 		default:
 			return nil, fmt.Errorf("invalid disk bus %q", conf.Bus)
 		}
-		dir, err := guestDiskDir(dom, conf.Name, conf.Store)
+		if arm && conf.Bus == "ide" {
+			conf.Bus = "virtio"
+		}
+		dir, err := guestDiskDir(domain, conf.Name, conf.Store)
 		if err != nil {
 			return nil, err
 		}
@@ -104,6 +112,10 @@ func Disk2XML(conf *schema.Disk, dom *compute.Domain) (*compute.DiskXML, error) 
 	} else if strings.HasSuffix(conf.Source, ".iso") ||
 		strings.HasSuffix(conf.Source, ".ISO") {
 		// attach cdrom.
+		bus := "ide"
+		if arm {
+			bus = "scsi"
+		}
 		file, err := datastoreImage(conf.Source)
 		if err != nil {
 			return nil, err
@@ -119,15 +131,14 @@ func Disk2XML(conf *schema.Disk, dom *compute.Domain) (*compute.DiskXML, error) 
 				File: file,
 			},
 			Target: compute.DiskTargetXML{
-				Bus: "ide",
-				Dev: compute.DISK.Slot2Dev("ide", slot),
+				Bus: bus,
+				Dev: compute.DISK.Slot2Dev(bus, slot),
 			},
 		}
 	} else {
 		return nil, fmt.Errorf("disk source must be an ISO")
 	}
-	switch conf.Bus {
-	case "virtio":
+	if !arm && xml.Target.Bus == "virtio" {
 		xml.Address = &compute.AddressXML{
 			Type:     "pci",
 			Domain:   compute.PciDomain,

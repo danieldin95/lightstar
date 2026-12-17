@@ -153,6 +153,62 @@ func TestClusterServerAuditAPI(t *testing.T) {
 	}
 }
 
+// The node and PolarStar dashboards commonly share a host but use different
+// ports. Cookies ignore ports, so each listener must keep its own cookie name;
+// otherwise logging into one dashboard overwrites the other's session and the
+// browser appears to be signed out of it.
+func TestNodeAndClusterSessionCookiesCoexist(t *testing.T) {
+	authFixture(t)
+	clusterServer := NewClusterServer("", "static", "")
+	clusterServer.LoadClusterRouter()
+	nodeServer := NewServer("", "static", "")
+	nodeServer.LoadRouter()
+	login := func(router http.Handler, target, cookieName string) *http.Cookie {
+		t.Helper()
+		form := url.Values{"name": {"admin"}, "password": {"login-secret"}}
+		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusMovedPermanently {
+			t.Fatalf("login %s = %d %s", target, w.Code, w.Body.String())
+		}
+		for _, cookie := range w.Result().Cookies() {
+			if cookie.Name == cookieName && cookie.Value != "" && cookie.MaxAge >= 0 {
+				return cookie
+			}
+		}
+		t.Fatalf("login %s did not set %s", target, cookieName)
+		return nil
+	}
+	managerCookie := login(clusterServer.Router(), "http://polarstar/ui/login", "polarstar_token")
+	nodeCookie := login(nodeServer.Router(), "http://lightstar/ui/login", "token")
+	call := func(router http.Handler, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/user", nil)
+		for _, cookie := range cookies {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	// A browser that has logged into both dashboards sends both cookies.
+	if w := call(clusterServer.Router(), nodeCookie, managerCookie); w.Code != http.StatusOK {
+		t.Fatalf("manager with both cookies = %d %s", w.Code, w.Body.String())
+	}
+	if w := call(nodeServer.Router(), nodeCookie, managerCookie); w.Code != http.StatusOK {
+		t.Fatalf("node with both cookies = %d %s", w.Code, w.Body.String())
+	}
+	// Neither cookie is accepted on the other listener.
+	if w := call(nodeServer.Router(), managerCookie); w.Code != http.StatusUnauthorized {
+		t.Fatalf("node accepted manager cookie: %d", w.Code)
+	}
+	if w := call(clusterServer.Router(), nodeCookie); w.Code != http.StatusUnauthorized {
+		t.Fatalf("manager accepted node cookie: %d", w.Code)
+	}
+}
+
 // An administrator can issue an automation token to their own account.
 // Neither a bearer request nor a dashboard login should inherit that role.
 func TestClusterAutomationTokenAccess(t *testing.T) {
@@ -175,9 +231,16 @@ func TestClusterAutomationTokenAccess(t *testing.T) {
 	}
 	node := NewServer("", "static", "")
 	node.LoadRouter()
+	scopeCookie := *cookie
+	scopeCookie.Name = "token"
 	for _, path := range []string{"/api/user", "/api/v1/token/self", "/ui/console", "/ext/ws/graphics"} {
-		if w := withSession(node.Router(), "GET", path, cookie); w.Code != http.StatusForbidden {
-			t.Fatalf("node %s accepted manager session: %d", path, w.Code)
+		if path != "/ext/ws/graphics" {
+			if w := withSession(node.Router(), "GET", path, cookie); w.Code == http.StatusOK {
+				t.Fatalf("node %s accepted the PolarStar session cookie: %d", path, w.Code)
+			}
+		}
+		if w := withSession(node.Router(), "GET", path, &scopeCookie); w.Code != http.StatusForbidden {
+			t.Fatalf("node %s accepted manager session scopes: %d", path, w.Code)
 		}
 		req := httptest.NewRequest("GET", path, nil)
 		req.Header.Set("Authorization", "Bearer "+plain)

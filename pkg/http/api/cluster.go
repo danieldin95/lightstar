@@ -218,6 +218,7 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/cluster/instances/{id}/ssh", Cluster{}.InstanceSSH).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/networks/{name}/action", Cluster{}.NetworkAction).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/networks/{name}", Cluster{}.Network).Methods("GET")
+	router.HandleFunc("/api/v1/cluster/networks/{name}", Cluster{}.UpdateNetwork).Methods("PUT", "PATCH")
 	router.HandleFunc("/api/v1/cluster/networks/{name}/ports", Cluster{}.NetworkPorts).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/networks/{name}/leases", Cluster{}.NetworkLeases).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/networks/{name}/stats", Cluster{}.NetworkStats).Methods("GET")
@@ -1914,6 +1915,21 @@ func (Cluster) Networks(w http.ResponseWriter, r *http.Request) {
 		writeNodesUnavailable(w, errs)
 		return
 	}
+	for _, record := range clusterNetworkStore().List() {
+		if len(q.nodes) > 0 && !selected(q.nodes, schema.ClusterManagerNode) {
+			matched := false
+			for _, segment := range record.Segments {
+				if selected(q.nodes, segment.Node) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		items = append(items, clusterNetworkView(record))
+	}
 	sortClusterList(items, q.sort,
 		func(item schema.ClusterNetwork) string { return item.Node },
 		func(item schema.ClusterNetwork) string { return item.Name },
@@ -1939,6 +1955,12 @@ func (Cluster) NetworkAction(w http.ResponseWriter, r *http.Request) {
 	}{}
 	if err := GetData(r, &body); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	if _, managed := clusterNetworkStore().Get(name); managed &&
+		(body.Node == "" || body.Node == schema.ClusterManagerNode) {
+		ErrorJson(w, http.StatusConflict, "unsupported_action",
+			"manager-owned VXLAN networks have no start/stop action")
 		return
 	}
 	node, ok := clusterTargetNode(w, r, body.Node)
@@ -1983,6 +2005,23 @@ func (Cluster) DeleteNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "name")
+	nodeParam := strings.TrimSpace(r.URL.Query().Get("node"))
+	if _, managed := clusterNetworkStore().Get(name); managed &&
+		(nodeParam == "" || nodeParam == schema.ClusterManagerNode) {
+		if err := deleteClusterVXLANNetwork(name); err != nil {
+			switch {
+			case errors.Is(err, errClusterNetworkInUse):
+				ErrorJson(w, http.StatusConflict, "network_in_use", err.Error())
+			case errors.Is(err, os.ErrNotExist):
+				ErrorJson(w, http.StatusNotFound, "not_found", "VXLAN network not found")
+			default:
+				ErrorJson(w, http.StatusBadGateway, "network_delete_failed", err.Error())
+			}
+			return
+		}
+		ResponseMsg(w, 0, "success")
+		return
+	}
 	node, ok := clusterTargetNode(w, r, "")
 	if !ok {
 		return
@@ -2285,9 +2324,7 @@ func (Cluster) Environments(w http.ResponseWriter, r *http.Request) {
 	if !CanReadCluster(user) {
 		for _, record := range clusterEnvironmentStore().List(user.Name) {
 			item := managedClusterEnvironmentItem(record)
-			if selected(q.nodes, item.Node) {
-				items = append(items, item)
-			}
+			items = append(items, item)
 		}
 		writeClusterEnvironments(w, q, items, nil, nil)
 		return
@@ -2339,6 +2376,19 @@ func (Cluster) Environments(w http.ResponseWriter, r *http.Request) {
 
 func writeClusterEnvironments(w http.ResponseWriter, q clusterQuery, items []schema.ClusterEnvironment,
 	results []schema.ClusterNodeResult, errs []schema.ClusterError) {
+	if len(q.nodes) != 0 {
+		filtered := items[:0]
+		for _, item := range items {
+			include := selected(q.nodes, item.Node)
+			for _, member := range item.Members {
+				include = include || selected(q.nodes, member.Node)
+			}
+			if include {
+				filtered = append(filtered, item)
+			}
+		}
+		items = filtered
+	}
 	sortClusterList(items, q.sort,
 		func(item schema.ClusterEnvironment) string { return item.Node },
 		func(item schema.ClusterEnvironment) string { return item.Name },
@@ -2616,6 +2666,20 @@ func (Cluster) CreateNetwork(w http.ResponseWriter, r *http.Request) {
 	body := schema.ClusterNetworkCreate{}
 	if err := GetData(r, &body); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	provider := strings.TrimSpace(body.Provider)
+	if provider == "" && strings.EqualFold(strings.TrimSpace(body.Network.Mode), "vxlan") {
+		provider = "vxlan-mesh"
+	}
+	if provider != "" {
+		if provider != "vxlan-mesh" {
+			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_topology",
+				"only the vxlan-mesh network provider is supported")
+			return
+		}
+		body.Provider = provider
+		createClusterVXLANNetwork(w, body)
 		return
 	}
 	node, ok := clusterTargetNode(w, r, body.Node)

@@ -1,6 +1,7 @@
 package cloudinit
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -65,3 +66,62 @@ func TestWriteSeedRequiresTool(t *testing.T) {
 type notFound struct{}
 
 func (notFound) Error() string { return "not found" }
+
+func TestEnvironmentNetwork(t *testing.T) {
+	data, err := EnvironmentNetwork("52:54:00:11:22:33", "52:54:00:44:55:66", "10.77.0.2/24", 1450)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, want := range []string{
+		"version: 2",
+		"macaddress:",
+		"52:54:00:11:22:33",
+		"52:54:00:44:55:66",
+		"dhcp4: true",
+		"dhcp4: false",
+		"addresses:",
+		"10.77.0.2/24",
+		"mtu: 1450",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("network-config missing %q:\n%s", want, text)
+		}
+	}
+	for _, unwanted := range []string{"gateway", "nameservers", "10.77.0.1"} {
+		if strings.Contains(text, unwanted) {
+			t.Fatalf("private network-config must not contain %q:\n%s", unwanted, text)
+		}
+	}
+}
+
+func TestWriteSeedIncludesNetworkConfig(t *testing.T) {
+	oldLook, oldRun := lookPath, runCmd
+	defer func() { lookPath, runCmd = oldLook, oldRun }()
+	var args []string
+	lookPath = func(name string) (string, error) { return "/usr/bin/genisoimage", nil }
+	runCmd = func(name string, argv ...string) *exec.Cmd {
+		args = append([]string(nil), argv...)
+		output := ""
+		for i := 0; i+1 < len(argv); i++ {
+			if argv[i] == "-output" {
+				output = argv[i+1]
+			}
+		}
+		if output == "" {
+			t.Fatalf("seed command has no -output: %v", argv)
+		}
+		return exec.Command("touch", output)
+	}
+	dir := t.TempDir()
+	network, err := EnvironmentNetwork("52:54:00:11:22:33", "52:54:00:44:55:66", "10.77.0.2/24", 1450)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteSeed(Config{Hostname: "lab", NetworkConfig: network}, dir); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(args, " "), "network-config") {
+		t.Fatalf("seed command does not include network-config: %v", args)
+	}
+}

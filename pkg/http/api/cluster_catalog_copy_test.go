@@ -69,11 +69,11 @@ func TestClusterCatalogCopy(t *testing.T) {
 			Fingerprint: "SHA256:fake",
 		}},
 		images: []schema.Image{{
-			Name: "img-a", Datastore: "ds1", File: "nested/img-a.raw",
+			Name: "img-a", Arch: "aarch64", Datastore: "ds1", File: "nested/img-a.raw",
 			Format: "raw", Size: 9, Sha256: "abc", OsFamily: "linux", DefaultUser: "root",
 		}},
 		templates: []schema.Template{{
-			Name: "tpl-a", Version: "v1", Image: "img-a", OsFamily: "linux",
+			Name: "tpl-a", Version: "v1", Image: "img-a", Arch: "aarch64", OsFamily: "linux",
 			DefaultUser: "root", DefaultCpu: 2, DefaultMem: 2048,
 		}},
 	}
@@ -138,7 +138,7 @@ func TestClusterCatalogCopy(t *testing.T) {
 			_, _ = io.Copy(io.Discard, r.Body)
 			name := r.URL.Query().Get("name")
 			target.mu.Lock()
-			target.images = append(target.images, schema.Image{Name: name})
+			target.images = append(target.images, schema.Image{Name: name, Arch: r.URL.Query().Get("arch")})
 			target.mu.Unlock()
 			w.WriteHeader(http.StatusCreated)
 			writeTestJSON(t, w, schema.Image{Name: name})
@@ -207,12 +207,14 @@ func TestClusterCatalogCopy(t *testing.T) {
 	if captured, ok := tgt["POST /api/v1/image/upload"]; !ok ||
 		!strings.Contains(captured.RawQuery, "name=img-a") ||
 		!strings.Contains(captured.RawQuery, "datastore=ds1") ||
+		!strings.Contains(captured.RawQuery, "arch=aarch64") ||
 		!strings.Contains(captured.RawQuery, "file=img-a.raw") ||
 		!strings.Contains(captured.ContentType, "multipart/form-data") ||
 		!strings.Contains(captured.Body, "IMG-BYTES") {
 		t.Fatalf("target image upload = %+v", tgt["POST /api/v1/image/upload"])
 	}
 	if captured, ok := tgt["POST /api/v1/template"]; !ok ||
+		!strings.Contains(captured.Body, `"arch":"aarch64"`) ||
 		!strings.Contains(captured.Body, `"name":"tpl-a"`) ||
 		!strings.Contains(captured.Body, `"image":"img-a"`) {
 		t.Fatalf("target template create = %+v", tgt["POST /api/v1/template"])
@@ -239,6 +241,18 @@ func TestClusterCatalogCopy(t *testing.T) {
 		if request.Method != http.MethodGet {
 			t.Fatalf("second copy wrote to the target: %+v", request)
 		}
+	}
+	target.mu.Lock()
+	target.images[0].Arch = "x86_64"
+	target.templates[0].Arch = "x86_64"
+	target.mu.Unlock()
+	resp = call(`{"source":"node-src","target":"node-dst"}`)
+	if err := json.NewDecoder(resp.Body).Decode(&accepted); err != nil {
+		t.Fatal(err)
+	}
+	item = catalogCopyTaskWait(t, accepted.TaskID)
+	if item.State != task.StateFailed || strings.Count(strings.Join(item.Items, "\n"), "target architecture x86_64 differs from source aarch64") != 2 {
+		t.Fatalf("conflicting image and template = %+v", item)
 	}
 }
 

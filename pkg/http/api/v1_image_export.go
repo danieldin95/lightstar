@@ -25,18 +25,18 @@ type imageExportRequest struct {
 	Disk        string `json:"disk"`
 }
 
-// guestExportSource reads the state and disks of a guest. It is a variable so
+// guestExportSource reads the state, architecture and disks of a guest. It is a variable so
 // handler tests can run without libvirt.
-var guestExportSource = func(dom *compute.Domain) (compute.DomainState, []compute.DiskXML, error) {
+var guestExportSource = func(dom *compute.Domain) (compute.DomainState, string, []compute.DiskXML, error) {
 	info, err := dom.GetInfo()
 	if err != nil {
-		return compute.DOMAIN_NOSTATE, nil, err
+		return compute.DOMAIN_NOSTATE, "", nil, err
 	}
 	xml := compute.NewDomainXMLFromDom(dom, false)
 	if xml == nil {
-		return info.State, nil, fmt.Errorf("cannot read guest disk paths")
+		return info.State, "", nil, fmt.Errorf("cannot read guest disk paths")
 	}
-	return info.State, xml.Devices.Disks, nil
+	return info.State, xml.OS.Type.Arch, xml.Devices.Disks, nil
 }
 
 // copyGuestDisk flattens a guest disk into a standalone qcow2 image. qemu-img
@@ -141,7 +141,7 @@ func (InstanceV1) ExportImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	state, disks, err := guestExportSource(dom)
+	state, arch, disks, err := guestExportSource(dom)
 	if err != nil {
 		ErrorJson(w, http.StatusInternalServerError, "export_failed", err.Error())
 		return
@@ -206,6 +206,7 @@ func (InstanceV1) ExportImage(w http.ResponseWriter, r *http.Request) {
 	}
 	image, status, code, err := registerImage(imageRequest{
 		Name:        req.Name,
+		Arch:        arch,
 		Datastore:   req.Datastore,
 		File:        req.File,
 		OsFamily:    req.OsFamily,

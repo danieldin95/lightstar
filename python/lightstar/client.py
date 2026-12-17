@@ -160,9 +160,11 @@ class LightStar:
         return self.request("GET", "/api/v1/image/" + _quote(name))
 
     def image_register(self, name, datastore, file, os_family=None, user=None,
-                       sha256=None):
+                       sha256=None, arch=None):
         """Register an existing datastore file as an image."""
         body = {"name": name, "datastore": datastore, "file": file}
+        if arch:
+            body["arch"] = arch
         if os_family:
             body["osFamily"] = os_family
         if user:
@@ -235,9 +237,11 @@ class LightStar:
         return self.request("POST", "/api/v1/image/preflight", {"url": url})
 
     def image_upload(self, name, path, datastore, file=None, os_family=None,
-                     user=None, sha256=None):
+                     user=None, sha256=None, arch=None):
         """Stream a local file into the datastore and register it as an image."""
         params = {"name": name, "datastore": datastore}
+        if arch:
+            params["arch"] = arch
         if file:
             params["file"] = file
         if os_family:
@@ -250,13 +254,15 @@ class LightStar:
         return self._upload_file("/api/v1/image/upload?" + query, path)
 
     def image_download(self, name, url, datastore, file=None, sha256=None,
-                       os_family=None, user=None, wait=False, timeout=600):
+                       os_family=None, user=None, wait=False, timeout=600, arch=None):
         """Download a remote image in the background.
 
         With ``wait=True`` the call blocks until the task finishes and returns
         the registered image; a failed task raises :class:`LightStarError`.
         """
         body = {"name": name, "url": url, "datastore": datastore}
+        if arch:
+            body["arch"] = arch
         if file:
             body["file"] = file
         if sha256:
@@ -335,7 +341,7 @@ class LightStar:
                      start=None, labels=None, cloud_init=None, disks=None,
                      cpu=None, mem=None, ssh_keys=None, user=None,
                      hostname=None, user_data=None, seed_iso=None,
-                     idempotency_key=None):
+                     idempotency_key=None, arch=None):
         """Create a guest from a template (preferred) or an image.
 
         ``start`` accepts a bool and is sent as the ``"true"``/``"false"``
@@ -343,8 +349,8 @@ class LightStar:
         derived from ``ssh_keys``/``user``/``hostname``.
         """
         body = {"name": name}
-        if clone:
-            body["clone"] = clone
+        if arch:
+            body["arch"] = arch
         if template:
             body["template"] = template
         if image:

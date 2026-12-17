@@ -138,8 +138,9 @@ class ClientTests(unittest.TestCase):
                       (201, {"name": "ubuntu", "datastore": "datastore@01", "file": "u.qcow2"}))
             ls = LightStar(srv.url, token="lst_test")
             ls.image_register("ubuntu", "datastore@01", "u.qcow2",
-                              os_family="ubuntu", user="ubuntu")
+                              os_family="ubuntu", user="ubuntu", arch="arm64")
             body = json.loads(srv.last()["body"])
+            self.assertEqual(body["arch"], "arm64")
             self.assertEqual(body["datastore"], "datastore@01")
             self.assertEqual(body["osFamily"], "ubuntu")
 
@@ -169,12 +170,13 @@ class ClientTests(unittest.TestCase):
         with FakeServer() as srv:
             srv.route("POST", "/api/v1/instance", (201, {"name": "ci-1", "uuid": "u-1"}))
             ls = LightStar(srv.url, token="lst_test")
-            ls.guest_create("ci-1", template="ubuntu", start=True,
+            ls.guest_create("ci-1", template="ubuntu", start=True, arch="arm64",
                             ssh_keys=["ssh-ed25519 AAAA"], idempotency_key="k-1")
             call = srv.last()
             body = json.loads(call["body"])
             self.assertEqual(body["start"], "true")
             self.assertEqual(body["template"], "ubuntu")
+            self.assertEqual(body["arch"], "arm64")
             self.assertEqual(body["cloudInit"]["sshKeys"], ["ssh-ed25519 AAAA"])
             self.assertEqual(call["headers"].get("Idempotency-Key"), "k-1")
 
@@ -376,10 +378,11 @@ class ClientTests(unittest.TestCase):
             local = os.path.join(self._tmpdir(), "up.raw")
             with open(local, "wb") as handle:
                 handle.write(b"image-bytes")
-            image = ls.image_upload("up", local, "ds1", file="up.raw", os_family="linux")
+            image = ls.image_upload("up", local, "ds1", file="up.raw", os_family="linux", arch="aarch64")
             self.assertEqual(image["name"], "up")
             call = srv.last()
             self.assertIn("datastore=ds1", call["path"])
+            self.assertIn("arch=aarch64", call["path"])
             self.assertIn(b"filename=\"up.raw\"", call["body"])
             self.assertIn(b"image-bytes", call["body"])
             self.assertIn("multipart/form-data", call["headers"].get("Content-Type", ""))
@@ -393,7 +396,8 @@ class ClientTests(unittest.TestCase):
                       (200, {"name": "dl", "datastore": "ds1", "file": "dl.raw"}))
             ls = LightStar(srv.url, token="lst_test")
             image = ls.image_download("dl", "https://mirror.example/dl.raw", "ds1",
-                                      wait=True, timeout=5)
+                                      wait=True, timeout=5, arch="x86_64")
+            self.assertEqual(json.loads(srv.calls[0]["body"])["arch"], "x86_64")
             self.assertEqual(image["name"], "dl")
 
     def test_image_download_failure(self):

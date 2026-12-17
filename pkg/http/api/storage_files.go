@@ -42,17 +42,13 @@ func datastoreForGuest(id string) (*storage.Pool, error) {
 	return pool, nil
 }
 
-func guestDiskDir(dom *compute.Domain, name, store string) (string, error) {
+func guestDiskDir(xml *compute.DomainXML, name, store string) (string, error) {
 	if store != "" {
 		pool, err := datastoreForGuest(store)
 		if err != nil {
 			return "", err
 		}
 		return pool.GuestDirectory(name, true)
-	}
-	xml := compute.NewDomainXMLFromDom(dom, false)
-	if xml == nil {
-		return "", fmt.Errorf("cannot read guest disk paths")
 	}
 	pools, err := storage.ListPools()
 	if err != nil {

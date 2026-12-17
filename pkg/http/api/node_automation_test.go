@@ -250,3 +250,53 @@ func TestNodeAutomationEnvironmentGetAndDelete(t *testing.T) {
 	w = serveAPI(router, nodeAutomationRequest("DELETE", nodeAutomationBase+"/cluster-web", rw.Token, ""))
 	requireNodeError(t, w, http.StatusNotFound, "not_found")
 }
+
+// TestNodeAutomationEnvironmentCatalogAuth checks that the manager's
+// catalog-held agent credentials reach the node bootstrap user-data.
+func TestNodeAutomationEnvironmentCatalogAuth(t *testing.T) {
+	password := automationFixture(t)
+	seedImage(t, "ubuntu-24.04")
+	seedTemplate(t, "ubuntu", "ubuntu-24.04", false)
+	withPreflight(t, func(string, string, string) (string, error) { return "", nil })
+	oldCreate := createEnvironmentGuest
+	t.Cleanup(func() { createEnvironmentGuest = oldCreate })
+	var created []*schema.Instance
+	createEnvironmentGuest = func(conf *schema.Instance) (*compute.Domain, compute.DomainXML, int, error) {
+		created = append(created, conf)
+		return &compute.Domain{Name: conf.Name, UUID: "uuid-" + conf.Name}, compute.DomainXML{}, 0, nil
+	}
+	router := v1Router()
+	rw := createToken(t, router, password, `{"name":"node-rw","scopes":["node:instances:rw"]}`)
+	body := `{"name":"cluster-auth","template":"ubuntu",
+		"project":{"url":"https://github.com/acme/app.git"},
+		"catalogAuth":{"active":"codex-lb","codexAuth":"{\"OPENAI_API_KEY\":\"sk-manager-codex\"}","deepseekApiKey":"sk-manager-deepseek","deepseekBaseUrl":"https://ds.example/v1","codexLbToken":"sk-manager-codex-lb","codexLbBaseUrl":"http://clb.example/backend-api/codex"}}`
+	w := serveAPI(router, nodeAutomationRequest("POST", nodeAutomationBase, rw.Token, body))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", w.Code, w.Body.String())
+	}
+	if len(created) != 1 || created[0].CloudInit == nil {
+		t.Fatalf("created guest = %+v", created)
+	}
+	userData := created[0].CloudInit.UserData
+	for _, want := range []string{
+		"/home/ubuntu/.codex/config.toml",
+		`model = "gpt-6.3-astra"`,
+		`model_provider = "codex-lb"`,
+		`[model_providers.codex-lb]`,
+		`base_url = "http://clb.example/backend-api/codex"`,
+		`experimental_bearer_token = "sk-manager-codex-lb"`,
+	} {
+		if !strings.Contains(userData, want) {
+			t.Fatalf("user-data missing %q:\n%s", want, userData)
+		}
+	}
+	// Only the active catalogAuth provider is staged.
+	for _, unwanted := range []string{
+		"sk-manager-deepseek", "deepseek-flash", "codex_models.json",
+		".dsh", "https://ds.example/v1", `"codexAuth"`,
+	} {
+		if strings.Contains(userData, unwanted) {
+			t.Fatalf("user-data unexpectedly contains %q:\n%s", unwanted, userData)
+		}
+	}
+}

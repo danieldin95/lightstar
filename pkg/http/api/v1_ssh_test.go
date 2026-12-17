@@ -323,3 +323,95 @@ func TestSSHWebURL(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSSHHostKeys(t *testing.T) {
+	out := []byte("# 10.0.0.12:22 SSH-2.0-OpenSSH_9.9\n" +
+		"10.0.0.12 ssh-ed25519 AAAAC3Nza\n" +
+		"10.0.0.12 ssh-ed25519 AAAAC3Nza\n" +
+		"10.0.0.12 ecdsa-sha2-nistp256 AAAAE2Vj\n" +
+		"10.0.0.12 garbage AAAA\n" +
+		"not a host key line\n")
+	got := parseSSHHostKeys(out)
+	want := "ssh-ed25519 AAAAC3Nza|ecdsa-sha2-nistp256 AAAAE2Vj"
+	if strings.Join(got, "|") != want {
+		t.Fatalf("parseSSHHostKeys = %v, want %s", got, want)
+	}
+}
+
+func TestKnownHostsLines(t *testing.T) {
+	cases := []struct {
+		host string
+		port int
+		want string
+	}{
+		{"10.0.0.12", 22, "10.0.0.12 ssh-ed25519 AAAA\n"},
+		{"10.0.0.12", 0, "10.0.0.12 ssh-ed25519 AAAA\n"},
+		{"10.0.0.12", 2222, "[10.0.0.12]:2222 ssh-ed25519 AAAA\n"},
+		{"2001:db8::1", 22, "2001:db8::1 ssh-ed25519 AAAA\n"},
+		{"2001:db8::1", 2200, "[2001:db8::1]:2200 ssh-ed25519 AAAA\n"},
+	}
+	for _, tc := range cases {
+		if got := knownHostsLines(tc.host, tc.port, []string{"ssh-ed25519 AAAA"}); got != tc.want {
+			t.Fatalf("knownHostsLines(%q, %d) = %q, want %q", tc.host, tc.port, got, tc.want)
+		}
+	}
+	if got := knownHostsLines("10.0.0.12", 22, nil); got != "" {
+		t.Fatalf("knownHostsLines with no keys = %q", got)
+	}
+}
+
+func TestSSHKnownHostsForEndpoint(t *testing.T) {
+	old := scanSSHHostKeys
+	t.Cleanup(func() { scanSSHHostKeys = old })
+	scanned := ""
+	scanSSHHostKeys = func(host string, port int) []string {
+		scanned = host + ":" + strconv.Itoa(port)
+		return []string{"ssh-ed25519 AAAA"}
+	}
+	got := sshKnownHostsFor("10.0.0.12", 22, "192.0.2.10", 2222)
+	if scanned != "10.0.0.12:22" {
+		t.Fatalf("scan target = %q", scanned)
+	}
+	if got != "[192.0.2.10]:2222 ssh-ed25519 AAAA\n" {
+		t.Fatalf("known hosts = %q", got)
+	}
+}
+
+func TestSSHBundleKnownHosts(t *testing.T) {
+	automationFixture(t)
+	oldState, oldReach, oldScan, oldAddr := guestInstanceState, sshReachableAddr, scanSSHHostKeys, guestAddress
+	t.Cleanup(func() {
+		guestInstanceState, sshReachableAddr, scanSSHHostKeys, guestAddress = oldState, oldReach, oldScan, oldAddr
+	})
+	guestInstanceState = func(dom *compute.Domain) schema.Instance {
+		return schema.Instance{Name: dom.Name, UUID: dom.UUID, State: "running"}
+	}
+	guestAddress = func(*compute.Domain) (string, bool, error) { return "10.0.0.12", true, nil }
+	sshReachableAddr = func(host string, port int) bool {
+		return (host == "10.0.0.12" && port == 22) || (host == "192.168.50.10" && port == 2222)
+	}
+	scanned := ""
+	scanSSHHostKeys = func(host string, port int) []string {
+		scanned = host + ":" + strconv.Itoa(port)
+		return []string{"ssh-ed25519 AAAA"}
+	}
+
+	info := sshInfoFor(&compute.Domain{Name: "ci-1", UUID: "uuid-1"})
+	if info.KnownHosts != "10.0.0.12 ssh-ed25519 AAAA\n" || scanned != "10.0.0.12:22" {
+		t.Fatalf("bundle known hosts = %q (scanned %q)", info.KnownHosts, scanned)
+	}
+
+	// A manual endpoint is scanned at the address the client dials and gets a
+	// bracketed known_hosts entry when the port is not 22.
+	if err := service.SERVICE.Meta.Set(service.InstanceMeta{
+		Name:       "ci-1",
+		Owner:      "admin",
+		SSHAddress: &schema.SSHAddress{Host: "192.168.50.10", Port: 2222},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	info = sshInfoFor(&compute.Domain{Name: "ci-1", UUID: "uuid-1"})
+	if info.KnownHosts != "[192.168.50.10]:2222 ssh-ed25519 AAAA\n" || scanned != "192.168.50.10:2222" {
+		t.Fatalf("manual known hosts = %q (scanned %q)", info.KnownHosts, scanned)
+	}
+}

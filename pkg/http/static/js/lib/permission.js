@@ -190,6 +190,21 @@ export class Permission {
         return this.canReadCluster() || this.has("catalog:r");
     }
 
+    // Catalog-backed Codex credentials (Codex auth.json plus the DeepSeek and
+    // codex-lb backend API keys). The manager endpoint is catalog:* / cluster:*
+    // and never exposes secrets to a password guest; the node endpoint uses
+    // secret:* scopes.
+    static canReadCodexAuth() {
+        if (isManagerShell()) {
+            return this.isToken() ? this.canReadCatalog() : this.isAdmin();
+        }
+        return this.hasAny("secret:r", "secret:rw");
+    }
+
+    static canWriteCodexAuth() {
+        return isManagerShell() ? this.has("cluster:rw") : this.has("secret:rw");
+    }
+
     static canWriteEnvironments(owner) {
         return this.canWriteCluster() ||
             (this.has("env:rw") && (owner === undefined || owner === $("hyper").attr("user")));

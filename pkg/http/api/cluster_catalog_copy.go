@@ -543,9 +543,9 @@ func (r *catalogCopyRun) copyImages(plan *catalogCopyPlan, base, next int) {
 		r.failAll(plan, catalogCopyImages, len(sourceList.Items), fmt.Errorf("list target images: %w", err))
 		return
 	}
-	existing := make(map[string]bool, len(targetList.Items))
+	existing := make(map[string]string, len(targetList.Items))
 	for _, item := range targetList.Items {
-		existing[item.Name] = true
+		existing[item.Name] = catalogArch(item.Arch)
 	}
 	selected := make([]schema.Image, 0, len(sourceList.Items))
 	for _, item := range sourceList.Items {
@@ -555,9 +555,7 @@ func (r *catalogCopyRun) copyImages(plan *catalogCopyPlan, base, next int) {
 	}
 	for index, item := range selected {
 		r.setProgress(base + (index*next-base)/maxInt(len(selected), 1))
-		if existing[item.Name] {
-			r.skipped++
-			r.result(plan, "image/%s: skipped (already exists)", item.Name)
+		if r.checkExistingArch(plan, existing, "image", item.Name, item.Arch) {
 			continue
 		}
 		if err := r.copyImage(plan, item); err != nil {
@@ -568,6 +566,28 @@ func (r *catalogCopyRun) copyImages(plan *catalogCopyPlan, base, next int) {
 		r.created++
 		r.result(plan, "image/%s: created", item.Name)
 	}
+}
+
+func catalogArch(arch string) string {
+	if arch == "" {
+		return schema.ArchX86 // Nodes predating the arch field created x86 guests.
+	}
+	return arch
+}
+
+func (r *catalogCopyRun) checkExistingArch(plan *catalogCopyPlan, existing map[string]string, kind, name, arch string) bool {
+	target, ok := existing[name]
+	if !ok {
+		return false
+	}
+	if target != catalogArch(arch) {
+		r.failed++
+		r.result(plan, "%s/%s: failed: target architecture %s differs from source %s", kind, name, target, catalogArch(arch))
+	} else {
+		r.skipped++
+		r.result(plan, "%s/%s: skipped (already exists)", kind, name)
+	}
+	return true
 }
 
 func (r *catalogCopyRun) copyImage(plan *catalogCopyPlan, image schema.Image) error {
@@ -588,6 +608,7 @@ func (r *catalogCopyRun) copyImage(plan *catalogCopyPlan, image schema.Image) er
 	query.Set("name", image.Name)
 	query.Set("datastore", datastore)
 	query.Set("file", filename)
+	query.Set("arch", catalogArch(image.Arch))
 	if image.OsFamily != "" {
 		query.Set("osFamily", image.OsFamily)
 	}
@@ -654,9 +675,9 @@ func (r *catalogCopyRun) copyTemplates(plan *catalogCopyPlan, base, next int) {
 		r.failAll(plan, catalogCopyTemplates, len(sourceList.Items), fmt.Errorf("list target templates: %w", err))
 		return
 	}
-	existing := make(map[string]bool, len(targetList.Items))
+	existing := make(map[string]string, len(targetList.Items))
 	for _, item := range targetList.Items {
-		existing[item.Name] = true
+		existing[item.Name] = catalogArch(item.Arch)
 	}
 	selected := make([]schema.Template, 0, len(sourceList.Items))
 	for _, item := range sourceList.Items {
@@ -666,9 +687,7 @@ func (r *catalogCopyRun) copyTemplates(plan *catalogCopyPlan, base, next int) {
 	}
 	for index, item := range selected {
 		r.setProgress(base + (index*next-base)/maxInt(len(selected), 1))
-		if existing[item.Name] {
-			r.skipped++
-			r.result(plan, "template/%s: skipped (already exists)", item.Name)
+		if r.checkExistingArch(plan, existing, "template", item.Name, item.Arch) {
 			continue
 		}
 		if err := r.copyTemplate(item); err != nil {
@@ -684,6 +703,7 @@ func (r *catalogCopyRun) copyTemplates(plan *catalogCopyPlan, base, next int) {
 func (r *catalogCopyRun) copyTemplate(template schema.Template) error {
 	body := struct {
 		Name        string             `json:"name"`
+		Arch        string             `json:"arch,omitempty"`
 		Version     string             `json:"version"`
 		Image       string             `json:"image"`
 		OsFamily    string             `json:"osFamily"`
@@ -693,7 +713,7 @@ func (r *catalogCopyRun) copyTemplate(template schema.Template) error {
 		MinDisk     string             `json:"minDisk,omitempty"`
 		Interfaces  []schema.Interface `json:"interfaces,omitempty"`
 	}{
-		Name: template.Name, Version: template.Version, Image: template.Image,
+		Name: template.Name, Version: template.Version, Image: template.Image, Arch: catalogArch(template.Arch),
 		OsFamily: template.OsFamily, DefaultUser: template.DefaultUser,
 		DefaultCpu: template.DefaultCpu, DefaultMem: template.DefaultMem,
 		MinDisk: template.MinDisk, Interfaces: template.Interfaces,

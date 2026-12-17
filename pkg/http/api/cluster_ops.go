@@ -71,7 +71,13 @@ func applyInstanceAction(dom *compute.Domain, action string) error {
 			return err
 		}
 	case "undefine":
-		if err := dom.Undefine(); err != nil {
+		var err error
+		if xml := compute.NewDomainXMLFromDom(dom, false); xml != nil && xml.OS.NVRAM != "" {
+			err = dom.UndefineWithNVRAM(false)
+		} else {
+			err = dom.Undefine()
+		}
+		if err != nil {
 			return err
 		}
 		if err := schema.AUTOSTART.Remove(schema.AutostartGuest, dom.Name); err != nil {
@@ -285,6 +291,9 @@ func localCatalogTemplates() schema.ListTemplate {
 		return list
 	}
 	list.Items = service.SERVICE.Templates.List()
+	for i := range list.Items {
+		list.Items[i] = templateWithArch(list.Items[i])
+	}
 	list.Total = len(list.Items)
 	return list
 }
@@ -351,10 +360,8 @@ func localCreateInstance(conf *schema.Instance, owner string) (schema.Instance, 
 		return schema.Instance{}, http.StatusUnprocessableEntity, err
 	}
 	conf.ExpiresAt = expiresAt
-	if conf.Template != "" {
-		if status, code, err := applyTemplate(conf); err != nil {
-			return schema.Instance{}, status, fmt.Errorf("%s: %w", code, err)
-		}
+	if status, code, err := applyCatalogSource(conf); err != nil {
+		return schema.Instance{}, status, fmt.Errorf("%s: %w", code, err)
 	}
 	if !storage.ValidFileName(strings.TrimSpace(conf.Name)) {
 		return schema.Instance{}, http.StatusBadRequest, fmt.Errorf("a valid guest name is required")

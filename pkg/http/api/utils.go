@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,26 @@ import (
 	"text/template"
 	"time"
 )
+
+// CookieScopeCluster separates the PolarStar manager's browser session cookie
+// from the node dashboard's cookie. Both listeners often run on the same host
+// under different ports, and cookies ignore ports.
+const CookieScopeCluster = "cluster"
+
+type cookieScopeKey struct{}
+
+// WithCookieScope records which listener is handling the request so session
+// cookie names can be namespaced per dashboard.
+func WithCookieScope(ctx context.Context, scope string) context.Context {
+	return context.WithValue(ctx, cookieScopeKey{}, scope)
+}
+
+func sessionCookieNames(r *http.Request) (string, string) {
+	if r != nil && r.Context().Value(cookieScopeKey{}) == CookieScopeCluster {
+		return "polarstar_token", "polarstar_user"
+	}
+	return "token", "user"
+}
 
 func GetArg(r *http.Request, name string) (string, bool) {
 	vars := mux.Vars(r)
@@ -211,7 +232,8 @@ func GetUser(req *http.Request) (schema.User, bool) {
 		// cookie/Basic authentication: the caller asked for token auth.
 		return AuthenticateToken(plain)
 	}
-	if token, err := req.Cookie("token"); err == nil {
+	tokenName, _ := sessionCookieNames(req)
+	if token, err := req.Cookie(tokenName); err == nil {
 		sess := service.SERVICE.Session.Get(token.Value)
 		if sess == nil || sess.Value != "" || sess.User == "" || sess.AuthVersion == "" {
 			return schema.User{}, false
@@ -294,8 +316,9 @@ func UpdateCookie(w http.ResponseWriter, req *http.Request, user schema.User) {
 		sess.Scopes = append([]string{}, user.Scopes...)
 	}
 	service.SERVICE.Session.Mod(sess)
+	tokenName, userName := sessionCookieNames(req)
 	http.SetCookie(w, &http.Cookie{
-		Name:     "token",
+		Name:     tokenName,
 		Value:    sess.Uuid,
 		Path:     "/",
 		Expires:  expired,
@@ -304,7 +327,7 @@ func UpdateCookie(w http.ResponseWriter, req *http.Request, user schema.User) {
 		SameSite: http.SameSiteLaxMode,
 	})
 	http.SetCookie(w, &http.Cookie{
-		Name:     "user",
+		Name:     userName,
 		Value:    user.Name,
 		Path:     "/",
 		Expires:  expired,
@@ -316,13 +339,14 @@ func UpdateCookie(w http.ResponseWriter, req *http.Request, user schema.User) {
 // ClearSession is used by the login page as server-side logout. JavaScript
 // cannot remove the HttpOnly token cookie.
 func ClearSession(w http.ResponseWriter, req *http.Request) error {
-	if token, err := req.Cookie("token"); err == nil {
+	tokenName, userName := sessionCookieNames(req)
+	if token, err := req.Cookie(tokenName); err == nil {
 		service.SERVICE.Session.Del(token.Value)
 		if err := service.SERVICE.Session.Save(); err != nil {
 			return err
 		}
 	}
-	for _, name := range []string{"token", "user"} {
+	for _, name := range []string{tokenName, userName} {
 		http.SetCookie(w, &http.Cookie{Name: name, Path: "/", MaxAge: -1,
 			Expires: time.Unix(1, 0), HttpOnly: name == "token", Secure: req.TLS != nil, SameSite: http.SameSiteLaxMode})
 	}

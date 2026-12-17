@@ -16,6 +16,7 @@ import (
 	"github.com/danieldin95/lightstar/pkg/compute"
 	"github.com/danieldin95/lightstar/pkg/event"
 	"github.com/danieldin95/lightstar/pkg/janitor"
+	"github.com/danieldin95/lightstar/pkg/network"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/task"
@@ -353,6 +354,7 @@ func cloneEnvironmentProject(project schema.EnvironmentProject) schema.Environme
 // reports the same status and error codes. It returns an HTTP status and error
 // code plus the error when the request is invalid.
 func prepareEnvironmentPlan(req schema.Environment) (environmentPlan, int, string, error) {
+	req.SegmentID = "" // supplied exclusively by a verified node attachment
 	req.Name = strings.TrimSpace(req.Name)
 	req.Image = strings.TrimSpace(req.Image)
 	req.Project.Url = strings.TrimSpace(req.Project.Url)
@@ -552,16 +554,26 @@ func createEnvironment(w http.ResponseWriter, r *http.Request, user schema.User,
 // and the caller's node scope is the authorization, so unlike the user API this
 // path never requires instance:rw or an administrator role. It is synchronous
 // on purpose: the manager reports the guest and SSH bundle from this response.
-func createEnvironmentForManager(owner string, req schema.Environment) (environmentCreationResult, int, string, error) {
-	plan, status, code, err := prepareEnvironmentPlan(req)
+func createEnvironmentForManager(owner string, req schema.NodeEnvironmentCreate) (environmentCreationResult, int, string, error) {
+	plan, status, code, err := prepareEnvironmentPlan(req.Environment)
 	if err != nil {
 		return environmentCreationResult{}, status, code, err
 	}
+	plan.CatalogAuth = req.CatalogAuth
 	if !reserveEnvironmentCreation(plan.Request.Name) {
 		return environmentCreationResult{}, http.StatusConflict, "already_exists",
 			fmt.Errorf("environment %s is being created", plan.Request.Name)
 	}
 	defer environmentCreations.Delete(plan.Request.Name)
+	if a := req.Attachment; a != nil {
+		segment, release, err := network.HOST.AcquireSegment(*a)
+		if err != nil {
+			return environmentCreationResult{}, http.StatusConflict, "segment_unavailable", err
+		}
+		defer release()
+		plan.Request.SegmentID = segment.ID
+		plan.Segment, plan.IP = &segment, a.IP
+	}
 	return createProjectEnvironment(owner, plan, func(string, int) {})
 }
 
@@ -694,11 +706,16 @@ func (EnvV1) EnvironmentPreflight(w http.ResponseWriter, r *http.Request) {
 }
 
 type environmentPlan struct {
+	Segment        *schema.TopologySegment
+	IP             string
 	Request        schema.Environment
 	Template       schema.Template
 	Image          schema.Image
 	PrivateKey     string
 	AutoPrivateKey string
+	// CatalogAuth is the manager's catalog-held agent credentials for this
+	// bootstrap. Nil means the node's own catalog is used.
+	CatalogAuth *schema.CatalogAuthExport
 }
 
 type environmentCreationResult struct {
@@ -782,6 +799,8 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 			mem = 2048
 		}
 		loginUser = image.DefaultUser
+		conf.Image = image.Name
+		conf.Arch = image.Arch
 		conf.Family = image.OsFamily
 		conf.DataStore = image.Datastore
 		conf.MaxCpu = cpu
@@ -793,6 +812,11 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 			Clone:  clone,
 		}}
 	}
+	if plan.Segment != nil {
+		if err := attachEnvironmentNetwork(conf, *plan.Segment, plan.IP); err != nil {
+			return environmentCreationResult{}, http.StatusUnprocessableEntity, "invalid_topology", err
+		}
+	}
 	if loginUser == "" {
 		loginUser = "ubuntu"
 	}
@@ -801,7 +825,7 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 	}
 	repoPath := strings.TrimSpace(req.Project.Path)
 	if repoPath == "" {
-		repoPath = "/home/" + loginUser + "/repo"
+		repoPath = schema.UserHome(loginUser) + "/repo"
 	}
 	cfg := bootstrap.Config{
 		User:       loginUser,
@@ -815,7 +839,7 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 	if req.Project.Auto != nil {
 		autoPath := strings.TrimSpace(req.Project.Auto.Path)
 		if autoPath == "" {
-			autoPath = "/home/" + loginUser + "/star-auto"
+			autoPath = schema.UserHome(loginUser) + "/star-auto"
 		}
 		autoDeployKey := ""
 		if strings.TrimSpace(req.Project.Auto.Auth.Type) != "" {
@@ -829,6 +853,19 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 			DeployKey:  autoDeployKey,
 			KnownHosts: autoKnownHosts,
 		}
+	}
+	// Agent credentials stored in the catalog are installed into the guest home
+	// before every bootstrap: the active provider, its model/think mode and its
+	// effective server URL. A manager-managed environment uses the manager's
+	// catalog when it supplied one; otherwise the node's own catalog applies.
+	if plan.CatalogAuth != nil {
+		applyCatalogAuth(&cfg, *plan.CatalogAuth)
+	} else if service.SERVICE.CatalogAuths != nil {
+		auth, catalogErr := service.SERVICE.CatalogAuths.Snapshot()
+		if catalogErr != nil {
+			return environmentCreationResult{}, http.StatusInternalServerError, "catalog_auth", catalogErr
+		}
+		applyCatalogAuth(&cfg, auth)
 	}
 	projectData, err := bootstrap.UserData(cfg)
 	if err != nil {
@@ -1223,4 +1260,22 @@ func (EnvV1) EnvironmentGC(w http.ResponseWriter, r *http.Request) {
 	ResponseJson(w, map[string]interface{}{
 		"dryRun": false, "reclaimed": reclaimed, "failed": failed,
 	})
+}
+
+func applyCatalogAuth(cfg *bootstrap.Config, auth schema.CatalogAuthExport) {
+	cfg.ActiveAuth = auth.Active
+	cfg.CodexAuth = auth.CodexAuth
+	cfg.CodexAPIKey = auth.CodexAPIKey
+	cfg.CodexAuthMode = auth.CodexAuthMode
+	cfg.CodexBaseURL = auth.CodexBaseURL
+	cfg.CodexModel = auth.CodexModel
+	cfg.CodexReasoningEffort = auth.CodexReasoningEffort
+	cfg.DeepSeekKey = auth.DeepSeekAPIKey
+	cfg.DeepSeekBaseURL = auth.DeepSeekBaseURL
+	cfg.DeepSeekModel = auth.DeepSeekModel
+	cfg.DeepSeekReasoningEffort = auth.DeepSeekReasoningEffort
+	cfg.CodexLBToken = auth.CodexLBToken
+	cfg.CodexLBBaseURL = auth.CodexLBBaseURL
+	cfg.CodexLBModel = auth.CodexLBModel
+	cfg.CodexLBReasoningEffort = auth.CodexLBReasoningEffort
 }

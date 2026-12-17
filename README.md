@@ -190,8 +190,10 @@ proxy or console action can be shown or performed.
 Cluster automation (environment/topology orchestration across nodes) is built on
 the same control plane; see the
 [multi-node automation design](docs/automation-multi-node.md) for its scope and
-phases (Phase A: single-member cluster environments; cross-node VXLAN topology
-is Phase C).
+phases: Phase A single-member cluster environments, Phase B1 single-node
+multi-member environments, and a Phase C base implementation of cross-node
+environments over one shared VXLAN network. Links, multiple networks and node
+segment reconciliation are still planned.
 
 ### Upgrade
 
@@ -398,8 +400,11 @@ record a manual SSH address with `starctl guest address set`.
 ### First boot, logs, and cleanup
 
 On first boot cloud-init injects the user's public keys and the deploy key,
-clones the repository into the guest, runs `--post-create` when given, removes
-the deploy key, and the guest becomes reachable over SSH. Because that work
+installs the deploy key under the login user's `~/.ssh/lightstar_deploy_key`
+(or `lightstar_auto_deploy_key` for a separate automation repository), clones
+the repository into the guest, runs `--post-create` when given, and the guest
+becomes reachable over SSH. The installed key is kept for later `git pull` and
+automation use; only the temporary staging copy is removed. Because that work
 continues after the environment task finishes, `starctl environment log
 app-dev --follow` (or **View details → View bootstrap log** in the Dashboard)
 streams the transcript with its stage (`clone`, `post-create`, `done`) and exit

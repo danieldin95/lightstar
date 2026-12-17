@@ -2,6 +2,8 @@ import {I18N} from "../lib/i18n.js";
 import {Alert} from "../lib/alert.js";
 import {Role} from "../lib/role.js";
 import {Permission} from "../lib/permission.js";
+import {Toast} from "../lib/toast.js";
+import {Utils} from "../lib/utils.js";
 import {DiagnosticsWid} from "../widget/instance/diagnostics.js";
 import {ImageExportWid} from "../widget/instance/imageexport.js";
 import {ClusterGuestFactsApi, ClusterBundleApi} from "../api/clusterapi.js";
@@ -94,6 +96,8 @@ export class GuestDetail extends PolarStarPage {
         <div id="guest-diagnostics-modal" class="modal fade detail-modal" tabindex="-1" role="dialog"
              aria-hidden="true"></div>
         <div id="guest-export-modal" class="modal fade detail-modal" tabindex="-1" role="dialog"
+             aria-hidden="true"></div>
+        <div id="guest-ssh-modal" class="modal fade detail-modal" tabindex="-1" role="dialog"
              aria-hidden="true"></div>
         ${this.ownerModal()}
         </div>`, {uuid: this.uuid, backPage: this.environmentOnly ? "environments" : "guests"});
@@ -475,7 +479,6 @@ export class GuestDetail extends PolarStarPage {
                 {{'node' | i}} <span class="node-name">{{node}}</span>
             </div>
         </div>
-        <pre id="guest-ssh-command" class="d-none bg-light p-2 small"></pre>
         <div class="card-tab">
             <ul class="nav nav-pills justify-content-start pb-1 card-header" id="guest-detail-tabs" role="tablist">
                 <li class="nav-item" role="presentation">
@@ -612,8 +615,14 @@ export class GuestDetail extends PolarStarPage {
                                 <td>{{item.idText}}</td>
                                 <td>{{item.modelText}}</td>
                                 <td>{{item.deviceText}}</td>
-                                <td class="res-code">{{item.macText}}</td>
-                                <td>{{item.ipText}}</td>
+                                <td class="res-code">{{item.macText}}{{if item.macText !== '—'}} <button type="button"
+                                        class="btn btn-link btn-sm p-0 js-copy-text"
+                                        data-copy-text="{{item.macText}}" title="{{'copy' | i}}"
+                                        aria-label="{{'copy' | i}}"><i class="bi bi-clipboard" aria-hidden="true"></i></button>{{/if}}</td>
+                                <td>{{item.ipText}}{{if item.ipText !== '—'}} <button type="button"
+                                        class="btn btn-link btn-sm p-0 js-copy-text"
+                                        data-copy-text="{{item.ipText}}" title="{{'copy' | i}}"
+                                        aria-label="{{'copy' | i}}"><i class="bi bi-clipboard" aria-hidden="true"></i></button>{{/if}}</td>
                                 <td title="{{item.sourceTitle}}">
                                     {{if item.sourceHref}}<a href="{{item.sourceHref}}">{{item.sourceText}}</a>{{else}}{{item.sourceText}}{{/if}}
                                 </td>
@@ -653,6 +662,22 @@ export class GuestDetail extends PolarStarPage {
                 e.preventDefault();
                 this.onAction($(e.currentTarget));
             });
+        $(this.id("#guest-body"))
+            .off("click.polarstar", "[data-copy-text]")
+            .on("click.polarstar", "[data-copy-text]", (e) => {
+                e.preventDefault();
+                this.copyValue($(e.currentTarget).attr("data-copy-text"));
+            });
+    }
+
+    copyValue(value) {
+        const text = String(value || "");
+        if (!text || text === "—" || text === "-") {
+            return;
+        }
+        Utils.copyText(text).then(
+            () => Toast.show("success", I18N.i("copied")),
+            () => Toast.show("warning", I18N.i("copy failed")));
     }
 
     openDiagnostics() {
@@ -684,36 +709,210 @@ export class GuestDetail extends PolarStarPage {
         window.open(`/ui/console?${query.toString()}`, "_blank", "noopener");
     }
 
-    // openSSH resolves the node-computed SSH target, then opens the shared
-    // WebSSH page with node=<name> so its socket also goes through the proxy.
+    // openSSH resolves the node-computed SSH target, then offers both access
+    // modes: WebSSH through the manager proxy, and the local ssh program via
+    // the ssh:// URL scheme. The command stays visible/copyable as fallback.
     openSSH() {
         this.api.instanceSSH(this.uuid, this.node, (info) => {
             if (!this.alive) {
                 return;
             }
-            const host = info && (info.host || info.ip);
-            if (!host) {
-                Alert.danger(this.api.tasks, I18N.i("ssh access unavailable"));
-                return;
-            }
-            const port = Number(info.port) > 0 ? Number(info.port) : 22;
-            if (this.environmentOnly) {
-                const user = info.user ? `${info.user}@` : "";
-                $(this.id("#guest-ssh-command")).removeClass("d-none")
-                    .text(info.command || `ssh -p ${port} ${user}${host}`);
-                return;
-            }
-            const target = `${host}:${port}`;
-            const query = new URLSearchParams({target, node: this.node});
-            if (info.user) {
-                query.set("user", info.user);
-            }
-            window.open(`/static/sshy/index.html?${query.toString()}`, "_blank", "noopener");
+            this.showSSH(info || {});
         }, (err) => {
             if (this.alive) {
                 Alert.danger(this.api.tasks, this.reason(err));
             }
         });
+    }
+
+    // sshTarget normalizes the SSH bundle coordinates so both the direct
+    // launcher and the command fallback agree on host/port/user.
+    sshTarget(info) {
+        info = info || {};
+        return {
+            host: String(info.host || info.ip || "").trim(),
+            port: Number(info.port) > 0 ? Number(info.port) : 22,
+            user: String(info.user || "").trim(),
+        };
+    }
+
+    // sshCommand builds the shell command shown in the SSH dialog. The node
+    // bundle already carries command/directCommand; the fallback covers
+    // manager endpoints that only return the target coordinates.
+    sshCommand(info) {
+        const target = this.sshTarget(info);
+        if (!target.host) {
+            return String((info && (info.command || info.directCommand)) || "");
+        }
+        const host = target.host.includes(":") ? `[${target.host}]` : target.host;
+        const user = target.user ? `${target.user}@` : "";
+        const port = target.port === 22 ? "" : `-p ${target.port} `;
+        return `ssh ${port}${user}${host}`;
+    }
+
+    // knownHostsHost is the known_hosts host field for the endpoint a client
+    // dials. OpenSSH brackets the host only when the port is not 22.
+    knownHostsHost(target) {
+        if (!target || !target.host) {
+            return "";
+        }
+        return target.port === 22 ? target.host : `[${target.host}]:${target.port}`;
+    }
+
+    // hostKeyFixCommand repairs a stale known_hosts entry: ssh-keygen -R drops
+    // the old keys for the endpoint and the keys the guest currently offers are
+    // appended, so a rebuilt guest at a reused address reconnects cleanly.
+    hostKeyFixCommand(target, knownHosts) {
+        const host = this.knownHostsHost(target);
+        const lines = String(knownHosts || "").trim().split("\n").filter(Boolean);
+        if (!host || lines.length === 0) {
+            return "";
+        }
+        const quote = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'";
+        return `ssh-keygen -R ${quote(host)} && printf '%s\\n' ${lines.map(quote).join(" ")} >> ~/.ssh/known_hosts`;
+    }
+
+    // sshURL builds the standard ssh:// URL the browser hands to the local SSH
+    // client. userinfo is percent-encoded and IPv6 hosts are bracketed.
+    sshURL(info) {
+        const target = this.sshTarget(info);
+        if (!target.host) {
+            return "";
+        }
+        const host = target.host.includes(":")
+            ? `[${target.host.replace(/^\[|\]$/g, "")}]` : target.host;
+        const user = target.user ? `${encodeURIComponent(target.user)}@` : "";
+        return `ssh://${user}${host}:${target.port}`;
+    }
+
+    // sshWebLink keeps the node-computed WebSSH link but adds node=<name> so
+    // the browser socket goes through the manager's authenticated node proxy.
+    sshWebLink(info) {
+        let link = String((info && info.webssh) || "");
+        if (!link) {
+            return "";
+        }
+        try {
+            const url = new URL(link, window.location.href);
+            if (this.node) {
+                url.searchParams.set("node", this.node);
+            }
+            return `${url.pathname}${url.search}${url.hash}`;
+        } catch (e) {
+            return link;
+        }
+    }
+
+    // showSSH renders the PolarStar SSH dialog with both access modes.
+    showSSH(info) {
+        const target = this.sshTarget(info);
+        const command = String(info.command || info.directCommand || "") || this.sshCommand(info);
+        const webssh = this.sshWebLink(info);
+        const sshURL = this.sshURL(info);
+        if (!target.host && !command && !webssh) {
+            Alert.danger(this.api.tasks, I18N.i("ssh access unavailable"));
+            return;
+        }
+        const knownHosts = String(info.knownHosts || "").trim();
+        const fixCommand = this.hostKeyFixCommand(target, knownHosts);
+        const knownHostsBlock = knownHosts === "" ? "" : `
+                    <div class="form-group mb-2">
+                        <label class="col-form-label-sm">known_hosts</label>
+                        <textarea id="guest-ssh-known-hosts" class="form-control form-control-sm" rows="3"
+                                  readonly></textarea>
+                        <div class="mt-1">
+                            <button type="button" class="btn btn-outline-info btn-sm mr-2" data-ssh-known-copy>
+                                <i class="bi bi-clipboard" aria-hidden="true"></i>{{'copy' | i}}
+                            </button>
+                            ${fixCommand === "" ? "" : `<button type="button" class="btn btn-outline-warning btn-sm"
+                                    data-ssh-hostkey-fix>
+                                <i class="bi bi-shield-exclamation" aria-hidden="true"></i>{{'copy host key fix' | i}}
+                            </button>`}
+                        </div>
+                        ${fixCommand === "" ? "" : `<pre class="mt-2 mb-0 small text-muted"
+                                data-ssh-hostkey-fix-command></pre>`}
+                        <small class="form-text text-muted">{{'known hosts hint' | i}}</small>
+                    </div>`;
+        const modal = $(this.id("#guest-ssh-modal"));
+        modal.html(this.compile(`
+        <div class="modal-dialog modal-dialog-centered" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title page-head">
+                        <span class="page-mark tone-sky"><i class="bi bi-terminal" aria-hidden="true"></i></span>
+                        <span>{{'ssh access' | i}}</span>
+                    </h5>
+                    <button type="button" class="close" data-dismiss="modal"
+                            aria-label="{{'cancel' | i}}"><span aria-hidden="true">&times;</span></button>
+                </div>
+                <div class="modal-body">
+                    <div class="text-muted small mb-2">
+                        <span class="mr-3">{{'user' | i}}: <b data-ssh-user></b></span>
+                        <span class="mr-3">{{'host' | i}}: <code data-ssh-host></code></span>
+                        <span>{{'port' | i}}: <b data-ssh-port></b></span>
+                    </div>
+                    <div class="form-group mb-2">
+                        <label class="col-form-label-sm">{{'ssh command' | i}}</label>
+                        <div class="input-group input-group-sm">
+                            <input id="guest-ssh-command" type="text" class="form-control" readonly>
+                            <div class="input-group-append">
+                                <button type="button" class="btn btn-outline-info" data-ssh-copy>
+                                    <i class="bi bi-clipboard" aria-hidden="true"></i>{{'copy' | i}}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    ${knownHostsBlock}
+                    <div class="d-flex flex-wrap align-items-center">
+                        <button type="button" class="btn btn-outline-dark btn-sm mr-2" data-ssh-local
+                                title="{{'ssh direct hint' | i}}">
+                            <i class="bi bi-terminal" aria-hidden="true"></i>{{'open local ssh' | i}}
+                        </button>
+                        <button type="button" class="btn btn-outline-dark btn-sm" data-ssh-web>
+                            <i class="bi bi-window-stack" aria-hidden="true"></i>{{'open webssh' | i}}
+                        </button>
+                    </div>
+                    <small class="form-text text-muted">{{'ssh direct hint' | i}}</small>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">
+                        {{'cancel' | i}}
+                    </button>
+                </div>
+            </div>
+        </div>`));
+        modal.find("[data-ssh-user]").text(target.user || "—");
+        modal.find("[data-ssh-host]").text(target.host || "—");
+        modal.find("[data-ssh-port]").text(target.port);
+        modal.find("#guest-ssh-command").val(command);
+        modal.find("#guest-ssh-known-hosts").val(knownHosts);
+        modal.find("[data-ssh-hostkey-fix-command]").text(fixCommand);
+        modal.find("[data-ssh-known-copy]").off("click").on("click", () => this.copyValue(knownHosts));
+        modal.find("[data-ssh-hostkey-fix]").off("click").on("click", () => this.copyValue(fixCommand));
+        const local = modal.find("[data-ssh-local]");
+        local.prop("disabled", !sshURL).attr("data-ssh-url", sshURL);
+        local.off("click").on("click", () => {
+            if (!sshURL) {
+                return;
+            }
+            // A synthetic link click is the reliable way to hand a custom URL
+            // scheme to the operating system from a user gesture.
+            const link = document.createElement("a");
+            link.href = sshURL;
+            link.rel = "noopener";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+        });
+        const web = modal.find("[data-ssh-web]");
+        web.prop("disabled", !webssh);
+        web.off("click").on("click", () => {
+            if (webssh) {
+                window.open(webssh, "_blank", "noopener");
+            }
+        });
+        modal.find("[data-ssh-copy]").off("click").on("click", () => this.copyValue(command));
+        this.openModal(modal);
     }
 
     openExport() {

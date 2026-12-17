@@ -8,6 +8,7 @@ type Image struct {
 	Datastore   string `json:"datastore"` // datastore@NN
 	File        string `json:"file"`      // path relative to the datastore root
 	Format      string `json:"format"`    // qcow2 | raw
+	Arch        string `json:"arch"`      // x86_64 | aarch64
 	Size        uint64 `json:"size"`      // bytes
 	Sha256      string `json:"sha256"`
 	OsFamily    string `json:"osFamily,omitempty"`

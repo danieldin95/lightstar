@@ -123,7 +123,7 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 | 实例 | `instance:r` / `instance:rw` | 节点实例只读/读写 |
 | 目录 | `template:r` / `template:rw` | 模板只读/读写 |
 | 镜像 | `image:r` / `image:rw` | 镜像只读/读写、上传/下载 |
-| 部署密钥 | `secret:r` / `secret:rw` | deploy key 只读/读写 |
+| 部署密钥与 Agent 认证 | `secret:r` / `secret:rw` | deploy key 与 catalog 的 Codex/DeepSeek/codex-lb 认证只读/读写（`/api/v1/catalog/auth*`） |
 | 节点身份 | `node:identity:r` | 节点身份读取 |
 | 节点事实 | `node:facts:r` | 节点 facts 读取 |
 | 节点实例联邦 | `node:instances:r` / `node:instances:rw` | 节点实例联邦读/写 |
@@ -131,7 +131,7 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 | 节点存储联邦 | `node:datastores:r` / `node:datastores:rw` | 节点存储联邦读/写、删除 |
 | 节点目录联邦 | `node:catalog:r` | 节点模板/镜像/环境名称读取 |
 | 集群 | `cluster:r` / `cluster:rw` | manager 读/写 |
-| 集群目录 | `catalog:r` | 读取聚合模板、镜像和密钥公开信息 |
+| 集群目录 | `catalog:r` | 读取聚合模板、镜像和密钥公开信息，以及管理面 catalog 的 Agent 认证状态（`GET /api/v1/catalog/auth`）；写入需 `cluster:rw` |
 | 集群环境 | `env:rw` | 管理本账号的托管环境和成员客户机，读取环境任务与引导日志 |
 | 全权 | `admin` | 所有 v1 端点 |
 
@@ -179,7 +179,7 @@ secret:r/rw
 
 增加 catalog scope 的原因：PolarStar 的 Automation 页面通过通用代理复用节点 service token 访问节点模板、镜像和 deploy key。
 
-注意：**已签发的旧 token 不会自动获得新增 scope**，升级后需重新签发并更新 manager 登记。
+注意：**已签发的旧 token 不会自动获得新增 scope**，升级后需重新签发并更新 manager 登记。Phase C 的 VXLAN 网络创建（`POST /api/v1/cluster/networks`，`provider=vxlan-mesh`）与段节点调用使用 `node:networks:r/rw`、`node:instances:r/rw` 和 `node:catalog:r`，已在 `node-service` 范围内。
 
 ## 4. LightStar 节点 API
 
@@ -266,14 +266,17 @@ TTL 与回收（LS-1a/1b）：创建/批量/集群创建接受 `ttl`（如 `30m`
 /api/v1/node/environments
 /api/v1/node/automation/environments
 /api/v1/node/automation/environments/{name}
+/api/v1/node/topology/segments
+/api/v1/node/topology/segments/{vni}
 ```
 
 `.../stats`（datastore 与 network）接受 `?range=1h|6h|24h`，默认 `1h`：1h 返回 30s 原始采样点，6h 按 1min、24h 按 5min 聚合（保留 24h 历史）；非法值返回 422 `invalid_range`，manager 的 `/api/v1/cluster/.../stats` 校验后把 `range` 原样透传给节点。
 
 授权：
 
-- admin 会话：允许；
+- admin 会话：允许；但 `/api/v1/node/topology/segments` 只接受带对应 scope 的节点 service token，无 token 的管理员会话返回 403；
 - token：必须具有精确的 `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r` 等 scope；
+- 节点环境的 `attachment`（模板选中的 VXLAN 网络成员）除 `node:instances:rw` 外还需要 `node:networks:rw`；环境创建时 manager 读取模板需要 `node:catalog:r`；拓扑段读写沿用 `node:networks:r/rw`，没有单独的 `node:topology:*` scope；
 - guest 会话：不允许；
 - 不按实例归属过滤：federation 面向机器身份，默认看到本节点全部资源。
 

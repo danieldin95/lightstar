@@ -45,13 +45,20 @@ function renderShell(role, scopes = "") {
 }
 let nodeBState = "ready";
 const guests = [
-    {node: "node-a", uuid: "g-1", name: "db-1", state: "shutoff", maxCpu: 2, maxMem: 1024, owner: "admin"},
+    {node: "node-a", uuid: "g-1", name: "db-1", arch: "aarch64", state: "shutoff", maxCpu: 2, maxMem: 1024, owner: "admin"},
     {node: "node-b", uuid: "g-2", name: "web-1", state: "shutoff", maxCpu: 2, maxMem: 2048, owner: "admin"},
-    {node: "node-a", uuid: "g-3", name: "cache-1", state: "running", maxCpu: 4, maxMem: 4096, owner: "admin"},
+    {node: "node-a", uuid: "g-3", name: "cache-1", arch: "x86_64", state: "running", maxCpu: 4, maxMem: 4096, owner: "admin"},
 ];
 const networks = [
     {node: "node-a", name: "net-a", state: "active", bridge: "virbr0", mode: "nat", type: "nat", address: "192.168.122.1"},
     {node: "node-b", name: "net-b", state: "inactive", bridge: "virbr1", mode: "bridge", type: "bridge"},
+];
+const vxlanNetworks = [
+    {node: "PolarStar", name: "lab", state: "active", bridge: "vr-10000", mode: "vxlan",
+        type: "vxlan-mesh", provider: "vxlan-mesh", managed: true, vni: 10000, mtu: 1450,
+        subnet: "10.99.0.0/24", address: "10.99.0.0/24", dhcp: false, remotes: ["192.0.2.1", "192.0.2.2"],
+        segments: [{node: "node-a", local: "192.0.2.1", state: "ready"},
+            {node: "node-b", local: "192.0.2.2", state: "ready"}]},
 ];
 const datastores = [
     {node: "node-a", name: "store-a", type: "dir", state: "running", capacity: 1000, available: 400, allocation: 600},
@@ -60,7 +67,8 @@ const datastores = [
 const environments = [
     {node: "node-a", name: "env-1", managed: true, owner: "alice", template: "ubuntu-24.04",
         state: "ready", taskId: "t-1", clone: "linked",
-        project: {url: "https://github.com/acme/repo", ref: "main", path: "/srv/app"},
+        project: {url: "https://github.com/acme/repo", ref: "main", path: "/srv/app",
+            auth: {type: "ssh_deploy_key", secretRef: "ci-key"}},
         instance: "g-1", instanceName: "db-1", createdAt: "2026-12-13T10:00:00+08:00",
         members: [{name: "env-1", node: "node-a", template: "ubuntu-24.04",
             clone: "linked", state: "shutoff", instance: "g-1", instanceName: "db-1"}]},
@@ -68,6 +76,25 @@ const environments = [
         project: {url: "git@github.com:acme/repo.git"}, instance: "", instanceName: "",
         createdAt: "2026-12-13T11:00:00+08:00"},
 ];
+// Catalog-backed agent credentials. Secrets are write-only: status carries
+// configured/updatedAt plus effective settings, all three providers stay stored
+// and the active default selects the one used by bootstrap.
+const catalogAuthDefaults = {
+    codex: {baseUrl: "https://api.openai.com/v1", model: "gpt-6.3-astra",
+        reasoningEffort: "high", authMode: "apikey"},
+    deepseek: {baseUrl: "https://api.deepseek.com/", model: "deepseek-flash",
+        reasoningEffort: "high"},
+    codexLb: {baseUrl: "http://codex.easystack.cn:2455/backend-api/codex",
+        model: "gpt-6.3-astra", reasoningEffort: "high"},
+};
+const emptyCatalogAuthEntry = (key) => Object.assign(
+    {configured: false, updatedAt: ""}, catalogAuthDefaults[key]);
+const catalogAuthStatus = {
+    active: "",
+    codex: emptyCatalogAuthEntry("codex"),
+    deepseek: emptyCatalogAuthEntry("deepseek"),
+    codexLb: emptyCatalogAuthEntry("codexLb"),
+};
 
 // Manager audit trail: 60 records, 40 attributed to node-a and 20 to node-b, so
 // the server-side pager has pages and the node filter narrows the table. The
@@ -182,6 +209,96 @@ const server = createServer(async (req, res) => {
             pathname === "/api/audit" || pathname.startsWith("/api/audit/") ||
             pathname === "/api/v1/cluster/catalog/copy")) {
         reply(res, {error: {code: "forbidden", message: "administrator access required"}}, 403);
+        return;
+    }
+    if (pathname.startsWith("/api/v1/catalog/auth")) {
+        if (req.method === "GET") {
+            reply(res, catalogAuthStatus);
+            return;
+        }
+        const keyFor = (provider) => provider === "codex" ? "codex"
+            : provider === "deepseek" ? "deepseek"
+                : provider === "codex-lb" ? "codexLb" : "";
+        if (req.method === "PUT" && pathname === "/api/v1/catalog/auth/active") {
+            const payload = JSON.parse(body || "{}");
+            const key = keyFor(payload.provider);
+            if (!key || !catalogAuthStatus[key].configured) {
+                reply(res, {error: {code: "invalid_active_auth",
+                    message: `${payload.provider} is not configured`}}, 422);
+                return;
+            }
+            catalogAuthStatus.active = payload.provider;
+            reply(res, catalogAuthStatus);
+            return;
+        }
+        const parts = pathname.split("/").filter(Boolean);
+        const isTest = req.method === "POST" && parts[parts.length - 1] === "test";
+        const provider = isTest ? parts[parts.length - 2] : parts[parts.length - 1];
+        const key = keyFor(provider);
+        if (!key) {
+            reply(res, {error: {code: "not_found", message: "unknown credential"}}, 404);
+            return;
+        }
+        if (isTest) {
+            const payload = JSON.parse(body || "{}");
+            const entry = catalogAuthStatus[key] || {};
+            if (provider === "deepseek" && String(payload.baseUrl || "").includes("fail")) {
+                reply(res, {error: {code: "backend_test_failed",
+                    message: "deepseek backend returned HTTP 503: no accounts available"}}, 502);
+                return;
+            }
+            if (provider === "codex" && entry.authMode === "authjson" &&
+                !String(payload.apiKey || "").trim()) {
+                reply(res, {error: {code: "invalid_backend_test_config",
+                    message: "codex api key auth is required"}}, 422);
+                return;
+            }
+            const defaults = catalogAuthDefaults[key];
+            reply(res, {
+                ok: true,
+                provider,
+                model: payload.model || entry.model || defaults.model,
+                reasoningEffort: payload.reasoningEffort || entry.reasoningEffort ||
+                    defaults.reasoningEffort,
+                baseUrl: payload.baseUrl || entry.baseUrl || defaults.baseUrl,
+                latencyMs: 12,
+            });
+            return;
+        }
+        if (req.method === "PUT") {
+            const payload = JSON.parse(body || "{}");
+            const defaults = catalogAuthDefaults[key];
+            const current = catalogAuthStatus[key] || emptyCatalogAuthEntry(key);
+            const next = Object.assign({configured: true, updatedAt: new Date().toISOString()}, defaults);
+            if (key === "codex") {
+                const mode = payload.authMode ||
+                    (payload.apiKey && !payload.content ? "apikey" : "authjson");
+                next.authMode = mode;
+                next.baseUrl = mode === "apikey"
+                    ? (payload.baseUrl || current.baseUrl || defaults.baseUrl) : defaults.baseUrl;
+                next.model = payload.model || current.model || defaults.model;
+                next.reasoningEffort = payload.reasoningEffort || current.reasoningEffort ||
+                    defaults.reasoningEffort;
+            } else {
+                next.baseUrl = payload.baseUrl || defaults.baseUrl;
+                next.model = payload.model || defaults.model;
+                next.reasoningEffort = payload.reasoningEffort || defaults.reasoningEffort;
+            }
+            catalogAuthStatus[key] = next;
+            if (!catalogAuthStatus.active || !catalogAuthStatus[catalogAuthStatus.active].configured) {
+                catalogAuthStatus.active = provider;
+            }
+        } else if (req.method === "DELETE") {
+            catalogAuthStatus[key] = emptyCatalogAuthEntry(key);
+            if (catalogAuthStatus.active === provider) {
+                const fallback = ["codex", "deepseek", "codexLb"].find((name) =>
+                    catalogAuthStatus[name].configured);
+                catalogAuthStatus.active = fallback === "codex" ? "codex"
+                    : fallback === "deepseek" ? "deepseek"
+                        : fallback === "codexLb" ? "codex-lb" : "";
+            }
+        }
+        reply(res, catalogAuthStatus);
         return;
     }
     if (pathname === "/api/v1/cluster/catalog/copy" && req.method === "POST") {
@@ -420,8 +537,14 @@ const server = createServer(async (req, res) => {
         return;
     }
     case "/api/v1/cluster/instances/g-1/ssh":
-    case "/api/v1/cluster/instances/g-9/ssh":
+        // Environment-scoped bundles intentionally omit WebSSH.
         reply(res, {host: "192.168.122.10", port: 22, user: "root"});
+        return;
+    case "/api/v1/cluster/instances/g-9/ssh":
+        reply(res, {host: "192.168.122.10", port: 22, user: "root",
+            command: "ssh root@192.168.122.10",
+            knownHosts: "192.168.122.10 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA test\n",
+            webssh: "/static/sshy/index.html?target=192.168.122.10%3A22&user=root"});
         return;
     case "/api/v1/cluster/networks/net-a":
         reply(res, {node: "node-a", name: "net-a", state: "active", bridge: "virbr0",
@@ -497,9 +620,17 @@ const server = createServer(async (req, res) => {
     case "/api/v1/cluster/instances":
         reply(res, {metadata: meta(), items: guests});
         return;
-    case "/api/v1/cluster/networks":
-        reply(res, {metadata: meta(), items: networks});
+    case "/api/v1/cluster/networks": {
+        const node = url.searchParams.get("node");
+        if (!node) {
+            reply(res, {metadata: meta(), items: networks});
+            return;
+        }
+        const items = networks.filter((item) => item.node === node).concat(
+            vxlanNetworks.filter((item) => (item.segments || []).some((segment) => segment.node === node)));
+        reply(res, {metadata: meta(), items});
         return;
+    }
     case "/api/v1/cluster/datastores":
         reply(res, {metadata: meta(), items: datastores});
         return;
@@ -517,12 +648,12 @@ const server = createServer(async (req, res) => {
         return;
     case "/api/v1/cluster/templates":
         reply(res, {items: [
-            {node: "node-a", name: "ubuntu-24.04", image: "ubuntu", version: "v1",
+            {node: "node-a", name: "ubuntu-24.04", image: "ubuntu", arch: "aarch64", version: "v1",
                 defaultCpu: 2, defaultMem: 2048, protected: false,
                 osFamily: "ubuntu", defaultUser: "ubuntu", minDisk: "10GiB",
                 createdAt: "2026-12-13T10:00:00+08:00",
                 interfaces: [{source: "virbr0", model: "virtio"}]},
-            {node: "node-b", name: "rocky-9", image: "rocky", version: "v1",
+            {node: "node-b", name: "rocky-9", image: "rocky", arch: "x86_64", version: "v1",
                 defaultCpu: 4, defaultMem: 4096, protected: true,
                 osFamily: "rocky", defaultUser: "root", createdAt: "2026-12-13T11:00:00+08:00",
                 interfaces: [{source: "virbr1", model: "virtio"}]},
@@ -535,7 +666,7 @@ const server = createServer(async (req, res) => {
         return;
     case "/api/v1/cluster/images":
         reply(res, {items: [
-            {node: "node-a", name: "ubuntu", datastore: "datastore@01", file: "ubuntu.img",
+            {node: "node-a", name: "ubuntu", datastore: "datastore@01", file: "ubuntu.img", arch: "aarch64",
                 format: "qcow2", size: 104857600, sha256: "abc123", osFamily: "ubuntu",
                 defaultUser: "ubuntu", createdAt: "2026-12-13T10:00:00+08:00"},
         ]});
@@ -552,7 +683,7 @@ const server = createServer(async (req, res) => {
         return;
     case "/api/v1/nodes/node-a/facts":
         reply(res, {node: "node-a", cpu: {
-            cores: 8, threads: 16, utilPercent: 28.7, utilSampledAt: new Date().toISOString()},
+            arch: "aarch64", cores: 8, threads: 16, utilPercent: 28.7, utilSampledAt: new Date().toISOString()},
             memory: {totalMiB: 16384, availableMiB: 6144, usedPercent: 62.5},
             storage: [
                 {name: "datastore@01", totalGiB: 500, freeGiB: 200},
@@ -561,7 +692,7 @@ const server = createServer(async (req, res) => {
             instances: {allocCpu: 4, allocMemMiB: 4096}});
         return;
     case "/api/v1/nodes/node-b/facts":
-        reply(res, {node: "node-b", cpu: {cores: 4, threads: 8, utilPercent: 0},
+        reply(res, {node: "node-b", cpu: {model: "Xeon", cores: 4, threads: 8, utilPercent: 0},
             memory: {totalMiB: 8192, freeMiB: 6144},
             storage: [{name: "datastore@01", totalGiB: 1000, freeGiB: 600}],
             instances: {allocCpu: 2, allocMemMiB: 2048}});
@@ -1039,6 +1170,9 @@ try {
     await evaluate("location.hash = '#/cluster'");
     await waitFor("$('#node-body .js-node-row').length === 2 && " +
         "$('#node-body tr[data-name=node-a]').text().includes('4 / 8')");
+    await check("Cluster shows the reported CPU architecture beside the node name when available", `
+        $('#node-body tr[data-name=node-a] .cell-node-name .node-arch').text() === 'aarch64' &&
+        $('#node-body tr[data-name=node-b] .node-arch').length === 0`);
     await check("Cluster nodes show CPU, memory and disk capacity from facts", `
         $('#cluster-nodes thead th').length === 10 &&
         $('#node-body tr[data-name=node-a]').text().includes('4 / 8') &&
@@ -1106,12 +1240,20 @@ try {
     await waitFor("$('#table-body .js-row').length === 3 && $('#create').length === 1");
     await check("the guests toolbar offers the create dialog", `
         $('#create').text().includes('Create guest') && $('#create-modal').length === 1`);
+    await check("guest architecture has its own column after the name", `
+        $('#table-body').closest('table').find('thead th').eq(3).text().trim() === 'Architecture' &&
+        $('#table-body tr[data-uuid=g-1] td').eq(2).text().trim() === 'db-1' &&
+        $('#table-body tr[data-uuid=g-1] td').eq(3).text().trim() === 'aarch64' &&
+        $('#table-body tr[data-uuid=g-2] td').eq(3).text().trim() === '—' &&
+        $('#table-body tr[data-uuid=g-3] td').eq(3).text().trim() === 'x86_64' &&
+        $('#table-body tr[data-uuid=g-1] td').length === 9`);
     await click("#create");
     await waitFor("$('#create-modal').hasClass('show') && " +
         "$('#create-guest-node option').length === 2 && " +
         "$('#create-guest-template').val() === 'ubuntu-24.04'");
     await check("the create dialog loads the ready nodes and their templates", `
         $('#create-guest-node option').map((i, el) => el.value).get().join(',') === 'node-a,node-b' &&
+        $('#create-guest-template option:selected').text().includes('aarch64') &&
         $('#create-guest-node').val() === 'node-a' &&
         $('#create-guest-template').val() === 'ubuntu-24.04' &&
         $('#create-guest-cpu').val() === '2' &&
@@ -1137,7 +1279,7 @@ try {
         const post = tally.find((item) => item.method === "POST" &&
             item.path === "/api/v1/cluster/instances");
         assert.deepEqual(JSON.parse(post.body), {
-            node: "node-b", name: "web-2", template: "rocky-9", start: "true",
+            node: "node-b", name: "web-2", template: "rocky-9", arch: "x86_64", start: "true",
             owner: "alice", maxCpu: 4, maxMem: 4096 * 1024,
         });
         await waitRequests((items) => count(items, "GET", "/api/v1/cluster/instances") > listBefore,
@@ -1227,6 +1369,13 @@ try {
         $('#guest-interfaces').text().includes('192.168.122.10') &&
         $('#guest-interfaces').text().includes('net-a') &&
         $('#guest-interfaces a[href="#/networks/node-a/net-a"]').length === 1`);
+    await evaluate(`Object.defineProperty(navigator, 'clipboard', {configurable: true,
+            value: {writeText: (text) => { window.__addrCopied = String(text); return Promise.resolve(); }}});
+        $('#guest-interfaces [data-copy-text="192.168.122.10"]').trigger('click')`);
+    await waitFor("window.__addrCopied === '192.168.122.10'");
+    await check("interface addresses expose a copy action", `
+        $('#guest-interfaces [data-copy-text="52:54:00:00:00:01"]').length === 1 &&
+        $('#guest-interfaces [data-copy-text="192.168.122.10"]').length === 1`);
     await evaluate(`window.__diagIntervals = [];
         window.__diagTimers = [];
         window.__origSetInterval = window.setInterval;
@@ -1349,6 +1498,19 @@ try {
     await click("#guest-actions [data-action=ssh]");
     await waitRequests((items) => items.some((item) =>
         item.path === "/api/v1/cluster/instances/g-9/ssh?node=node-a"), "guest ssh bundle");
+    await waitFor("$('#guest-ssh-modal').hasClass('show')");
+    await check("SSH dialog offers both WebSSH and local ssh access", `
+        $('#guest-ssh-command').val() === 'ssh root@192.168.122.10' &&
+        $('#guest-ssh-modal').text().includes('root') &&
+        $('#guest-ssh-modal [data-ssh-local]').prop('disabled') === false &&
+        $('#guest-ssh-modal [data-ssh-local]').attr('data-ssh-url') === 'ssh://root@192.168.122.10:22' &&
+        $('#guest-ssh-modal [data-ssh-web]').prop('disabled') === false &&
+        $('#guest-ssh-known-hosts').val() === '192.168.122.10 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA test' &&
+        $('#guest-ssh-modal [data-ssh-hostkey-fix-command]').text().includes(
+            "ssh-keygen -R '192.168.122.10' && printf '%s\\\\n' '192.168.122.10 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA test'") &&
+        $('#guest-ssh-modal [data-ssh-known-copy]').length === 1 &&
+        $('#guest-ssh-modal [data-ssh-hostkey-fix]').length === 1`);
+    await click("#guest-ssh-modal [data-ssh-web]");
     await waitFor("window.__opened.length === 2");
     {
         const opened = new URL("http://mock" + await evaluate("window.__opened[1]"));
@@ -1357,7 +1519,10 @@ try {
         assert.equal(opened.searchParams.get("node"), "node-a");
         assert.equal(opened.searchParams.get("user"), "root");
     }
-    console.log("PASS guest detail opens the console and SSH pages through the manager");
+    await waitFor("!($('#guest-ssh-modal').data('bs.modal') || {})._isTransitioning");
+    await click("#guest-ssh-modal [data-dismiss=modal]");
+    await waitFor("$('#guest-ssh-modal').hasClass('show') === false");
+    console.log("PASS guest detail opens the console and SSH dialog with both access modes");
 
     // ---- networks: create dialog, row actions and detail (administrator) --
     // NAT and bridge are the two create modes; the dialog disables the address
@@ -1368,7 +1533,9 @@ try {
     await waitFor("$('#create-modal').hasClass('show') && " +
         "$('#create-net-node option').length === 2 && " +
         "$('#create-modal [name=finish-btn]').prop('disabled') === false");
-    await check("the network create dialog defaults to NAT on the first node", `
+    await check("the network create dialog starts with mode before mode-specific fields", `
+        $('#create-modal form').children().first().find('#create-net-mode').length === 1 &&
+        $('#create-net-mode').val() === 'nat' &&
         $('#create-net-node').val() === 'node-a' &&
         $('#create-net-mode').val() === 'nat' &&
         $('#create-net-prefix').val() === '24' &&
@@ -1420,6 +1587,40 @@ try {
     }
     await waitFor("$('#create-modal').hasClass('show') === false");
     console.log("PASS create network in bridge mode sends only the bridge");
+
+    await waitFor("$('#table-body .js-row').length === 2");
+    await click("#create");
+    await waitFor("$('#create-modal').hasClass('show') && " +
+        "$('#create-net-node option').length === 2");
+    await evaluate("$('#create-net-mode').val('vxlan').trigger('change')");
+    await check("VXLAN mode shows nodes, subnet, MTU, VNI and remotes", `
+        $('#create-modal [data-vxlan-fields]').hasClass('d-none') === false &&
+        $('#create-modal [data-net-single-node]').hasClass('d-none') &&
+        $('#create-net-address').prop('disabled') === true &&
+        $('#create-net-vxlan-nodes input:checked').length === 1 &&
+        $('#create-net-no-dhcp').prop('checked') === true &&
+        $('#create-net-no-dhcp').prop('disabled') === true &&
+        $('#create-net-remotes input[name=remote]').length === 1`);
+    await evaluate(`$('#create-net-name').val('net-vxlan');
+        $('#create-net-vxlan-nodes input').eq(1).prop('checked', true);
+        $('#create-net-subnet').val('10.99.0.0/24');
+        $('#create-net-remotes input[name=remote]').val('192.0.2.1')`);
+    await click("#create-modal [data-add-remote]");
+    await evaluate("$('#create-net-remotes input[name=remote]').eq(1).val('192.0.2.2')");
+    await click("#create-modal [name=finish-btn]");
+    {
+        const tally = await waitRequests((items) => items.filter((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/networks").length >= 3, "VXLAN network create");
+        const post = tally.filter((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/networks").pop();
+        assert.deepEqual(JSON.parse(post.body), {
+            name: "net-vxlan", mode: "vxlan", provider: "vxlan-mesh", dhcp: false,
+            nodes: ["node-a", "node-b"], subnet: "10.99.0.0/24",
+            mtu: 1450, vni: 0, remotes: ["192.0.2.1", "192.0.2.2"],
+        });
+    }
+    await waitFor("$('#create-modal').hasClass('show') === false");
+    console.log("PASS create network in VXLAN mode sends nodes, subnet, MTU, VNI and remotes");
 
     await waitFor("$('#table-body .js-row').length === 2");
     await click("#table-body tr:nth-child(2) .table-row-more");
@@ -1500,6 +1701,13 @@ try {
         $('#net-port-body').text().includes('vnet0') &&
         $('#net-port-body').text().includes('52:54:00:00:00:01') &&
         $('#net-port-body').text().includes('192.168.122.10')`);
+    await evaluate(`Object.defineProperty(navigator, 'clipboard', {configurable: true,
+            value: {writeText: (text) => { window.__portCopied = String(text); return Promise.resolve(); }}});
+        $('#net-port-body [data-copy-text="192.168.122.10"]').trigger('click')`);
+    await waitFor("window.__portCopied === '192.168.122.10'");
+    await check("network port and lease addresses expose copy actions", `
+        $('#net-port-body [data-copy-text="52:54:00:00:00:01"]').length === 1 &&
+        $('#net-port-body [data-copy-text="192.168.122.10"]').length === 1`);
     await click("#net-leases-tab");
     await waitFor("$('#net-leases').hasClass('show')");
     await check("network detail lists the DHCP leases", `
@@ -1610,6 +1818,21 @@ try {
         $('#environment-detail-body').text().includes('/srv/app') &&
         $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
         $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
+    {
+        const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/cluster/environments/env-1");
+        await click('#environment-detail-modal [data-detail-action="refresh"]');
+        await waitRequests((items) => count(items, "GET", "/api/v1/cluster/environments/env-1") > before,
+            "managed environment detail refresh");
+        await waitFor("$('#environment-detail-modal').hasClass('show') && " +
+            "$('#environment-detail-modal [data-detail-action=refresh]').prop('disabled') === false && " +
+            "$('#environment-detail-body').text().includes('/srv/app')");
+    }
+    await check("environment details refresh in place", `
+        $('#environment-detail-modal').hasClass('show') &&
+        $('#environment-detail-title').text() === 'Environment details' &&
+        $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
+        $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
     await click("#environment-detail-close");
     await waitFor("$('#environment-detail-modal').length === 0");
     await evaluate("$('#filter').val('env-2').trigger('input')");
@@ -1619,6 +1842,15 @@ try {
         $('#environment-detail-body').text().includes('git@github.com:acme/repo.git') &&
         $('#environment-detail-body a').length === 0 &&
         $('#environment-detail-modal [data-detail-action=delete]').length === 0`);
+    {
+        const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/cluster/environments?");
+        await click('#environment-detail-modal [data-detail-action="refresh"]');
+        await waitRequests((items) => count(items, "GET", "/api/v1/cluster/environments?") > before,
+            "node-local environment detail refresh");
+        await waitFor("$('#environment-detail-modal').hasClass('show') && " +
+            "$('#environment-detail-body').text().includes('git@github.com:acme/repo.git')");
+    }
     await click("#environment-detail-modal .modal-header .close");
     await waitFor("$('#environment-detail-modal').length === 0");
     await check("closing environment details preserves the list filter", `
@@ -1650,6 +1882,9 @@ try {
         $('#create-env-auto-secret option').first().text().includes('Use the project deploy key') &&
         $('#create-env-auto-secret option').last().text().includes('ci-key · node-a') &&
         $('#create-modal .saved-ssh-keys select option').first().text().includes('login-key · node-a')`);
+    await check("post-create commands are collapsed by default", `
+        !$('#create-env-post-collapse').hasClass('show') &&
+        $('#create-modal [data-target="#create-env-post-collapse"]').attr('aria-expanded') === 'false'`);
     await check("the environment create dialog is a four-step wizard", `
         $('#create-env-steps a').length === 4 &&
         $('#create-env-steps a').first().hasClass('active') &&
@@ -1807,6 +2042,31 @@ try {
     await waitFor("$('#create-modal').hasClass('show') === false");
     console.log("PASS create environment submits multiple members");
 
+    await click("#create");
+    await waitFor("$('#create-env-template option').length === 3");
+    await evaluate(`$('#create-env-name').val('env-mesh');
+        $('#create-env-node').val('node-a').trigger('change')`);
+    await waitFor("$('#create-env-template').val() === 'ubuntu-24.04'");
+    await click("#create-env-add-member");
+    await evaluate(`$('#create-env-members [name=memberName]').val('server');
+        $('#create-env-members [name=memberNode]').val('node-b').trigger('change')`);
+    await check("members can pick their own node and templates",
+        "$('#create-env-members [name=memberTemplate]').val() === 'rocky-9'");
+    await evaluate("$('#create-env-project').val('https://github.com/acme/app.git')");
+    await click("#create-env-steps [data-step='3']");
+    await click("#create-modal [name=finish-btn]");
+    {
+        const mesh = (item) => item.method === "POST" && item.path === "/api/v1/cluster/environments" &&
+            JSON.parse(item.body).name === "env-mesh";
+        const tally = await waitRequests((items) => items.some(mesh), "cross-node environment create");
+        const body = JSON.parse(tally.find(mesh).body);
+        assert.equal(body.node, "node-a");
+        assert.equal(body.members[1].node, "node-b");
+        assert.equal(body.networks, undefined);
+    }
+    await waitFor("$('#create-modal').hasClass('show') === false");
+    console.log("PASS create environment places members on selected nodes without an environment network");
+
     await evaluate("location.hash = '#/environments/env-1'");
     await waitFor("$('#env-title').text() === 'env-1' && " +
         "$('#env-task-state').text().includes('Completed')");
@@ -1842,6 +2102,7 @@ try {
         $('#create-env-project').val() === 'https://github.com/acme/repo' &&
         $('#create-env-ref').val() === 'main' &&
         $('#create-env-path').val() === '/srv/app' &&
+        $('#create-env-secret').val() === 'ci-key' &&
         !$('#create-env-pane-basics').hasClass('d-none')`);
     await evaluate(`$('#create-env-name').val('env-1-copy2');
         $('#create-env-clone').val('full');
@@ -1863,7 +2124,8 @@ try {
             JSON.parse(item.body).name === "env-1-copy2");
         assert.deepEqual(JSON.parse(post.body), {
             name: "env-1-copy2", node: "node-a", template: "ubuntu-24.04", clone: "full",
-            project: {url: "https://github.com/acme/repo2", ref: "main", path: "/srv/app2"},
+            project: {url: "https://github.com/acme/repo2", ref: "main", path: "/srv/app2",
+                auth: {type: "ssh_deploy_key", secretRef: "ci-key"}},
         });
     }
     await waitFor("$('#create-modal').hasClass('show') === false");
@@ -1963,6 +2225,232 @@ try {
         $('#catalog-body tr').first().find('td').eq(1).text().includes('node-a') &&
         $('#catalog-body').text().includes('ci-key')`);
     console.log("PASS Catalog aggregates resources with node columns");
+
+    // ---- catalog Codex credentials --------------------------------------------
+    // All three providers can stay configured; the default radio selects the
+    // one bootstrap uses. Settings include model and think mode, and clearing
+    // goes through confirmation.
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=auth]').click()");
+    await waitFor("!$('#catalog-auth-panel').hasClass('d-none') && " +
+        "$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Not configured' && " +
+        "$('#catalog-auth-panel [data-auth-model=codex]').val() === 'gpt-6.3-astra' && " +
+        "$('#catalog-auth-panel [data-auth-reasoning=codex]').val() === 'high' && " +
+        "$('#catalog-auth-panel [data-auth-codex-mode=apikey]').prop('checked') === true");
+    await check("Catalog has a Codex auth tab with three configurable providers and a default radio", `
+        $('#catalog-tabs .devices-tab[data-tab=auth]').length === 1 &&
+        $('#catalog-table').hasClass('d-none') &&
+        $('#catalog-filter-wrap').hasClass('d-none') &&
+        $('#catalog-auth-panel [data-auth-active]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-active]:checked').length === 0 &&
+        $('#catalog-auth-panel [data-auth-active]:disabled').length === 3 &&
+        $('#catalog-auth-panel [data-auth-card]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-card]:visible').length === 3 &&
+        $('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Not configured' &&
+        $('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Not configured' &&
+        $('#catalog-auth-panel [data-auth-badge=codexLb]').text() === 'Not configured' &&
+        $('#catalog-auth-panel [data-auth-base-url=codex]').val() === 'https://api.openai.com/v1' &&
+        $('#catalog-auth-panel [data-auth-base-url=deepseek]').val() === 'https://api.deepseek.com/' &&
+        $('#catalog-auth-panel [data-auth-base-url=codex-lb]').val() === 'http://codex.easystack.cn:2455/backend-api/codex' &&
+        $('#catalog-auth-panel [data-auth-model=deepseek]').val() === 'deepseek-flash' &&
+        $('#catalog-auth-panel [data-auth-model=codex-lb]').val() === 'gpt-6.3-astra' &&
+        $('#catalog-auth-panel [data-auth-test]:visible').length === 3 &&
+        $('#catalog-auth-panel [data-auth-card]').toArray().every((el) =>
+            getComputedStyle(el).borderTopColor === 'rgb(74, 74, 74)')`);
+    await evaluate("$('#catalog-auth-panel [data-auth-key=codex]').val('sk-codex-dashboard'); " +
+        "$('#catalog-auth-panel [data-auth-base-url=codex]').val('https://api.example/v1'); " +
+        "$('#catalog-auth-panel [data-auth-model=codex]').val('gpt-6.2-sol'); " +
+        "$('#catalog-auth-panel [data-auth-reasoning=codex]').val('xhigh')");
+    await click("#catalog-auth-panel [data-auth-save=\"codex\"]");
+    await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+        item.path === "/api/v1/catalog/auth/codex" &&
+        item.body.includes('"authMode":"apikey"') &&
+        item.body.includes('"apiKey":"sk-codex-dashboard"') &&
+        item.body.includes('"baseUrl":"https://api.example/v1"') &&
+        item.body.includes('"model":"gpt-6.2-sol"') &&
+        item.body.includes('"reasoningEffort":"xhigh"')), "Codex API-key save");
+    await waitFor("$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-key=codex]').val() === '' && " +
+        "$('#catalog-auth-panel [data-auth-active=codex]').prop('checked') === true && " +
+        "!$('#catalog-auth-panel [data-auth-in-use=codex]').hasClass('d-none')");
+    await check("saving Codex API-key auth keeps it as the active default without echoing the key", `
+        $('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Not configured' &&
+        $('#catalog-auth-panel [data-auth-badge=codexLb]').text() === 'Not configured' &&
+        $('#catalog-auth-panel [data-auth-key=codex]').val() === '' &&
+        $('#catalog-auth-panel').text().indexOf('sk-codex-dashboard') < 0 &&
+        !$('#catalog-auth-panel [data-auth-test="codex"]').hasClass('d-none')`);
+    await click("#catalog-auth-panel [data-auth-test=\"codex\"]");
+    await waitRequests((items) => items.some((item) => item.method === "POST" &&
+        item.path === "/api/v1/catalog/auth/codex/test" &&
+        item.body.includes('"model":"gpt-6.2-sol"') &&
+        item.body.includes('"reasoningEffort":"xhigh"')), "Codex backend test");
+    await waitFor("$('#catalog-auth-panel [data-auth-test-result=codex]').hasClass('alert-success') && " +
+        "$('#catalog-auth-panel [data-auth-test-result=codex]').text().includes('gpt-6.2-sol')");
+    await check("testing the Codex backend reports model, think mode and URL", `
+        $('#catalog-auth-panel [data-auth-test-result=codex]').text().includes('xhigh') &&
+        $('#catalog-auth-panel [data-auth-test-result=codex]').text().includes('https://api.example/v1')`);
+
+    await evaluate("$('#catalog-auth-panel [data-auth-key=deepseek]').val('sk-ds-dashboard'); " +
+        "$('#catalog-auth-panel [data-auth-base-url=deepseek]').val('https://ds.example/v1'); " +
+        "$('#catalog-auth-panel [data-auth-model=deepseek]').val('deepseek-v4-pro'); " +
+        "$('#catalog-auth-panel [data-auth-reasoning=deepseek]').val('max')");
+    await click("#catalog-auth-panel [data-auth-save=\"deepseek\"]");
+    await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+        item.path === "/api/v1/catalog/auth/deepseek" &&
+        item.body.includes('"apiKey":"sk-ds-dashboard"') &&
+        item.body.includes('"baseUrl":"https://ds.example/v1"') &&
+        item.body.includes('"model":"deepseek-v4-pro"') &&
+        item.body.includes('"reasoningEffort":"max"')), "DeepSeek auth save");
+    await waitFor("$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-active=codex]').prop('checked') === true");
+    await check("saving DeepSeek keeps the Codex credential and the existing default", `
+        $('#catalog-auth-panel [data-auth-badge=codexLb]').text() === 'Not configured' &&
+        $('#catalog-auth-panel [data-auth-key=deepseek]').val() === '' &&
+        $('#catalog-auth-panel [data-auth-base-url=deepseek]').val() === 'https://ds.example/v1' &&
+        $('#catalog-auth-panel [data-auth-in-use=deepseek]').hasClass('d-none')`);
+
+    await click("#codex-auth-active-deepseek");
+    await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+        item.path === "/api/v1/catalog/auth/active" &&
+        item.body.includes('"provider":"deepseek"')), "DeepSeek default switch");
+    await waitFor("$('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true && " +
+        "!$('#catalog-auth-panel [data-auth-in-use=deepseek]').hasClass('d-none') && " +
+        "$('#catalog-auth-panel [data-auth-in-use=codex]').hasClass('d-none')");
+    await check("selecting DeepSeek as default keeps every provider configured", `
+        $('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Configured' &&
+        $('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' &&
+        $('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true`);
+
+    await click("#catalog-auth-panel [data-auth-test=\"deepseek\"]");
+    await waitRequests((items) => items.some((item) => item.method === "POST" &&
+        item.path === "/api/v1/catalog/auth/deepseek/test" &&
+        item.body.includes('"model":"deepseek-v4-pro"') &&
+        item.body.includes('"reasoningEffort":"max"')), "DeepSeek backend test");
+    await waitFor("$('#catalog-auth-panel [data-auth-test-result=deepseek]').hasClass('alert-success') && " +
+        "$('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('deepseek-v4-pro')");
+    await check("testing DeepSeek reports its selected model and think mode", `
+        $('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('max') &&
+        $('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('https://ds.example/v1')`);
+
+    await evaluate("$('#catalog-auth-panel [data-auth-base-url=deepseek]').val('http://fail.example')");
+    await click("#catalog-auth-panel [data-auth-test=\"deepseek\"]");
+    await waitRequests((items) => items.some((item) => item.method === "POST" &&
+        item.path === "/api/v1/catalog/auth/deepseek/test" &&
+        item.body.includes('"baseUrl":"http://fail.example"')), "DeepSeek backend test failure");
+    await waitFor("$('#catalog-auth-panel [data-auth-test-result=deepseek]').hasClass('alert-danger') && " +
+        "$('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('no accounts available')");
+    await check("a failing backend test shows the backend error", `
+        $('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('Backend test failed') &&
+        $('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('HTTP 503')`);
+
+    await evaluate("$('#catalog-auth-panel [data-auth-key=deepseek]').val(''); " +
+        "$('#catalog-auth-panel [data-auth-base-url=deepseek]').val('https://ds2.example/v1'); " +
+        "$('#catalog-auth-panel [data-auth-model=deepseek]').val('deepseek-flash'); " +
+        "$('#catalog-auth-panel [data-auth-reasoning=deepseek]').val('low')");
+    await click("#catalog-auth-panel [data-auth-save=\"deepseek\"]");
+    await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+        item.path === "/api/v1/catalog/auth/deepseek" &&
+        item.body.includes('"apiKey":""') &&
+        item.body.includes('"baseUrl":"https://ds2.example/v1"') &&
+        item.body.includes('"model":"deepseek-flash"') &&
+        item.body.includes('"reasoningEffort":"low"')), "DeepSeek settings update");
+    await waitFor("$('#catalog-auth-panel [data-auth-base-url=deepseek]').val() === 'https://ds2.example/v1' && " +
+        "$('#catalog-auth-panel [data-auth-model=deepseek]').val() === 'deepseek-flash' && " +
+        "$('#catalog-auth-panel [data-auth-reasoning=deepseek]').val() === 'low'");
+    await check("updating DeepSeek URL/model/think keeps the write-only key and default", `
+        $('#catalog-auth-panel [data-auth-key=deepseek]').val() === '' &&
+        $('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true &&
+        $('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured'`);
+
+    await evaluate("$('#catalog-auth-panel [data-auth-key=codex-lb]').val('sk-clb-dashboard'); " +
+        "$('#catalog-auth-panel [data-auth-base-url=codex-lb]').val('http://clb.example/backend-api/codex'); " +
+        "$('#catalog-auth-panel [data-auth-model=codex-lb]').val('gpt-6.3-astra'); " +
+        "$('#catalog-auth-panel [data-auth-reasoning=codex-lb]').val('high')");
+    await click("#catalog-auth-panel [data-auth-save=\"codex-lb\"]");
+    await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+        item.path === "/api/v1/catalog/auth/codex-lb" &&
+        item.body.includes('"apiKey":"sk-clb-dashboard"') &&
+        item.body.includes('"baseUrl":"http://clb.example/backend-api/codex"') &&
+        item.body.includes('"model":"gpt-6.3-astra"')), "codex-lb auth save");
+    await waitFor("$('#catalog-auth-panel [data-auth-badge=codexLb]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true");
+    await check("all three providers can be configured while DeepSeek remains the default", `
+        $('#catalog-auth-panel [data-auth-key=codex-lb]').val() === '' &&
+        !$('#catalog-auth-panel [data-auth-in-use=deepseek]').hasClass('d-none') &&
+        $('#catalog-auth-panel [data-auth-in-use=codex-lb]').hasClass('d-none')`);
+    await click("#catalog-auth-panel [data-auth-test=\"codex-lb\"]");
+    await waitRequests((items) => items.some((item) => item.method === "POST" &&
+        item.path === "/api/v1/catalog/auth/codex-lb/test" &&
+        item.body.includes('"baseUrl":"http://clb.example/backend-api/codex"')), "codex-lb backend test");
+    await waitFor("$('#catalog-auth-panel [data-auth-test-result=codex-lb]').hasClass('alert-success') && " +
+        "$('#catalog-auth-panel [data-auth-test-result=codex-lb]').text().includes('gpt-6.3-astra')");
+    await check("testing codex-lb reports its model and server URL", `
+        $('#catalog-auth-panel [data-auth-test-result=codex-lb]').text().includes('codex-lb') &&
+        $('#catalog-auth-panel [data-auth-test-result=codex-lb]').text().includes('http://clb.example/backend-api/codex')`);
+
+    await click("#codex-auth-mode-authjson");
+    await waitFor("$('#catalog-auth-panel [data-auth-codex-mode=authjson]').prop('checked') === true && " +
+        "!$('#catalog-auth-panel [data-auth-codex-panel=authjson]').hasClass('d-none') && " +
+        "$('#catalog-auth-panel [data-auth-codex-panel=apikey]').hasClass('d-none') && " +
+        "$('#catalog-auth-panel [data-auth-test=codex]').hasClass('d-none')");
+    await evaluate("$('#catalog-auth-panel [data-auth-json=codex]').val('{\"auth_mode\":\"chatgpt\",\"tokens\":{}}'); " +
+        "$('#catalog-auth-panel [data-auth-model=codex]').val('gpt-6.1-sol'); " +
+        "$('#catalog-auth-panel [data-auth-reasoning=codex]').val('low')");
+    await click("#catalog-auth-panel [data-auth-save=\"codex\"]");
+    await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+        item.path === "/api/v1/catalog/auth/codex" &&
+        item.body.includes('"authMode":"authjson"') &&
+        item.body.includes('"content"') &&
+        item.body.includes('"model":"gpt-6.1-sol"') &&
+        item.body.includes('"reasoningEffort":"low"')), "Codex auth.json save");
+    await waitFor("$('#catalog-auth-panel [data-auth-model=codex]').val() === 'gpt-6.1-sol' && " +
+        "$('#catalog-auth-panel [data-auth-reasoning=codex]').val() === 'low' && " +
+        "$('#catalog-auth-panel [data-auth-json=codex]').val() === '' && " +
+        "$('#catalog-auth-panel [data-auth-test=codex]').hasClass('d-none')");
+    await check("saving auth.json mode keeps the credential, model and think mode", `
+        $('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Configured' &&
+        $('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' &&
+        $('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true &&
+        $('#catalog-auth-panel [data-auth-test=codex]').hasClass('d-none')`);
+
+    await click("#catalog-auth-panel [data-auth-clear=\"deepseek\"]");
+    await waitFor("$('#codex-auth-confirm').hasClass('show')");
+    await click("#codex-auth-confirm [name=finish-btn]");
+    await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
+        item.path === "/api/v1/catalog/auth/deepseek"), "DeepSeek auth clear");
+    await waitFor("$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Not configured' && " +
+        "$('#catalog-auth-panel [data-auth-active=codex]').prop('checked') === true && " +
+        "!$('#catalog-auth-panel [data-auth-in-use=codex]').hasClass('d-none')");
+    await check("clearing the active provider falls back to another configured provider", `
+        $('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Configured' &&
+        $('#catalog-auth-panel [data-auth-badge=codexLb]').text() === 'Configured' &&
+        $('#catalog-auth-panel [data-auth-clear=deepseek]').prop('disabled') === true`);
+    await click("#catalog-auth-panel [data-auth-clear=\"codex\"]");
+    await waitFor("$('#codex-auth-confirm').hasClass('show')");
+    await click("#codex-auth-confirm [name=finish-btn]");
+    await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
+        item.path === "/api/v1/catalog/auth/codex"), "Codex auth clear");
+    await waitFor("$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Not configured' && " +
+        "$('#catalog-auth-panel [data-auth-active=codex-lb]').prop('checked') === true && " +
+        "!$('#catalog-auth-panel [data-auth-in-use=codex-lb]').hasClass('d-none')");
+    await click("#catalog-auth-panel [data-auth-clear=\"codex-lb\"]");
+    await waitFor("$('#codex-auth-confirm').hasClass('show')");
+    await click("#codex-auth-confirm [name=finish-btn]");
+    await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
+        item.path === "/api/v1/catalog/auth/codex-lb"), "codex-lb auth clear");
+    await waitFor("$('#catalog-auth-panel [data-auth-badge=codexLb]').text() === 'Not configured' && " +
+        "$('#catalog-auth-panel [data-auth-active]:checked').length === 0");
+    await check("clearing the last provider leaves no active default and disables Clear", `
+        $('#catalog-auth-panel [data-auth-active]:disabled').length === 3 &&
+        $('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Not configured' &&
+        $('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Not configured' &&
+        $('#catalog-auth-panel [data-auth-clear]:disabled').length === 3`);
+    console.log("PASS Catalog configures all Codex auth providers, default, models and think modes");
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=secrets]').click()");
+    await waitFor("!$('#catalog-table').hasClass('d-none') && " +
+        "$('#catalog-body tr').length === 2 && $('#catalog-body').text().includes('ci-key')");
 
     // ---- catalog distribute (administrator) ------------------------------------
     // Distribute is a per-row action: the deploy key, image or template that
@@ -2321,6 +2809,7 @@ try {
     await click("#catalog-body tr:first-child .table-row-more");
     await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
     await check("image menu offers download, distribute and delete", `
+        $('#catalog-body tr:first-child').text().includes('aarch64') &&
         $('#catalog-body tr:first-child [data-action=download]').length === 1 &&
         $('#catalog-body tr:first-child [data-action=distribute]').length === 1 &&
         $('#catalog-body tr:first-child [data-action=delete]').length === 1 &&
@@ -2445,7 +2934,7 @@ try {
         $('#catalog-add-template-mem').val() === '2048' &&
         $('#catalog-add-template-mindisk-unit').val() === 'GiB' &&
         $('#catalog-add-template-networks [data-template-network-row]').length === 1 &&
-        $('#catalog-add-template-networks input').val() === 'virbr0' &&
+        $('#catalog-add-template-networks select[name=network]').val() === 'virbr0' &&
         $('#catalog-add-template-networks [data-remove-template-network]').prop('disabled') === true &&
         $('#catalog-add-template-submit').prop('disabled') === false`);
     // The image dropdown is node-local: a node without images cannot be used
@@ -2462,7 +2951,7 @@ try {
     await evaluate(`$('#catalog-add-template-name').val('tpl-new');
         $('#catalog-add-template-os').val('linux');
         $('#catalog-add-template-mindisk').val('10');
-        $('#catalog-add-template-networks [data-template-network-row]').eq(1).find('input').val('br1')`);
+        $('#catalog-add-template-networks [data-template-network-row]').eq(1).find('select').val('vr-10000')`);
     await check("Add template accepts multiple network interfaces", `
         $('#catalog-add-template-networks [data-template-network-row]').length === 2 &&
         $('#catalog-add-template-networks [data-remove-template-network]').prop('disabled') === false`);
@@ -2477,7 +2966,7 @@ try {
             defaultUser: "root", defaultCpu: 2, defaultMem: 2048, minDisk: "10GiB",
             interfaces: [
                 {source: "virbr0", model: "virtio"},
-                {source: "br1", model: "virtio"},
+                {source: "vr-10000", model: "virtio"},
             ],
         });
     }
@@ -2515,6 +3004,7 @@ try {
         transfer.items.add(new File(["tiny"], "tiny.img", {type: "application/octet-stream"}));
         input.files = transfer.files;
         $('#catalog-add-image-name').val('tiny');
+        $('#catalog-add-image-arch').val('aarch64');
         $('#catalog-add-image-os').val('linux');
         $('#catalog-add-image-user').val('root');
         return input.files.length === 1;
@@ -2530,6 +3020,7 @@ try {
         assert.equal(parsed.searchParams.get("name"), "tiny");
         assert.equal(parsed.searchParams.get("datastore"), "datastore@01");
         assert.equal(parsed.searchParams.get("file"), "tiny.img");
+        assert.equal(parsed.searchParams.get("arch"), "aarch64");
         assert.equal(parsed.searchParams.get("osFamily"), "linux");
         assert.equal(parsed.searchParams.get("defaultUser"), "root");
         assert.match(post.contentType, /multipart\/form-data; boundary=/, "multipart content type");
@@ -2548,6 +3039,7 @@ try {
         $('#catalog-add-image-upload-pane').hasClass('d-none') &&
         $('#catalog-add-image-register-pane').hasClass('d-none') === false`);
     await evaluate(`$('#catalog-add-image-name').val('registered');
+        $('#catalog-add-image-arch').val('x86_64');
         $('#catalog-add-image-path').val('images/base.qcow2');
         $('#catalog-add-image-os').val('linux');
         $('#catalog-add-image-user').val('ubuntu')`);
@@ -2559,7 +3051,7 @@ try {
             item.path === "/api/v1/nodes/node-a/proxy/api/v1/image");
         assert.deepEqual(JSON.parse(post.body), {
             datastore: "datastore@01", file: "images/base.qcow2",
-            name: "registered", osFamily: "linux", defaultUser: "ubuntu",
+            name: "registered", arch: "x86_64", osFamily: "linux", defaultUser: "ubuntu",
         });
     }
     await waitFor("$('#catalog-add-image-modal').hasClass('show') === false");
@@ -3079,7 +3571,15 @@ try {
         $('#guest-actions [data-action=delete], #guest-actions [data-action=ssh]').length === 2 &&
         $('#guest-actions [data-action=owner], #guest-actions [data-action=export], #guest-actions [data-action=console], #guest-actions [data-action=diagnostics]').length === 0`);
     await click("#guest-actions [data-action=ssh]");
-    await waitFor("$('#guest-ssh-command').text().includes('root@192.168.122.10')");
+    await waitFor("$('#guest-ssh-modal').hasClass('show')");
+    await check("environment member gets the local SSH command without WebSSH", `
+        $('#guest-ssh-command').val() === 'ssh root@192.168.122.10' &&
+        $('#guest-ssh-modal [data-ssh-local]').prop('disabled') === false &&
+        $('#guest-ssh-modal [data-ssh-local]').attr('data-ssh-url') === 'ssh://root@192.168.122.10:22' &&
+        $('#guest-ssh-modal [data-ssh-web]').prop('disabled') === true`);
+    await waitFor("!($('#guest-ssh-modal').data('bs.modal') || {})._isTransitioning");
+    await click("#guest-ssh-modal [data-dismiss=modal]");
+    await waitFor("$('#guest-ssh-modal').hasClass('show') === false");
     await click("#guest-actions [data-action=start]");
     await waitRequests((items) => items.slice(memberStart).some((r) =>
         r.method === "POST" && r.path === "/api/v1/cluster/instances/g-1/action"), "member start");
@@ -3109,6 +3609,10 @@ try {
         $('#table-body .table-row-more').length === 0`);
     await check("guest guests page still renders the list", `
         $('#table-body .js-row').length === 3 &&
+        $('#table-body').closest('table').find('thead th').eq(2).text().trim() === 'Architecture' &&
+        $('#table-body tr[data-uuid=g-1] td').length === 7 &&
+        $('#table-body tr[data-uuid=g-1] td').eq(2).text().trim() === 'aarch64' &&
+        $('#table-body tr[data-uuid=g-3] td').eq(2).text().trim() === 'x86_64' &&
         $('#table-body').text().includes('db-1') &&
         $('#table-body a[href="#/guests/node-a/g-1"]').length === 1 &&
         $('#filter').length === 1 && $('#pager').length === 1`);
@@ -3123,6 +3627,7 @@ try {
     await check("guest cluster page still renders the nodes and capacity", `
         $('#node-body .js-node-row').length === 2 &&
         $('#node-body').text().includes('node-a') &&
+        $('#node-body tr[data-name=node-a] .cell-node-name .node-arch').text() === 'aarch64' &&
         $('#node-body').text().includes('4 / 8')`);
     console.log("PASS guest cluster view hides add/lifecycle actions");
 

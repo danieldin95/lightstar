@@ -36,6 +36,12 @@ func (Cluster) Network(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "name")
+	nodeParam := strings.TrimSpace(r.URL.Query().Get("node"))
+	if record, managed := clusterNetworkStore().Get(name); managed &&
+		(nodeParam == "" || nodeParam == schema.ClusterManagerNode) {
+		ResponseJson(w, clusterNetworkView(record))
+		return
+	}
 	node, ok := clusterTargetNode(w, r, "")
 	if !ok {
 		return

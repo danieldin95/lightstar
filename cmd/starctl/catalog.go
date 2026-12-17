@@ -45,6 +45,7 @@ func (c *commands) imageRegister(args []string) int {
 	fs.SetOutput(os.Stderr)
 	datastore := fs.String("datastore", "", "")
 	file := fs.String("file", "", "")
+	arch := fs.String("arch", "", "x86_64 or aarch64 (default: host architecture)")
 	osFamily := fs.String("os-family", "", "")
 	user := fs.String("user", "", "")
 	sha := fs.String("sha256", "", "")
@@ -58,6 +59,7 @@ func (c *commands) imageRegister(args []string) int {
 		"name":        name,
 		"datastore":   *datastore,
 		"file":        *file,
+		"arch":        *arch,
 		"osFamily":    *osFamily,
 		"defaultUser": *user,
 		"sha256":      *sha,
@@ -118,6 +120,7 @@ func (c *commands) printImage(raw []byte) int {
 		Name      string `json:"name"`
 		Datastore string `json:"datastore"`
 		File      string `json:"file"`
+		Arch      string `json:"arch"`
 		Format    string `json:"format"`
 		Size      uint64 `json:"size"`
 		Sha256    string `json:"sha256"`
@@ -128,6 +131,7 @@ func (c *commands) printImage(raw []byte) int {
 	fmt.Printf("name       %s\n", image.Name)
 	fmt.Printf("datastore  %s\n", image.Datastore)
 	fmt.Printf("file       %s\n", image.File)
+	fmt.Printf("arch       %s\n", dash(image.Arch))
 	fmt.Printf("format     %s\n", image.Format)
 	fmt.Printf("size       %s\n", humanBytes(image.Size))
 	fmt.Printf("sha256     %s\n", image.Sha256)
@@ -145,6 +149,7 @@ func (c *commands) imageUpload(args []string) int {
 	datastore := fs.String("datastore", "", "")
 	local := fs.String("local", "", "")
 	file := fs.String("file", "", "")
+	arch := fs.String("arch", "", "x86_64 or aarch64 (default: host architecture)")
 	osFamily := fs.String("os-family", "", "")
 	user := fs.String("user", "", "")
 	sha := fs.String("sha256", "", "")
@@ -158,6 +163,7 @@ func (c *commands) imageUpload(args []string) int {
 	query.Set("name", name)
 	query.Set("datastore", *datastore)
 	query.Set("file", *file)
+	query.Set("arch", *arch)
 	query.Set("osFamily", *osFamily)
 	query.Set("defaultUser", *user)
 	query.Set("sha256", *sha)
@@ -226,6 +232,7 @@ func (c *commands) imageDownload(args []string) int {
 	target := fs.String("url", "", "")
 	datastore := fs.String("datastore", "", "")
 	file := fs.String("file", "", "")
+	arch := fs.String("arch", "", "x86_64 or aarch64 (default: host architecture)")
 	osFamily := fs.String("os-family", "", "")
 	user := fs.String("user", "", "")
 	sha := fs.String("sha256", "", "")
@@ -242,6 +249,7 @@ func (c *commands) imageDownload(args []string) int {
 		"url":         *target,
 		"datastore":   *datastore,
 		"file":        *file,
+		"arch":        *arch,
 		"osFamily":    *osFamily,
 		"defaultUser": *user,
 		"sha256":      *sha,
@@ -316,6 +324,7 @@ func (c *commands) imageList() int {
 			Name      string `json:"name"`
 			Datastore string `json:"datastore"`
 			File      string `json:"file"`
+			Arch      string `json:"arch"`
 			Format    string `json:"format"`
 			Size      uint64 `json:"size"`
 		} `json:"items"`
@@ -324,9 +333,9 @@ func (c *commands) imageList() int {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tDATASTORE\tFILE\tFORMAT\tSIZE")
+	fmt.Fprintln(w, "NAME\tDATASTORE\tFILE\tFORMAT\tSIZE\tARCH")
 	for _, item := range resp.Items {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", item.Name, item.Datastore, item.File, item.Format, humanBytes(item.Size))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", item.Name, item.Datastore, item.File, item.Format, humanBytes(item.Size), dash(item.Arch))
 	}
 	_ = w.Flush()
 	return 0
@@ -432,6 +441,7 @@ func (c *commands) templateCreate(args []string) int {
 		Name        string `json:"name"`
 		Version     string `json:"version"`
 		Image       string `json:"image"`
+		Arch        string `json:"arch"`
 		DefaultUser string `json:"defaultUser"`
 		DefaultCpu  uint   `json:"defaultCpu"`
 		DefaultMem  uint   `json:"defaultMem"`
@@ -443,6 +453,7 @@ func (c *commands) templateCreate(args []string) int {
 	fmt.Printf("name       %s\n", tmpl.Name)
 	fmt.Printf("version    %s\n", tmpl.Version)
 	fmt.Printf("image      %s\n", tmpl.Image)
+	fmt.Printf("arch       %s\n", dash(tmpl.Arch))
 	fmt.Printf("user       %s\n", tmpl.DefaultUser)
 	fmt.Printf("cpu/mem    %d vCPU / %d MiB\n", tmpl.DefaultCpu, tmpl.DefaultMem)
 	fmt.Printf("protected  %v\n", tmpl.Protected)
@@ -463,6 +474,7 @@ func (c *commands) templateList() int {
 			Name        string `json:"name"`
 			Version     string `json:"version"`
 			Image       string `json:"image"`
+			Arch        string `json:"arch"`
 			DefaultUser string `json:"defaultUser"`
 			DefaultCpu  uint   `json:"defaultCpu"`
 			DefaultMem  uint   `json:"defaultMem"`
@@ -473,10 +485,10 @@ func (c *commands) templateList() int {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tVERSION\tIMAGE\tUSER\tCPU\tMEM\tPROTECTED")
+	fmt.Fprintln(w, "NAME\tVERSION\tIMAGE\tUSER\tCPU\tMEM\tPROTECTED\tARCH")
 	for _, item := range resp.Items {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%dMiB\t%v\n",
-			item.Name, item.Version, item.Image, item.DefaultUser, item.DefaultCpu, item.DefaultMem, item.Protected)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%dMiB\t%v\t%s\n",
+			item.Name, item.Version, item.Image, item.DefaultUser, item.DefaultCpu, item.DefaultMem, item.Protected, dash(item.Arch))
 	}
 	_ = w.Flush()
 	return 0

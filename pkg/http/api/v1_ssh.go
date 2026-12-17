@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -148,7 +150,9 @@ func sshWebURL(host string, port int, user string) string {
 	return "/static/sshy/index.html?" + query.Encode()
 }
 
-func sshReachableAddr(host string, port int) bool {
+// sshReachableAddr reports whether host:port accepts TCP connections. It is a
+// variable so tests can stub the network.
+var sshReachableAddr = func(host string, port int) bool {
 	if host == "" {
 		return false
 	}
@@ -161,6 +165,114 @@ func sshReachableAddr(host string, port int) bool {
 	}
 	_ = conn.Close()
 	return true
+}
+
+// sshHostKeyScanTimeout bounds the host key scan of one endpoint so the SSH
+// bundle stays responsive when the guest does not answer.
+var sshHostKeyScanTimeout = 3 * time.Second
+
+// scanSSHHostKeys asks an SSH endpoint for the host public keys it offers and
+// returns them as "<type> <base64>" entries. It is a variable so tests do not
+// need a real SSH server.
+var scanSSHHostKeys = func(host string, port int) []string {
+	if host == "" {
+		return nil
+	}
+	if port <= 0 {
+		port = 22
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sshHostKeyScanTimeout)
+	defer cancel()
+	args := []string{"-T", "2"}
+	if port != 22 {
+		args = append(args, "-p", strconv.Itoa(port))
+	}
+	args = append(args, host)
+	out, _ := exec.CommandContext(ctx, "ssh-keyscan", args...).Output()
+	return parseSSHHostKeys(out)
+}
+
+// parseSSHHostKeys extracts "<type> <base64>" host key entries from
+// ssh-keyscan output, dropping comments, malformed lines and duplicates.
+func parseSSHHostKeys(out []byte) []string {
+	var keys []string
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 3 || !isSSHHostKeyType(fields[1]) {
+			continue
+		}
+		key := fields[1] + " " + fields[2]
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+// isSSHHostKeyType matches the public key algorithms sshd advertises as host
+// keys; ssh-keyscan prints "<host> <algorithm> <base64>".
+func isSSHHostKeyType(name string) bool {
+	for _, prefix := range []string{"ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// knownHostsHost formats the host field of a known_hosts entry. OpenSSH
+// brackets the host only when the port is not 22.
+func knownHostsHost(host string, port int) string {
+	if host == "" {
+		return ""
+	}
+	if port == 0 || port == 22 {
+		return host
+	}
+	return "[" + host + "]:" + strconv.Itoa(port)
+}
+
+// knownHostsLines turns host keys into known_hosts entries for host:port.
+func knownHostsLines(host string, port int, keys []string) string {
+	target := knownHostsHost(host, port)
+	if target == "" || len(keys) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, key := range keys {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		b.WriteString(target)
+		b.WriteString(" ")
+		b.WriteString(key)
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// sshKnownHostsFor scans probeHost:probePort for the host keys a client will
+// see at host:port. Port mappings and manual addresses change the host/port
+// the client dials, while the keys still come from the guest's sshd.
+func sshKnownHostsFor(probeHost string, probePort int, host string, port int) string {
+	if probeHost == "" || host == "" {
+		return ""
+	}
+	return knownHostsLines(host, port, scanSSHHostKeys(probeHost, probePort))
+}
+
+// guestInstanceState turns a libvirt handle into the instance view used by the
+// SSH bundle. It is a variable so tests can fake a running guest.
+var guestInstanceState = func(dom *compute.Domain) schema.Instance {
+	return compute.NewInstance(*dom)
 }
 
 // SshV1 exposes SSH access information and userspace port mappings.
@@ -187,6 +299,7 @@ type sshInfo struct {
 	Command       string             `json:"command,omitempty"`
 	DirectCommand string             `json:"directCommand,omitempty"`
 	ConfigSnippet string             `json:"configSnippet,omitempty"`
+	KnownHosts    string             `json:"knownHosts,omitempty"`
 	WebSSH        string             `json:"webssh,omitempty"`
 	Manual        bool               `json:"manual,omitempty"`
 	Address       *schema.SSHAddress `json:"address,omitempty"`
@@ -214,7 +327,7 @@ func (SshV1) Info(w http.ResponseWriter, r *http.Request) {
 
 // sshInfoFor builds the SSH access bundle for a guest handle.
 func sshInfoFor(dom *compute.Domain) sshInfo {
-	inst := compute.NewInstance(*dom)
+	inst := guestInstanceState(dom)
 	info := sshInfo{
 		Name:          inst.Name,
 		UUID:          inst.UUID,
@@ -251,6 +364,9 @@ func sshInfoFor(dom *compute.Domain) sshInfo {
 		info.Command = info.DirectCommand
 		info.WebSSH = sshWebURL(manual.Host, port, user)
 		info.Ready = inst.State == "running" && sshReachableAddr(manual.Host, port)
+		if info.Ready {
+			info.KnownHosts = sshKnownHostsFor(manual.Host, port, manual.Host, port)
+		}
 		return info
 	}
 	ip, _, err := guestAddress(dom)
@@ -275,6 +391,16 @@ func sshInfoFor(dom *compute.Domain) sshInfo {
 		info.Command = info.DirectCommand
 	}
 	info.Ready = inst.State == "running" && info.IP != "" && sshReachableAddr(info.IP, 22)
+	if info.Ready {
+		// A port mapping forwards to the guest's sshd on 22, so the keys are
+		// scanned at the guest address but stamped with the endpoint the
+		// client dials (which may be the public host or a non-22 port).
+		connectHost, connectPort := info.IP, 22
+		if info.Host != "" {
+			connectHost, connectPort = info.Host, info.Port
+		}
+		info.KnownHosts = sshKnownHostsFor(info.IP, 22, connectHost, connectPort)
+	}
 	return info
 }
 

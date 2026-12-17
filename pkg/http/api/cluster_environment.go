@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danieldin95/lightstar/pkg/schema"
@@ -14,7 +15,7 @@ import (
 	"github.com/danieldin95/lightstar/pkg/task"
 )
 
-// Phase A cluster environments are manager-owned records with one member. The
+// Cluster environments are manager-owned records. The
 // node remains the source of truth for the guest; the manager stores the
 // cluster metadata, the ct- task and the member placement.
 const clusterEnvironmentCreateTimeout = 15 * time.Minute
@@ -55,6 +56,21 @@ func (Cluster) createClusterEnvironment(w http.ResponseWriter, r *http.Request, 
 	task.Update(created.Id, func(item *task.Task) { item.Target = record.Name })
 	record.TaskID = created.Id
 	if err := clusterEnvironmentStore().Add(record); err != nil {
+		if record.SharedNetwork != "" {
+			_ = releaseClusterEnvironmentIPs(record)
+		}
+		task.Update(created.Id, func(item *task.Task) {
+			item.State, item.Error = task.StateFailed, err.Error()
+		})
+		_ = task.Delete(created.Id)
+		if errors.Is(err, service.ErrVNIConflict) || errors.Is(err, service.ErrVNIExhausted) {
+			code := "vni_conflict"
+			if errors.Is(err, service.ErrVNIExhausted) {
+				code = "vni_exhausted"
+			}
+			ErrorJson(w, http.StatusConflict, code, err.Error())
+			return
+		}
 		if errors.Is(err, os.ErrExist) {
 			ErrorJson(w, http.StatusConflict, "already_exists",
 				"cluster environment "+record.Name+" already exists")
@@ -93,12 +109,12 @@ func validateClusterEnvironmentNode(name string) (schema.ClusterNode, int, strin
 		return schema.ClusterNode{}, http.StatusNotFound, "node_not_found",
 			fmt.Errorf("node %q not found", name)
 	}
-	if node.Disabled || node.Status.Quarantined || node.Status.Maintenance ||
+	if node.Disabled || node.Status.Drain || node.Status.State == schema.NodeStateDraining || node.Status.Quarantined || node.Status.Maintenance ||
 		node.Status.State == schema.NodeStateQuarantined ||
 		node.Status.State == schema.NodeStateMaintenance ||
 		node.Status.State == schema.NodeStateUnreachable {
 		return schema.ClusterNode{}, http.StatusConflict, "node_not_placeable",
-			fmt.Errorf("node %q is disabled, quarantined, in maintenance or unreachable", name)
+			fmt.Errorf("node %q is disabled, draining, quarantined, in maintenance or unreachable", name)
 	}
 	if node.AuthType == schema.NodeAuthLegacyBasic || node.Status.State == schema.NodeStateLegacy {
 		return schema.ClusterNode{}, http.StatusConflict, "node_not_placeable",
@@ -108,8 +124,8 @@ func validateClusterEnvironmentNode(name string) (schema.ClusterNode, int, strin
 }
 
 // prepareClusterEnvironment validates the single or multi-member form. Every
-// member is a single-VM node environment; Phase B puts all members on one node
-// and keeps the flat request accepted for the original single-VM API.
+// member is a single-VM node environment. Without an explicit shared network
+// the original single-node placement rules still apply.
 func prepareClusterEnvironment(req schema.ClusterEnvironmentCreate, user schema.User) (schema.ClusterEnvironmentRecord, int, string, error) {
 	req.Name = strings.TrimSpace(req.Name)
 	if !service.ValidCatalogName(req.Name) {
@@ -169,11 +185,8 @@ func prepareClusterEnvironment(req schema.ClusterEnvironmentCreate, user schema.
 				fmt.Errorf("member %q produces an invalid environment name", member.Name)
 		}
 		member.Node = strings.TrimSpace(member.Node)
-		if member.Node != "" {
-			if explicitNode != "" && explicitNode != member.Node {
-				return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "unsupported_topology",
-					fmt.Errorf("all members must share one node")
-			}
+		member.IP = ""
+		if member.Node != "" && len(req.Networks) == 0 && explicitNode == "" {
 			explicitNode = member.Node
 		}
 		// A member may override template/image/clone/resources; otherwise it
@@ -211,19 +224,58 @@ func prepareClusterEnvironment(req schema.ClusterEnvironmentCreate, user schema.
 		member.InstanceName = ""
 	}
 
-	nodeName := explicitNode
-	if nodeName == "" {
-		name, status, code, err := pickClusterEnvironmentNode(members[0].Template, members[0].Image)
+	var unplaced []schema.ClusterEnvironmentMember
+	for i := range members {
+		if members[i].Node == "" {
+			members[i].Node = explicitNode
+		}
+		if members[i].Node == "" {
+			unplaced = append(unplaced, members[i])
+		}
+	}
+	if len(unplaced) > 0 {
+		name, status, code, err := pickClusterEnvironmentNode(unplaced)
 		if err != nil {
 			return schema.ClusterEnvironmentRecord{}, status, code, err
 		}
-		nodeName = name
+		for i := range members {
+			if members[i].Node == "" {
+				members[i].Node = name
+			}
+		}
 	}
-	if _, status, code, err := validateClusterEnvironmentNode(nodeName); err != nil {
-		return schema.ClusterEnvironmentRecord{}, status, code, err
+	for _, member := range members {
+		if _, status, code, err := validateClusterEnvironmentNode(member.Node); err != nil {
+			return schema.ClusterEnvironmentRecord{}, status, code, err
+		}
 	}
-	for index := range members {
-		members[index].Node = nodeName
+	networks, err := prepareEnvironmentNetwork(req, members)
+	if err != nil {
+		return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "invalid_topology", err
+	}
+	sharedNetwork := ""
+	if len(networks) == 0 {
+		sharedNetwork, err = resolveTemplateVXLANNetwork(members)
+		if err != nil {
+			return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "invalid_topology", err
+		}
+		if sharedNetwork != "" {
+			if err := allocateClusterEnvironmentIPs(req.Name, sharedNetwork, members); err != nil {
+				status, code := http.StatusUnprocessableEntity, "invalid_topology"
+				if !errors.Is(err, service.ErrClusterNetworkIPExhausted) && !errors.Is(err, os.ErrNotExist) {
+					status, code = http.StatusInternalServerError, "environment_store"
+				}
+				return schema.ClusterEnvironmentRecord{}, status, code, err
+			}
+		}
+	}
+	if len(networks) == 0 && sharedNetwork == "" {
+		for _, member := range members[1:] {
+			if member.Node != members[0].Node {
+				return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "unsupported_topology",
+					fmt.Errorf("all members must share one node unless their template selects a shared VXLAN network")
+			}
+		}
 	}
 
 	specTemplate := topTemplate
@@ -256,26 +308,33 @@ func prepareClusterEnvironment(req schema.ClusterEnvironmentCreate, user schema.
 	}
 	now := time.Now().Format(time.RFC3339)
 	return schema.ClusterEnvironmentRecord{
-		Name:      req.Name,
-		Owner:     user.Name,
-		State:     "creating",
-		Spec:      spec,
-		Members:   members,
-		CreatedAt: now,
-		UpdatedAt: now,
-		ExpiresAt: expiresAt,
+		Name:          req.Name,
+		Owner:         user.Name,
+		State:         "creating",
+		Spec:          spec,
+		Members:       members,
+		Networks:      networks,
+		SharedNetwork: sharedNetwork,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		ExpiresAt:     expiresAt,
 	}, 0, "", nil
 }
 
-// pickClusterEnvironmentNode implements Phase A's "simple placement": prefer a
-// ready node whose catalog reports the template/image, otherwise the first
-// ready node (the node will report a precise invalid_template error if the
-// catalog use is not visible). Full admission/placement is P2.
-func pickClusterEnvironmentNode(template, image string) (string, int, string, error) {
-	nodes := service.SERVICE.Cluster.List()
-	candidates := make([]schema.ClusterNode, 0, len(nodes))
-	for _, node := range nodes {
-		if node.Disabled || node.Status.Quarantined || node.Status.Maintenance ||
+// Prefer native execution for the whole environment. Older nodes that cannot
+// advertise a catalog or architectures remain eligible as a fallback.
+const (
+	placementIncompatible = iota
+	placementNoCatalog
+	placementUnknownArch
+	placementEmulated
+	placementNative
+)
+
+func pickClusterEnvironmentNode(members []schema.ClusterEnvironmentMember) (string, int, string, error) {
+	best, rank := "", placementIncompatible
+	for _, node := range service.SERVICE.Cluster.List() {
+		if node.Disabled || node.Status.Drain || node.Status.State == schema.NodeStateDraining || node.Status.Quarantined || node.Status.Maintenance ||
 			node.Status.State == schema.NodeStateQuarantined ||
 			node.Status.State == schema.NodeStateMaintenance ||
 			node.AuthType == schema.NodeAuthLegacyBasic ||
@@ -283,38 +342,50 @@ func pickClusterEnvironmentNode(template, image string) (string, int, string, er
 			node.Status.State == schema.NodeStateUnreachable {
 			continue
 		}
-		candidates = append(candidates, node)
-	}
-	for _, node := range candidates {
-		if clusterNodeHasCatalog(node, template, image) {
-			return node.Name, 0, "", nil
+		if score := environmentPlacement(node, members); score > rank {
+			best, rank = node.Name, score
+			if rank == placementNative {
+				break
+			}
 		}
 	}
-	if len(candidates) > 0 {
-		return candidates[0].Name, 0, "", nil
+	if best != "" {
+		return best, 0, "", nil
 	}
 	return "", http.StatusUnprocessableEntity, "unsatisfiable_constraints",
 		fmt.Errorf("no ready node can host the environment")
 }
 
-func clusterNodeHasCatalog(node schema.ClusterNode, template, image string) bool {
+func environmentPlacement(node schema.ClusterNode, members []schema.ClusterEnvironmentMember) int {
 	facts := schema.NodeFacts{}
 	ctx, cancel := context.WithTimeout(context.Background(), clusterReadTimeout)
 	defer cancel()
 	if err := nodeRequestJSONContext(ctx, node, http.MethodGet,
-		"/api/v1/node/facts?include=catalog", nil, &facts, clusterReadTimeout); err != nil {
-		return false
+		"/api/v1/node/facts?include=catalog", nil, &facts, clusterReadTimeout); err != nil || facts.Catalog == nil {
+		return placementNoCatalog
 	}
-	if facts.Catalog == nil {
-		return false
+	rank := placementNative
+	catalog := facts.Catalog
+	for _, member := range members {
+		name, names, arches := member.Image, catalog.Images, catalog.ImageArch
+		if member.Template != "" {
+			name, names, arches = member.Template, catalog.Templates, catalog.TemplateArch
+		}
+		if !containsString(names, name) {
+			return placementIncompatible
+		}
+		if facts.CPU.Arch == "" || arches[name] == "" {
+			rank = placementUnknownArch
+			continue
+		}
+		switch guestDriver(facts.CPU.Arch, arches[name]) {
+		case "":
+			return placementIncompatible
+		case "qemu":
+			rank = min(rank, placementEmulated)
+		}
 	}
-	if template != "" && !containsString(facts.Catalog.Templates, template) {
-		return false
-	}
-	if image != "" && !containsString(facts.Catalog.Images, image) {
-		return false
-	}
-	return true
+	return rank
 }
 
 func containsString(values []string, want string) bool {
@@ -345,114 +416,155 @@ func cleanupClusterEnvironmentMembers(members []schema.ClusterEnvironmentMember,
 }
 
 func runClusterEnvironmentCreate(taskID, name, owner string) {
+	store := clusterEnvironmentStore()
+	stage := "create"
+	var createdMembers []schema.ClusterEnvironmentMember
+	fail := func(code string, cause error) {
+		state, message := "failed", cause.Error()
+		record, ok := store.Get(name)
+		if ok && (len(record.Networks) > 0 || record.SharedNetwork != "") {
+			// Never detach the network until all possibly-created guests have
+			// been checked against the allocation and removed.
+			if err := reclaimEnvironmentResources(record); err != nil {
+				state, code = "partial", "cleanup_failed"
+				message += "; cleanup: " + err.Error()
+			}
+		} else {
+			cleanupClusterEnvironmentMembers(createdMembers, name)
+		}
+		_ = store.Update(name, func(rec *schema.ClusterEnvironmentRecord) {
+			rec.State, rec.Error = state, message
+			for i := range rec.Members {
+				m := &rec.Members[i]
+				if state == "partial" && (m.State == "unknown" || m.Instance != "") {
+					m.State = "unknown"
+				} else {
+					m.State = "failed"
+				}
+				m.Error = message
+			}
+		})
+		task.Update(taskID, func(item *task.Task) {
+			item.State, item.Stage, item.ErrorCode, item.Error = task.StateFailed, stage, code, message
+		})
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			task.Update(taskID, func(item *task.Task) {
-				item.State, item.Stage, item.ErrorCode = task.StateFailed, "create", "create_failed"
-				item.Error = fmt.Sprintf("environment creation interrupted: %v", recovered)
-			})
-			_ = clusterEnvironmentStore().Update(name, func(record *schema.ClusterEnvironmentRecord) {
-				record.State, record.Error = "failed", "environment creation interrupted"
-				for index := range record.Members {
-					record.Members[index].State = "failed"
-				}
-			})
+			fail("create_failed", fmt.Errorf("environment creation interrupted: %v", recovered))
 		}
 	}()
+	record, ok := store.Get(name)
+	privateOverlay := len(record.Networks) > 0
+	if privateOverlay {
+		stage = "network"
+	}
 	task.Update(taskID, func(item *task.Task) {
-		item.State, item.Stage, item.StartedAt = task.StateRunning, "create", time.Now().Format(time.RFC3339)
+		item.State, item.Stage, item.StartedAt = task.StateRunning, stage, time.Now().Format(time.RFC3339)
 	})
-	record, ok := clusterEnvironmentStore().Get(name)
 	if !ok || len(record.Members) == 0 {
-		task.Update(taskID, func(item *task.Task) {
-			item.State, item.ErrorCode, item.Error = task.StateFailed, "environment_store", "cluster environment record is missing"
-		})
+		fail("environment_store", errors.New("cluster environment record is missing"))
 		return
 	}
-	createdMembers := make([]schema.ClusterEnvironmentMember, 0, len(record.Members))
-	firstCreated := schema.Environment{}
-	for index, member := range record.Members {
-		node, found := service.SERVICE.Cluster.Get(member.Node)
-		if !found {
-			cleanupClusterEnvironmentMembers(createdMembers, name)
-			_ = clusterEnvironmentStore().Update(name, func(rec *schema.ClusterEnvironmentRecord) {
-				rec.State, rec.Error = "failed", "node not found"
-				for i := range rec.Members {
-					rec.Members[i].State = "failed"
-				}
-			})
-			task.Update(taskID, func(item *task.Task) {
-				item.State, item.Stage, item.ErrorCode, item.Error = task.StateFailed, "create", "node_not_found", "node not found"
-				item.FinishedAt = time.Now().Format(time.RFC3339)
-			})
+	if privateOverlay {
+		if err := ensureEnvironmentSegments(record); err != nil {
+			fail("segment_failed", err)
 			return
 		}
-		body := record.Spec
+		stage = "create"
+		task.Update(taskID, func(item *task.Task) { item.Stage = stage })
+	}
+	// The manager's catalog holds the cluster-wide agent credentials. Pass them
+	// with each node create so the guest bootstrap installs them before clone
+	// and postCreate; a nil value lets the node fall back to its own catalog.
+	var catalogAuth *schema.CatalogAuthExport
+	if service.SERVICE.CatalogAuths != nil {
+		auth, snapshotErr := service.SERVICE.CatalogAuths.Snapshot()
+		if snapshotErr != nil {
+			fail("catalog_auth", snapshotErr)
+			return
+		}
+		if auth.HasCredentials() {
+			catalogAuth = &auth
+		}
+	}
+	firstCreated := schema.Environment{}
+	for index, member := range record.Members {
+		node, _, code, err := validateClusterEnvironmentNode(member.Node)
+		if err != nil {
+			fail(code, err)
+			return
+		}
+		body := schema.NodeEnvironmentCreate{Environment: record.Spec, CatalogAuth: catalogAuth}
 		body.Name = clusterMemberEnvironmentName(name, member.Name)
 		body.Owner = owner
 		body.Template = member.Template
 		body.Image = member.Image
 		body.Clone = member.Clone
 		body.Resources = member.Resources
-		var result struct {
-			Environment schema.Environment `json:"environment"`
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), clusterEnvironmentCreateTimeout)
-		err := nodeRequestJSONLongContext(ctx, node, http.MethodPost,
-			"/api/v1/node/automation/environments", body, &result, clusterEnvironmentCreateTimeout)
-		cancel()
+		attachment, err := clusterEnvironmentAttachment(record, taskID, member)
 		if err != nil {
-			code, message, _ := probeFailure(err)
-			cleanupClusterEnvironmentMembers(createdMembers, name)
-			_ = clusterEnvironmentStore().Update(name, func(rec *schema.ClusterEnvironmentRecord) {
-				rec.State, rec.Error = "failed", message
-				for i := range rec.Members {
-					rec.Members[i].State = "failed"
-					if rec.Members[i].Error == "" {
-						rec.Members[i].Error = message
-					}
-				}
-			})
-			task.Update(taskID, func(item *task.Task) {
-				item.State, item.Stage, item.ErrorCode, item.Error = task.StateFailed, "create", code, message
-				item.FinishedAt = time.Now().Format(time.RFC3339)
-			})
+			fail("network_not_found", err)
+			return
+		}
+		if attachment != nil {
+			body.Attachment = attachment
+			if err := store.Update(name, func(rec *schema.ClusterEnvironmentRecord) {
+				rec.Members[index].State = "unknown"
+			}); err != nil {
+				fail("environment_store", err)
+				return
+			}
+		}
+		var result environmentCreationResult
+		err = nodeRequestJSONLongContext(context.Background(), node, http.MethodPost,
+			"/api/v1/node/automation/environments", body, &result, clusterEnvironmentCreateTimeout)
+		if err != nil {
+			code, _, _ := probeFailure(err)
+			fail(code, err)
 			return
 		}
 		created := result.Environment
-		if created.Name == "" {
-			created = body
+		expectedSegmentID := ""
+		if attachment != nil {
+			expectedSegmentID = attachment.ID
 		}
-		if firstCreated.Name == "" {
+		if attachment != nil && (created.SegmentID != expectedSegmentID || created.Instance == "" ||
+			created.Name != body.Name || created.Owner != owner) {
+			fail("create_failed", errors.New("node did not confirm the environment network attachment"))
+			return
+		}
+		if created.Name == "" {
+			created = body.Environment
+		}
+		if index == 0 {
 			firstCreated = created
+			firstCreated.Name, firstCreated.SegmentID = name, ""
 		}
 		createdMembers = append(createdMembers, member)
-		_ = clusterEnvironmentStore().Update(name, func(rec *schema.ClusterEnvironmentRecord) {
-			if index >= len(rec.Members) {
-				return
-			}
+		if err := store.Update(name, func(rec *schema.ClusterEnvironmentRecord) {
 			rec.Members[index].Instance = created.Instance
 			rec.Members[index].InstanceName = created.InstanceName
 			rec.Members[index].State = "ready"
 			rec.Members[index].Error = ""
-		})
-		progress := (index + 1) * 100 / len(record.Members)
+		}); err != nil {
+			fail("environment_store", err)
+			return
+		}
 		task.Update(taskID, func(item *task.Task) {
-			item.Progress = progress
+			item.Progress = (index + 1) * 100 / len(record.Members)
 			if created.InstanceName != "" {
 				item.Items = append(item.Items, created.InstanceName)
 			}
 		})
 	}
-	if firstCreated.Name == "" {
-		firstCreated = record.Spec
-	}
-	firstCreated.Name = name
-	_ = clusterEnvironmentStore().Update(name, func(rec *schema.ClusterEnvironmentRecord) {
+	if err := store.Update(name, func(rec *schema.ClusterEnvironmentRecord) {
 		rec.State = "ready"
 		rec.Error = ""
 		rec.Spec = firstCreated
-	})
+	}); err != nil {
+		fail("environment_store", err)
+		return
+	}
 	task.Update(taskID, func(item *task.Task) {
 		item.State, item.Stage, item.Progress = task.StateDone, "done", 100
 		item.FinishedAt = time.Now().Format(time.RFC3339)
@@ -495,13 +607,35 @@ var (
 	errEnvironmentNodeMissing = errors.New("member node is not registered; re-register it or clean the guest manually")
 )
 
-// deleteClusterEnvironmentRecord removes the node-local member and the manager
-// record. It is shared by the HTTP handler and the janitor, so an expired
-// environment is reclaimed exactly like a manual delete.
+var clusterEnvironmentDeletes sync.Map
+
+// Manual and TTL deletion share the same guard. A stale retry must never
+// release the reservation of a newer environment with the same name.
 func deleteClusterEnvironmentRecord(record schema.ClusterEnvironmentRecord) error {
-	if record.State == "creating" || record.State == "deleting" {
+	if _, busy := clusterEnvironmentDeletes.LoadOrStore(record.Name, true); busy {
 		return errEnvironmentBusy
 	}
+	defer clusterEnvironmentDeletes.Delete(record.Name)
+	store := clusterEnvironmentStore()
+	current, ok := store.Get(record.Name)
+	if !ok || current.TaskID != record.TaskID || current.State == "creating" || current.State == "deleting" {
+		return errEnvironmentBusy
+	}
+	if err := reclaimEnvironmentResources(current); err != nil {
+		if len(current.Networks) > 0 || current.SharedNetwork != "" {
+			_ = store.Update(current.Name, func(rec *schema.ClusterEnvironmentRecord) {
+				rec.State, rec.Error = "partial", err.Error()
+			})
+		}
+		return err
+	}
+	_, err := store.Del(current.Name)
+	return err
+}
+
+func reclaimEnvironmentResources(record schema.ClusterEnvironmentRecord) error {
+	overlay := len(record.Networks) > 0 || record.SharedNetwork != ""
+	expectedSegmentID, _ := clusterEnvironmentSegmentID(record)
 	nodes := make(map[string]schema.ClusterNode, len(record.Members))
 	for _, member := range record.Members {
 		if _, checked := nodes[member.Node]; checked {
@@ -518,10 +652,13 @@ func deleteClusterEnvironmentRecord(record schema.ClusterEnvironmentRecord) erro
 		path := "/api/v1/node/automation/environments/" + clusterMemberEnvironmentName(record.Name, member.Name)
 		// A failed create may never have owned the name. Even a previously
 		// ready member can have been removed and replaced on the node.
-		if member.Instance == "" {
+		if member.Instance == "" && !(overlay && member.State == "unknown") {
 			continue
 		}
 		if assigned := clusterOwnerFor(member.Node, member.Instance); assigned != "" && assigned != record.Owner {
+			if overlay {
+				return errors.New("member ownership has changed")
+			}
 			continue
 		}
 		var current environmentCreationResult
@@ -531,23 +668,34 @@ func deleteClusterEnvironmentRecord(record schema.ClusterEnvironmentRecord) erro
 			}
 			return err
 		}
+		if overlay && expectedSegmentID != "" && current.Environment.SegmentID != expectedSegmentID {
+			continue
+		}
+		if member.Instance == "" && overlay {
+			member.Instance = current.Environment.Instance
+		}
 		if current.Environment.Instance != member.Instance || current.Environment.Owner != record.Owner ||
 			(member.InstanceName != "" && current.Environment.InstanceName != member.InstanceName) ||
 			(current.SSH.UUID != "" && current.SSH.UUID != member.Instance) {
 			continue
+		}
+		if overlay && expectedSegmentID != "" {
+			path += "?segmentId=" + expectedSegmentID
 		}
 		var ignored interface{}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		err := nodeRequestJSONLongContext(ctx, node, http.MethodDelete, path, nil, &ignored, 5*time.Minute)
 		cancel()
 		if err != nil {
-			if probe := asProbeError(err); probe.status != http.StatusNotFound {
+			if probe := asProbeError(err); probe.status != http.StatusNotFound || (overlay && probe.nodeCode != "not_found") {
 				return err
 			}
 		}
 	}
-	_, err := clusterEnvironmentStore().Del(record.Name)
-	return err
+	if len(record.Networks) > 0 {
+		return removeEnvironmentSegments(record)
+	}
+	return releaseClusterEnvironmentIPs(record)
 }
 
 // DeleteClusterEnvironment removes the node-local member and the manager
@@ -597,6 +745,10 @@ func (Cluster) CloneClusterEnvironment(w http.ResponseWriter, r *http.Request) {
 		SSHKeys:   append([]string(nil), source.Spec.SSHKeys...),
 		Resources: source.Spec.Resources,
 	}
+	for _, network := range source.Networks {
+		network.VNI, network.Segments = 0, nil
+		req.Networks = append(req.Networks, network)
+	}
 	if len(source.Members) > 0 {
 		req.Node = source.Members[0].Node
 	}
@@ -607,12 +759,14 @@ func (Cluster) CloneClusterEnvironment(w http.ResponseWriter, r *http.Request) {
 		member.Name = body.Name
 		member.Instance, member.InstanceName = "", ""
 		member.State, member.Error = "", ""
+		member.Networks, member.IP = nil, ""
 		req.Members = []schema.ClusterEnvironmentMember{member}
 	default:
 		for _, member := range source.Members {
 			copied := member
 			copied.Instance, copied.InstanceName = "", ""
 			copied.State, copied.Error = "", ""
+			copied.Networks, copied.IP = nil, ""
 			req.Members = append(req.Members, copied)
 		}
 	}
@@ -729,6 +883,12 @@ func managedClusterEnvironmentItem(record schema.ClusterEnvironmentRecord) schem
 		env.Instance = record.Members[0].Instance
 		env.InstanceName = record.Members[0].InstanceName
 	}
+	networks := record.Networks
+	if record.SharedNetwork != "" {
+		if shared, ok := clusterNetworkStore().Get(record.SharedNetwork); ok {
+			networks = []schema.EnvironmentNetwork{clusterNetworkEnvironment(shared)}
+		}
+	}
 	return schema.ClusterEnvironment{
 		Node:        node,
 		Environment: env,
@@ -737,6 +897,7 @@ func managedClusterEnvironmentItem(record schema.ClusterEnvironmentRecord) schem
 		TaskID:      record.TaskID,
 		Error:       record.Error,
 		Members:     record.Members,
+		Networks:    networks,
 	}
 }
 

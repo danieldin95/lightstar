@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,6 +50,14 @@ func (e *ClusterEnvironments) Load(file string) error {
 		}
 		if record.State == "creating" || record.State == "deleting" {
 			record.State = "failed"
+			if len(record.Networks) > 0 {
+				record.State = "partial"
+				for i := range record.Members {
+					if record.Members[i].State == "creating" {
+						record.Members[i].State = "unknown"
+					}
+				}
+			}
 			record.Error = "manager restarted before the environment operation finished"
 			record.UpdatedAt = time.Now().Format(time.RFC3339)
 			interrupted = true
@@ -79,6 +88,52 @@ func (e *ClusterEnvironments) saveLocked() error {
 	return savePrivateJSON(e.File, records)
 }
 
+var (
+	ErrVNIConflict  = errors.New("environment VNI is already allocated")
+	ErrVNIExhausted = errors.New("no free environment VNI")
+)
+
+// The environment record is the allocation ledger. Persisting placement and
+// reservation in the same write avoids a crash window between two files.
+func (e *ClusterEnvironments) allocateLocked(networks []schema.EnvironmentNetwork) error {
+	if len(networks) == 0 {
+		return nil
+	}
+	used := make(map[int]bool)
+	for _, item := range e.Items {
+		for _, n := range item.Networks {
+			used[n.VNI] = true
+		}
+	}
+	for i := range networks {
+		n := &networks[i]
+		if n.VNI == 0 {
+			for id := schema.MinEnvironmentVNI; id <= schema.MaxEnvironmentVNI; id++ {
+				if !used[id] {
+					n.VNI = id
+					break
+				}
+			}
+		}
+		if !schema.ValidEnvironmentVNI(n.VNI) {
+			return ErrVNIExhausted
+		}
+		if used[n.VNI] {
+			return ErrVNIConflict
+		}
+		used[n.VNI] = true
+	}
+	return nil
+}
+
+func cloneNetworks(networks []schema.EnvironmentNetwork) []schema.EnvironmentNetwork {
+	out := slices.Clone(networks)
+	for i := range out {
+		out[i].Segments = slices.Clone(out[i].Segments)
+	}
+	return out
+}
+
 func (e *ClusterEnvironments) Add(record schema.ClusterEnvironmentRecord) error {
 	e.Lock.Lock()
 	defer e.Lock.Unlock()
@@ -89,6 +144,10 @@ func (e *ClusterEnvironments) Add(record schema.ClusterEnvironmentRecord) error 
 		return os.ErrExist
 	}
 	copy := record
+	copy.Networks = cloneNetworks(record.Networks)
+	if err := e.allocateLocked(copy.Networks); err != nil {
+		return err
+	}
 	e.Items[record.Name] = &copy
 	if err := e.saveLocked(); err != nil {
 		delete(e.Items, record.Name)
@@ -132,6 +191,7 @@ func (e *ClusterEnvironments) Update(name string, fn func(*schema.ClusterEnviron
 	// Readers hold member snapshots after releasing the store lock. Publish a
 	// new slice so a concurrent create or guest removal cannot change one.
 	record.Members = slices.Clone(record.Members)
+	record.Networks = cloneNetworks(record.Networks)
 	fn(record)
 	record.UpdatedAt = time.Now().Format(time.RFC3339)
 	if err := e.saveLocked(); err != nil {

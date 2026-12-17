@@ -199,7 +199,7 @@ func environmentBootstrapConfig(environment schema.Environment) (bootstrap.Confi
 	}
 	repoPath := strings.TrimSpace(environment.Project.Path)
 	if repoPath == "" {
-		repoPath = "/home/" + user + "/repo"
+		repoPath = schema.UserHome(user) + "/repo"
 	}
 	cfg := bootstrap.Config{
 		User:       user,
@@ -218,7 +218,7 @@ func environmentBootstrapConfig(environment schema.Environment) (bootstrap.Confi
 		auto := environment.Project.Auto
 		autoPath := strings.TrimSpace(auto.Path)
 		if autoPath == "" {
-			autoPath = "/home/" + user + "/star-auto"
+			autoPath = schema.UserHome(user) + "/star-auto"
 		}
 		autoKey, err := resolveEnvironmentAuth(auto.Auth, "project.auto.auth")
 		if err != nil {
@@ -231,6 +231,13 @@ func environmentBootstrapConfig(environment schema.Environment) (bootstrap.Confi
 			Dir:       strings.TrimSpace(auto.Dir),
 			DeployKey: autoKey,
 		}
+	}
+	if service.SERVICE.CatalogAuths != nil {
+		auth, err := service.SERVICE.CatalogAuths.Snapshot()
+		if err != nil {
+			return bootstrap.Config{}, fmt.Errorf("catalog auth: %v", err)
+		}
+		applyCatalogAuth(&cfg, auth)
 	}
 	return cfg, nil
 }

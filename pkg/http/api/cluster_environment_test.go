@@ -325,7 +325,10 @@ func TestClusterEnvironmentMultiMemberClone(t *testing.T) {
 		Name: "lab", Owner: "admin", State: "ready",
 		Spec: schema.Environment{
 			Name: "lab", Template: "ubuntu", Clone: "linked",
-			Project: schema.EnvironmentProject{Url: "https://github.com/acme/app.git"},
+			Project: schema.EnvironmentProject{
+				Url:  "https://github.com/acme/app.git",
+				Auth: schema.EnvironmentAuth{Type: "ssh_deploy_key", SecretRef: "lab-key"},
+			},
 		},
 		Members: []schema.ClusterEnvironmentMember{
 			{Name: "client", Node: "node-a", Template: "ubuntu", Clone: "linked", State: "ready"},
@@ -359,6 +362,9 @@ func TestClusterEnvironmentMultiMemberClone(t *testing.T) {
 		copied.Members[1].Template != "rocky" ||
 		copied.Members[1].Clone != "full" {
 		t.Fatalf("cloned members = %+v", copied.Members)
+	}
+	if copied.Spec.Project.Auth.Type != "ssh_deploy_key" || copied.Spec.Project.Auth.SecretRef != "lab-key" {
+		t.Fatalf("cloned project auth = %+v", copied.Spec.Project.Auth)
 	}
 	if got := atomic.LoadInt32(created); got != 2 {
 		t.Fatalf("node create calls = %d", got)
@@ -443,10 +449,15 @@ func TestClusterEnvironmentValidation(t *testing.T) {
 	password := v1Fixture(t)
 	clusterApiFixture(t)
 	store, nodeServer, _, _ := clusterEnvironmentFixture(t)
+	clusterNetworkFixture(t)
 	router := federationRouter()
 	service.SERVICE.ClusterEnvs = store
 	injectNode(t, service.SERVICE.Cluster, schema.ClusterNode{
 		Name: "node-a", URL: nodeServer.URL, Token: "tok",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	injectNode(t, service.SERVICE.Cluster, schema.ClusterNode{
+		Name: "node-b", URL: nodeServer.URL, Token: "tok",
 		Status: schema.NodeStatus{State: schema.NodeStateReady},
 	})
 	call := func(target, body string) *httptest.ResponseRecorder {

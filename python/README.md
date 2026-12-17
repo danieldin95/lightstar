@@ -283,10 +283,10 @@ except LightStarTimeout as err:
 | 方法 | HTTP | 说明 |
 | --- | --- | --- |
 | `images()` / `image(name)` | `GET /api/v1/image[/{name}]` | 列表 / 详情 |
-| `image_register(name, datastore, file, os_family=None, user=None, sha256=None)` | `POST /api/v1/image` | 校验格式与 sha256 |
-| `image_upload(name, path, datastore, file=None, os_family=None, user=None, sha256=None)` | `POST /api/v1/image/upload` | 流式上传本地文件 |
+| `image_register(name, datastore, file, os_family=None, user=None, sha256=None, arch=None)` | `POST /api/v1/image` | 校验格式与 sha256，架构默认跟随宿主机 |
+| `image_upload(name, path, datastore, file=None, os_family=None, user=None, sha256=None, arch=None)` | `POST /api/v1/image/upload` | 流式上传本地文件 |
 | `image_preflight(url)` | `POST /api/v1/image/preflight` | 探测远程 URL 是否可达 |
-| `image_download(name, url, datastore, file=None, sha256=None, wait=False, timeout=600)` | `POST /api/v1/image/download` | 异步下载；`wait=True` 等到完成 |
+| `image_download(name, url, datastore, file=None, sha256=None, os_family=None, user=None, wait=False, timeout=600, arch=None)` | `POST /api/v1/image/download` | 异步下载，`wait=True` 等到完成 |
 | `image_delete(name, force=False, purge=False)` | `DELETE /api/v1/image/{name}` | `purge` 同时删除数据存储文件 |
 | `templates()` / `template(name)` | `GET /api/v1/template[/{name}]` | 列表 / 详情 |
 | `template_create(name, image, network=None, version=None, cpu=None, mem=None, user=None, os_family=None, min_disk=None, protected=False, interfaces=None)` | `POST /api/v1/template` | 建模板 |
@@ -300,7 +300,7 @@ except LightStarTimeout as err:
 | `guest(name)` | `GET /api/v1/instance/by-name/{name}` | 按名查询 |
 | `guest_by_id(id)` | `GET /api/instance/{id}` | 完整实例记录 |
 | `guest_status(guest)` | `GET /api/v1/instance/{guest}/status` | state/ready/ip/ssh |
-| `guest_create(name, template=None, image=None, clone=None, start=None, labels=None, cloud_init=None, disks=None, cpu=None, mem=None, ssh_keys=None, user=None, hostname=None, user_data=None, seed_iso=None, idempotency_key=None)` | `POST /api/v1/instance` | 建机 |
+| `guest_create(name, template=None, image=None, clone=None, start=None, labels=None, cloud_init=None, disks=None, cpu=None, mem=None, ssh_keys=None, user=None, hostname=None, user_data=None, seed_iso=None, idempotency_key=None, arch=None)` | `POST /api/v1/instance` | 建机，默认继承模板或镜像架构 |
 | `guest_wait(guest, timeout=300, interval=2)` | 轮询 status | 等到 ready |
 | `guest_start(guest)` / `guest_stop(guest)` | `PUT /api/instance/{guest}/start\|destroy` | 开机/强制关机 |
 | `guest_delete(guest, force=True)` | `PUT destroy` + `DELETE /api/instance/{guest}` | 删除 |

@@ -36,6 +36,7 @@ func (Catalog) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/template", Catalog{}.TemplateCreate).Methods("POST")
 	router.HandleFunc("/api/v1/template/{name}", Catalog{}.TemplateGet).Methods("GET")
 	router.HandleFunc("/api/v1/template/{name}", Catalog{}.TemplateDelete).Methods("DELETE")
+	CatalogAuth{}.Router(router)
 }
 
 // requireScope authorises access to a global automation resource. Anonymous
@@ -61,6 +62,16 @@ func requireScope(w http.ResponseWriter, r *http.Request, scopes ...string) (sch
 	return user, true
 }
 
+// Resolve the current image so older templates also report its architecture.
+func templateWithArch(template schema.Template) schema.Template {
+	if service.SERVICE.Images != nil {
+		if image, ok := service.SERVICE.Images.Get(template.Image); ok {
+			template.Arch = image.Arch
+		}
+	}
+	return template
+}
+
 // templateForResponse includes legacy defaults and protection from current
 // references without persisting automatic protection as a manual setting.
 func templateForResponse(template schema.Template) schema.Template {
@@ -70,7 +81,7 @@ func templateForResponse(template schema.Template) schema.Template {
 	if _, used := templateInUse(template.Name); used {
 		template.Protected = true
 	}
-	return template
+	return templateWithArch(template)
 }
 
 // storePath validates a datastore-relative file and returns its real path.
@@ -110,6 +121,7 @@ func imageInUse(name string) (string, bool) {
 
 type imageRequest struct {
 	Name        string `json:"name"`
+	Arch        string `json:"arch"`
 	Datastore   string `json:"datastore"`
 	File        string `json:"file"`
 	OsFamily    string `json:"osFamily"`
@@ -153,6 +165,16 @@ func (Catalog) ImageCreate(w http.ResponseWriter, r *http.Request) {
 // image. sum may be precomputed by the upload/download path; an empty sum makes
 // the helper hash the file itself.
 func registerImage(req imageRequest, path, sum string) (schema.Image, int, string, error) {
+	arch, err := schema.NormalizeArch(req.Arch)
+	if err != nil {
+		return schema.Image{}, http.StatusUnprocessableEntity, "invalid_arch", err
+	}
+	if arch == "" {
+		arch, err = schema.NormalizeArch(currentHostArch())
+		if err != nil || arch == "" {
+			return schema.Image{}, http.StatusUnprocessableEntity, "invalid_arch", fmt.Errorf("specify the image architecture")
+		}
+	}
 	format, err := storage.DetectImageFormat(path)
 	if err != nil {
 		return schema.Image{}, http.StatusUnprocessableEntity, "invalid_image", err
@@ -177,6 +199,7 @@ func registerImage(req imageRequest, path, sum string) (schema.Image, int, strin
 	}
 	image := schema.Image{
 		Name:        req.Name,
+		Arch:        arch,
 		Datastore:   req.Datastore,
 		File:        filepath.ToSlash(filepath.Clean(req.File)),
 		Format:      format,
@@ -260,6 +283,7 @@ func (Catalog) ImageDelete(w http.ResponseWriter, r *http.Request) {
 
 type templateRequest struct {
 	Name        string             `json:"name"`
+	Arch        string             `json:"arch"`
 	Version     string             `json:"version"`
 	Image       string             `json:"image"`
 	OsFamily    string             `json:"osFamily"`
@@ -303,6 +327,10 @@ func (Catalog) TemplateCreate(w http.ResponseWriter, r *http.Request) {
 	image, ok := service.SERVICE.Images.Get(req.Image)
 	if !ok {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_image", "image "+req.Image+" does not exist")
+		return
+	}
+	if _, code, err := checkImageArch(req.Arch, image); err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, code, err.Error())
 		return
 	}
 	if len(req.Interfaces) > 8 {
@@ -362,6 +390,7 @@ func (Catalog) TemplateCreate(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusConflict, "already_exists", err.Error())
 		return
 	}
+	template.Arch = image.Arch
 	writeJSON(w, http.StatusCreated, template)
 }
 

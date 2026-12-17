@@ -46,6 +46,12 @@ func (c *Images) Load(file string) error {
 	if c.Items == nil {
 		c.Items = make(map[string]*schema.Image)
 	}
+	// Before architecture was recorded, every template produced an x86 guest.
+	for _, image := range c.Items {
+		if image != nil && image.Arch == "" {
+			image.Arch = schema.ArchX86
+		}
+	}
 	return nil
 }
 
@@ -65,6 +71,14 @@ func (c *Images) Save() error {
 func (c *Images) Add(image schema.Image) error {
 	if !ValidCatalogName(image.Name) {
 		return fmt.Errorf("a valid image name is required")
+	}
+	arch, err := schema.NormalizeArch(image.Arch)
+	if err != nil {
+		return err
+	}
+	image.Arch = arch
+	if image.Arch == "" {
+		image.Arch = schema.ArchX86
 	}
 	c.Lock.Lock()
 	defer c.Lock.Unlock()

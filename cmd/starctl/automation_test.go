@@ -8,6 +8,21 @@ import (
 	"time"
 )
 
+func TestGuestCreateImageArchitecture(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body guestCreate
+		if r.URL.Path != "/api/v1/instance" || json.NewDecoder(r.Body).Decode(&body) != nil ||
+			body.Image != "ubuntu-arm" || body.Arch != "arm64" || len(body.Disks) != 0 {
+			t.Errorf("create request %s = %+v", r.URL.Path, body)
+		}
+		_, _ = w.Write([]byte(`{"name":"vm"}`))
+	}))
+	defer srv.Close()
+	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "--json", "guest", "create", "vm", "--image", "ubuntu-arm", "--arch", "arm64"}); code != 0 {
+		t.Fatalf("guest create exit = %d", code)
+	}
+}
+
 func TestTokenClientSendsBearerWithoutLogin(t *testing.T) {
 	var gotAuth string
 	var loginCalls int
@@ -97,6 +112,10 @@ func TestRunImageDownloadWait(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v1/image/download" && r.Method == "POST":
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["arch"] != "arm64" {
+				t.Errorf("download request = %+v, %v", body, err)
+			}
 			_, _ = w.Write([]byte(`{"taskId":"t1","name":"dl","state":"running"}`))
 		case r.URL.Path == "/api/v1/task/t1":
 			_, _ = w.Write([]byte(`{"id":"t1","state":"done","progress":100}`))
@@ -108,7 +127,7 @@ func TestRunImageDownloadWait(t *testing.T) {
 	}))
 	defer srv.Close()
 	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "image", "download",
-		"dl", "--url", "http://127.0.0.1:1/dl.raw", "--datastore", "ds", "--wait"}); code != 0 {
+		"dl", "--arch", "arm64", "--url", "http://127.0.0.1:1/dl.raw", "--datastore", "ds", "--wait"}); code != 0 {
 		t.Fatalf("download wait exit = %d", code)
 	}
 }

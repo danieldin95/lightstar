@@ -105,6 +105,7 @@ export class Instances extends Container {
                             </th>
                             <th>{{'id' | i}}</th>
                             <th>{{'name' | i}}</th>
+                            <th>{{'arch' | i}}</th>
                             <th>{{'uuid' | i}}</th>
                             <th>{{'processor' | i}}</th>
                             <th>{{'memory' | i}}</th>

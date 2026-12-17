@@ -38,6 +38,18 @@ exit 0
 	return &Domain{Name: "demo", UUID: "uuid-demo", hyper: hyper}, log
 }
 
+func TestUndefineWithNVRAM(t *testing.T) {
+	dom, log := removalFixture(t)
+	for _, remove := range []bool{false, true} {
+		if err := dom.UndefineWithNVRAM(remove); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if data, err := os.ReadFile(log); err != nil || string(data) != "undefine demo --keep-nvram\nundefine demo --nvram\n" {
+		t.Fatalf("undefine calls = %q, %v", data, err)
+	}
+}
+
 // TestDropSnapshotsThenUndefine pins guest removal to the per-snapshot form.
 // `undefine --snapshots-metadata` kills libvirt 5.3 with a NULL callback, so it
 // must not come back.
@@ -93,7 +105,7 @@ func TestReDefineKeepsSnapshots(t *testing.T) {
 	script := `#!/bin/sh
 if [ "$1" = "--connect" ]; then shift 2; fi
 case "$1" in
-dumpxml) echo '<domain><name>demo</name><uuid>uuid-demo</uuid><vcpu>2</vcpu><memory unit="KiB">1048576</memory></domain>' ;;
+dumpxml) echo "$DOMAIN_TEST_XML" ;;
 define)
   printf '%s\n' "$*" >> "$DOMAIN_TEST_LOG"
   cp "$2" "$DOMAIN_TEST_DEFINE"
@@ -108,6 +120,7 @@ exit 0
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("DOMAIN_TEST_LOG", log)
 	t.Setenv("DOMAIN_TEST_DEFINE", defined)
+	t.Setenv("DOMAIN_TEST_XML", `<domain><name>demo</name><uuid>uuid-demo</uuid><vcpu>2</vcpu><memory unit="KiB">1048576</memory></domain>`)
 	hyper, err := GetHyper()
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +147,15 @@ exit 0
 	if !strings.Contains(string(body), "<vcpu>4</vcpu>") ||
 		!strings.Contains(string(body), "host-passthrough") {
 		t.Fatalf("defined XML = %q, want the new vcpu and cpu mode", body)
+	}
+	t.Setenv("DOMAIN_TEST_XML", `<domain type="qemu"><os><type arch="aarch64">hvm</type></os><cpu mode="custom"><model>cortex-a72</model></cpu><vcpu>2</vcpu></domain>`)
+	if err := dom.SetCpu("3", "host-passthrough"); err != nil {
+		t.Fatal(err)
+	}
+	body, err = os.ReadFile(defined)
+	if err != nil || !strings.Contains(string(body), "<vcpu>3</vcpu>") ||
+		!strings.Contains(string(body), `<cpu mode="custom"><model>cortex-a72</model></cpu>`) {
+		t.Fatalf("ARM CPU resize = %s, %v", body, err)
 	}
 }
 

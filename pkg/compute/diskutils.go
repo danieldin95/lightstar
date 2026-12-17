@@ -11,8 +11,10 @@ type Disk struct {
 
 func (d *Disk) Slot2Dev(bus string, slot uint8) string {
 	prefix := "vd"
-	if bus == "ide" || bus == "scsi" {
+	if bus == "ide" {
 		prefix = "hd"
+	} else if bus == "scsi" {
+		prefix = "sd"
 	}
 	if slot <= 26 {
 		return prefix + string('a'+slot-1)

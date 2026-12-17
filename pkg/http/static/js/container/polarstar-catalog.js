@@ -1,3 +1,4 @@
+import {architectureOptions, architectureLabel} from "../lib/architecture.js";
 import {Container} from "./container.js";
 import {ClusterApi} from "../api/clusterapi.js";
 import {I18N} from "../lib/i18n.js";
@@ -5,11 +6,13 @@ import {Alert} from "../lib/alert.js";
 import {Permission} from "../lib/permission.js";
 import {hideModal} from "../lib/modal.js";
 import {formatTime} from "../lib/time.js";
+import {CodexAuthPanel} from "../widget/common/codexauthpanel.js";
 
 const TABS = [
     {id: "templates", icon: "bi-file-earmark-code", label: "guest templates"},
     {id: "images", icon: "bi-disc", label: "registered images"},
     {id: "secrets", icon: "bi-key-fill", label: "deploy keys"},
+    {id: "auth", icon: "bi-shield-lock", label: "codex auth"},
     {id: "tasks", icon: "bi-list-task", label: "background tasks"},
 ];
 
@@ -108,8 +111,11 @@ export class Catalog extends Container {
         // gets the row action and its dialog; a guest never renders either.
         this.writer = Permission.canWriteCluster();
         this.api = new ClusterApi({silent: true});
-        this.tabs = TABS.filter((tab) => tab.id !== "tasks" || Permission.canReadEnvironments());
+        this.tabs = TABS.filter((tab) =>
+            (tab.id !== "tasks" || Permission.canReadEnvironments()) &&
+            (tab.id !== "auth" || Permission.canReadCodexAuth()));
         this.tab = this.queryTab();
+        this.authPanel = null;
         this.items = [];
         this.errors = [];
         this.partial = false;
@@ -147,6 +153,8 @@ export class Catalog extends Container {
         this.addNodes = [];
         this.addBusy = false;
         this.addCreated = false;
+        this.templateNetworks = [];
+        this.templateNetworkSeq = 0;
         this.secretResultName = "";
         this.detailItem = null;
         this.render();
@@ -303,6 +311,11 @@ export class Catalog extends Container {
         // across it.
         this.clearSelection();
         this.renderTabs();
+        if (this.tab === "auth") {
+            this.showAuth();
+            return;
+        }
+        this.hideAuth();
         this.renderTable(I18N.i("loading"));
         const done = (resp) => {
             if (!this.alive || seq !== this.seq) {
@@ -339,6 +352,29 @@ export class Catalog extends Container {
         default:
             this.api.templates(options, done, fail);
         }
+    }
+
+    // The auth tab is not an aggregated node catalog: credentials live in the
+    // manager's encrypted catalog and are written to guests before bootstrap.
+    // The table/filter are hidden while it is active; the panel itself loads
+    // the status on every switch or header refresh.
+    showAuth() {
+        this.renderBanner();
+        $(this.id("#catalog-filter-wrap")).addClass("d-none");
+        $(this.id("#catalog-table")).addClass("d-none");
+        const selector = this.id("#catalog-auth-panel");
+        $(selector).removeClass("d-none");
+        if (!this.authPanel) {
+            this.authPanel = new CodexAuthPanel({parent: selector, writer: this.writer});
+        } else {
+            this.authPanel.load();
+        }
+    }
+
+    hideAuth() {
+        $(this.id("#catalog-filter-wrap")).removeClass("d-none");
+        $(this.id("#catalog-table")).removeClass("d-none");
+        $(this.id("#catalog-auth-panel")).addClass("d-none");
     }
 
     // The Task Center combines node tasks with the manager's own ct- tasks
@@ -1520,6 +1556,7 @@ export class Catalog extends Container {
                 ["format", item.format],
                 ["size", this.bytes(item.size)],
                 ["sha256", item.sha256],
+                ["arch", item.arch || "—"],
                 ["os family", item.osFamily],
                 ["default user", item.defaultUser],
                 ["created at", this.timestamp(item.createdAt)],
@@ -1539,6 +1576,7 @@ export class Catalog extends Container {
                 ["name", item.name],
                 ["version", item.version],
                 ["image", item.image],
+                ["arch", item.arch || "—"],
                 ["os family", item.osFamily],
                 ["default user", item.defaultUser],
                 ["cpu", item.defaultCpu],
@@ -1778,7 +1816,7 @@ export class Catalog extends Container {
         this.addBusy = false;
         this.addError("image", "");
         $(this.id("#catalog-add-image-upload-mode")).prop("checked", true);
-        for (const id of ["#catalog-add-image-name", "#catalog-add-image-os",
+        for (const id of ["#catalog-add-image-name", "#catalog-add-image-arch", "#catalog-add-image-os",
             "#catalog-add-image-user", "#catalog-add-image-path"]) {
             $(this.id(id)).val("");
         }
@@ -1861,6 +1899,7 @@ export class Catalog extends Container {
             return;
         }
         const name = String($(this.id("#catalog-add-image-name")).val() || "").trim();
+        const arch = $(this.id("#catalog-add-image-arch")).val();
         const osFamily = String($(this.id("#catalog-add-image-os")).val() || "").trim();
         const defaultUser = String($(this.id("#catalog-add-image-user")).val() || "").trim();
         this.addError("image", "");
@@ -1877,6 +1916,9 @@ export class Catalog extends Container {
             }
             params.set("datastore", datastore);
             params.set("file", file.name);
+            if (arch) {
+                params.set("arch", arch);
+            }
             if (osFamily) {
                 params.set("osFamily", osFamily);
             }
@@ -1914,6 +1956,9 @@ export class Catalog extends Container {
             return;
         }
         const body = {datastore: datastore, file: file};
+        if (arch) {
+            body.arch = arch;
+        }
         if (name) {
             body.name = name;
         }
@@ -1943,7 +1988,10 @@ export class Catalog extends Container {
 
     bindAddTemplate() {
         $(this.id("#catalog-add-template-node")).off("change.polarstar")
-            .on("change.polarstar", () => this.loadTemplateImages());
+            .on("change.polarstar", () => {
+                this.loadTemplateImages();
+                this.loadTemplateNetworks();
+            });
         $(this.id("#catalog-add-template-cancel")).off("click.polarstar")
             .on("click.polarstar", () => this.closeAdd("template"));
         $(this.id("#catalog-add-template-submit")).off("click.polarstar")
@@ -1967,8 +2015,8 @@ export class Catalog extends Container {
         const rows = $(this.id("#catalog-add-template-networks"));
         const row = $(`<div class="col-12 col-md-6 mb-2" data-template-network-row>
                 <div class="input-group input-group-sm">
-                    <input type="text" class="form-control" name="bridge"
-                           autocomplete="off" placeholder="virbr0">
+                    <select class="form-control" name="network"
+                            aria-label="${escapeAttr(I18N.i("network interface"))}"></select>
                     <div class="input-group-append">
                         <button type="button" class="btn btn-outline-danger" data-remove-template-network
                                 title="${escapeAttr(I18N.i("remove network interface"))}"
@@ -1978,15 +2026,80 @@ export class Catalog extends Container {
                     </div>
                 </div>
             </div>`);
-        row.find("input").val(source || "");
         rows.append(row);
+        this.fillTemplateNetworkSelect(row.find("select"), source || "");
         this.updateTemplateNetworkActions();
-        return row.find("input");
+        return row.find("select");
     }
 
     resetTemplateNetworks() {
         $(this.id("#catalog-add-template-networks")).empty();
-        this.addTemplateNetwork("virbr0");
+        this.addTemplateNetwork("");
+    }
+
+    // fillTemplateNetworkSelect fills one interface selector from the networks
+    // available to the selected node. Manager-owned VXLAN networks are listed
+    // by their bridge name so the node template can attach the guest directly.
+    fillTemplateNetworkSelect(select, wanted) {
+        const networks = Array.isArray(this.templateNetworks) ? this.templateNetworks : [];
+        const current = String(wanted || select.val() || "");
+        select.empty();
+        if (networks.length === 0) {
+            select.append(new Option(I18N.i("no available networks"), ""));
+        } else {
+            for (const network of networks) {
+                select.append(new Option(network.label, network.value));
+            }
+        }
+        if (current && networks.some((network) => network.value === current)) {
+            select.val(current);
+        } else if (networks.length > 0) {
+            select.val(networks[0].value);
+        }
+    }
+
+    loadTemplateNetworks() {
+        const node = String($(this.id("#catalog-add-template-node")).val() || "");
+        const seq = ++this.templateNetworkSeq;
+        this.templateNetworks = [];
+        if (!node) {
+            this.refreshTemplateNetworks();
+            return;
+        }
+        this.api.networksForNode(node, (resp) => {
+            if (!this.alive || seq !== this.templateNetworkSeq) {
+                return;
+            }
+            const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+            const seen = new Set();
+            const networks = [];
+            for (const item of items) {
+                const bridge = String((item && item.bridge) || "").trim();
+                if (!item || !item.name || !bridge || seen.has(bridge)) {
+                    continue;
+                }
+                seen.add(bridge);
+                const managed = item.managed === true || item.provider === "vxlan-mesh";
+                const label = managed
+                    ? `${item.name} · VXLAN ${item.vni || bridge}`
+                    : `${item.name} · ${bridge}`;
+                networks.push({value: bridge, label: label});
+            }
+            this.templateNetworks = networks;
+            this.refreshTemplateNetworks();
+        }, () => {
+            if (!this.alive || seq !== this.templateNetworkSeq) {
+                return;
+            }
+            this.templateNetworks = [];
+            this.refreshTemplateNetworks();
+        });
+    }
+
+    refreshTemplateNetworks() {
+        $(this.id("#catalog-add-template-networks"))
+            .find("[data-template-network-row] select[name=network]")
+            .each((i, element) => this.fillTemplateNetworkSelect($(element), ""));
     }
 
     updateTemplateNetworkActions() {
@@ -2017,6 +2130,7 @@ export class Catalog extends Container {
         this.loadAddNodes("template", () => {
             this.fillAddNodes("template");
             this.loadTemplateImages();
+            this.loadTemplateNetworks();
         });
     }
 
@@ -2037,13 +2151,13 @@ export class Catalog extends Container {
                 return;
             }
             const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
-            const names = items.filter((item) => item && item.name).map((item) => String(item.name));
+            const images = items.filter((item) => item && item.name);
             select.empty();
-            if (names.length === 0) {
+            if (images.length === 0) {
                 select.append(new Option(I18N.i("template needs image"), ""));
             } else {
-                for (const name of names) {
-                    select.append(new Option(name, name));
+                for (const image of images) {
+                    select.append(new Option(architectureLabel(image.name, image.arch), image.name));
                 }
             }
             this.updateAddTemplateSubmit();
@@ -2094,7 +2208,7 @@ export class Catalog extends Container {
         }
         const interfaces = [];
         $(this.id("#catalog-add-template-networks"))
-            .find("[data-template-network-row] input[name=bridge]")
+            .find("[data-template-network-row] select[name=network]")
             .each((index, element) => {
                 const source = String($(element).val() || "").trim();
                 if (source) {
@@ -2354,27 +2468,27 @@ export class Catalog extends Container {
     baseColumns() {
         switch (this.tab) {
         case "images":
-            return ["node", "name", "datastore", "file", "format", "size"];
+            return ["node", "name", "arch", "datastore", "file", "format", "size"];
         case "secrets":
             return ["node", "name", "type", "fingerprint", "created"];
         case "tasks":
             return ["node", "id", "op", "target", "state", "progress", "created at"];
         default:
-            return ["node", "name", "image", "version", "cpu", "memory", "protected"];
+            return ["node", "name", "image", "arch", "version", "cpu", "memory", "protected"];
         }
     }
 
     row(item) {
         switch (this.tab) {
         case "images":
-            return [item.node, item.name, item.datastore, item.file, item.format, this.bytes(item.size)];
+            return [item.node, item.name, item.arch || "—", item.datastore, item.file, item.format, this.bytes(item.size)];
         case "secrets":
             return [item.node, item.name, item.type, item.fingerprint, this.timestamp(item.createdAt)];
         case "tasks":
             return [item.node, item.id, item.op, item.target, item.state,
                 `${Number(item.progress) || 0}%`, this.timestamp(item.createdAt)];
         default:
-            return [item.node, item.name, item.image, item.version,
+            return [item.node, item.name, item.image, item.arch || "—", item.version,
                 item.defaultCpu == null ? "—" : item.defaultCpu,
                 item.defaultMem == null ? "—" : `${item.defaultMem} MiB`,
                 item.protected ? I18N.i("yes") : I18N.i("no")];
@@ -2468,6 +2582,10 @@ export class Catalog extends Container {
         this.seq = 0;
         this.distributeJob += 1;
         this.stopDistributePolling();
+        if (this.authPanel) {
+            this.authPanel.destroy();
+            this.authPanel = null;
+        }
         window.removeEventListener("hashchange", this.onHash);
     }
 
@@ -2492,7 +2610,7 @@ export class Catalog extends Container {
                         <div class="devices-subnav" role="tablist" id="catalog-tabs"></div>
                     </div>
                     <div class="col-auto d-flex align-items-center">
-                        <div class="list-filter mr-2">
+                        <div id="catalog-filter-wrap" class="list-filter mr-2">
                             <i class="bi bi-search" aria-hidden="true"></i>
                             <input id="catalog-filter" type="search" class="form-control form-control-sm"
                                    autocomplete="off" placeholder="{{'filter files' | i}}">
@@ -2504,6 +2622,7 @@ export class Catalog extends Container {
                     </div>
                 </div>
                 <div id="catalog-banner" class="d-none"></div>
+                <div id="catalog-auth-panel" class="d-none"></div>
                 ${this.selectable() ? `<div id="catalog-batch-bar" class="polarstar-batch d-none" role="region"
                      aria-label="{{'batch actions' | i}}">
                     <span id="catalog-batch-count" class="polarstar-batch-count">0</span>
@@ -2512,7 +2631,7 @@ export class Catalog extends Container {
                         {{'clear selection' | i}}
                     </button>
                 </div>` : ""}
-                <div class="card-body-tbl">
+                <div id="catalog-table" class="card-body-tbl">
                     <table class="table table-striped">
                         <thead><tr id="catalog-head"></tr></thead>
                         <tbody id="catalog-body"></tbody>
@@ -2630,12 +2749,16 @@ export class Catalog extends Container {
                             </div>
                         </div>
                         <div class="form-row">
-                            <div class="form-group col-md-6">
+                            <div class="form-group col-md-4">
                                 <label for="catalog-add-image-name">{{'name' | i}}</label>
                                 <input id="catalog-add-image-name" type="text"
                                        class="form-control form-control-sm" autocomplete="off">
                             </div>
-                            <div class="form-group col-md-6">
+                            <div class="form-group col-md-4">
+                                <label for="catalog-add-image-arch">{{'arch' | i}}</label>
+                                <select id="catalog-add-image-arch" class="form-control form-control-sm">${architectureOptions}</select>
+                            </div>
+                            <div class="form-group col-md-4">
                                 <label for="catalog-add-image-os">{{'os family' | i}}</label>
                                 <input id="catalog-add-image-os" type="text"
                                        class="form-control form-control-sm" autocomplete="off" placeholder="linux">

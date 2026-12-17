@@ -3,6 +3,7 @@ package schema
 // CloudInit describes the per-guest first-boot configuration. LightStar
 // renders it into a NoCloud seed and attaches it as a CD-ROM.
 type CloudInit struct {
+	NetworkConfig []byte `json:"-"` // generated for a manager-owned segment
 	// User is the initial login account. Defaults to the template user or
 	// "ubuntu".
 	User string `json:"user,omitempty"`

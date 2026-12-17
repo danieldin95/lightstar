@@ -158,6 +158,12 @@ export class ClusterApi extends V1Api {
         this.getJSON("/cluster/networks", done, fail);
     }
 
+    // Virtual networks available on one node, including manager-owned VXLAN
+    // networks with a segment on that node.
+    networksForNode(node, done, fail) {
+        this.getJSON(`/cluster/networks?node=${segment(node)}`, done, fail);
+    }
+
     // One network and its detail tabs (ports, DHCP leases, traffic stats).
     network(node, name, done, fail) {
         this.getJSON(`/cluster/networks/${segment(name)}?node=${segment(node)}`, done, fail);
@@ -394,9 +400,16 @@ export class ClusterApi extends V1Api {
     }
 
     // Creates a virtual network on the selected node. mode is nat or bridge;
-    // prefix is the string form ("24"), matching schema.Network.
+    // prefix is the string form ("24"), matching schema.Network. VXLAN mode
+    // uses provider=vxlan-mesh and must declare dhcp:false.
     createNetwork(body, done, fail) {
         this.postJSON("/cluster/networks", body, done, fail);
+    }
+
+    // Edits the participating nodes (and optional extra remotes) of a
+    // manager-owned VXLAN network.
+    updateNetwork(name, body, done, fail) {
+        this.putJSON(`/cluster/networks/${segment(name)}`, body, done, fail);
     }
 
     // Manager-side node health summary; the page uses generatedAt as the

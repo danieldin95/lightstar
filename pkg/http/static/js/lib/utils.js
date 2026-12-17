@@ -108,6 +108,41 @@ export class Utils {
         return Utils.repositoryInput(value).url;
     }
 
+    // copyText writes text to the clipboard and falls back to a hidden textarea
+    // for plain-http origins where navigator.clipboard is unavailable.
+    static copyText(value) {
+        const text = String(value == null ? "" : value);
+        if (text === "") {
+            return Promise.reject(new Error("empty value"));
+        }
+        const fallback = () => new Promise((resolve, reject) => {
+            const area = document.createElement("textarea");
+            area.value = text;
+            area.setAttribute("readonly", "");
+            area.style.position = "fixed";
+            area.style.top = "-1000px";
+            area.style.opacity = "0";
+            document.body.appendChild(area);
+            area.select();
+            let copied = false;
+            try {
+                copied = document.execCommand("copy");
+            } catch (e) {
+                copied = false;
+            }
+            area.remove();
+            if (copied) {
+                resolve();
+            } else {
+                reject(new Error("copy failed"));
+            }
+        });
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            return navigator.clipboard.writeText(text).catch(fallback);
+        }
+        return fallback();
+    }
+
     // Gerrit's "Checkout" command supplies both fields. FETCH_HEAD is a local
     // alias, so only keep the remote patch set ref and never run the command.
     static repositoryInput(value) {

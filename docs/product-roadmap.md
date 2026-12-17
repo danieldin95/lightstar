@@ -167,7 +167,7 @@
 | M15 项目引导 | 项目（git）来源建模、凭据注入、clone/setup 引导、SSH 接入信息（ssh 命令/known_hosts/WebSSH） | Phase 1 |
 | M16 凭据存储 | Secret 资源：服务端自动生成 deploy key 的加密存储、引用与清理（不落日志、不可回读） | Phase 1 |
 
-> 实现进度（v0.13）：M1–M6 与 M15/M16 已完成，环境事实层（诊断/日志索引/漂移/证据包/事件水位）已完成；M7 的 forensics 已落地，TTL/janitor、M8 指标与 M9–M14 未开始。M13 的集群环境编排改由 PolarStar 承载（见[多节点自动化与拓扑环境](automation-multi-node.md)：Phase A 单成员集群环境已于 2026-12-13 实现，Phase C 跨节点拓扑未开始）。本版按代码校正了 §5 中 TTL/renew/gc、按 label 批量删除、worker 并发队列与端口映射默认绑定等描述；详见 §5.10。
+> 实现进度（v0.13）：M1–M6 与 M15/M16 已完成，环境事实层（诊断/日志索引/漂移/证据包/事件水位）已完成；M7 的 forensics 已落地，TTL/janitor、M8 指标与 M9–M14 未开始。M13 的集群环境编排改由 PolarStar 承载（见[多节点自动化与拓扑环境](automation-multi-node.md)：Phase A 单成员集群环境已于 2026-12-13 实现，Phase B1 单节点多成员已于 2026-12-16 实现，Phase C 单共享 VXLAN 跨节点组网已于 2026-12-17 实现基础版；links/多网段、段状态对账和 Phase D 未开始）。本版按代码校正了 §5 中 TTL/renew/gc、按 label 批量删除、worker 并发队列与端口映射默认绑定等描述；详见 §5.10。
 
 ---
 
@@ -646,7 +646,7 @@ type Environment struct {
 - 项目环境创建依赖宿主机 `git`/`openssh-client`/`genisoimage`；客户机镜像需 cloud-init + sshd，bootstrap 会尝试安装 `git`。
 - deploy key 在首次 clone 后删除，环境内后续 `git pull` 需要重新配置；仓库克隆完成与否不进入 ready（ready 仅表示 SSH 可达）。
 - 目前仅支持 SSH deploy key 认证；PAT/用户自带私钥与 TTL 回收留到后续阶段。
-- cloud-init seed ISO 在实例生命周期内保留且包含一次性 deploy key；应使用只读可轮换的 Deploy Key，环境删除后确认清理。
+- cloud-init seed ISO 在实例生命周期内保留且包含 deploy key；bootstrap 还会把 key 安装到登录用户 `~/.ssh` 并保留。应使用只读可轮换的 Deploy Key，环境删除后确认清理。
 - `/api/v1` 不参与 GET 响应缓存（自动化语义与 SSE 需要实时）。Token 身份在 `/api/v1` 按 scope 授权（含 guest 所属 Token）；完整的多租户 guest v1 权限矩阵留到 M10。
 
 **快速试用**：

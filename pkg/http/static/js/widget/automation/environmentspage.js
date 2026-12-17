@@ -1,3 +1,4 @@
+import {architectureLabel} from "../../lib/architecture.js";
 import {AutomationPage} from "./page.js";
 import {I18N} from "../../lib/i18n.js";
 import {Option} from "../option.js";
@@ -128,6 +129,16 @@ class EnvironmentCreateWid extends FormModalWid {
         return true;
     }
 
+    collapsePostCommands() {
+        const post = this.view.find("#envPostCollapse");
+        if (typeof post.collapse === "function") {
+            post.collapse("hide");
+        } else {
+            post.removeClass("show");
+        }
+        this.view.find("[data-target='#envPostCollapse']").attr("aria-expanded", "false");
+    }
+
     reset(templates, keys) {
         this.templates = Array.isArray(templates) ? templates : [];
         this.keys = Array.isArray(keys) ? keys : [];
@@ -137,7 +148,7 @@ class EnvironmentCreateWid extends FormModalWid {
         const templateSelector = this.view.find("select[name='template']");
         templateSelector.empty();
         for (const template of this.templates) {
-            templateSelector.append(Option(template.name, template.name));
+            templateSelector.append(new window.Option(architectureLabel(template.name, template.arch), template.name));
         }
         if (templateSelector.find("option").length === 0) {
             templateSelector.append(Option(I18N.i("no guest templates"), ""));
@@ -163,6 +174,7 @@ class EnvironmentCreateWid extends FormModalWid {
         this.renderSummary();
         this.applyProviderPlaceholder();
         this.updateRepositoryHints();
+        this.collapsePostCommands();
         this.sshKeyPicker.setItems(this.keys);
         templateSelector.off("change.env").on("change.env", () => {
             this.renderSummary();
@@ -200,6 +212,7 @@ class EnvironmentCreateWid extends FormModalWid {
         this.providerTouched = false;
         this.updateRepositoryHints();
         this.renderSummary();
+        this.collapsePostCommands();
     }
 
     setBusy(busy) {
@@ -335,7 +348,9 @@ class EnvironmentCreateWid extends FormModalWid {
         }
         if (!this.pathTouched) {
             const repo = this.repositoryName(url);
-            const derived = repo ? `/home/${this.currentTemplateUser()}/${repo}` : "";
+            const user = this.currentTemplateUser();
+            const home = user === "root" ? "/root" : `/home/${user}`;
+            const derived = repo ? `${home}/${repo}` : "";
             this.view.find("input[name='path']").val(derived);
             this.view.find("[data-path-hint]").text(derived ? I18N.i("path derived hint") : "");
         }
@@ -667,10 +682,18 @@ class EnvironmentCreateWid extends FormModalWid {
                                 <small class="form-text text-muted mb-0" data-path-hint></small>
                             </div>
                             <div class="form-group">
-                                <label for="envPost" class="col-form-label-sm">{{'post create command' | i}}</label>
-                                <textarea class="form-control form-control-sm" id="envPost" name="postCreate" rows="4"
-                                          placeholder="sudo apt install -y make&#10;make test" aria-describedby="envPostHint"></textarea>
-                                <small class="form-text text-muted" id="envPostHint">{{'post create commands hint' | i}}</small>
+                                <button type="button" class="btn btn-link btn-sm p-0 text-left"
+                                        data-toggle="collapse" data-target="#envPostCollapse"
+                                        aria-expanded="false" aria-controls="envPostCollapse">
+                                    <i class="bi bi-chevron-right" aria-hidden="true"></i>{{'post create command' | i}}
+                                </button>
+                                <div class="collapse" id="envPostCollapse">
+                                    <div class="pt-2">
+                                        <textarea class="form-control form-control-sm" id="envPost" name="postCreate" rows="4"
+                                                  placeholder="sudo apt install -y make&#10;make test" aria-describedby="envPostHint"></textarea>
+                                        <small class="form-text text-muted" id="envPostHint">{{'post create commands hint' | i}}</small>
+                                    </div>
+                                </div>
                             </div>
                             <div class="form-group">
                                 <label for="envSshKeys" class="col-form-label-sm">{{'ssh public keys' | i}}</label>
@@ -779,7 +802,42 @@ export class EnvironmentsPage extends AutomationPage {
                 run: (item) => this.cloneEnvironment(item),
             });
         }
+        // Refresh stays in the dialog so a borrowed definition can pick up
+        // guest state, project settings and bootstrap progress without
+        // reopening the list. The action runs in place (see close: false).
+        actions.push({
+            label: "refresh",
+            icon: "bi-arrow-clockwise",
+            close: false,
+            run: (item) => this.refreshDetail(item),
+        });
         return actions;
+    }
+
+    refreshDetail(item) {
+        if (!item || this.detailRefreshing) {
+            return;
+        }
+        const name = item.name;
+        this.detailRefreshing = true;
+        new EnvironmentApi().get(name, (fresh) => {
+            this.detailRefreshing = false;
+            if (!this.detailItem || this.detailItem.name !== name || !this.view[0].isConnected) {
+                return;
+            }
+            this.detailItem = fresh;
+            const index = this.items.findIndex((entry) => entry.name === name);
+            if (index >= 0) {
+                this.items[index] = fresh;
+            }
+            this.detailActionItems = this.detailActions(fresh) || [];
+            this.q("[data-detail-title]").text(this.detailTitle(fresh));
+            this.q("[data-detail-content]").html(this.detailBody(fresh));
+            this.renderDetailActions();
+        }, (e, reason) => {
+            this.detailRefreshing = false;
+            this.fail(e, reason);
+        });
     }
 
     // cloneEnvironment copies the selected environment into the New

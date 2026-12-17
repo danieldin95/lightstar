@@ -3,6 +3,8 @@ import {ClusterApi} from "../api/clusterapi.js";
 import {sparkline, formatRate} from "../lib/linechart.js";
 import {escapeHtml} from "../widget/datastore/usagecard.js";
 import {formatTime} from "../lib/time.js";
+import {Toast} from "../lib/toast.js";
+import {Utils} from "../lib/utils.js";
 import {openMetricZoom} from "../widget/common/metriczoom.js";
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 
@@ -353,8 +355,14 @@ export class NetworkDetail extends PolarStarPage {
                 <tr>
                     <td>{{port.domain && port.domain.name ? port.domain.name : '—'}}</td>
                     <td>{{port.device || port.name || '—'}}</td>
-                    <td class="res-code">{{port.address || '—'}}</td>
-                    <td>{{port.ipaddr || '—'}}</td>
+                    <td class="res-code">{{port.address || '—'}}{{if port.address}} <button type="button"
+                            class="btn btn-link btn-sm p-0 js-copy-text" data-copy-text="{{port.address}}"
+                            title="{{'copy' | i}}" aria-label="{{'copy' | i}}"><i class="bi bi-clipboard"
+                            aria-hidden="true"></i></button>{{/if}}</td>
+                    <td>{{port.ipaddr || '—'}}{{if port.ipaddr}} <button type="button"
+                            class="btn btn-link btn-sm p-0 js-copy-text" data-copy-text="{{port.ipaddr}}"
+                            title="{{'copy' | i}}" aria-label="{{'copy' | i}}"><i class="bi bi-clipboard"
+                            aria-hidden="true"></i></button>{{/if}}</td>
                     <td>{{port.model || '—'}}</td>
                     <td>{{port.type || '—'}}</td>
                     <td>{{port.source || '—'}}</td>
@@ -381,8 +389,14 @@ export class NetworkDetail extends PolarStarPage {
                 {{/if}}
                 {{each items lease}}
                 <tr>
-                    <td>{{lease.ipAddr || '—'}}</td>
-                    <td class="res-code">{{lease.mac || '—'}}</td>
+                    <td>{{lease.ipAddr || '—'}}{{if lease.ipAddr}} <button type="button"
+                            class="btn btn-link btn-sm p-0 js-copy-text" data-copy-text="{{lease.ipAddr}}"
+                            title="{{'copy' | i}}" aria-label="{{'copy' | i}}"><i class="bi bi-clipboard"
+                            aria-hidden="true"></i></button>{{/if}}</td>
+                    <td class="res-code">{{lease.mac || '—'}}{{if lease.mac}} <button type="button"
+                            class="btn btn-link btn-sm p-0 js-copy-text" data-copy-text="{{lease.mac}}"
+                            title="{{'copy' | i}}" aria-label="{{'copy' | i}}"><i class="bi bi-clipboard"
+                            aria-hidden="true"></i></button>{{/if}}</td>
                     <td>{{lease.hostname || '—'}}</td>
                     <td>{{lease.prefix}}</td>
                     <td>{{lease.typeText}}</td>
@@ -405,6 +419,22 @@ export class NetworkDetail extends PolarStarPage {
         $(this.id("#net-body"))
             .off("click.polarstar", "#net-traffic-tile")
             .on("click.polarstar", "#net-traffic-tile", () => this.openTrafficZoom());
+        $(this.id("#net-body"))
+            .off("click.polarstar", "[data-copy-text]")
+            .on("click.polarstar", "[data-copy-text]", (e) => {
+                e.preventDefault();
+                this.copyValue($(e.currentTarget).attr("data-copy-text"));
+            });
+    }
+
+    copyValue(value) {
+        const text = String(value || "");
+        if (!text || text === "—" || text === "-") {
+            return;
+        }
+        Utils.copyText(text).then(
+            () => Toast.show("success", I18N.i("copied")),
+            () => Toast.show("warning", I18N.i("copy failed")));
     }
 
     onAction(button) {

@@ -181,6 +181,18 @@ func TestNodeFactsDecorationIncludes(t *testing.T) {
 	}
 }
 
+func TestNodeCPUArch(t *testing.T) {
+	if got := nodeCPUArch(schema.Hyper{Host: "remote", CpuVendor: "aarch64"}); got != "aarch64" {
+		t.Fatalf("remote architecture = %q", got)
+	}
+	if got := nodeCPUArch(schema.Hyper{Host: "remote"}); got != "" {
+		t.Fatalf("unknown remote architecture = %q", got)
+	}
+	if got := nodeCPUArch(schema.Hyper{Host: "localhost"}); got == "" {
+		t.Fatal("missing local architecture fallback")
+	}
+}
+
 func TestNodeFactsIncludeHTTP(t *testing.T) {
 	password := v1Fixture(t)
 	clusterApiFixture(t)
@@ -236,6 +248,9 @@ func TestNodeFactsIncludeHTTP(t *testing.T) {
 	}
 	if facts.Schema != "lightstar.node-facts/1" || facts.Status.State != schema.NodeStateReady {
 		t.Fatalf("default facts schema/status = %q / %q", facts.Schema, facts.Status.State)
+	}
+	if facts.CPU.Arch == "" {
+		t.Fatal("default node facts are missing cpu.arch")
 	}
 
 	// Requesting every block returns it.

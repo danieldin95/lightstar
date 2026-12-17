@@ -1,3 +1,4 @@
+import {architectureLabel} from "../../lib/architecture.js";
 import {AutomationPage} from "./page.js";
 import {I18N} from "../../lib/i18n.js";
 import {Option} from "../option.js";
@@ -36,7 +37,7 @@ class TemplateCreateWid extends FormModalWid {
         const selector = this.view.find("select[name='image']");
         selector.empty();
         for (const image of Array.isArray(images) ? images : []) {
-            selector.append(Option(image.name, image.name));
+            selector.append(new window.Option(architectureLabel(image.name, image.arch), image.name));
         }
         const form = this.view.find("form")[0];
         if (form && typeof form.reset === "function") {
@@ -349,6 +350,7 @@ export class TemplatesPage extends AutomationPage {
             ["name", this.esc(item.name)],
             ["version", this.esc(item.version || "v1")],
             ["image", this.esc(item.image)],
+            ["arch", this.esc(item.arch || "—")],
             ["operating system", this.esc(item.osFamily || "-")],
             ["initial user", this.esc(item.defaultUser || "-")],
             ["cpu", this.esc(item.defaultCpu || 0)],
@@ -375,7 +377,7 @@ export class TemplatesPage extends AutomationPage {
                 ${this.rowSelection(index, item.name)}
                 <td class="font-weight-bold">${this.esc(item.name)}</td>
                 <td>${this.esc(item.version || "v1")}</td>
-                <td>${this.esc(item.image)}</td>
+                <td>${this.esc(architectureLabel(item.image, item.arch))}</td>
                 <td>${this.esc(item.defaultUser || "-")}</td>
                 <td>${this.esc(item.defaultCpu || 0)}</td>
                 <td>${this.esc(Utils.memInG(item.defaultMem))}</td>

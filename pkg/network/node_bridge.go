@@ -34,6 +34,7 @@ type nodeAddress struct {
 }
 
 type nodeLink struct {
+	Alias     string   `json:"ifalias"`
 	Name      string   `json:"ifname"`
 	Master    string   `json:"master"`
 	Link      string   `json:"link"`
@@ -48,6 +49,7 @@ type nodeLink struct {
 			Remote   string `json:"remote"`
 			Local    string `json:"local"`
 			Port     int    `json:"port"`
+			Learning bool   `json:"learning"`
 			STPState int    `json:"stp_state"`
 		} `json:"info_data"`
 	} `json:"linkinfo"`
@@ -124,6 +126,10 @@ func nodeLinks() (map[string]nodeLink, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decodeNodeLinks(data)
+}
+
+func decodeNodeLinks(data []byte) (map[string]nodeLink, error) {
 	var list []nodeLink
 	if err := json.Unmarshal(data, &list); err != nil {
 		return nil, fmt.Errorf("decode node interfaces: %w", err)

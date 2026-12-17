@@ -23,7 +23,7 @@ export class LoginWid extends Widget {
         this.brandLogo = props.brandLogo || "/static/images/lightstar.svg";
         this.brandURL = props.brandURL || "https://github.com/danieldin95/lightstars";
         this.brandDesc = props.brandDesc || I18N.i("a simple and small platform to manage your cloud");
-        this.user = $.cookie('user');
+        this.user = $.cookie(props.userCookie || 'user');
         if (!this.user) {
             this.user = ""
         }

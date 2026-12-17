@@ -33,12 +33,12 @@ let listError = false, detailError = false, detailDelay = 0;
 let taskDeleteError = false;
 const taskDeletes = [];
 const taskDeleteOptions = [];
-const baseTemplates = [{name: "ubuntu", version: "v1", image: "ubuntu-24.04", osFamily: "ubuntu",
+const baseTemplates = [{name: "ubuntu", version: "v1", image: "ubuntu-24.04", arch: "aarch64", osFamily: "ubuntu",
     defaultCpu: 2, defaultMem: 2048, defaultUser: "ubuntu", minDisk: "10GiB",
     interfaces: [{source: "virbr0", model: "virtio"}], protected: true, createdAt: "2026-12-01T10:00:00Z"}];
 let templates = structuredClone(baseTemplates);
 const baseImages = [
-    {name: "ubuntu-24.04", datastore: "datastore@01", file: 'x<img src=x onerror="window.injected=true">.qcow2',
+    {name: "ubuntu-24.04", arch: "aarch64", datastore: "datastore@01", file: 'x<img src=x onerror="window.injected=true">.qcow2',
         format: "qcow2", size: 1073741824, sha256: "a".repeat(64), osFamily: "ubuntu",
         defaultUser: "ubuntu", createdAt: "2026-12-01T10:00:00Z"},
     {name: "legacy", datastore: "datastore@01", file: "images/legacy.qcow2", format: "raw", size: 2048,
@@ -117,6 +117,7 @@ let savedKeys = [
 let keyImportError = false;
 const keyRequests = [];
 const environmentRequests = [];
+let environmentDetailRequests = 0;
 const preflightRequests = [];
 let preflightFailure = false;
 const instanceRequests = [];
@@ -247,6 +248,7 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8">
 // dialog has to open it at the newest output instead of the first line.
 const guestConsoleLog = [
     'Linux version 5.15.0 (buildd@lcy02-amd64) (gcc 11.4.0) #1 SMP',
+    'Kernel command line: ' + 'console=ttyS0,115200 '.repeat(12),
     ...Array.from({length: 80}, (_, index) => `[    0.${String(index).padStart(6, '0')}] cloud-init: stage ${index}`),
     'login: <img src=x onerror="window.injected=true">',
 ].join('\n') + '\n';
@@ -289,6 +291,21 @@ const server = createServer(async (req, res) => {
             bootstrap: {stage: 'post-create', state: 'done', exitCode: 0, at: '2026-12-04T10:01:00Z'},
             log: '== lightstar bootstrap start\nmake setup\nbuilt ok\n<img src=x onerror="window.injected=true">\n',
         }));
+        return;
+    }
+    if (req.method === 'GET' && /^\/api\/v1\/environment\/[^/]+$/.test(pathname)) {
+        const name = decodeURIComponent(pathname.split('/').pop());
+        const found = environments.find((item) => item.name === name);
+        if (!found) {
+            res.writeHead(404, {'Content-Type': 'application/json'})
+                .end(JSON.stringify({error: {code: 'not_found', message: 'environment not found'}}));
+            return;
+        }
+        environmentDetailRequests++;
+        // A refreshed dialog must show the server's latest record rather than
+        // the copy captured when the rows were rendered.
+        res.writeHead(200, {'Content-Type': 'application/json'})
+            .end(JSON.stringify({...found, owner: 'refreshed-owner-' + environmentDetailRequests}));
         return;
     }
     if (pathname === '/api/v1/secret' && req.method === 'GET') {
@@ -1155,6 +1172,9 @@ try {
             $('[data-preflight-result]').text().includes('仓库不可访问') &&
             $('[data-preflight-result]').text().includes('<test>') && $('[data-preflight-result] test').length === 0`);
         preflightFailure = false;
+        await check('post-create commands are collapsed by default', `
+            !$('#envPostCollapse').hasClass('show') &&
+            $('[data-target="#envPostCollapse"]').attr('aria-expanded') === 'false'`);
         const postCommands = 'sudo apt install -y make\nmake test';
         await evaluate(`$('#envName').val('app-env'); $('#envProject').val('git@github.com:acme/app.git').trigger('input'); $('#envClone').val('full'); $('#envSshKeys').val(${JSON.stringify(loginPublicKey)}); $('#envPost').val(${JSON.stringify(postCommands)})`);
         await check('New Environment preserves multiline post commands', `
@@ -1214,6 +1234,38 @@ try {
         tokens = structuredClone(baseTokens);
         environments = structuredClone(baseEnvironments);
         const detailURL = (page) => url.replace('/?lang=', `/?page=${page}&lang=`);
+        await check('guest architecture has its own column after the name', `
+            (async () => {
+                const {Instances} = await import('/static/js/container/instances.js');
+                const {InstanceTableWid} = await import('/static/js/widget/instance/instancetable.js');
+                const table = $(Instances.prototype.template()).find('#instances table');
+                const widget = new InstanceTableWid({});
+                const guest = {uuid: 'guest-uuid', name: 'example', graphics: [], maxMem: 1024};
+                const rows = table.find('tbody').html(widget.render({items: [{...guest, arch: 'x86_64'}, guest]}));
+                return table.find('th').eq(3).text() === '架构' &&
+                    rows.find('tr').first().find('td').length === 12 &&
+                    rows.find('tr').first().find('td').eq(2).text() === 'example' &&
+                    rows.find('tr').first().find('td').eq(3).text() === 'x86_64' &&
+                    rows.find('tr').eq(1).find('td').eq(3).text() === '—' &&
+                    rows.find('[data-filter-empty] td').attr('colspan') === '12';
+            })()`);
+        await check('manual guest creation preserves architecture and lets the node choose the ARM CPU', `
+            (async () => {
+                const {InstanceCreateWid} = await import('/static/js/widget/instance/instancecreate.js');
+                const {InstanceApi} = await import('/static/js/api/instanceapi.js');
+                const root = $('<div id="arch-guest"></div>').appendTo('body');
+                new InstanceCreateWid({id: '#arch-guest'});
+                const arch = root.find('#guestArch');
+                const cpu = root.find('select[name=cpuMode]');
+                const body = () => new InstanceApi({}).schema(Object.fromEntries(new FormData(root.find('form')[0])));
+                const initial = body().arch === '';
+                arch.val('aarch64').trigger('change');
+                const arm = body().arch === 'aarch64' && cpu.prop('disabled') && !body().cpuMode;
+                arch.val('x86_64').trigger('change');
+                const pc = body().arch === 'x86_64' && !cpu.prop('disabled') && body().cpuMode === 'host-passthrough';
+                root.remove();
+                return initial && arm && pc;
+            })()`);
         const openRowStep = async (page, cell) => {
             await send('Page.navigate', {url: detailURL(page)}, sessionId);
             await waitFor('window.detailPage?.items.length > 0');
@@ -1223,6 +1275,7 @@ try {
         await openRowStep('templates', 2);
         await check('template row click opens its detail dialog', `
             $('[data-detail-title]').text() === '实例模板详情' &&
+            $('[data-detail-content]').text().includes('aarch64') &&
             $('[data-detail-content]').text().includes('10G') && $('[data-detail-content]').text().includes('2G') && $('[data-detail-content]').text().includes('virbr0') &&
             $('[data-detail-content]').text().includes('受保护') && $('[data-detail-content]').text().includes('ubuntu-24.04')`);
         await click('[data-detail-close]');
@@ -1274,6 +1327,7 @@ try {
         console.log('PASS template create converts GB sizing to the API units');
         await openRowStep('images', 2);
         await check('image row click shows format, size, checksum and escapes metadata', `
+            $('[data-detail-content]').text().includes('aarch64') &&
             $('[data-detail-title]').text() === '镜像详情' && $('[data-detail-content]').text().includes('1.0 GiB') &&
             $('[data-detail-content]').text().includes(${JSON.stringify('a'.repeat(64))}) &&
             $('[data-detail-content]').text().includes('<img') && $('[data-detail-content] img').length === 0 && !window.injected`);
@@ -1294,6 +1348,8 @@ try {
                 button.backgroundColor === 'rgba(156, 156, 156, 0.12)';
         })()`);
         await check('image upload dialog offers local and URL sources', `
+            $('#uploadArch option').map((_, el) => el.value).get().join(',') === ',x86_64,aarch64' &&
+            $('#imageArch option').map((_, el) => el.value).get().join(',') === ',x86_64,aarch64' &&
             $('#uploadImageModal [name=source]').val() === 'local' &&
             !$('#uploadImageModal [data-source=local]').hasClass('d-none') &&
             $('#uploadImageModal [data-source=url]').hasClass('d-none')`);
@@ -1399,6 +1455,12 @@ try {
             const style = getComputedStyle(pre);
             return style.color === 'rgb(227, 227, 227)' && style.backgroundColor === 'rgb(13, 13, 13)';
         })()`);
+        await click('[data-detail-actions] [data-detail-action="3"]');
+        await waitFor("$('[data-detail-content]').text().includes('refreshed-owner-1')");
+        await check('environment detail refresh reloads the record in place', `
+            $('#detailModal').hasClass('show') &&
+            $('[data-detail-content]').text().includes('refreshed-owner-1') &&
+            $('[data-detail-actions] [data-detail-action="3"]').length === 1`);
         // Clone and post-create output only exists inside the guest, so the
         // detail dialog offers the bootstrap transcript as a follow-up action.
         await click('[data-detail-actions] [data-detail-action]');
@@ -1540,6 +1602,12 @@ try {
             $('#diagnosticsModal [data-pane=logs] a[download]').attr('href').includes('/logs/console') &&
             $('#diagnosticsModal [data-pane=logs] [data-diag-log]').text().includes('<img') &&
             $('#diagnosticsModal [data-pane=logs] [data-diag-log] img').length === 0 && !window.injected`);
+
+        await check('guest diagnostics log scrolls horizontally for long lines', `
+            (() => {
+                const node = $('#diagnosticsModal [data-diag-log]')[0];
+                return node.scrollWidth > node.clientWidth && getComputedStyle(node).overflowX === 'auto';
+            })()`);
 
         await check('guest diagnostics log opens scrolled to its newest lines', `
             (() => {

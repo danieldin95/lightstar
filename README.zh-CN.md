@@ -153,7 +153,8 @@ PolarStar 自己用户库里 `guest` 角色的账号也能登录，但只是**�
 
 集群自动化（跨节点环境/拓扑编排）建立在同一控制面之上，范围与阶段见
 [多节点自动化与拓扑环境设计](docs/automation-multi-node.md)（Phase A 单成员集群
-环境；跨节点 VXLAN 拓扑属 Phase C）。
+环境；Phase B1 单节点多成员；Phase C 已实现单共享 VXLAN 跨节点组网基础版，links、
+多网段与节点段状态对账仍属后续）。
 
 ### 升级
 
@@ -331,8 +332,10 @@ SSH 地址后接入。
 
 ### 首次启动、日志与清理
 
-首次启动时 cloud-init 会注入用户公钥与 deploy key，把仓库克隆到客户机（可选
-执行 `--post-create`），随后删除 deploy key，客户机即可通过 SSH 访问。这些
+首次启动时 cloud-init 会注入用户公钥与 deploy key，将 deploy key 安装到登录用户的
+`~/.ssh/lightstar_deploy_key`（独立自动化仓库为 `lightstar_auto_deploy_key`）并保留，
+随后把仓库克隆到客户机（可选执行 `--post-create`），客户机即可通过 SSH 访问。只有
+临时暂存副本会被清理。这些
 步骤在环境任务结束之后才在客户机内完成，因此可用
 `starctl environment log app-dev --follow`（或 Dashboard 的
 **查看详情 → 查看引导日志**）跟踪克隆与创建后命令的输出、阶段

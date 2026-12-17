@@ -3740,6 +3740,8 @@ select {
 .diag-log {
     min-height: 12rem;
     max-height: 26rem;
+    white-space: pre;
+    word-break: normal;
 }
 
 .diag-loading,
@@ -5351,6 +5353,10 @@ select {
     text-transform: uppercase;
 }
 
+.node-role-badge.node-arch {
+    text-transform: none;
+}
+
 .node-role-badge.is-local {
     border-color: rgba(52, 211, 153, .45);
     background: rgba(52, 211, 153, .12);
@@ -5816,4 +5822,10 @@ select {
 /* The tab panes follow the tab strip's inset instead of touching the edge. */
 [data-pane] {
     padding: .4rem 1rem .8rem;
+}
+
+/* The three Codex credential cards are separate configuration surfaces; use a
+   slightly brighter border than the generic card so they read as distinct. */
+.codex-auth-panel [data-auth-card] {
+    border-color: #4a4a4a !important;
 }

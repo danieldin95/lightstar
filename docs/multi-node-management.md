@@ -320,7 +320,7 @@ manager 每次探测读取节点 `GET /api/v1/node/identity` 的 `capabilities[]
   "transport": "http",                     // http | local
   "version": { "version": "2.1.0", "commit": "abc123", "apiVersion": "1" },
   "capabilities": ["identity", "facts", "admission", "events.sse"],
-  "cpu":     { "model": "Xeon 6338", "sockets": 2, "cores": 32, "threads": 64,
+  "cpu":     { "arch": "x86_64", "model": "Xeon 6338", "sockets": 2, "cores": 32, "threads": 64,
                "load1": 3.2, "load5": 2.8, "utilPercent": 21.5 },
   "memory":  { "totalMiB": 131072, "freeMiB": 96200, "availableMiB": 101400, "usedPercent": 22.7 },
   "storage": [ { "name": "datastore@01", "path": "/lightstar/datastore/01",
@@ -331,7 +331,10 @@ manager 每次探测读取节点 `GET /api/v1/node/identity` 的 `capabilities[]
                  "allocCpu": 24, "allocMemMiB": 49152 },
   "status":  { "state": "ready", "maintenance": false, "drain": false },
   "labels":  { "site": "sh-a" },
-  "catalog": { "images": ["ubuntu-24.04.qcow2"], "templates": ["ubuntu-24.04"] }, // 仅 include=catalog
+  "catalog": { // 仅 include=catalog
+    "images": ["ubuntu-24.04.qcow2"], "templates": ["ubuntu-24.04"],
+    "imageArch": {"ubuntu-24.04.qcow2": "x86_64"}, "templateArch": {"ubuntu-24.04": "x86_64"}
+  },
   "secrets": ["deploy-key-ai"]                                                    // 仅名字
 }
 ```

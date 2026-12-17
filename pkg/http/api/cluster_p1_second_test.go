@@ -282,7 +282,7 @@ func TestClusterFactsManagerMetadata(t *testing.T) {
 			writeTestJSON(t, w, schema.NodeFacts{
 				Schema:      "lightstar.node-facts/1",
 				CollectedAt: collected,
-				CPU:         schema.NodeCPU{Model: "Xeon", Threads: 16, UtilPercent: 21.5, UtilSampledAt: collected},
+				CPU:         schema.NodeCPU{Arch: "x86_64", Model: "Xeon", Threads: 16, UtilPercent: 21.5, UtilSampledAt: collected},
 			})
 		},
 	})
@@ -302,7 +302,7 @@ func TestClusterFactsManagerMetadata(t *testing.T) {
 	if facts.Transport != "http" || facts.FetchedAt == "" || facts.AgeMs < 1000 {
 		t.Fatalf("facts metadata = %+v", facts)
 	}
-	if facts.CPU.Model != "Xeon" || facts.CPU.Threads != 16 {
+	if facts.CPU.Arch != "x86_64" || facts.CPU.Model != "Xeon" || facts.CPU.Threads != 16 {
 		t.Fatalf("facts details = %+v", facts.CPU)
 	}
 	if facts.CPU.UtilPercent != 21.5 || facts.CPU.UtilSampledAt != collected {

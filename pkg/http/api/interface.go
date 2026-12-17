@@ -134,6 +134,15 @@ func (in Interface) Post(w http.ResponseWriter, r *http.Request) {
 			conf.Type = bridge.Type
 		}
 		xmlObj = Interface2XML(conf.Source, conf.Model, conf.Seq, conf.Type, "", "")
+		domain := compute.NewDomainXMLFromDom(dom, false)
+		if domain == nil {
+			http.Error(w, "cannot read guest architecture", http.StatusInternalServerError)
+			return
+		}
+		if domain.OS.Type.Arch == schema.ArchARM {
+			xmlObj.Address, xmlObj.Driver = nil, nil
+			xmlObj.Model.Type = "virtio"
+		}
 	}
 	libstar.Debug("Interface.Post: %s", libstar.XML.Encode(xmlObj))
 

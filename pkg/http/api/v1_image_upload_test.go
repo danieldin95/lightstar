@@ -62,11 +62,12 @@ func TestImageUpload(t *testing.T) {
 	data := []byte("not really a qcow2, detected as raw")
 
 	w := httptest.NewRecorder()
-	router.ServeHTTP(w, uploadRequest(t, password, "datastore=ds1&name=up&file=up.raw", data, "up.raw"))
+	router.ServeHTTP(w, uploadRequest(t, password, "datastore=ds1&name=up&file=up.raw&arch=arm64", data, "up.raw"))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("upload = %d: %s", w.Code, w.Body.String())
 	}
 	var image struct {
+		Arch      string `json:"arch"`
 		Name      string `json:"name"`
 		Datastore string `json:"datastore"`
 		File      string `json:"file"`
@@ -78,7 +79,7 @@ func TestImageUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(data)
-	if image.Name != "up" || image.Format != "raw" || image.Sha256 != hex.EncodeToString(sum[:]) {
+	if image.Arch != "aarch64" || image.Name != "up" || image.Format != "raw" || image.Sha256 != hex.EncodeToString(sum[:]) {
 		t.Fatalf("image = %+v", image)
 	}
 	stored, err := os.ReadFile(filepath.Join(dir, "up.raw"))
@@ -208,7 +209,7 @@ func TestImageDownload(t *testing.T) {
 	}))
 	defer source.Close()
 
-	body := fmt.Sprintf(`{"name":"dl","url":%q,"datastore":"ds1","file":"dl.raw"}`, source.URL+"/dl.raw")
+	body := fmt.Sprintf(`{"name":"dl","arch":"arm64","url":%q,"datastore":"ds1","file":"dl.raw"}`, source.URL+"/dl.raw")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, basicRequest("POST", "http://lightstar/api/v1/image/download", "admin", password, body))
 	if w.Code != http.StatusAccepted {
@@ -231,7 +232,7 @@ func TestImageDownload(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "dl.raw")); err != nil {
 		t.Fatalf("downloaded file: %v", err)
 	}
-	if _, ok := service.SERVICE.Images.Get("dl"); !ok {
+	if image, ok := service.SERVICE.Images.Get("dl"); !ok || image.Arch != "aarch64" {
 		t.Fatal("image dl was not registered")
 	}
 

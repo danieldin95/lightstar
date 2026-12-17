@@ -21,3 +21,8 @@ chmod +x <repo>/.star/auto/*.sh
 - `post` 非 0 → 只记告警。
 
 详细报告（run.md、junit、tar 等）由项目自己写到它习惯的位置，回收时从客户机取。
+
+默认 runner 在 `case` 阶段结束、`post` 收尾执行后，会调用已安装并认证的 Codex 复核
+引导/测试日志，并把 AI 验证报告写到 `.star/ai-report.md`（结论为 `AGREE`、
+`DISAGREE` 或 `UNCONFIRMED`）。Codex 以最高权限运行，但 prompt 禁止修改源码、测试和
+产物；`LIGHTSTAR_ANALYZE=0` 可关闭，分析失败不影响用例结果。

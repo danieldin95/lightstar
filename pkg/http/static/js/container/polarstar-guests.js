@@ -1,3 +1,4 @@
+import {architectureLabel} from "../lib/architecture.js";
 import {Container} from "./container.js";
 import {ClusterApi} from "../api/clusterapi.js";
 import {Alert} from "../lib/alert.js";
@@ -1080,11 +1081,12 @@ export class Guests extends PolarStarPage {
             for (const item of templates) {
                 const name = String(item.name);
                 this.createTemplates[name] = {
+                    arch: item.arch,
                     defaultCpu: Number(item.defaultCpu) || 0,
                     defaultMem: Number(item.defaultMem) || 0,
                 };
                 const version = item.version ? ` (${String(item.version)})` : "";
-                select.append(new Option(`${name}${version}`, name));
+                select.append(new Option(architectureLabel(`${name}${version}`, item.arch), name));
             }
             select.prop("disabled", false);
             finish.prop("disabled", false);
@@ -1130,6 +1132,7 @@ export class Guests extends PolarStarPage {
             node: node,
             name: name,
             template: template,
+            arch: this.createTemplates[template]?.arch,
             start: modal.find("[name=start]").prop("checked") ? "true" : "false",
         };
         const owner = String(modal.find("[name=owner]").val() || "").trim();
@@ -1169,6 +1172,7 @@ export class Guests extends PolarStarPage {
         return `${this.selectHeader()}
                             <th>{{'node' | i}}</th>
                             <th>{{'name' | i}}</th>
+                            <th>{{'arch' | i}}</th>
                             <th>{{'state' | i}}</th>
                             <th>{{'vcpu' | i}}</th>
                             <th>{{'memory' | i}}</th>
@@ -1177,8 +1181,8 @@ export class Guests extends PolarStarPage {
     }
 
     columnCount() {
-        // select + node, name, state, vcpu, memory, owner + actions
-        return this.writer ? 8 : 6;
+        // select + node, name, architecture, state, vcpu, memory, owner + actions
+        return this.writer ? 9 : 7;
     }
 
     fetch(done, fail) {
@@ -1205,6 +1209,7 @@ export class Guests extends PolarStarPage {
                 state,
                 stateClass: stateClass(state),
                 stateLabel: stateLabel(state),
+                arch: item.arch || "—",
                 vcpu: Number(item.maxCpu) || 0,
                 memory: Number(item.maxMem) || 0,
                 owner: owner || "—",
@@ -1214,7 +1219,7 @@ export class Guests extends PolarStarPage {
                 canReset: state === "running",
                 canDestroy: state === "running" || state === "paused",
                 canDelete: state === "shutoff",
-                search: [node, name, owner, title, state].join(" ").toLowerCase(),
+                search: [node, name, item.arch, owner, title, state].join(" ").toLowerCase(),
             };
         });
     }
@@ -1240,6 +1245,7 @@ export class Guests extends PolarStarPage {
                 <td title="{{v.title}}">
                     {{if v.detailHref}}<a href="{{v.detailHref}}">{{v.name}}</a>{{else}}{{v.name}}{{/if}}
                 </td>
+                <td>{{v.arch}}</td>
                 <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>
                 <td class="cell-num">{{v.vcpu}}</td>
                 <td class="text-nowrap">{{if v.memory}}{{v.memory | prettyKiB}}{{else}}—{{/if}}</td>

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -20,6 +21,28 @@ func catalogFixture(t *testing.T) (*Images, *Templates) {
 		t.Fatal(err)
 	}
 	return images, templates
+}
+
+func TestImageCatalogArchitecture(t *testing.T) {
+	images, _ := catalogFixture(t)
+	if err := os.WriteFile(images.File, []byte(`{"old":{"name":"old"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := images.Load(images.File); err != nil {
+		t.Fatal(err)
+	}
+	if image, ok := images.Get("old"); !ok || image.Arch != "x86_64" {
+		t.Fatalf("legacy image = %+v", image)
+	}
+	if err := images.Add(schema.Image{Name: "arm", Arch: "arm64"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := images.Load(images.File); err != nil {
+		t.Fatal(err)
+	}
+	if image, ok := images.Get("arm"); !ok || image.Arch != "aarch64" {
+		t.Fatalf("reloaded image = %+v", image)
+	}
 }
 
 func TestImageCatalog(t *testing.T) {

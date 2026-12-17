@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/danieldin95/lightstar/pkg/compute"
+	"github.com/danieldin95/lightstar/pkg/schema"
 )
 
 // BridgeMemberState is one VLAN/parent pair attached to a LightStar-managed
@@ -31,8 +32,10 @@ type BridgeState struct {
 // to be restored before autostarting datastores, networks and guests: SR-IOV
 // VF counts and the Linux bridges LightStar created.
 type HostState struct {
-	SRIOV   map[string]int          `json:"sriov,omitempty"`
-	Bridges map[string]*BridgeState `json:"bridges,omitempty"`
+	Segments  map[int]schema.TopologySegment `json:"segments,omitempty"`
+	attaching map[int]int
+	SRIOV     map[string]int          `json:"sriov,omitempty"`
+	Bridges   map[string]*BridgeState `json:"bridges,omitempty"`
 
 	mu     sync.Mutex
 	path   string
@@ -46,6 +49,7 @@ func (s *HostState) Load(confDir string) error {
 	defer s.mu.Unlock()
 	s.path = filepath.Join(confDir, "host.json")
 	s.exists = false
+	s.Segments = nil
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		s.SRIOV = nil
@@ -295,6 +299,13 @@ func (s *HostState) Apply() error {
 	for name, state := range bridges {
 		if err := applyBridge(name, state); err != nil {
 			failures = append(failures, fmt.Errorf("bridge %s: %w", name, err))
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, segment := range s.Segments {
+		if err := applySegment(segment, false); err != nil {
+			failures = append(failures, fmt.Errorf("segment %d: %w", segment.VNI, err))
 		}
 	}
 	return errors.Join(failures...)

@@ -170,6 +170,17 @@ func (h *HyperVisor) GetCPU() (uint, string, uint64) {
 	if err := h.Open(); err != nil {
 		return 0, "", 1000
 	}
+	return h.nodeCPU()
+}
+
+// HostArchitecture reads the configured libvirt host, even when it is remote.
+// virsh nodeinfo opens its own connection, so no separate uri probe is needed.
+func HostArchitecture() (host, arch string) {
+	_, arch, _ = hyper.nodeCPU()
+	return hyper.Host, arch
+}
+
+func (h *HyperVisor) nodeCPU() (uint, string, uint64) {
 	out, err := virsh.Run(h.Url, "nodeinfo")
 	if err != nil {
 		return 0, "", 1000

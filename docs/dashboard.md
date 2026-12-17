@@ -361,6 +361,18 @@ place instead of being scattered across the Dashboard:
 | **Deploy Keys** | Generate repository deploy keys or import SSH login public keys by pasting a key or choosing a `.pub` file. View, copy and download any public key later; see its type and fingerprint, and delete unused records. |
 | **Task Center** | Inspect background operations such as template instantiation and environment creation, including state, progress, failure reason and the created instances. |
 
+In LightStar and PolarStar, select the image's **Architecture** when registering
+or uploading it. **Same as host** uses the target node's CPU architecture.
+Choose **ARM64 (aarch64)** explicitly for an ARM64 image on an x86 node.
+Older images without an architecture field default to `x86_64`. Templates and
+guests inherit the image architecture. For an ISO, select the matching
+architecture in **Create Guest**.
+
+Matching architectures use KVM. An x86 node runs ARM64 guests through QEMU
+TCG. An ARM64 node rejects x86 guests. ARM64 guests require the AArch64 QEMU
+binary and UEFI firmware on the libvirt host. PolarStar prefers a native node
+when it automatically places an environment.
+
 In both Dashboard and PolarStar, paste a Gerrit checkout command such as
 `git fetch ssh://user@review.example.org:29418/team/app refs/changes/18/98518/1 && git checkout FETCH_HEAD`
 into the project or automation repository URL field. The form extracts the URL and
@@ -462,15 +474,20 @@ error and a refresh button for retrying. Polling stops after leaving the page
 and pauses while the browser tab is hidden.
 
 The guest detail page has an **SSH access** button. It shows readiness, the
-suggested login user, the `ssh` command and `~/.ssh/config` snippet, an
-**Open WebSSH** link (shyy runs a full SSH client in the browser and the server
-only tunnels the encrypted stream, restricted to guest addresses the user can
-access), and a user-space port mapping table: forward a guest TCP port (22 by
-default) to a free host port, then connect with the printed command/URL. Each
-mapping listens on all interfaces (`0.0.0.0`) by default; pick loopback
-(`127.0.0.1`) or one specific host address when it should stay local.
-`LIGHTSTAR_PUBLIC_HOST` (or `--public:host`) only changes the address returned
-in commands and URLs; it does not move the listener.
+suggested login user, the `ssh` command and `~/.ssh/config` snippet, the
+guest's current `known_hosts` entries (host mode is `[host]:port` when the
+endpoint port is not 22), an **Open WebSSH** link (shyy runs a full SSH client
+in the browser and the server only tunnels the encrypted stream, restricted to
+guest addresses the user can access), and a user-space port mapping table:
+forward a guest TCP port (22 by default) to a free host port, then connect with
+the printed command/URL. Each mapping listens on all interfaces (`0.0.0.0`) by
+default; pick loopback (`127.0.0.1`) or one specific host address when it should
+stay local. `LIGHTSTAR_PUBLIC_HOST` (or `--public:host`) only changes the address
+returned in commands and URLs; it does not move the listener. When a guest was
+rebuilt at the same address, ssh reports that the host key changed; the
+**Copy host key fix** button copies a shell command that runs `ssh-keygen -R`
+for the endpoint and appends the keys the guest currently offers, after which
+the normal `ssh` command reconnects without the warning.
 
 The guest detail page also has **Actions → Console log**, which opens the
 host-side serial console transcript (`<guest dir>/console.log`). The dialog
@@ -498,8 +515,9 @@ The **Diagnostics** action opens the environment-facts dialog with four tabs:
   qemu-guest-agent `guest-exec`, the action does not fall back to SSH: the
   server returns `409 guest_exec_disabled` and the Diagnostics dialog shows the
   reason in the verdict pane and its status line.
-- **Logs**: the serial and bootstrap transcripts with size, SHA-256 and update
-  time; view them inline or download them. Guest output is rendered as text.
+- **Logs** lists the serial and bootstrap transcripts with size, SHA-256 and
+  update time. View them inline or download them. The viewer displays guest
+  output as text, preserves line breaks and lets you scroll long lines horizontally.
   While the Logs tab is open, its index and the selected transcript refresh
   every 10 seconds so a running bootstrap stays visible.
 - **Drift**: the structured difference between the persistent and live domain,
@@ -519,7 +537,8 @@ immediately in the **Automation Center → Image Library**.
 
 Project environment details offer the same **Diagnostics** action for the
 environment guest, next to **View bootstrap log** for the clone and post-create
-transcript.
+transcript and **Refresh**, which reloads the environment record in place
+without closing the dialog.
 
 WebSSH opens a login card for the guest's Linux account: pick **Password** or
 **Private key**. The suggested user from the SSH bundle is prefilled. The
@@ -653,7 +672,7 @@ node (the built-in `localhost` row is marked **Local**):
 
 | Column | Content |
 | --- | --- |
-| Node | Name (with the **Local** badge) and the node URL |
+| Node | Name and URL. The CPU architecture (such as `x86_64` or `aarch64`) appears beside the name when the node reports it. |
 | Auth | **Service token** or **Legacy basic**, plus an **Insecure** badge when TLS verification is skipped for that node |
 | Node ID | The node identity reported by the node |
 | Status | **Ready**, **Degraded**, **Unreachable**, **Legacy**, **Disabled**, **Draining**, **Maintenance**, **Quarantined** or **Unknown**, with the node's message in the tooltip |
@@ -703,9 +722,9 @@ column, the batch bar, the actions column or any lifecycle entry.
 ### Guests page
 
 The Guests page aggregates the guests of every reachable node. Columns are
-**Node**, **Name** (links to the guest detail page), **State**, **VCPU**,
+**Node**, **Name** (links to the guest detail page), **Architecture**, **State**, **VCPU**,
 **Memory** and **Owner** (the PolarStar user recorded in the guest's automation
-metadata). Search matches name, node, owner and state; a client-side pager
+metadata). Search matches name, architecture, node, owner and state. A client-side pager
 offers 5/10/20/50 rows over the aggregated result (the manager caps an
 aggregated guest list at 1000 rows). A write session also gets a selection
 column and a batch bar.
@@ -738,11 +757,14 @@ counts, architecture, UUID, owner, creation time, title and labels, with tabs
 for **Virtual disk**, **Network interface** and **Snapshots**. Its action bar
 offers the same power actions and **Set owner**, plus **Console** and **SSH
 access**. Console opens the shared noVNC page through the manager's
-authenticated WebSocket proxy, and SSH opens the bundled WebSSH client through
-the same proxy, so the browser never reaches the node listener directly.
-**Console** needs a running guest with a configured graphical console, and
-**SSH access** resolves the address and port the node computed (it needs
-cloud-init or the guest agent to report one). Both interactive channels are
+authenticated WebSocket proxy. **SSH access** opens a dialog with the target
+address, a copyable `ssh` command and two access modes: **Open WebSSH** (the
+bundled client through the same manager proxy) and **Open local SSH** (hands
+`ssh://user@host:port` to the local ssh program; copy the command when the
+browser has no protocol handler). The browser never reaches the node listener
+directly. **Console** needs a running guest with a configured graphical
+console, and **SSH access** resolves the address and port the node computed (it
+needs cloud-init or the guest agent to report one). Both interactive channels are
 administrator-only: a `cluster:rw` token session sees the buttons, but the
 console and proxy endpoints reject non-administrator roles. A writer also gets
 **Export Image** for a shut-off guest: it reuses the same dialog as the node
@@ -760,12 +782,25 @@ The Networks page aggregates virtual networks across nodes with **Node**,
 sessions. Row and batch actions are **Start**, **Stop** and **Delete** (with
 confirmation); the manager routes each one to the owning node.
 
-**Create network** asks for the node (ready nodes), name, mode (**NAT** or
-**Bridge**), bridge, and for NAT the address, prefix (`/8`–`/30`, default `/24`)
+**Create network** asks for the mode first (then shows the fields that apply),
+the node (ready nodes), name, bridge, and for NAT the address, prefix (`/8`–`/30`, default `/24`)
 and optional DHCP range start/end. Bridge mode disables the address fields and
 requires an existing bridge; the bridge field suggests bridges already seen on
 the selected node. A NAT network may also leave the bridge empty so the node
-creates one.
+creates one. The **VXLAN** mode creates a manager-owned cross-node network:
+VXLAN networks have no DHCP (the dialog shows a disabled no-DHCP declaration and
+submits `dhcp: false`; members use static IPAM). Select the participating nodes, enter the IPv4 subnet (default
+`10.77.0.0/24`), MTU (default 1450) and optional VNI (0 lets the manager
+allocate one). Selected nodes automatically become each other's remotes: the
+manager uses the node `vxlan-under` label when present, otherwise the
+management address (the node URL host) as the underlay IP. Extra remote
+underlay IPs can still be added one by one. The node creates a no-learning
+VXLAN device, so peers are never discovered by VXLAN learning; each node has one
+VXLAN bridge port per VNI with bridge-port learning and hairpin disabled, which
+provides VXLAN split horizon and prevents broadcast loops in a full mesh. VXLAN networks appear with node **PolarStar**; their row menu offers **Edit** to
+change the participating nodes (selected nodes stay mutual remotes, added nodes
+get a segment, removed nodes have their segment reclaimed), plus delete (blocked
+while an environment or template uses them); they do not offer start/stop.
 
 The network detail page (`#/networks/<node>/<name>`) shows the node, the
 start/stop and delete actions, and three tabs: **Overview** (bridge, mode,
@@ -809,14 +844,26 @@ post-create commands and SSH public keys. The manager queues a cluster task and
 returns its ID, so creation continues in the background; the list shows the
 task ID under the state, and the detail dialog shows the task's state, stage,
 progress and error. **Add member** creates additional VMs in the same
-environment: every extra row supplies a member name, template and clone mode,
-while the first member uses the template and clone mode above the list. All
-members share the node, project, deploy key, automation repository, post-create
-commands and SSH keys; the manager creates one single-VM node environment per
-member (named `<environment>-<member>`), creates them sequentially in one
-`ct-` task, cleans up already-created members when a later member fails, and
-deletes all member environments together. The request without extra members
-keeps the original flat single-VM shape.
+environment: every extra row supplies a member name, node, template and clone
+mode, while the first member uses the template and clone mode above the list.
+All members share the project, deploy key, automation repository, post-create
+commands and SSH keys. The manager creates one single-VM node environment per
+member (named `<environment>-<member>`), creates them sequentially in one `ct-`
+task, cleans up already-created members when a later member fails, and deletes
+all member environments together. The request without extra members keeps the
+original flat single-VM shape.
+
+A VXLAN network is not configured in the environment wizard. Create it once in
+**Networks → Create network** (VXLAN mode) and select it as a network interface
+when adding a template in **Catalog**. When an environment member uses that
+template, PolarStar resolves the selected VXLAN network, allocates a static
+private IP for the member and passes the attachment to the node; the node
+attaches the overlay NIC (reusing the template's VXLAN interface when present)
+and writes cloud-init network-config. Members can then choose their own node;
+without a template-selected VXLAN network all members must share one node. The
+detail dialog shows the network name, VNI, subnet and MTU and lists each
+member's private IP. Deleting an environment releases its member IPs but keeps
+the shared VXLAN network; deleting a network reclaims the node segments.
 
 Users with environment write access get a selection column, a per-page select-all and a batch bar
 with **Delete**: only manager-owned environments that are not creating or
@@ -833,8 +880,11 @@ the edited definition as a new manager `ct-` task. The source-copy API
 name-only clones.
 
 The detail dialog shows the state and owner, the cluster task, template and
-clone mode, the instance link, the project definition and a **Members** table
-for managed environments. Users can select **Delete** for a managed environment
+clone mode, the instance link, the project definition, the shared network
+(name, VNI, subnet and MTU) and a **Members** table for managed environments.
+**Refresh** reloads the definition, task state and members in place (for a
+node-local environment it reloads the aggregated list entry) without closing
+the dialog. Users can select **Delete** for a managed environment
 they can write and confirm removal of the record and its member
 guests. If the creation task is still running, PolarStar explains why deletion
 is blocked. Direct links to `#/environments/<name>` still open the detail page.
@@ -842,17 +892,51 @@ is blocked. Direct links to `#/environments/<name>` still open the detail page.
 ### Catalog
 
 The Catalog page is the manager-wide view of each node's automation catalog,
-with four tabs: **Guest Templates**, **Image Library**, **Deploy Keys** and
-**Task Center** (`#/catalog?tab=templates|images|secrets|tasks`). Every row
-starts with the **Node** that owns it, so the aggregate needs no node filter; a
-search box filters the current tab and a refresh button reloads it.
+with five tabs: **Guest Templates**, **Image Library**, **Deploy Keys**,
+**Codex Auth** and **Task Center**
+(`#/catalog?tab=templates|images|secrets|auth|tasks`). Every aggregated row
+starts with the **Node** that owns it, so the tables need no node filter; a
+search box filters the current resource tab and a refresh button reloads it.
 
 | Tab | Columns |
 | --- | --- |
-| Guest Templates | node, name, image, version, vCPU, memory, protected |
-| Image Library | node, name, datastore, file, format, size |
+| Guest Templates | node, name, image, architecture, version, vCPU, memory, protected |
+| Image Library | node, name, architecture, datastore, file, format, size |
 | Deploy Keys | node, name, type, fingerprint, created |
+| Codex Auth | three independently configurable providers (Codex API Key/auth.json, DeepSeek, codex-lb), a Default authentication radio, per-provider server URL/model/think mode, write-only controls, and a Test backend action |
 | Task Center | node, ID, operation, target, state, progress, created; click the ID for the full task detail (stage, timestamps, error/errorCode, item list, progress bar) |
+
+**Codex Auth** manages the manager's encrypted catalog credentials that are
+synced into guest `~/.codex` before bootstrap. All three providers can be
+configured at once. The **Default authentication** radio chooses the one
+bootstrap uses; only configured providers are selectable and clicking one saves
+the default immediately. Each provider has its own Save, Clear and Test backend
+actions and confirmation before Clear. Codex switches between an OpenAI API key
+mode (written as `~/.codex/auth.json` with `auth_mode=apikey`) and an
+`auth.json` mode that accepts an uploaded or pasted document. All three
+providers expose a server URL (for Codex in API-key mode), a model field that
+accepts a custom name, and a think-mode selector; defaults are prefilled. The
+saved model and think mode are written to `~/.codex/config.toml`.
+
+Saving a provider keeps the others; when no default was selected, the first
+saved provider becomes the default. Saving a configured provider with an empty
+credential input updates only its URL/model/think mode and keeps the stored
+secret. Clearing the default falls back to another configured provider; clearing
+all providers leaves no default. Only the active provider's files are installed
+on the guest. Switching providers removes managed `auth.json` (marked by
+`.lightstar-auth.managed`), `config.toml` and `models.json` files written by an
+earlier LightStar bootstrap, while user-created files without those markers are
+left alone. Secrets are never returned by the API, so credential inputs are
+write-only; status shows configured/updatedAt, effective server URL, model,
+think mode and `authMode` for Codex. The **Test backend** button sends a minimal
+streaming Responses API request using the current form values (a blank
+credential uses the stored key and a blank URL uses the stored/default address),
+reports provider/model/think mode/URL/latency or the backend HTTP error, and
+does not save or change the catalog; it is hidden for Codex auth.json mode.
+A read-only identity sees only the status badges and effective settings. The node
+dashboard's Automation Center exposes the same API under `secret:r`/`secret:rw`
+on the node. The equivalent CLI is `starctl catalog auth
+show|set-codex|set-deepseek|set-codex-lb|use|clear` (see [CLI](cli.md)).
 
 A cluster writer (`cluster:rw` or an administrator) also gets a selection
 column, a per-page select-all and a batch bar:
@@ -882,9 +966,10 @@ A read-only session sees the same rows without the selection column, batch bar
 or per-row action menu. Creating, uploading and downloading individual files
 remain available to a writer from the row menu (and the owning node's
 **Automation Center**). **Add template** accepts one or more network interfaces:
-each row is a bridge name (default `virbr0`) and submits an interface with model
-`virtio`; use **Add network interface** to add rows (up to 8) and the row's
-remove button to drop one.
+each row is a drop-down of the networks available on the selected node (local
+libvirt networks plus manager-owned VXLAN networks that include that node) and
+submits an interface with model `virtio`; use **Add network interface** to add
+rows (up to 8) and the row's remove button to drop one.
 
 ### Audit page
 

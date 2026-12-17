@@ -187,12 +187,18 @@ func decorateNodeFacts(facts schema.NodeFacts, include nodeFactsInclude, sources
 
 // collectCatalogFacts lists the local image and template names.
 func collectCatalogFacts() *schema.NodeCatalog {
-	catalog := &schema.NodeCatalog{}
+	catalog := &schema.NodeCatalog{
+		ImageArch: make(map[string]string), TemplateArch: make(map[string]string),
+	}
 	for _, image := range localCatalogImages().Items {
 		catalog.Images = append(catalog.Images, image.Name)
+		catalog.ImageArch[image.Name] = image.Arch
 	}
 	for _, template := range localCatalogTemplates().Items {
 		catalog.Templates = append(catalog.Templates, template.Name)
+		if template.Arch != "" {
+			catalog.TemplateArch[template.Name] = template.Arch
+		}
 	}
 	sort.Strings(catalog.Images)
 	sort.Strings(catalog.Templates)
@@ -243,6 +249,19 @@ func collectSecretNames() []string {
 		}
 	}
 	return names
+}
+
+// CpuVendor holds the architecture from virsh nodeinfo's "CPU model".
+// Only a local hypervisor can fall back to the node process architecture.
+func nodeCPUArch(hyper schema.Hyper) string {
+	value := hyper.CpuVendor
+	if value == "" && hyper.Host == "localhost" {
+		value = runtime.GOARCH
+	}
+	if arch, err := schema.NormalizeArch(value); err == nil {
+		return arch
+	}
+	return value
 }
 
 // collectCPUInfo reads the CPU model and logical processor count from procfs,

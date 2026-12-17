@@ -275,11 +275,9 @@ func (InstanceV1) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conf.ExpiresAt = expiresAt
-	if conf.Template != "" {
-		if status, code, err := applyTemplate(conf); err != nil {
-			ErrorJson(w, status, code, err.Error())
-			return
-		}
+	if status, code, err := applyCatalogSource(conf); err != nil {
+		ErrorJson(w, status, code, err.Error())
+		return
 	}
 	if conf.CloudInit != nil {
 		for _, key := range conf.CloudInit.SSHKeys {
@@ -545,10 +543,8 @@ func prepareBatchTemplate(req *batchRequest) (int, string, error) {
 	for key, value := range req.Labels {
 		req.Template.Labels[key] = value
 	}
-	if req.Template.Template != "" {
-		if status, code, err := applyTemplate(&req.Template); err != nil {
-			return status, code, err
-		}
+	if status, code, err := applyCatalogSource(&req.Template); err != nil {
+		return status, code, err
 	}
 	if req.Template.CloudInit != nil {
 		for _, key := range req.Template.CloudInit.SSHKeys {
@@ -629,8 +625,6 @@ func runBatch(id, auditUser, owner string, req batchRequest, names []string) {
 		Data: map[string]interface{}{"taskId": id, "op": "instance.batch", "state": task.StateDone}})
 }
 
-// applyTemplate expands a template into the fields and backing disk that
-// createInstance expects. User supplied values win over template defaults.
 // imageSource renders the libvirt-facing disk source. Registered images keep a
 // datastore-relative file, while StorePath.Unix expects the alias form
 // "datastore@01:/file", so normalise the separator here.
@@ -640,6 +634,40 @@ func imageSource(image schema.Image) string {
 		file = "/" + file
 	}
 	return image.Datastore + ":" + file
+}
+
+func checkImageArch(requested string, image schema.Image) (string, string, error) {
+	arch, err := schema.NormalizeArch(requested)
+	if err != nil {
+		return "", "invalid_arch", err
+	}
+	if arch != "" && arch != image.Arch {
+		return "", "arch_mismatch", fmt.Errorf("requested architecture %s does not match image %s (%s)", arch, image.Name, image.Arch)
+	}
+	return image.Arch, "", nil
+}
+
+// applyCatalogSource also supports clients that select a registered image
+// directly. Both paths use the same defaults and architecture checks.
+func applyCatalogSource(conf *schema.Instance) (int, string, error) {
+	if conf.Template != "" {
+		if conf.Image != "" {
+			return http.StatusUnprocessableEntity, "template_conflict", fmt.Errorf("template and image cannot be combined")
+		}
+		return applyTemplate(conf)
+	}
+	if conf.Image == "" {
+		return 0, "", nil
+	}
+	if len(conf.Disks) != 0 {
+		return http.StatusUnprocessableEntity, "image_conflict", fmt.Errorf("image and disks cannot be combined")
+	}
+	if images := service.SERVICE.Images; images != nil {
+		if image, ok := images.Get(conf.Image); ok {
+			return applyGuestImage(conf, image, schema.Template{OsFamily: image.OsFamily, DefaultUser: image.DefaultUser})
+		}
+	}
+	return http.StatusNotFound, "image_not_found", fmt.Errorf("image %q not found", conf.Image)
 }
 
 func applyTemplate(conf *schema.Instance) (int, string, error) {
@@ -659,6 +687,15 @@ func applyTemplate(conf *schema.Instance) (int, string, error) {
 		return http.StatusUnprocessableEntity, "template_conflict",
 			fmt.Errorf("template and disks cannot be combined")
 	}
+	return applyGuestImage(conf, image, template)
+}
+
+func applyGuestImage(conf *schema.Instance, image schema.Image, template schema.Template) (int, string, error) {
+	arch, code, err := checkImageArch(conf.Arch, image)
+	if err != nil {
+		return http.StatusUnprocessableEntity, code, err
+	}
+	conf.Arch = arch
 	clone := strings.TrimSpace(conf.Clone)
 	if clone == "" {
 		clone = "linked"
@@ -687,11 +724,13 @@ func applyTemplate(conf *schema.Instance) (int, string, error) {
 	if conf.CloudInit != nil && conf.CloudInit.User == "" {
 		conf.CloudInit.User = template.DefaultUser
 	}
-	if conf.Labels == nil {
-		conf.Labels = make(map[string]string, 2)
+	if template.Name != "" {
+		if conf.Labels == nil {
+			conf.Labels = make(map[string]string, 2)
+		}
+		// The system label is added after user label validation on purpose.
+		conf.Labels[TemplateLabel] = template.Name
 	}
-	// The system label is added after user label validation on purpose.
-	conf.Labels[TemplateLabel] = template.Name
 	disk := schema.Disk{
 		Source: imageSource(image),
 		Format: image.Format,

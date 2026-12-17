@@ -173,14 +173,19 @@ func (d *Domain) SetCpu(max, mode string) error {
 		vCpuEle = domEle.CreateElement("vcpu")
 	}
 	vCpuEle.SetText(max)
-	cpuEle := domEle.FindElement("./cpu")
-	if cpuEle == nil {
-		cpuEle = domEle.CreateElement("cpu")
-	}
-	cpuEle.RemoveAttr("mode")
-	cpuEle.CreateAttr("mode", mode)
-	if mode != "host-passthrough" && mode != "maximum" {
-		cpuEle.RemoveAttr("migratable")
+	// ARM guests have a platform-specific CPU. Resizing must preserve the
+	// emulated CPU model even when an older dashboard sends a host CPU mode.
+	osType := domEle.FindElement("./os/type")
+	if osType == nil || osType.SelectAttrValue("arch", "") != "aarch64" {
+		cpuEle := domEle.FindElement("./cpu")
+		if cpuEle == nil {
+			cpuEle = domEle.CreateElement("cpu")
+		}
+		cpuEle.RemoveAttr("mode")
+		cpuEle.CreateAttr("mode", mode)
+		if mode != "host-passthrough" && mode != "maximum" {
+			cpuEle.RemoveAttr("migratable")
+		}
 	}
 	newXML, err := doc.WriteToString()
 	if err != nil {
@@ -359,6 +364,16 @@ func (d *Domain) Resume() error {
 
 func (d *Domain) Undefine() error {
 	_, err := d.run("undefine", d.domainRef())
+	return err
+}
+
+// UndefineWithNVRAM keeps UEFI variables unless the guest is being deleted.
+func (d *Domain) UndefineWithNVRAM(remove bool) error {
+	flag := "--keep-nvram"
+	if remove {
+		flag = "--nvram"
+	}
+	_, err := d.run("undefine", d.domainRef(), flag)
 	return err
 }
 

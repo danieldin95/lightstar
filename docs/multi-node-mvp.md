@@ -94,7 +94,7 @@ Dashboard / starctl / curl
   "collectedAt": "2026-12-12T13:40:01+08:00",
   "version": { "version": "2.1.0", "commit": "abc123" },
   "capabilities": ["identity", "facts"],
-  "cpu":     { "sockets": 2, "cores": 32, "load1": 3.2, "utilPercent": 21.5 },
+  "cpu":     { "arch": "x86_64", "sockets": 2, "cores": 32, "load1": 3.2, "utilPercent": 21.5 },
   "memory":  { "totalMiB": 131072, "freeMiB": 96200 },
   "storage": [ { "name": "datastore@01", "totalGiB": 2000, "freeGiB": 812 } ],
   "instances": { "total": 12, "running": 9, "shutoff": 2, "other": 1,
@@ -1218,3 +1218,222 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 主机与镜像：254 `lightstar`（10010）与 `polarstar`（10011）一起重建。镜像 `lightstar:2.1.0-polarstar-20261216-170330`（id `5c8cdb13ff55`，同时标记为 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `f738d672-local`）。源码为当前工作区完整本地修改，快照 `/root/lightstar-build-20261216-170330/`。上一镜像 `...-20261216-164349`（`8d87ab880ce7`）保留回滚。
 - 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`f738d672-local`；线上 `polarstar-environments.js`、`ansilog.js` 的 sha256 与本地文件一致；`virsh list --all --name` 的客户机保持运行（升级窗口期间用户侧 `ovs-r6` → `ovs-r8` 变化非本次升级）。
 - 备份/回滚：`/root/polarstar-deploy/20261216-170330/`；回滚：`cd /opt/lightstar && cp -a docker-compose.yml.bak-20261216-170330 docker-compose.yml && docker tag lightstar:2.1.0-polarstar-20261216-164349 lightstar:2.1.0 && docker compose -p lightstar -f docker-compose.yml -f docker-compose.polarstar.yml up -d --no-deps --force-recreate --no-build --pull never lightstar polarstar`。
+
+### 11.79 2026-12-16 升级记录：254 节点+管理面（接口地址支持复制）
+
+- 内容：`pkg/http/static/js/lib/utils.js` 新增 `Utils.copyText`（异步 Clipboard API，失败或非安全上下文回退隐藏 textarea + `execCommand`）。在 PolarStar Guest 详情接口表的 MAC/IP 列、Network 详情端口表的 MAC/IP 列与 DHCP 租约表的 IP/MAC 列，以及节点 Guest 详情接口表的 MAC/PCI 地址列增加复制按钮，点击后显示 `Copied`/`Copy failed` 提示。浏览器测试 `tests/dashboard-polarstar.mjs` 新增接口与端口地址复制断言；`node --check` 与 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 全部通过。
+- 主机与镜像：254 `lightstar`（10010）与 `polarstar`（10011）一起重建。镜像 `lightstar:2.1.0-polarstar-20261216-171707`（id `b5bbf29a87aa`，同时标记为 `lightstar:2.1.0`；版本 `2.1.0`，构建串 `f738d672-local`），源码为当前工作区完整本地修改，快照 `/root/lightstar-build-20261216-171707/`。上一镜像 `...-20261216-170330`（`5c8cdb13ff55`）保留回滚。
+- 验证：两容器 healthy；10010/10011 `/api/health` 均返回 `2.1.0`/`f738d672-local`；线上 `polarstar-guest-detail.js`、`polarstar-network-detail.js`、`interfacetable.js`、`utils.js` 的 sha256 与本地文件一致；manager 日志 `cluster probe node-250/node-254 recovered`；客户机保持运行（升级窗口期间用户侧新增 `ovs-r9`）。
+- 备份/回滚：`/root/polarstar-deploy/20261216-171707/`；回滚：`cd /opt/lightstar && cp -a docker-compose.yml.bak-20261216-171707 docker-compose.yml && docker tag lightstar:2.1.0-polarstar-20261216-170330 lightstar:2.1.0 && docker compose -p lightstar -f docker-compose.yml -f docker-compose.polarstar.yml up -d --no-deps --force-recreate --no-build --pull never lightstar polarstar`。
+
+### 11.80 2026-12-16 升级 254 节点和管理面，核验 Gerrit 补丁引用
+
+- 复用 254 上的上一版源码快照，逐一比对 747 个构建输入，文件内容与本地工作区一致。上一版已包含 Gerrit 支持。本次重建使用当前提交和输入清单摘要标记构建，保留未提交的接口地址复制功能。
+- 254 的 `lightstar` 和 `polarstar` 均更新为 `lightstar:2.1.0-polarstar-20261216-172521`（`fe512d727f40`），同步更新 `lightstar:2.1.0`。构建标识为 `0e380c2c-local-b4010131`，源码快照在 `/root/lightstar-build-20261216-172521/`。
+- 切换前两端都没有等待或运行中的任务。升级后两个容器均为 healthy，10010 和 10011 的健康检查和登录页均返回 200。管理面恢复探测 node-250、node-254。11 台虚机状态保持一致，其中 5 台继续运行。250 未升级。
+- 从两个端口分别下载 3 个 JS 和 2 个语言文件，SHA-256 均与构建清单相符。用两端实际提供的 `Utils.repositoryInput` 解析 Gerrit 检出命令，均得到 OVS 仓库地址和 `refs/changes/18/98518/1`。分支与补丁共用 `project.ref`。本次未创建测试虚机。
+- 旧镜像 `lightstar:2.1.0-polarstar-20261216-171707`（`b5bbf29a87aa`）已保留。备份、构建日志和回滚脚本在 254 的 `/root/polarstar-deploy/20261216-172521/`。需要回滚时执行 `bash /root/polarstar-deploy/20261216-172521/ROLLBACK.txt`。
+
+### 11.81 2026-12-16 升级 254 和 250，支持双架构客户机与镜像
+
+- 254 的 LightStar 和 PolarStar、250 的 LightStar 使用 `lightstar:2.1.0-polarstar-20261216-190144`，构建标识为 `0e380c2c-local-9f3b127f`。254 同步更新了 `lightstar:2.1.0`。254 的源码快照位于 `/root/lightstar-build-20261216-190144/`。共校验 756 个构建文件，两台机器上三个二进制文件的 SHA-256 一致。
+- 先切换 250，再切换 254。切换时均无等待中或运行中的任务。三个应用容器均为 healthy，健康检查、登录页和每个入口的 7 个静态文件校验通过。PolarStar 已恢复探测两个节点。254 的 10 台客户机中有 4 台运行，250 的 4 台中有 3 台运行，切换前后状态和运行 ID 一致。
+- 两台宿主机均为 x86_64。250 的 libvirt 可将新版 ARM64 示例 XML 解析为使用 AAVMF、TCG 和 cortex-a72 的 QEMU 命令，现有 ARM64 客户机保持运行。254 的宿主机 libvirt 5.3 未找到 AArch64 模拟器，当前请将 ARM64 客户机放在 250。本次没有更换宿主机虚拟化组件或启动测试虚机。
+- 两台机器各自保存了配置备份和回滚脚本。需要回滚时在对应机器执行 `bash /root/polarstar-deploy/20261216-190144/ROLLBACK.txt`。254 保留上一镜像 `...-20261216-172521`，250 保留 `...-20261214-114422`。
+
+### 11.82 2026-12-16 在 254 构建并验证支持 ARM64 模拟的 libvirtd 镜像
+
+- `lightstar-libvirtd:2.1.0` 和 `lightstar-libvirtd:2.1.0-arm-tcg-20261216-195053` 指向镜像 `047415cf2cd7`，包含 libvirt 9.0.0、QEMU 7.2.22 的 x86 和 AArch64 模拟器以及 AAVMF 固件。构建文件和测试记录保存在 `/root/polarstar-deploy/20261216-195053-libvirtd/`。
+- 验证使用无网络、无宿主机挂载的临时容器。为适应容器的扩展属性和 cgroup 限制，仅在测试容器中设置 `remember_owner = 0` 和 `cgroup_controllers = []`。通过 libvirt 创建临时 ARM64 客户机，使用空盘、TCG 和 cortex-a72，串口确认进入 UEFI。未测试操作系统及网络。
+- 测试结束后临时容器已退出并自动移除。254 的 LightStar 仍连接宿主机的 libvirt，两个应用容器 ID 和 10 台客户机的状态未变。新镜像目前未接管线上客户机。
+
+### 11.83 2026-12-16 升级 254 节点和管理面，Guest 列表单独显示 CPU 架构
+
+- 254 的 LightStar 和 PolarStar 已切换到 `lightstar:2.1.0-polarstar-20261216-202024`（`e53ad249c44a`），构建标识为 `0e380c2c-local-7a751e32`。两端 Guest 列表均在名称后显示架构，缺失时显示 “—”。250 和宿主机 libvirt 保持原状。
+- 与上一版相比，756 个构建文件中只有 `instances.js`、`instancetable.js` 和 `polarstar-guests.js` 发生变化。两套本地 Dashboard 浏览器回归均通过。切换时两端均无等待或运行中的任务。
+- 两个容器均为 healthy，10010 和 10011 的健康检查和登录页均返回 200，每个入口的 9 个静态文件均通过 SHA-256 校验。节点 ID 和注册表未变，PolarStar 已恢复探测 node-250 和 node-254。11 台客户机状态未变，其中 5 台运行中的客户机保持原运行 ID。
+- 源码快照位于 `/root/lightstar-build-20261216-202024/`。254 保留上一镜像 `lightstar:2.1.0-polarstar-20261216-190144`。配置备份与验证记录位于 `/root/polarstar-deploy/20261216-202024/`，需要回滚时在 254 执行 `bash /root/polarstar-deploy/20261216-202024/ROLLBACK.txt`。
+
+### 11.84 2026-12-17 升级 254 和 250，PolarStar Dashboard 支持配置共享 VXLAN
+
+- 254 的 `lightstar`（10010）与 `polarstar`（10011）、250 的 `lightstar`（10010）均更新为 `lightstar:2.1.0-polarstar-20261217-103149`，构建标识 `0e380c2c-vxlan`（VERSION `2.1.0`）。254 同步更新 `lightstar:2.1.0`。源码为当前工作区完整修改，快照位于 254 的 `/root/lightstar-build-20261217-103149/`。
+- 功能：PolarStar Environments 创建弹窗新增共享 VXLAN 开关、IPv4 子网输入和成员行节点选择，详情显示网段 VNI/前缀/MTU 与成员私有 IP；后端支持一个共享 `vxlan-mesh` 网段、VNI/IPAM、节点 `/api/v1/node/topology/segments` 及失败回收。
+- 验证：先切换 250，再切换 254；三个应用容器均为 `healthy`，10010/10011 健康检查均为 `2.1.0`/`0e380c2c-vxlan`，管理面恢复探测 `node-250` 和 `node-254`。254 的 11 台客户机、250 的 4 台客户机状态与升级前一致。三端线上 `polarstar-environments.js`、`architecture.js`、`zh-CN.json` 的 SHA-256 与工作区一致；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 通过（含跨节点 VXLAN 创建断言）。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-103149/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261216-202024`；250 `/root/lightstar-upgrade/20261217-103149/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261216-190144`。回滚时在对应机器执行各自目录下的 `ROLLBACK.txt`。
+
+### 11.85 2026-12-17 升级 254 和 250，VXLAN 网络改为 PolarStar Create Network + 模板选择
+
+- 254 的 `lightstar`（10010）与 `polarstar`（10011）、250 的 `lightstar`（10010）均更新为 `lightstar:2.1.0-polarstar-20261217-110805`，构建标识 `0e380c2c-vxlan-net`（VERSION `2.1.0`）。254 同步更新 `lightstar:2.1.0`。源码快照位于 254 的 `/root/lightstar-build-20261217-110805/`。
+- 功能：PolarStar Networks 的 Create Network 增加 VXLAN 模式（参与节点、IPv4 子网、MTU、VNI、逐个添加 remote）；节点创建 `nolearning` VXLAN 设备并只使用显式 remote 的 permanent FDB 项。Catalog Add template 的网络接口改为下拉选择（本地网络 + 该节点参与的 VXLAN 网络）；Environments 创建弹窗移除共享 VXLAN 勾选，成员行始终可选择节点；manager 解析模板选中的 VXLAN 网络并为环境成员自动分配静态 IP，删除环境释放 IP、保留共享网络，网络被环境或模板引用时拒绝删除。
+- 验证：先切换 250，再切换 254；三个应用容器均为 `healthy`，10010/10011 健康检查均为 `2.1.0`/`0e380c2c-vxlan-net`，管理面恢复探测 `node-250` 和 `node-254`。254 的 11 台客户机、250 的 4 台客户机状态与升级前一致。三端线上 `polarstar-networks.js`、`polarstar-catalog.js`、`polarstar-environments.js` 的 SHA-256 与工作区一致；本地 `LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 通过（含 VXLAN Create Network、模板网络下拉、跨节点成员选择断言）。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-110805/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-103149`；250 `/root/lightstar-upgrade/20261217-110805/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-103149`。回滚时在对应机器执行各自目录下的 `ROLLBACK.txt`。
+
+### 11.86 2026-12-17 升级 254 和 250，VXLAN Create Network remote 按钮文案修正
+
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-111143`（构建标识 `0e380c2c-vxlan-net`）；源码快照在 254 的 `/root/lightstar-build-20261217-111143/`。
+- 修正 Create Network 的 remote 删除按钮直接使用 `$()` 构造 HTML 时未编译 i18n 占位符的问题；三端 `polarstar-networks.js` SHA-256 与工作区一致。三个容器 `healthy`，管理面探测 `node-250`/`node-254` 正常，254/250 客户机状态未变。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-111143/`，250 `/root/lightstar-upgrade/20261217-111143/`（均含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-110805`。
+
+### 11.87 2026-12-17 升级 254 和 250，VXLAN 多节点自动互为远端与 vxlan-under 回退管理地址
+
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-131226`（构建标识 `0e380c2c-vxlan-mesh`）。源码快照位于 254 的 `/root/lightstar-build-20261217-131226/`。
+- 行为：Create Network 勾选多个节点时，manager 自动把每个选中节点的 underlay 加入 remotes，使节点互为远端；操作者仍可添加额外 remote。节点 underlay 优先读取 `labels["vxlan-under"]`（兼容旧 `vxlan-ip`），未配置时使用管理地址（节点 URL 的 IPv4 hostname）。
+- 验证：先切换 250 再切换 254；三个容器 `healthy`，健康检查返回 `2.1.0`/`0e380c2c-vxlan-mesh`，管理面探测 `node-250`/`node-254` 正常；本地 Go 相关包与 `tests/dashboard-polarstar.mjs` 通过。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-131226/`，250 `/root/lightstar-upgrade/20261217-131226/`（均含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-111143`。
+
+### 11.88 2026-12-17 升级 254 和 250，VXLAN 水平分割
+
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-131920`（构建标识 `0e380c2c-vxlan-shadow`）。
+- 节点在创建 VXLAN segment 时为 VXLAN bridge port 设置 `learning off` 与 `hairpin off`：每个节点每个 VNI 只有一个 VXLAN bridge 端口，从该端口收到的广播/未知单播不会回发到同一端口，实现水平分割并避免 full-mesh 环路；VXLAN 设备仍为 `nolearning`，remote 只来自显式配置。
+- 验证：250/254 节点均实际执行 `bridge link set dev ... learning off` 与 `hairpin off` 成功；三个容器 `healthy`，健康检查返回 `2.1.0`/`0e380c2c-vxlan-shadow`；相关 Go 测试与浏览器回归通过。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-131920/`，250 `/root/lightstar-upgrade/20261217-131920/`（含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-131226`。
+
+### 11.89 2026-12-17 升级 254 和 250，VXLAN 接口名改为 vxb-/vxr-
+
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-134115`（构建标识 `0e380c2c-vxb-vxr`）。生成名称改为：bridge `vxb-<VNI>`、VXLAN 设备 `vxr-<VNI>`（例如 VNI 10000 为 `vxb-10000` / `vxr-10000`）。
+- 修复旧内核问题：link alias 在创建时可能被忽略，改为创建后显式执行 `ip link set dev <link> alias polarstar-<id>`；同时兼容旧记录的空 alias。升级前清理了 254 上遗留的旧名称 `vxlab10000`/`vxlan10000` 与 10000 segment（备份在 254 `/root/polarstar-deploy/20261217-131920-vxrename/` 等目录）。
+- 验证：三个容器 `healthy`，健康检查返回 `2.1.0`/`0e380c2c-vxb-vxr`，管理面探测 `node-250`/`node-254` 正常；Go 测试与浏览器回归通过。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-134115/`，250 `/root/lightstar-upgrade/20261217-134115/`（含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-131920`。
+
+### 11.90 2026-12-17 升级 254 和 250，VXLAN 创建强制声明 dhcp:false
+
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-134851`（构建标识 `0e380c2c-vxlan-nodhcp`）。
+- VXLAN 网络创建要求显式声明 `"dhcp": false`（缺失或 true 返回 422 `invalid_topology`）；网络记录/API 返回 `dhcp:false`，网络不提供 DHCP，成员使用静态 IP 分配。PolarStar Create Network 的 VXLAN 模式显示不可编辑的“不提供 DHCP（仅静态 IP 分配）”声明并提交 `dhcp:false`。
+- 验证：三个容器 `healthy`，健康检查返回 `2.1.0`/`0e380c2c-vxlan-nodhcp`，管理面探测正常；线上 `polarstar-networks.js` 哈希与工作区一致；Go 相关包与浏览器回归通过。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-134851/`，250 `/root/lightstar-upgrade/20261217-134851/`（含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-134115`。
+
+### 11.91 2026-12-17 升级 254 和 250，VXLAN 接口名改为 vr-/vni
+
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-135512`（构建标识 `0e380c2c-vr-vni`）。生成名称改为：bridge `vr-<VNI>`、VXLAN 设备 `vni<VNI>`（例如 VNI 10000 为 `vr-10000` / `vni10000`）。
+- 验证：三个容器 `healthy`，健康检查返回 `2.1.0`/`0e380c2c-vr-vni`，管理面探测 `node-250`/`node-254` 正常；Go 测试与浏览器回归通过。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-135512/`，250 `/root/lightstar-upgrade/20261217-135512/`（含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-134851`。
+
+### 11.92 2026-12-17 升级 254 和 250，Create Network 先选模式并支持编辑 VXLAN 成员
+
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-140526`（构建标识 `0e380c2c-net-edit`）。
+- Create Network 弹窗先选择 Mode，再按模式显示字段（NAT/Bridge/VXLAN）。VXLAN 网络行菜单新增 Edit，可编辑参与节点：新增节点创建 segment 并自动互为 remote，保留节点通过节点 PUT segment 更新 FDB peers，移除节点回收 segment；环境或模板仍引用被移除节点时返回 409 `network_in_use`；移除后只剩一个节点时自动删除 VXLAN 设备。
+- 验证：三个容器 `healthy`，健康检查返回 `2.1.0`/`0e380c2c-net-edit`，管理面探测正常；线上 `polarstar-networks.js` 哈希与工作区一致；Go 相关包与浏览器回归通过。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-140526/`，250 `/root/lightstar-upgrade/20261217-140526/`（含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-135512`。
+
+### 11.93 2026-12-17 升级 254 和 250，环境创建/克隆的创建后命令默认折叠
+
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-141120`（构建标识 `0e380c2c-post-collapse`）。
+- PolarStar 环境向导和节点 Automation Center 的环境创建/克隆表单中，**创建后命令**改为 Bootstrap collapse 区块，默认收起；克隆预填时仍保留值但保持收起；文档要求的行为不变。
+- 验证：三个容器 `healthy`，健康检查返回 `2.1.0`/`0e380c2c-post-collapse`，管理面探测正常；线上 `polarstar-environments.js`、`environmentspage.js` 哈希与工作区一致；`dashboard-polarstar.mjs` 与 `dashboard-tasks.mjs` 浏览器回归通过。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-141120/`，250 `/root/lightstar-upgrade/20261217-141120/`（含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-140526`。
+
+### 11.94 2026-12-17 修复克隆环境时 deploy key 可能丢失
+
+- 根因：克隆向导的 deploy key 回填依赖异步的 node/secret 列表。密钥列表刷新时 `fillKeySelect` 会把当前值重置为空（若该 key 不在本次过滤结果中），而 `applyCloneSecrets` 只执行一次，之后不会恢复；如果用户在异步列表返回前提交，也会漏掉 `project.auth`。
+- 修复：`openCreate` 在拿到克隆源后同步应用项目/自动化仓库 deploy key；`fillKeySelect` 对已有非空选择即使不在最新过滤列表中也会保留为选项，服务端仍会校验 key 名称。管理面 clone API 的 `project.auth` 复制补充了回归断言。
+- 验证：Go clone 测试通过；`dashboard-polarstar.mjs` 通过（克隆源含 deploy key 时回填并随请求提交 `auth.secretRef=ci-key`）；经 manager proxy 临时生成并删除 deploy key 验证节点写入链路正常，临时 key 已清理。
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-142655`（构建标识 `0e380c2c-clone-deploy-key`）；三个容器 `healthy`，管理面探测正常，线上 `polarstar-environments.js` 哈希一致。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-142655/`，250 `/root/lightstar-upgrade/20261217-142655/`（含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-141120`。
+
+### 11.95 2026-12-17 bootstrap 完成后保留 ~/.ssh 下的 deploy key
+
+- bootstrap 不再删除已安装的项目/自动化仓库 deploy key：项目 key 保留在登录用户 `~/.ssh/lightstar_deploy_key`，独立自动化仓库 key 保留在 `~/.ssh/lightstar_auto_deploy_key`（权限 0600、属主为登录用户）；`/var/lib/lightstar-bootstrap` 下的临时暂存副本仍会在退出时清理。首次启动与 rerun 行为一致。
+- 更新 `TestUserDataIncludesDeployKeyAndClone` 与 bootstrap 执行测试：断言清理列表包含暂存路径、不包含 `~/.ssh` 下的最终 key；同步更新 README、architecture、CLI、capability-gaps、product-roadmap 说明。cloud-init seed ISO 仍保留 deploy key 内容的安全提示保持不变。
+- 验证：`go test ./pkg/bootstrap -count=1` 通过。
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-144306`（构建标识 `0e380c2c-keep-deploy-key`）；三个容器 `healthy`，管理面探测正常。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-144306/`，250 `/root/lightstar-upgrade/20261217-144306/`（含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-142655`。
+
+### 11.96 2026-12-17 修正 root 用户 home 路径
+
+- root 的 home 是 `/root`，不在 `/home` 下；原先 bootstrap、环境默认仓库/自动化路径、rerun 配置、节点 Dashboard 的路径推导都假设 `/home/<user>`，root 用户会得到 `/home/root/...`。
+- 新增 `schema.UserHome(user)`：空用户回退 `ubuntu`，`root` 返回 `/root`，其余返回 `/home/<user>`；bootstrap（deploy key、known_hosts、默认仓库/自动化路径）、manager 创建环境默认路径、diagnostics rerun 默认路径和节点 Dashboard 派生路径统一使用该规则。
+- 验证：新增/更新 `TestUserHome`、`TestUserDataRootHome`、`TestEnvironmentBootstrapConfig` root 断言；相关 Go 套件与 `dashboard-tasks.mjs` 通过。
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-145525`（构建标识 `0e380c2c-root-home`）；三个容器 `healthy`，管理面探测正常，线上 `environmentspage.js` 哈希一致。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-145525/`，250 `/root/lightstar-upgrade/20261217-145525/`（含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-144306`。
+
+### 11.97 2026-12-17 修复 254 上 LightStar 与 PolarStar 无法同时登录
+
+- 根因：两个 dashboard 在同一主机不同端口上运行，cookie 不按端口隔离；两者都使用 `token`/`user` cookie，登录其中一个会覆盖另一个的会话，另一个随即变为未登录或会话无效。
+- 修复：按监听器命名 cookie。节点 LightStar 继续使用 `token`/`user`；PolarStar manager 使用 `polarstar_token`/`polarstar_user`。middleware 为 cluster listener 的请求注入 cookie scope，`GetUser`/`UpdateCookie`/`ClearSession` 按 scope 读写；PolarStar 登录页用户名回填读取 `polarstar_user`，节点页仍读取 `user`。两个 dashboard 的登录/退出互不影响。
+- 验证：新增 `TestNodeAndClusterSessionCookiesCoexist`（同一请求同时携带两个 cookie 时两侧均认证成功，交叉 cookie 被忽略）；调整 manager token/guest 测试；`go test ./pkg/http ./pkg/http/api ./pkg/schema ./pkg/bootstrap -count=1` 通过；254 的 `/ui/login` 实际返回节点 `token/user` 与 manager `polarstar_token/polarstar_user` 两类 cookie。
+- 254 的 `lightstar`/`polarstar` 与 250 的 `lightstar` 更新为 `lightstar:2.1.0-polarstar-20261217-152102`（构建标识 `0e380c2c-cookie-scope`）；容器 `healthy`，管理面探测正常。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-152102/`，250 `/root/lightstar-upgrade/20261217-152102/`（含 `ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-145525`。
+
+### 11.98 2026-12-17 更新 254，Codex-only harness、catalog Agent 认证与 Codex 模型后端
+
+- 254 的 `lightstar`/`polarstar` 更新为 `lightstar:2.1.0-polarstar-20261217-164817`（构建标识 `0e380c2c-codex-lb`）；本次只更新 254，250 未更新。
+- 默认 postCreate 在运行项目的 auto 脚本前尽力安装 Node.js 24 与 `@openai/codex`（仅安装 Codex，不再安装 `@deepseek-ai/dsh`）。`case` 阶段完成并执行 `post` 收尾后，用 `codex exec --dangerously-bypass-approvals-and-sandbox` 复核引导与测试日志，报告写到项目仓库 `.star/ai-report.md`；prompt 限定只分析和验证测试结论，失败只告警，不改变 `RESULT` 和退出码。
+- catalog 新增独立的加密 Agent 认证存储（`catalog.json` + `catalog.key`）与接口/CLI：`codex` 保存 `~/.codex/auth.json` 原文；`deepseek` 保存 API Key 并生成 `~/.codex/config.toml`（`deepseek-flash`，`base_url=https://api.deepseek.com/`）和 `~/.codex/models.json`；`codex-lb` 保存 token 并生成 `~/.codex/config.toml`（`model=gpt-6.3-astra`、`model_reasoning_effort=high`、`[model_providers.codex-lb]`、`base_url=http://codex.easystack.cn:2455/backend-api/codex`、`experimental_bearer_token`）。两种后端同时配置时 codex-lb 优先；认证在 bootstrap 的 clone/postCreate 前以 0600 写入客户机 `~/.codex`，集群环境创建时管理面 catalog 认证随节点创建请求下发。
+- API：`GET /api/v1/catalog/auth`、`PUT|DELETE /api/v1/catalog/auth/{codex,deepseek,codex-lb}`、`GET /api/v1/catalog/auth/export`（管理面 `/api/v1/catalog/auth*` 使用 `catalog:r`、`cluster:r/rw` 或 `admin`；节点使用 `secret:r/rw` 或 `admin`）。CLI：`starctl catalog auth show|set-codex|set-deepseek|set-codex-lb|clear`。
+- 验证：`go test ./pkg/bootstrap ./pkg/service ./pkg/schema ./cmd/starctl -count=1` 与相关 API 测试通过；新镜像内 `starctl` 含 `set-codex-lb`、`lightstar` 含 `model_reasoning_effort = "high"` 与 `gpt-6.3-astra`、不再含 `@deepseek-ai/dsh`；两个容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`0e380c2c-codex-lb`，`/api/v1/catalog/auth` 与 `/export` 均返回 401（路由存在）；polarstar 日志 `cluster probe node-250/node-254 recovered`，重启前后 `virsh list --all` 的 11 台客户机状态一致。254 两个 catalog 的 `codex`/`deepseek`/`codexLb` 目前均未配置。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-164817/`（compose/env/conf、容器与镜像 inspect、`virsh-before.txt`、`IMAGE`、`DEPLOY`、`ROLLBACK.txt`）；保留旧镜像 `lightstar:2.1.0-polarstar-20261217-152102`。
+
+### 11.99 2026-12-17 PolarStar Catalog 增加 Codex 认证配置
+
+- 问题：`/api/v1/catalog/auth*` 已经存在，但 PolarStar 的资源目录页只展示模板、镜像、部署密钥和任务，管理面没有配置 Codex 登录态、DeepSeek API Key 或 codex-lb token 的入口。
+- 修复：资源目录页新增 **Codex 认证** 页签（`#/catalog?tab=auth`），包含三张只写凭据卡片：Codex 登录态（粘贴或读取 `auth.json` 原文）、DeepSeek 后端 API Key、codex-lb 后端 token。保存时调用 `PUT /api/v1/catalog/auth/{codex,deepseek,codex-lb}`，清除前弹出确认框并调用对应 DELETE；状态只显示已配置/更新时间和只读提示，不回显凭据。页签对管理员、`cluster:rw` 写令牌和具备 `catalog:r`/`cluster:r` 的只读令牌可见；密码 guest 不显示；写操作仅 `cluster:rw`/管理员可用。DeepSeek 与 codex-lb 同时保存时以 codex-lb 为准，修改后需重新引导或重建环境生效。
+- 代码：新增 `pkg/http/static/js/api/catalogauthapi.js`、`pkg/http/static/js/widget/common/codexauthpanel.js`；`polarstar-catalog.js` 增加 `auth` 页签、管理面面板/表格切换和销毁清理；`permission.js` 增加 `canReadCodexAuth`/`canWriteCodexAuth`；中英文 i18n、`docs/dashboard*.md` 同步更新。
+- 验证：`node tests/dashboard-polarstar.mjs`（含 mock 的 `/api/v1/catalog/auth*` 保存/清除/Catalog 页签检查）通过，共 297 个 PASS；`go test ./pkg/http -run 'Static|UI|Page'` 通过；254 上新镜像内静态资源含 `codexauthpanel.js`/`catalogauthapi.js`，10010/10011 的 `/static/js/widget/common/codexauthpanel.js` 均 200，`/api/v1/catalog/auth` 仍 401（需认证），两容器 `healthy`，`/api/health` 返回 `2.1.0`/`0e380c2c-codex-auth-ui`，polarstar 探测 `node-250/node-254 recovered`，客户机状态与重启前一致。
+- 254 的 `lightstar`/`polarstar` 更新为 `lightstar:2.1.0-polarstar-20261217-170443`（构建标识 `0e380c2c-codex-auth-ui`）；备份与回滚 `/root/polarstar-deploy/20261217-170443/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-164817`。
+
+### 11.100 2026-12-17 Codex 认证改为单选并清理旧后端配置
+
+- 行为：Codex 登录态（`auth.json`）、DeepSeek 后端 API Key、codex-lb 后端 token 现在是互斥的三种认证方式。`CatalogAuths.SetCodex/SetDeepSeek/SetCodexLB` 在一次原子 catalog 写入中保留目标项并清空另外两项（写盘失败整体回滚）；`PUT` 任一认证接口同样清除另外两项，响应和 `export` 只包含当前选中项。`clear` 只清除当前项，不再存在多凭据优先级。
+- Dashboard：PolarStar **Catalog → Codex 认证** 页签改成单选 radio（Codex 登录态 / DeepSeek / codex-lb），只展示所选方式的表单；保存后其他状态徽标变为「未配置」，清除前仍有确认框。中英文 i18n 更新为单选说明。
+- Bootstrap：生成的 `~/.codex/config.toml` 带 `# Managed by LightStar bootstrap; do not edit.` 标记。每次引导先清理带标记的旧 `config.toml`/`models.json`；选择任一 Codex 认证方式时还会按旧版生成签名清理未标记的 DeepSeek/codex-lb 配置，切回 Codex 登录态后不会再残留旧 provider。用户自行创建且不带标记/生成签名的配置保持不变。
+- 验证：`go test ./pkg/bootstrap ./pkg/service ./pkg/schema ./pkg/http/api`（相关用例）与 `go build` 通过；`tests/dashboard-polarstar.mjs` 通过（299 PASS，含单选保存替换、状态徽标、清除确认、不回显密钥）；镜像内确认新面板含 `data-auth-method`，`lightstar` 含新配置标记。
+- 254 的 `lightstar`/`polarstar` 更新为 `lightstar:2.1.0-polarstar-20261217-172800`（构建标识 `0e380c2c-single-auth`）；两容器 `healthy`，`/api/health` 返回 `2.1.0` / `0e380c2c-single-auth`，`/static/js/widget/common/codexauthpanel.js` 含单选控件，`/api/v1/catalog/auth` 仍为 401（需认证），polarstar 探测 `node-250/node-254 recovered`，重启前后 `virsh list --all` 一致。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-172800/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-170443`。
+
+### 11.101 2026-12-17 暴露 Codex 后端服务器地址并支持自定义
+
+- 存储/API：catalog 的 DeepSeek 与 codex-lb 认证现在同时保存服务器 **base URL**。默认分别为 `https://api.deepseek.com/` 与 `http://codex.easystack.cn:2455/backend-api/codex`；`GET /api/v1/catalog/auth` 返回有效 `baseUrl`，`PUT /api/v1/catalog/auth/{deepseek,codex-lb}` 接受 `{"apiKey":"...","baseUrl":"..."}`，`/export` 也带所选后端的 base URL。`baseUrl` 为空时使用默认值；已配置时只提交 `baseUrl`（不重复提交 key）会保留原 key。base URL 校验为绝对 http(s) 地址，拒绝用户名密码、空白与控制字符。
+- Dashboard/CLI：PolarStar **Catalog → Codex 认证** 的 DeepSeek/codex-lb 表单新增服务器地址字段，默认值由状态接口预填并可修改；只改地址时凭据输入框可留空。`starctl catalog auth set-deepseek|set-codex-lb` 新增 `--base-url`（并支持 `DEEPSEEK_BASE_URL`/`CODEX_LB_BASE_URL`），`show` 增加 BASE URL 列。
+- Bootstrap：`bootstrap.Config` 新增 `DeepSeekBaseURL`/`CodexLBBaseURL`，首启、rerun、节点本地环境、PolarStar 集群环境下发与 diagnostics 全部透传；生成的 `~/.codex/config.toml` 使用自定义 `base_url`（缺省时用默认值）。
+- 验证：`go build ./pkg/... ./cmd/...` 与 `go test ./pkg/bootstrap ./pkg/service ./pkg/schema ./cmd/starctl -count=1`、相关 `pkg/http/api` 用例通过；`tests/dashboard-polarstar.mjs` 通过（300 PASS，新增默认地址预填、自定义地址保存、只改地址保留 key 的检查）。
+- 254 的 `lightstar`/`polarstar` 更新为 `lightstar:2.1.0-polarstar-20261217-173834`（构建标识 `0e380c2c-backend-url`）；两容器 `healthy`，`/api/health` 返回 `2.1.0` / `0e380c2c-backend-url`，静态面板含 `data-auth-base-url`，`/api/v1/catalog/auth` 仍为 401，探测 `node-250/node-254 recovered`，客户机状态未变；管理面 catalog 中已有 codex-lb 配置保留且未写入自定义 baseUrl，因此继续使用默认地址。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-173834/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-172800`。
+
+### 11.102 2026-12-17 Dashboard Codex 后端增加测试按钮
+
+- Dashboard：PolarStar **Catalog → Codex 认证** 的 DeepSeek / codex-lb 表单新增 **测试后端** 按钮（Codex 登录态不显示）。按钮用当前表单值发送最小 Responses API 探测：凭据留空用已保存 key，服务器地址留空用保存值/默认地址；不会保存或修改 catalog。成功在内联结果区显示 provider/model/baseUrl/latency，失败显示后端 HTTP 状态与错误消息；写权限会话可见，测试期间 Save/Clear/测试按钮禁用。
+- API：新增 `POST /api/v1/catalog/auth/deepseek/test`、`POST /api/v1/catalog/auth/codex-lb/test`，需要写入权限（节点 `secret:rw`，管理面 `cluster:rw`/admin）。请求体可选 `{"apiKey":"...","baseUrl":"..."}` 覆盖探测值；服务端向 `<baseUrl>/responses` 发送 `{"model":"deepseek-flash"|"gpt-6.3-astra","input":"Reply with exactly OK and nothing else.","stream":false}`，Bearer token 来自当前值/已保存值，30s 超时；成功返回 `{ok,provider,model,baseUrl,latencyMs}`，配置无效 422，后端失败 502，超时 504。
+- 代码：新增 `pkg/http/api/catalog_auth_probe.go`、`pkg/http/api/catalog_auth_probe_test.go`；`CatalogAuths.ResolveForTest` 支持只读解析覆盖值；`catalogauthapi.js`、`codexauthpanel.js`、中英文 i18n 更新。
+- 验证：Go 相关单测（含 fake Responses backend 校验请求路径 `/responses`、Bearer、model、stream=false、覆盖值不落盘、422/502/403）通过；`go build ./pkg/... ./cmd/...` 通过；`tests/dashboard-polarstar.mjs` 通过（304 PASS，覆盖测试按钮显隐、成功结果、失败错误、只保存不修改）。
+- 254 的 `lightstar`/`polarstar` 更新为 `lightstar:2.1.0-polarstar-20261217-191538`（构建标识 `0e380c2c-backend-test`）；两容器 `healthy`，`/api/health` 返回 `2.1.0`/`0e380c2c-backend-test`，面板静态资源含 `data-auth-test`，10010/10011 的测试路由在未认证时均 401（路由存在），探测 `node-250/node-254 recovered`，客户机状态未变。部署时管理面曾探测到 codex-lb `no_accounts`/503（上游账号不可用）；11.103 将探测请求改为流式后恢复正常。DeepSeek 需在表单填入 key 后测试。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-191538/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-173834`。
+
+### 11.103 2026-12-17 修复测试按钮对 codex-lb 的流式探测
+
+- 修因：codex-lb 的 `/responses` 要求 `stream:true`，11.102 的探测发出 `stream:false` 会得到 `400 Stream must be set to true`。现在探测请求使用 `{"model":...,"input":...,"stream":true}`，`Accept: text/event-stream`；HTTP 2xx 即判定成功且不读取完整 SSE 流，非 2xx 才读取有限错误体并解析 `error.message`。
+- 验证：DeepSeek 与 codex-lb 的真实 `/responses` 请求均返回 `200 text/event-stream` 和 `response.created`；隔离 `CODEX_HOME` 下用 Codex CLI 0.178 验证三种认证均可输出 `OK`——Codex 登录态（仅 `auth.json`）、DeepSeek（仅生成的 `config.toml`，无 `auth.json`）、codex-lb（仅生成的 `config.toml`，无 `auth.json`）。macOS 本机测 Codex HTTPS 时需 `SSL_CERT_FILE=/etc/ssl/cert.pem`，客户机 Linux 一般不需设置。
+- 自动测试：Go 相关测试与 `go build ./pkg/... ./cmd/...` 通过；`tests/dashboard-polarstar.mjs` 通过（304 PASS，覆盖测试按钮显隐、成功/失败提示、覆盖值不写入 catalog）。
+- 254 的 `lightstar`/`polarstar` 更新为 `lightstar:2.1.0-polarstar-20261217-191935`（构建标识 `0e380c2c-backend-test-stream`）；两容器 `healthy`，`/api/health` 返回 `2.1.0`/`0e380c2c-backend-test-stream`，10010/10011 的 DeepSeek/codex-lb 测试路由未认证均 401（路由存在），探测 `node-250/node-254 recovered`。部署窗口内新建的 `openlan-r3` 客户机由其他操作创建，未受影响或删除；此前客户机保持不变。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-191935/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-191538`。
+
+### 11.104 2026-12-17 Codex 认证说明去掉高亮
+
+- 变更：Catalog → Codex 认证页签顶部的单选/写入说明不再使用 `alert alert-info` 背景高亮，改为普通小号灰色说明文字；测试结果的成功/失败提示仍保留 alert 样式。
+- 验证：`tests/dashboard-polarstar.mjs` 通过（304 PASS）；254 静态资源确认说明为普通 `text-muted`，不再包含 `alert-info` 说明块。
+- 254 的 `lightstar`/`polarstar` 更新为 `lightstar:2.1.0-polarstar-20261217-192248`（构建标识 `0e380c2c-auth-note-plain`）；两容器 `healthy`，`/api/health` 返回 `2.1.0`/`0e380c2c-auth-note-plain`，探测 `node-250/node-254 recovered`。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-192248/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-191935`。
+
+### 11.105 2026-12-17 Codex 认证改为可同时配置、默认单选、模型/思考模式和 Codex API Key
+
+- 行为：Codex/DeepSeek/codex-lb 三个提供方可以同时保存，不再互相清除；catalog 新增 `active` 默认项。首次保存且无默认时自动选中；之后保存其他项不改变默认；清除非默认项不影响默认；清除默认项自动回退到另一个已配置提供方，全部清除后默认为空。`CatalogAuths.Load` 会把旧单配置 catalog 的已配置项归一化为默认项。
+- Codex 认证：新增 API Key 模式，生成 `~/.codex/auth.json`（`auth_mode=apikey`、`OPENAI_API_KEY`）和 `~/.codex/config.toml`（`model_provider=codex-api`、`requires_openai_auth=true`、可自定义 `base_url`），保留 auth.json 上传模式并支持在配置中设置模型/思考模式。API：`PUT /api/v1/catalog/auth/codex` 支持 `authMode=apikey|authjson`、`apiKey`/`content`、`baseUrl`、`model`、`reasoningEffort`；新增 `PUT /api/v1/catalog/auth/active`、`POST /api/v1/catalog/auth/codex/test`；候选测试请求和保存请求都会写入所选 `model` 与 `reasoning.effort`。
+- 模型/think：三个提供方都有可自定义模型输入 + 思考模式下拉（DeepSeek 建议 `low/high/max`，Codex/codex-lb 建议 `low/medium/high/xhigh/max/ultra`；服务端校验支持 `minimal/low/medium/high/xhigh/max/ultra`）。默认模型/思考模式：Codex gpt-6.3-astra/high、DeepSeek deepseek-flash/high、codex-lb gpt-6.3-astra/high；`base_url`、模型、思考模式留空时使用默认值，已配置提供方留空凭据可只更新设置并保留原 key。
+- Bootstrap：只安装 active 提供方的文件；DeepSeek/codex-lb/Codex 配置使用选定 model/think。新增 `.lightstar-auth.managed` 标记，切换到非 Codex 提供方时清理本功能写入的 auth.json；config.toml/models.json 仍按托管标记和旧签名清理。
+- Dashboard：三个卡片同时可见，顶部默认认证单选只允许已配置项、点选即保存；Codex 卡片支持 API Key/auth.json 切换和 auth.json 文件上传；每个卡片独立保存/清除/测试，显示模型、思考模式和服务器地址，测试结果按卡片显示；只读身份看到状态与设置摘要。CLI 增加 `--model`、`--reasoning-effort`、Codex `--auth-mode/--api-key`、`use` 命令。
+- 验证：Go 受影响包测试通过（service/bootstrap/schema/http/api/starctl，含 API 多配置/默认回退/Codex 双模式/模型/think/测试接口/集群下发）；`go build ./pkg/... ./cmd/...` 通过；Dashboard 浏览器测试 308 PASS。隔离 `CODEX_HOME` 下用 Codex CLI 0.178 验证 Codex API Key 模式（auth.json apikey + codex-api provider，真实 DeepSeek 端点）输出 OK，DeepSeek/codex-lb 也输出 OK；auth.json 模式配置的 model/think 已被 Codex 识别，但本机 ChatGPT 登录态 refresh token 已在多次测试中失效，未再完成新的真实请求（此前登录态已验证过 OK；重新 `codex login` 后可复测）。
+- 254 部署：`lightstar:2.1.0-polarstar-20261217-194638`（构建标识 `0e380c2c-auth-multi-default`）；两容器 `healthy`，`/api/health` 返回 `2.1.0`/`0e380c2c-auth-multi-default`；active/codex/deepseek/codex-lb 路由已注册（未认证返回 401，POST active 为 405），静态资源含 `data-auth-active` 等新控件，探测 `node-250/node-254 recovered`，客户机列表未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-194638/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-192248`。
+
+### 11.106 2026-12-17 Codex / DeepSeek / codex-lb 配置卡片边框调亮
+
+- 变更：Dashboard 的 Codex 认证三个配置卡片边框由通用 `--card-border`（`#2e2e2e`）改为稍亮的 `#4a4a4a`，仍使用 1px 边框；浏览器测试增加计算样式断言 `rgb(74, 74, 74)`。
+- 验证：`tests/dashboard-polarstar.mjs` 通过（308 PASS）。
+- 254 部署：`lightstar:2.1.0-polarstar-20261217-195623`（构建标识 `0e380c2c-auth-card-border`）；两容器 `healthy`，`/api/health` 返回 `2.1.0`/`0e380c2c-auth-card-border`，静态 `main.css` 已包含新边框规则，探测 `node-250/node-254 recovered`，客户机列表未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-195623/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-194638`。
+
+### 11.107 2026-12-17 汇总本地其他会话修改重新升级 254
+
+- 检查：工作区存在其他会话的未提交修改，运行时代码集中在 `pkg/`、`cmd/`、`dist/`、`docker/`、`go.mod`/`go.sum`/`vendor/`/`VERSION`。与 254 上次构建快照 `20261217-195623` 做 `rsync -nrc` 对比，除符号链接跳过提示外无文件差异，说明上次镜像已包含这些运行时修改。
+- 重新升级：仍按当前完整工作区重新同步运行时代码目录并重建镜像，避免遗漏后续变更。新镜像 `lightstar:2.1.0-polarstar-20261217-195907`（构建标识 `0e380c2c-all-local`）；两容器 `healthy`，`/api/health` 返回 `2.1.0`/`0e380c2c-all-local`，探测 `node-250/node-254 recovered`，客户机列表未变化，管理面 `catalog.json`/`catalog.key` 保持原样。
+- 未进入运行镜像：`docs/`、`tests/`、`python/`、README、根目录 `.patch`、Go 工具链压缩包、`.gomodcache/`；`docker/libvirtd.Dockerfile` 是独立 libvirtd 镜像构建文件，254 当前运行组合未使用该镜像，未另外构建。
+- 备份与回滚：254 `/root/polarstar-deploy/20261217-195907/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-195623`。

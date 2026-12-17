@@ -6,14 +6,15 @@
 #
 FROM debian:bookworm-slim
 
-# qemu-system-x86 runs the guests, qemu-utils provides qemu-img, which libvirt
-# shells out to when it creates or converts a volume.
+# Both host architectures run ARM64 guests. x86 hosts also run native x86 guests.
 RUN set -eu; \
+    set -- qemu-system-arm qemu-efi-aarch64; \
+    if [ "$(dpkg --print-architecture)" = amd64 ]; then set -- "$@" qemu-system-x86; fi; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
         libvirt-daemon-system \
         libvirt-clients \
-        qemu-system-x86 \
+        "$@" \
         qemu-utils \
         dnsmasq-base \
         iptables \

@@ -1,3 +1,4 @@
+import {architectureOptions} from "../../lib/architecture.js";
 import {Option} from "../option.js";
 import {FormModalWid} from "../form/formmodal.js";
 import {FormWizardWid} from "../form/formwizard.js";
@@ -97,6 +98,12 @@ export class InstanceCreateWid extends FormModalWid {
     }
 
     loading() {
+        this.view.find("[name=arch]").on("change", (event) => {
+            const arm = event.target.value === "aarch64";
+            const mode = this.view.find("[name=cpuMode]");
+            mode.prop("disabled", arm).toggleClass("d-none", arm);
+            this.view.find("[data-arm-cpu]").toggleClass("d-none", !arm);
+        });
         new FormWizardWid({
             id: this.id,
             default: '#head1',
@@ -167,6 +174,10 @@ export class InstanceCreateWid extends FormModalWid {
                         </div>
                     </div>
                     <div class="form-group">
+                        <label for="guestArch" class="col-form-label-sm">{{'arch' | i}}</label>
+                        <select class="select-lg" id="guestArch" name="arch">${architectureOptions}</select>
+                    </div>
+                    <div class="form-group">
                         <label for="family" class="col-form-label-sm">{{'operating system' | i}}</label>
                         <div class="input-group">
                             <select class="select-lg" id="family" name="family">
@@ -196,6 +207,7 @@ export class InstanceCreateWid extends FormModalWid {
                                 <option value="host-model">Default</option>
                                 <option value="host-passthrough" selected>Host passthrough</option>
                             </select>
+                            <span class="form-control form-control-sm d-none" data-arm-cpu>ARM64 · KVM / QEMU</span>
                             <select class="select-twice-md" id="cpu" name="cpu">
                                 <option value="1">1</option>
                                 <option value="2" selected>2</option>

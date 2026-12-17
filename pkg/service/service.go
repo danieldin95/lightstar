@@ -7,22 +7,24 @@ import (
 )
 
 type Service struct {
-	Users         *Users
-	Permission    *Permission
-	History       *History
-	Session       *Session
-	Tokens        *Tokens
-	Meta          *InstanceMetas
-	Images        *Images
-	Templates     *Templates
-	Secrets       *Secrets
-	Environments  *Environments
-	Cluster       *Cluster
-	ClusterEnvs   *ClusterEnvironments
-	ClusterOwners *ClusterOwners
-	Path          string
-	Done          chan bool
-	Ticker        *time.Ticker
+	Users           *Users
+	Permission      *Permission
+	History         *History
+	Session         *Session
+	Tokens          *Tokens
+	Meta            *InstanceMetas
+	Images          *Images
+	Templates       *Templates
+	Secrets         *Secrets
+	CatalogAuths    *CatalogAuths
+	Environments    *Environments
+	Cluster         *Cluster
+	ClusterEnvs     *ClusterEnvironments
+	ClusterNetworks *ClusterNetworks
+	ClusterOwners   *ClusterOwners
+	Path            string
+	Done            chan bool
+	Ticker          *time.Ticker
 }
 
 var SERVICE = Service{
@@ -55,6 +57,7 @@ var SERVICE = Service{
 	Secrets: &Secrets{
 		Items: make(map[string]*secretRecord, 16),
 	},
+	CatalogAuths: &CatalogAuths{},
 	Environments: &Environments{
 		Items: make(map[string]*schema.Environment, 16),
 	},
@@ -63,6 +66,9 @@ var SERVICE = Service{
 	},
 	ClusterEnvs: &ClusterEnvironments{
 		Items: make(map[string]*schema.ClusterEnvironmentRecord, 8),
+	},
+	ClusterNetworks: &ClusterNetworks{
+		Items: make(map[string]*schema.ClusterNetworkRecord, 8),
 	},
 	ClusterOwners: &ClusterOwners{
 		Items: make(map[string]ClusterOwnerRecord, 8),
@@ -122,6 +128,12 @@ func (s *Service) Load(path string) error {
 	if err := s.Secrets.Load(path+"/secrets.json", path+"/secret.key"); err != nil {
 		libstar.Error("Service.Load.Secrets %s", err)
 	}
+	if s.CatalogAuths == nil {
+		s.CatalogAuths = &CatalogAuths{}
+	}
+	if err := s.CatalogAuths.Load(path+"/catalog.json", path+"/catalog.key"); err != nil {
+		libstar.Error("Service.Load.CatalogAuths %s", err)
+	}
 	if s.Environments == nil {
 		s.Environments = &Environments{}
 	}
@@ -139,6 +151,12 @@ func (s *Service) Load(path string) error {
 	}
 	if err := s.ClusterEnvs.Load(path + "/cluster/environments.json"); err != nil {
 		libstar.Error("Service.Load.ClusterEnvs %s", err)
+	}
+	if s.ClusterNetworks == nil {
+		s.ClusterNetworks = &ClusterNetworks{}
+	}
+	if err := s.ClusterNetworks.Load(path + "/cluster/networks.json"); err != nil {
+		libstar.Error("Service.Load.ClusterNetworks %s", err)
 	}
 	if s.ClusterOwners == nil {
 		s.ClusterOwners = &ClusterOwners{}
@@ -192,6 +210,9 @@ func (s *Service) Flush() {
 	}
 	if s.ClusterEnvs != nil {
 		_ = s.ClusterEnvs.Save()
+	}
+	if s.ClusterNetworks != nil {
+		_ = s.ClusterNetworks.Save()
 	}
 	if s.ClusterOwners != nil {
 		_ = s.ClusterOwners.Save()

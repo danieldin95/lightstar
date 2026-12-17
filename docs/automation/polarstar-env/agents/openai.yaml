@@ -1,0 +1,4 @@
+interface:
+  display_name: "PolarStar ENV 自动化"
+  short_description: "用 PolarStar 托管环境执行项目自动化并核对用例结果"
+  default_prompt: "用 $polarstar-env 按当前项目的任务配置运行一次 ENV 自动化，汇报建机、引导和用例结果。"

@@ -43,12 +43,30 @@ Token 的签发与吊销也可以在 Dashboard 的 **用户 → 访问令牌** �
 ```bash
 starctl --url "$LS" --token "$TOKEN" image register ubuntu-24.04 \
   --datastore datastore@01 --file ubuntu-24.04-server-cloudimg-amd64.img \
-  --os-family ubuntu --user ubuntu
+  --arch x86_64 --os-family ubuntu --user ubuntu
 starctl --url "$LS" --token "$TOKEN" image list
 ```
 
 重复注册同名镜像返回 409；文件路径必须是数据存储内的相对路径；sha256 不匹配返回
 422 `checksum_mismatch`。
+
+注册、上传或下载时，用 `--arch` 标明镜像的 CPU 架构。省略时采用目标宿主机架构，
+旧版没有架构字段的镜像按 `x86_64` 处理。模板和项目环境继承镜像架构。
+在 x86 节点使用 ARM64 镜像时，须显式标明镜像架构。
+
+```bash
+starctl --url "$LS" --token "$TOKEN" image register ubuntu-arm64 \
+  --datastore datastore@01 --file ubuntu-arm64.img --arch arm64 --os-family ubuntu --user ubuntu
+```
+
+| 宿主机 | x86_64 镜像 | ARM64 镜像 |
+| --- | --- | --- |
+| x86_64 | KVM | QEMU TCG 软件模拟 |
+| ARM64 | 拒绝创建 | KVM |
+
+运行 ARM64 客户机需要 libvirt 所在机器提供 `qemu-system-aarch64` 和 ARM64 UEFI 固件。
+Debian 12 可安装 `qemu-system-arm` 和 `qemu-efi-aarch64`。如果使用宿主机的 libvirt，
+单独更新 LightStar 容器不会安装这些依赖。
 
 ### 1.3 建模板
 
@@ -147,6 +165,58 @@ starctl --url "$LS" --token "$TOKEN" environment wait app-env --timeout 300
 引导分阶段：`clone →（配置 project.auto 时）clone-auto → post-create → done`。`state=failed` 时日志里有 `git` 或
 `postCreate` 的原始输出；常见原因是 Deploy Key 未登记、仓库不可达、`postCreate`
 返回非零。引导日志来自客户机串口，不依赖 guest agent。
+
+默认 postCreate 在执行项目的 `.star/auto` 阶段脚本之前，会尽力运行官方安装脚本
+`curl -fsSL https://chatgpt.com/codex/install.sh | sh` 安装 `codex`（Codex CLI，
+写入登录用户的 `~/.local/bin/codex`，不再依赖 Node.js/npm）；任何失败只写告警、
+不改变引导结果；设置 `LIGHTSTAR_HARNESS_INSTALL=0` 可跳过。DeepSeek 与 codex-lb
+不单独安装 CLI，而是作为 Codex 的模型后端。自定义 `postCreate` 会取代默认 runner，
+因此不会自动执行这一步。
+
+引导脚本在 clone 与 postCreate 之前，会把 catalog 中当前默认（`active`）的 Agent 认证写入
+登录用户 home。Codex、DeepSeek、codex-lb 三个提供方可以同时保存凭据，但一次引导只安装
+默认提供方的文件。写出的内容可以是：
+
+- **Codex API Key 模式**：写入 `~/.codex/auth.json`（`auth_mode = "apikey"`、`OPENAI_API_KEY`）
+  和 `~/.codex/config.toml`（`model_provider = "codex-api"`、`requires_openai_auth = true`、
+  可自定义 `base_url`，默认 `https://api.openai.com/v1`，以及所选 `model` 和
+  `model_reasoning_effort`）；
+- **Codex auth.json 模式**：写入 `~/.codex/auth.json` 原文，并写入 `~/.codex/config.toml`
+  设置所选 `model` 和 `model_reasoning_effort`（保持默认 OpenAI provider 和该 auth.json）；
+- **DeepSeek 后端**：`model`/`model_reasoning_effort` 来自 catalog（默认
+  `deepseek-flash`/`high`），`[model_providers.deepseek]` 的 `base_url` 可自定义（默认
+  `https://api.deepseek.com/`）、`wire_api = "responses"`、`experimental_bearer_token`
+  为 API Key，并附带 `deepseek-flash`/`deepseek-v4-pro` 模型目录；
+- **codex-lb 后端**：`model`/`model_reasoning_effort` 来自 catalog（默认
+  `gpt-6.3-astra`/`high`），`[model_providers.codex-lb]`（`name = "openai"`、
+  `wire_api = "responses"`、`supports_websockets = true`、
+  `supports_standalone_web_search = true`、`requires_openai_auth = false`、`base_url`
+  默认 `http://codex.easystack.cn:2455/backend-api/codex`），`experimental_bearer_token`
+  为 Token。
+
+默认认证方式（`active`）保存在 catalog 中：首次保存且无默认时自动选中该提供方；之后
+保存其他提供方保持默认不变。清除默认项时自动回退到另一个已配置提供方，全部清除后默认
+才为空。用 `starctl catalog auth set-codex|set-deepseek|set-codex-lb` 保存设置，
+`starctl catalog auth use <provider>` 切换默认，`show` 查看配置/更新时间/模型/思考模式
+/服务器地址，`clear` 清除指定项但保留其他项。`set-codex --auth-mode apikey` 使用 API Key，
+`--auth-mode authjson`（默认）读取 `--file` 或 `~/.codex/auth.json`；三个提供方都支持
+`--model` 和 `--reasoning-effort`，DeepSeek/codex-lb 还支持 `--base-url` 及环境变量。
+API Key/服务器地址/模型/思考模式留空时使用后端的默认值；对已配置提供方省略凭据但修改
+其他设置时保留原凭据。
+
+文件权限均为 0600。bootstrap 只安装默认提供方的文件；切换提供方或清除认证时清理本功能
+写入的旧 `auth.json`（`.lightstar-auth.managed` 标记）、`config.toml` 和 `models.json`，
+用户自行创建且无标记的文件不受影响。节点本地环境读取节点 catalog；PolarStar 托管环境
+读取管理面 catalog，并在创建节点环境时把三个提供方的凭据/设置与默认项一起随请求下发，
+管理面未配置时回退到节点 catalog。
+
+默认 postCreate 在 `case` 阶段结束、`post` 收尾执行后，会用 `codex exec` 复核引导和
+测试日志，并把 Markdown 报告写到项目仓库的 `.star/ai-report.md`。默认认证为 Codex（API Key/auth.json）、DeepSeek 或 codex-lb 时，Codex 自动使用对应配置的模型和思考模式。Codex 以最高权限
+运行（`--dangerously-bypass-approvals-and-sandbox`），但 prompt 限定它只分析、核对和
+验证测试结论，不得修改源码、测试、日志或产物；报告给出 `AGREE`/`DISAGREE`/
+`UNCONFIRMED` 并引用证据。分析只在测试结束后启动，失败只告警，不改变 `RESULT` 和
+退出码；`prepare`/`build` 失败时不会分析。`LIGHTSTAR_ANALYZE=0` 可关闭，超时由
+`LIGHTSTAR_TIMEOUT_AI` 控制（默认 1800 秒），完整输出在 `$HOME/star-ai.log`。
 
 ### 2.4 清理
 

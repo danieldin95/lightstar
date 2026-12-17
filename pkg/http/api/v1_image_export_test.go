@@ -80,8 +80,8 @@ func TestImageExportFromGuest(t *testing.T) {
 	fakeV1Lookup(t, map[string]*compute.Domain{
 		"uuid-1": {Name: "golden-vm", UUID: "uuid-1"},
 	})
-	guestExportSource = func(*compute.Domain) (compute.DomainState, []compute.DiskXML, error) {
-		return compute.DOMAIN_SHUTOFF, []compute.DiskXML{
+	guestExportSource = func(*compute.Domain) (compute.DomainState, string, []compute.DiskXML, error) {
+		return compute.DOMAIN_SHUTOFF, "aarch64", []compute.DiskXML{
 			// A CD-ROM must be skipped even when it comes first in the XML.
 			{Type: "file", Device: "cdrom", Source: compute.DiskSourceXML{File: "/tmp/seed.iso"}, Target: compute.DiskTargetXML{Dev: "hdc"}},
 			exportDisk("vda", source),
@@ -109,6 +109,9 @@ func TestImageExportFromGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTarget := filepath.Join(root, "golden.qcow2")
+	if image.Arch != "aarch64" {
+		t.Fatalf("exported architecture = %q", image.Arch)
+	}
 	if copiedFrom != source || copiedTo != wantTarget {
 		t.Fatalf("copy = %q -> %q, want %q -> %q", copiedFrom, copiedTo, source, wantTarget)
 	}
@@ -133,8 +136,8 @@ func TestImageExportDefaultsNameToGuest(t *testing.T) {
 	fakeV1Lookup(t, map[string]*compute.Domain{
 		"uuid-1": {Name: "golden-vm", UUID: "uuid-1"},
 	})
-	guestExportSource = func(*compute.Domain) (compute.DomainState, []compute.DiskXML, error) {
-		return compute.DOMAIN_SHUTOFF, []compute.DiskXML{exportDisk("vda", source)}, nil
+	guestExportSource = func(*compute.Domain) (compute.DomainState, string, []compute.DiskXML, error) {
+		return compute.DOMAIN_SHUTOFF, "aarch64", []compute.DiskXML{exportDisk("vda", source)}, nil
 	}
 
 	w := httptest.NewRecorder()
@@ -164,8 +167,8 @@ func TestImageExportSelectsDisk(t *testing.T) {
 	fakeV1Lookup(t, map[string]*compute.Domain{
 		"uuid-1": {Name: "golden-vm", UUID: "uuid-1"},
 	})
-	guestExportSource = func(*compute.Domain) (compute.DomainState, []compute.DiskXML, error) {
-		return compute.DOMAIN_SHUTOFF, []compute.DiskXML{
+	guestExportSource = func(*compute.Domain) (compute.DomainState, string, []compute.DiskXML, error) {
+		return compute.DOMAIN_SHUTOFF, "aarch64", []compute.DiskXML{
 			exportDisk("vda", source),
 			exportDisk("vdb", other),
 		}, nil
@@ -200,8 +203,8 @@ func TestImageExportRefusesActiveGuest(t *testing.T) {
 	fakeV1Lookup(t, map[string]*compute.Domain{
 		"uuid-1": {Name: "golden-vm", UUID: "uuid-1"},
 	})
-	guestExportSource = func(*compute.Domain) (compute.DomainState, []compute.DiskXML, error) {
-		return compute.DOMAIN_RUNNING, []compute.DiskXML{exportDisk("vda", source)}, nil
+	guestExportSource = func(*compute.Domain) (compute.DomainState, string, []compute.DiskXML, error) {
+		return compute.DOMAIN_RUNNING, "aarch64", []compute.DiskXML{exportDisk("vda", source)}, nil
 	}
 	copied := false
 	copyGuestDisk = func(src, dst string) error {
@@ -229,8 +232,8 @@ func TestImageExportRejectsExistingNameAndFile(t *testing.T) {
 	fakeV1Lookup(t, map[string]*compute.Domain{
 		"uuid-1": {Name: "golden-vm", UUID: "uuid-1"},
 	})
-	guestExportSource = func(*compute.Domain) (compute.DomainState, []compute.DiskXML, error) {
-		return compute.DOMAIN_SHUTOFF, []compute.DiskXML{exportDisk("vda", source)}, nil
+	guestExportSource = func(*compute.Domain) (compute.DomainState, string, []compute.DiskXML, error) {
+		return compute.DOMAIN_SHUTOFF, "aarch64", []compute.DiskXML{exportDisk("vda", source)}, nil
 	}
 	copied := false
 	copyGuestDisk = func(src, dst string) error {
@@ -271,8 +274,8 @@ func TestImageExportCleansUpAfterFailure(t *testing.T) {
 	fakeV1Lookup(t, map[string]*compute.Domain{
 		"uuid-1": {Name: "golden-vm", UUID: "uuid-1"},
 	})
-	guestExportSource = func(*compute.Domain) (compute.DomainState, []compute.DiskXML, error) {
-		return compute.DOMAIN_SHUTOFF, []compute.DiskXML{exportDisk("vda", source)}, nil
+	guestExportSource = func(*compute.Domain) (compute.DomainState, string, []compute.DiskXML, error) {
+		return compute.DOMAIN_SHUTOFF, "aarch64", []compute.DiskXML{exportDisk("vda", source)}, nil
 	}
 	copyGuestDisk = func(src, dst string) error {
 		// A broken conversion must not leave a half-written image behind.
@@ -302,8 +305,8 @@ func TestImageExportRequiresBothScopes(t *testing.T) {
 	fakeV1Lookup(t, map[string]*compute.Domain{
 		"uuid-1": {Name: "golden-vm", UUID: "uuid-1"},
 	})
-	guestExportSource = func(*compute.Domain) (compute.DomainState, []compute.DiskXML, error) {
-		return compute.DOMAIN_SHUTOFF, []compute.DiskXML{exportDisk("vda", source)}, nil
+	guestExportSource = func(*compute.Domain) (compute.DomainState, string, []compute.DiskXML, error) {
+		return compute.DOMAIN_SHUTOFF, "aarch64", []compute.DiskXML{exportDisk("vda", source)}, nil
 	}
 
 	_, imageOnly, err := service.SERVICE.Tokens.Create("image-only", "admin",
@@ -357,8 +360,8 @@ func TestImageExportDeniesOtherOwner(t *testing.T) {
 	fakeV1Lookup(t, map[string]*compute.Domain{
 		"uuid-1": {Name: "golden-vm", UUID: "uuid-1"},
 	})
-	guestExportSource = func(*compute.Domain) (compute.DomainState, []compute.DiskXML, error) {
-		return compute.DOMAIN_SHUTOFF, []compute.DiskXML{exportDisk("vda", source)}, nil
+	guestExportSource = func(*compute.Domain) (compute.DomainState, string, []compute.DiskXML, error) {
+		return compute.DOMAIN_SHUTOFF, "aarch64", []compute.DiskXML{exportDisk("vda", source)}, nil
 	}
 	// bob is a guest and not the owner; sessions also need the admin role.
 	w := httptest.NewRecorder()

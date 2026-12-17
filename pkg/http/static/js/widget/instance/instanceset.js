@@ -10,6 +10,7 @@ export class InstanceSetWid extends FormModalWid {
         this.cpu = props.data.maxCpu || 0;
         this.mem = props.data.maxMem ?  props.data.maxMem / 1024 : 0;
         this.cpuMode = props.data.cpuMode || 'host-model';
+        this.arm = props.data.arch === "aarch64";
         this.render();
         this.loading();
     }
@@ -23,6 +24,9 @@ export class InstanceSetWid extends FormModalWid {
         }
         cpu.val(this.cpu).change();
         let cpuMode = this.view.find("select[name='cpuMode']");
+        if (this.arm) {
+            cpuMode.empty().append(new window.Option(this.cpuMode, this.cpuMode)).prop("disabled", true);
+        }
         cpuMode.val(this.cpuMode).change();
     }
 

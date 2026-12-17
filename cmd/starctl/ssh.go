@@ -36,6 +36,7 @@ func (c *commands) guestSSH(args []string) int {
 		Command       string `json:"command"`
 		DirectCommand string `json:"directCommand"`
 		ConfigSnippet string `json:"configSnippet"`
+		KnownHosts    string `json:"knownHosts"`
 		WebSSH        string `json:"webssh"`
 	}
 	if err := json.Unmarshal(raw, &info); err != nil {
@@ -62,7 +63,24 @@ func (c *commands) guestSSH(args []string) int {
 	if info.ConfigSnippet != "" {
 		fmt.Printf("config   %s\n", info.ConfigSnippet)
 	}
+	printKnownHosts(info.KnownHosts)
 	return 0
+}
+
+// printKnownHosts prints the known_hosts entries of an SSH bundle, one key per
+// line so the long public key lines stay copyable.
+func printKnownHosts(known string) {
+	known = strings.TrimSpace(known)
+	if known == "" {
+		return
+	}
+	for i, line := range strings.Split(known, "\n") {
+		if i == 0 {
+			fmt.Printf("known    %s\n", line)
+			continue
+		}
+		fmt.Printf("         %s\n", line)
+	}
 }
 
 // guestPortMap manages host-port forwards for one guest.

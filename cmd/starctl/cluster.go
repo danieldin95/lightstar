@@ -423,11 +423,11 @@ func (c *commands) clusterInstances(args []string) int {
 	list := schema.ListClusterInstance{}
 	return c.print(raw, &list, func() {
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "NODE\tNAME\tSTATE\tVCPU\tMEMORY\tOWNER")
+		fmt.Fprintln(w, "NODE\tNAME\tSTATE\tVCPU\tMEMORY\tOWNER\tARCH")
 		for _, item := range list.Items {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 				dash(item.Node), dash(item.Name), dash(item.State),
-				positiveOrDash(int(item.MaxCpu)), humanKiB(item.MaxMem), dash(item.Owner))
+				positiveOrDash(int(item.MaxCpu)), humanKiB(item.MaxMem), dash(item.Owner), dash(item.Arch))
 		}
 		_ = w.Flush()
 		// A partial answer is a normal outcome when a node is down, so make the
@@ -529,6 +529,7 @@ type clusterEnvironmentProject struct {
 
 // clusterEnvironmentMember is one placed member of a managed environment.
 type clusterEnvironmentMember struct {
+	IP           string `json:"ip"`
 	Name         string `json:"name"`
 	Node         string `json:"node"`
 	Template     string `json:"template"`
@@ -543,6 +544,12 @@ type clusterEnvironmentMember struct {
 // clusterEnvironmentItem is the managed record returned by
 // GET /api/v1/cluster/environments[/{name}] and by the aggregated list.
 type clusterEnvironmentItem struct {
+	Networks []struct {
+		Name   string `json:"name"`
+		Prefix string `json:"prefix"`
+		VNI    int    `json:"vni"`
+		MTU    int    `json:"mtu"`
+	} `json:"networks"`
 	Node         string                     `json:"node"`
 	Name         string                     `json:"name"`
 	Owner        string                     `json:"owner"`
@@ -599,6 +606,20 @@ func (c *commands) clusterEnvironmentCreate(args []string) int {
 	fs.SetOutput(os.Stderr)
 	name := fs.String("name", "", "environment name")
 	node := fs.String("node", "", "target node (default: manager placement)")
+	vxlan := fs.String("vxlan", "", "shared VXLAN subnet (IPv4 CIDR)")
+	var members []map[string]string
+	fs.Func("member", "member name[@node] (repeatable, replaces the implicit member)", func(value string) error {
+		name, node, explicit := strings.Cut(strings.TrimSpace(value), "@")
+		if name == "" || (explicit && (node == "" || strings.Contains(node, "@"))) {
+			return fmt.Errorf("expected name[@node]")
+		}
+		m := map[string]string{"name": name}
+		if explicit {
+			m["node"] = node
+		}
+		members = append(members, m)
+		return nil
+	})
 	templateName := fs.String("template", "", "guest template")
 	image := fs.String("image", "", "library image (legacy alternative to --template)")
 	clone := fs.String("clone", "", "clone mode: linked or full")
@@ -654,6 +675,12 @@ func (c *commands) clusterEnvironmentCreate(args []string) int {
 	body := map[string]interface{}{
 		"name":    strings.TrimSpace(*name),
 		"project": project,
+	}
+	if len(members) > 0 {
+		body["members"] = members
+	}
+	if prefix := strings.TrimSpace(*vxlan); prefix != "" {
+		body["networks"] = []map[string]string{{"name": "lab", "provider": "vxlan-mesh", "prefix": prefix}}
 	}
 	if strings.TrimSpace(*node) != "" {
 		body["node"] = strings.TrimSpace(*node)
@@ -826,10 +853,9 @@ func (c *commands) clusterEnvironmentClone(args []string) int {
 
 // ------------------------------------------------------------------ render --
 
-// environmentNode prefers the manager-placed node and falls back to the member
-// nodes so the table never shows an empty node for a managed record.
+// environmentNode includes all participating nodes for a multi-node environment.
 func environmentNode(item clusterEnvironmentItem) string {
-	if item.Node != "" {
+	if len(item.Networks) == 0 && item.Node != "" {
 		return item.Node
 	}
 	nodes := make([]string, 0, len(item.Members))
@@ -928,17 +954,20 @@ func (c *commands) renderClusterEnvironment(item clusterEnvironmentItem) {
 		fmt.Printf("error        %s\n", item.Error)
 	}
 	fmt.Printf("created      %s\n", dash(item.CreatedAt))
+	for _, n := range item.Networks {
+		fmt.Printf("network      %s  %s  VNI %d  MTU %d\n", n.Name, n.Prefix, n.VNI, n.MTU)
+	}
 	if len(item.Members) == 0 {
 		return
 	}
 	fmt.Println()
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "MEMBER\tNODE\tTEMPLATE\tSTATE\tINSTANCE")
+	fmt.Fprintln(w, "MEMBER\tNODE\tTEMPLATE\tSTATE\tINSTANCE\tPRIVATE-IP")
 	for _, member := range item.Members {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
 			dash(member.Name), dash(member.Node),
 			dash(firstNonEmpty(member.Template, member.Image)),
-			dash(member.State), dash(environmentMemberInstance(member)))
+			dash(member.State), dash(environmentMemberInstance(member)), dash(member.IP))
 	}
 	_ = w.Flush()
 	for _, member := range item.Members {
@@ -1087,6 +1116,7 @@ func (c *commands) renderInstance(item schema.ClusterInstance) {
 	fmt.Printf("uuid         %s\n", dash(item.UUID))
 	fmt.Printf("name         %s\n", dash(item.Name))
 	fmt.Printf("state        %s\n", dash(item.State))
+	fmt.Printf("arch         %s\n", dash(item.Arch))
 	fmt.Printf("vcpu         %s\n", positiveOrDash(int(item.MaxCpu)))
 	fmt.Printf("memory       %s\n", humanKiB(item.MaxMem))
 	fmt.Printf("family       %s\n", dash(item.Family))
@@ -1126,6 +1156,7 @@ func (c *commands) renderFacts(facts schema.NodeFacts) {
 	fmt.Printf("collected     %s\n", dash(facts.CollectedAt))
 	fmt.Printf("version       %s\n", versionString(facts.Version))
 	fmt.Printf("capabilities  %s\n", joinOrDash(facts.Capabilities))
+	fmt.Printf("arch          %s\n", dash(facts.CPU.Arch))
 	fmt.Printf("cpu           %d sockets, %d cores, load %.2f, util %.1f%%\n",
 		facts.CPU.Sockets, facts.CPU.Cores, facts.CPU.Load1, facts.CPU.UtilPercent)
 	fmt.Printf("memory        %d MiB total, %d MiB free\n", facts.Memory.TotalMiB, facts.Memory.FreeMiB)

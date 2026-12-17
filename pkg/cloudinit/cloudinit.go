@@ -14,10 +14,11 @@ import (
 
 // Config is the rendered first-boot configuration.
 type Config struct {
-	Hostname string
-	User     string
-	SSHKeys  []string
-	UserData string
+	NetworkConfig []byte
+	Hostname      string
+	User          string
+	SSHKeys       []string
+	UserData      string
 }
 
 func (c *Config) normalize() {
@@ -86,6 +87,19 @@ func RenderUserData(cfg Config) (string, error) {
 	return "#cloud-config\n" + string(out), nil
 }
 
+// EnvironmentNetwork renders NoCloud network-config v2. No gateway or
+// nameservers are installed on the private segment.
+func EnvironmentNetwork(management, overlay, address string, mtu int) ([]byte, error) {
+	return yaml.Marshal(map[string]any{
+		"version": 2,
+		"ethernets": map[string]any{
+			"management": map[string]any{"match": map[string]string{"macaddress": management}, "dhcp4": true},
+			"overlay": map[string]any{"match": map[string]string{"macaddress": overlay}, "dhcp4": false,
+				"addresses": []string{address}, "mtu": mtu},
+		},
+	})
+}
+
 // RenderMetaData builds the NoCloud meta-data document.
 func RenderMetaData(cfg Config) string {
 	cfg.normalize()
@@ -143,6 +157,12 @@ func WriteSeed(cfg Config, dir string) (string, error) {
 	output := filepath.Join(dir, "seed.iso")
 	_ = os.Remove(output)
 	name, args := seedArgs(tool, output)
+	if len(cfg.NetworkConfig) > 0 {
+		if err := os.WriteFile(filepath.Join(work, "network-config"), cfg.NetworkConfig, 0600); err != nil {
+			return "", err
+		}
+		args = append(args, "network-config")
+	}
 	cmd := runCmd(name, args...)
 	cmd.Dir = work
 	if out, err := cmd.CombinedOutput(); err != nil {

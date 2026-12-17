@@ -52,13 +52,15 @@ Commands:
         --disk <size>            disk size (default 1GiB, bare numbers in GiB, 0 for none)
         --datastore <alias>      datastore (default datastore@01)
         --family <name>          linux, windows or other (default linux)
+        --arch <arch>            x86_64 or aarch64 (default: template or host)
         --cpu-mode <mode>        host-passthrough or host-model
         --start                  boot it right after create
         --iso <store:/file>      attach installation media
         --disk-source <path>     use a backing image instead of a blank disk
         --bridge <name>          attach an interface at creation
         --template <name>        create from a registered template (API v1)
-        --clone <linked|full>    clone mode with --template (default linked)
+        --image <name>           create from a registered image (API v1)
+        --clone <linked|full>    clone mode with --template or --image (default linked)
         --label <k=v>            instance label (repeatable, API v1)
         --ssh-key <path|key>     inject an SSH public key via cloud-init (repeatable)
         --cloud-user <name>      cloud-init login user (default from template/image)
@@ -138,13 +140,13 @@ Commands:
   token whoami                   show the scopes and expiry of the current token
   token delete <id>              revoke an API token
 
-  image register <name> --datastore <ds> --file <file> [--os-family <f>] [--user <u>]
+  image register <name> --datastore <ds> --file <file> [--arch <arch>] [--os-family <f>] [--user <u>]
                                  register an existing datastore file as an image
   image upload <name> --datastore <ds> --local <path> [--file <ds-name>]
-        [--os-family <f>] [--user <u>] [--sha256 <sum>]
+        [--arch <arch>] [--os-family <f>] [--user <u>] [--sha256 <sum>]
                                  stream a local file into the datastore and register it
   image download <name> --url <url> --datastore <ds> [--file <ds-name>]
-        [--sha256 <sum>] [--os-family <f>] [--user <u>] [--wait] [--timeout <s>]
+        [--sha256 <sum>] [--arch <arch>] [--os-family <f>] [--user <u>] [--wait] [--timeout <s>]
                                  download a remote image in the background
   image preflight --url <url>    check that a remote image URL is reachable
   image export <name> --guest <id|name> [--datastore <ds>] [--file <file>]
@@ -160,6 +162,17 @@ Commands:
   secret create <name>           generate an SSH deploy key for git projects
   secret list                    list deploy keys
   secret delete <name> [--force] delete a deploy key
+  catalog auth show              show codex/deepseek/codex-lb auth stored in the catalog
+  catalog auth set-codex [--file <path>]
+                                 store Codex ~/.codex/auth.json (default path) in the catalog
+  catalog auth set-deepseek [--api-key <key> | --file <path>] [--base-url <url>]
+                                 store the DeepSeek API key (or DEEPSEEK_API_KEY) and optional server URL
+                                 (default: https://api.deepseek.com/; env DEEPSEEK_BASE_URL)
+  catalog auth set-codex-lb [--api-key <key> | --file <path>] [--base-url <url>]
+                                 store the codex-lb token (or CODEX_LB_TOKEN) and optional server URL
+                                 (default: http://codex.easystack.cn:2455/backend-api/codex; env CODEX_LB_BASE_URL)
+  catalog auth clear <codex|deepseek|codex-lb>
+                                 remove one catalog auth entry; the selected credential syncs before bootstrap
   environment create <name> --template <template> --project-url <url>
         [--ref <ref>] [--secret <deploy-key>] [--ssh-key <path|key>]
         [--path <guest-path>] [--post-create <cmd>] [--wait]
@@ -216,6 +229,7 @@ Commands:
   cluster environments [--node <name>] [--limit N] [--offset N]
                                  aggregated automation environments across nodes
   cluster environment create --name <n> --template <t> --project-url <url>
+        [--member <name[@node]> ...] [--vxlan <IPv4-CIDR>]
         [--node <name>] [--image <img>] [--clone linked|full]
         [--project-ref <ref>] [--project-path <path>]
         [--post-create <cmd>] [--secret <deploy-key>]
@@ -335,6 +349,8 @@ func run(args []string) int {
 		return cmd.task(rest[1:])
 	case "secret":
 		return cmd.secret(rest[1:])
+	case "catalog":
+		return cmd.catalog(rest[1:])
 	case "environment":
 		return cmd.environment(rest[1:])
 	case "cluster":
@@ -471,9 +487,9 @@ func (c *commands) guestList() int {
 	l := list{}
 	return c.print(raw, &l, func() {
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "UUID\tNAME\tSTATE\tVCPU\tMEMORY")
+		fmt.Fprintln(w, "UUID\tNAME\tSTATE\tVCPU\tMEMORY\tARCH")
 		for _, g := range l.Items {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", g.UUID, g.Name, g.State, g.MaxCpu, humanKiB(g.MaxMem))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", g.UUID, g.Name, g.State, g.MaxCpu, humanKiB(g.MaxMem), dash(g.Arch))
 		}
 		_ = w.Flush()
 	})
@@ -493,6 +509,7 @@ func (c *commands) guestShow(id string) int {
 		fmt.Printf("uuid     %s\n", g.UUID)
 		fmt.Printf("name     %s\n", g.Name)
 		fmt.Printf("state    %s\n", g.State)
+		fmt.Printf("arch     %s\n", dash(g.Arch))
 		fmt.Printf("vcpu     %d\n", g.MaxCpu)
 		fmt.Printf("memory   %s\n", humanKiB(g.MaxMem))
 	})
@@ -510,12 +527,14 @@ func (c *commands) guestCreate(args []string) int {
 	disk := fs.String("disk", "1", "")
 	store := fs.String("datastore", env("LIGHTSTAR_STORE", "datastore@01"), "")
 	family := fs.String("family", "linux", "")
+	arch := fs.String("arch", "", "x86_64 or aarch64")
 	cpuMode := fs.String("cpu-mode", "host-passthrough", "")
 	boot := fs.Bool("start", false, "")
 	iso := fs.String("iso", "", "")
 	diskSource := fs.String("disk-source", "", "")
 	bridge := fs.String("bridge", "", "")
 	template := fs.String("template", "", "")
+	image := fs.String("image", "", "")
 	clone := fs.String("clone", "linked", "")
 	wait := fs.Bool("wait", false, "")
 	cloudUser := fs.String("cloud-user", "", "")
@@ -549,6 +568,7 @@ func (c *commands) guestCreate(args []string) int {
 	body := guestCreate{
 		Name:      name,
 		Family:    *family,
+		Arch:      *arch,
 		DataStore: *store,
 		CpuMode:   *cpuMode,
 		MaxCpu:    *cpu,
@@ -571,14 +591,18 @@ func (c *commands) guestCreate(args []string) int {
 		}
 		body.CloudInit = initCfg
 	}
-	if *template != "" {
-		// Template creation and labels live on the v1 automation API, which
-		// also keeps the legacy response contract for everything else.
+	if *template != "" || *image != "" {
+		if *image != "" && (*template != "" || *diskSource != "" || *iso != "") {
+			return c.missing("--image cannot be combined with --template, --disk-source or --iso")
+		}
 		body.Template = *template
+		body.Image = *image
 		body.Clone = *clone
 		body.Labels = labels
 		body.Disks = nil
-		body.Interfaces = nil
+		if *bridge != "" {
+			body.Interfaces = []schema.Interface{{Source: *bridge}}
+		}
 		apiPath = "/api/v1/instance"
 	} else {
 		if *iso != "" {

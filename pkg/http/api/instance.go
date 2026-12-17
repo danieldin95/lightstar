@@ -51,53 +51,19 @@ type diskSeq struct {
 	VdId uint8
 }
 
-func NewCdXML(file, family string, seq *diskSeq) compute.DiskXML {
+// Optical media, including the NoCloud seed, share the same target sequence.
+func (seq *diskSeq) cdrom(source compute.DiskSourceXML, bus string) compute.DiskXML {
 	seq.HdId++
+	kind := "file"
+	if source.Device != "" {
+		kind = "block"
+	}
 	return compute.DiskXML{
-		Type:   "block",
-		Device: "cdrom",
-		Driver: compute.DiskDriverXML{
-			Name: "qemu",
-			Type: "raw",
-		},
-		Source: compute.DiskSourceXML{
-			Device: file,
-		},
-		Target: compute.DiskTargetXML{
-			Bus: "ide",
-			Dev: compute.DISK.Slot2Dev("ide", seq.HdId),
-		},
+		Type: kind, Device: "cdrom",
+		Driver: compute.DiskDriverXML{Name: "qemu", Type: "raw"},
+		Source: source,
+		Target: compute.DiskTargetXML{Bus: bus, Dev: compute.DISK.Slot2Dev(bus, seq.HdId)},
 	}
-}
-
-func NewIsoXML(file, family string, seq *diskSeq) compute.DiskXML {
-	xml := compute.DiskXML{
-		Type:   "file",
-		Device: "disk",
-		Driver: compute.DiskDriverXML{
-			Type: "raw",
-			Name: "qemu",
-		},
-		Source: compute.DiskSourceXML{
-			File: file,
-		},
-	}
-	name := strings.ToUpper(file)
-	xml.Device = "cdrom"
-	if family == "linux" && !strings.HasSuffix(name, ".ISO") {
-		seq.VdId++
-		xml.Target = compute.DiskTargetXML{
-			Bus: "virtio",
-			Dev: compute.DISK.Slot2Dev("virtio", seq.VdId),
-		}
-	} else {
-		seq.HdId++
-		xml.Target = compute.DiskTargetXML{
-			Bus: "ide",
-			Dev: compute.DISK.Slot2Dev("ide", seq.HdId),
-		}
-	}
-	return xml
 }
 
 func NewDiskXML(format, file, bus string, seq *diskSeq) compute.DiskXML {
@@ -151,7 +117,7 @@ func diskSizeBytes(disk *schema.Disk) uint64 {
 	return libstar.ToBytes(disk.Size, disk.SizeUnit)
 }
 
-func NewFileXML(disk *schema.Disk, dir, family string, seq *diskSeq, created *[]string) (compute.DiskXML, error) {
+func NewFileXML(disk *schema.Disk, dir, bus string, seq *diskSeq, created *[]string) (compute.DiskXML, error) {
 	name := compute.DISK.Slot2Name(seq.VdId)
 	var file string
 	var err error
@@ -187,56 +153,47 @@ func NewFileXML(disk *schema.Disk, dir, family string, seq *diskSeq, created *[]
 			}
 		}
 	}
-	bus := "ide"
-	if family == "linux" {
-		bus = "virtio"
-	}
 	return NewDiskXML("qcow2", file, bus, seq), nil
 }
 
 func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (compute.DomainXML, error) {
+	if err := prepareGuestPlatform(conf, currentHostArch()); err != nil {
+		return compute.DomainXML{}, err
+	}
+	return buildInstanceXML(conf, guestDir, created)
+}
+
+func buildInstanceXML(conf *schema.Instance, guestDir string, created *[]string) (compute.DomainXML, error) {
+	arm := conf.Arch == schema.ArchARM
 	dom := compute.DomainXML{
-		Type: "kvm",
+		Type: conf.Type,
 		Name: conf.Name,
 		UUID: libstar.GenUUID(),
 		Devices: compute.DevicesXML{
-			Disks:       make([]compute.DiskXML, 0, 2),
-			Graphics:    make([]compute.GraphicsXML, 2), // vnc/spice
-			Interfaces:  make([]compute.InterfaceXML, 0, 1),
-			Controllers: make([]compute.ControllerXML, 4),
-			Inputs:      make([]compute.InputDeviceXML, 1), // <input type="tablet" bus="usb"/>
+			Disks:      make([]compute.DiskXML, 0, 2),
+			Graphics:   make([]compute.GraphicsXML, 1),
+			Interfaces: make([]compute.InterfaceXML, 0, 1),
+			Inputs:     make([]compute.InputDeviceXML, 1), // <input type="tablet" bus="usb"/>
 		},
 		OS: compute.OSXML{
 			Type: compute.OSTypeXML{
 				Arch:  conf.Arch,
 				Value: "hvm",
 			},
-			Boot: make([]compute.OSBootXML, 3),
 			BootMenu: compute.OSBootMenuXML{
 				Enable: "yes",
 			},
 		},
 	}
-	if dom.OS.Type.Arch == "" {
-		dom.OS.Type.Arch = "x86_64" // i386
-	}
-	// boot sequence.
 	if conf.Boots == "" {
 		conf.Boots = "hd,cdrom,network"
 	}
-	for i, v := range strings.Split(conf.Boots, ",") {
-		if i < 3 {
-			dom.OS.Boot[i] = compute.OSBootXML{
-				Dev: v,
-			}
+	for _, dev := range strings.Split(conf.Boots, ",") {
+		if dev = strings.TrimSpace(dev); dev != "" && len(dom.OS.Boot) < 3 {
+			dom.OS.Boot = append(dom.OS.Boot, compute.OSBootXML{Dev: dev})
 		}
 	}
-	// features
-	dom.Features = compute.FeaturesXML{
-		Apic: &compute.APICXML{},
-		Acpi: &compute.ACPIXML{},
-		Pae:  &compute.PaeXML{},
-	}
+	dom.Features.Acpi = &compute.ACPIXML{}
 	// cpu and memory. A domain without <cpu> gets QEMU's default qemu64 model,
 	// which lacks the x86-64-v2 baseline required by EL9 userspace: glibc
 	// aborts init with "CPU does not support x86-64-v2" and the kernel panics
@@ -272,49 +229,38 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 		AutoPort: "yes",
 		Password: pass,
 	}
-	dom.Devices.Graphics[1] = compute.GraphicsXML{
-		Type:     "spice",
-		Listen:   "0.0.0.0",
-		Port:     "-1",
-		AutoPort: "yes",
-		Password: pass,
-	}
-	// controllers
-	dom.Devices.Controllers[0] = compute.ControllerXML{
-		Type:  "pci",
-		Index: "0",
-		Model: "pci-root",
-	}
-	for i := 1; i < len(dom.Devices.Controllers); i++ {
-		dom.Devices.Controllers[i] = compute.ControllerXML{
-			Type:  "pci",
-			Index: strconv.Itoa(i),
-			Model: "pci-bridge",
+	diskBus, cdBus := "ide", "ide"
+	if arm {
+		configureARMDevices(&dom)
+		diskBus, cdBus = "virtio", "scsi"
+	} else {
+		configurePCDevices(&dom, pass)
+		if conf.Family == "linux" {
+			diskBus = "virtio"
 		}
 	}
-	//
-	dom.Devices.Controllers = append(dom.Devices.Controllers, compute.ControllerXML{
-		Type:  "virtio-serial",
-		Index: "0",
-	})
+	dom.Devices.Controllers = append(dom.Devices.Controllers, compute.ControllerXML{Type: "virtio-serial", Index: "0"})
 	// disks
 	seq := &diskSeq{}
 	for _, disk := range conf.Disks {
 		file := disk.Source
 		obj := compute.DiskXML{}
 		if strings.HasPrefix(file, "/dev") {
-			obj = NewCdXML(file, conf.Family, seq)
+			obj = seq.cdrom(compute.DiskSourceXML{Device: file}, cdBus)
 		} else if strings.HasSuffix(file, ".iso") || strings.HasSuffix(file, ".ISO") {
 			source, err := datastoreImage(file)
 			if err != nil {
 				return dom, err
 			}
-			obj = NewIsoXML(source, conf.Family, seq)
+			obj = seq.cdrom(compute.DiskSourceXML{File: source}, cdBus)
 		} else {
 			var err error
-			if obj, err = NewFileXML(&disk, guestDir, conf.Family, seq, created); err != nil {
+			if obj, err = NewFileXML(&disk, guestDir, diskBus, seq, created); err != nil {
 				return dom, err
 			}
+		}
+		if arm {
+			obj.Address = nil // libvirt assigns PCIe addresses on virt machines.
 		}
 		dom.Devices.Disks = append(dom.Devices.Disks, obj)
 	}
@@ -322,10 +268,11 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 	// cloud-init NoCloud seed (SSH keys and first-boot configuration).
 	if conf.CloudInit != nil {
 		initCfg := cloudinit.Config{
-			Hostname: conf.CloudInit.Hostname,
-			User:     conf.CloudInit.User,
-			SSHKeys:  conf.CloudInit.SSHKeys,
-			UserData: conf.CloudInit.UserData,
+			NetworkConfig: conf.CloudInit.NetworkConfig,
+			Hostname:      conf.CloudInit.Hostname,
+			User:          conf.CloudInit.User,
+			SSHKeys:       conf.CloudInit.SSHKeys,
+			UserData:      conf.CloudInit.UserData,
 		}
 		if initCfg.Hostname == "" {
 			initCfg.Hostname = conf.Name
@@ -343,14 +290,7 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 		if conf.CloudInit.SeedIso == "" {
 			*created = append(*created, seedPath)
 		}
-		seq.HdId++
-		dom.Devices.Disks = append(dom.Devices.Disks, compute.DiskXML{
-			Type:   "file",
-			Device: "cdrom",
-			Driver: compute.DiskDriverXML{Name: "qemu", Type: "raw"},
-			Source: compute.DiskSourceXML{File: seedPath},
-			Target: compute.DiskTargetXML{Bus: "ide", Dev: compute.DISK.Slot2Dev("ide", seq.HdId)},
-		})
+		dom.Devices.Disks = append(dom.Devices.Disks, seq.cdrom(compute.DiskSourceXML{File: seedPath}, cdBus))
 	}
 
 	// interfaces
@@ -359,19 +299,13 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 		source := inf.Source
 		br, _ := network.BRIDGE.Get(source)
 		obj := Interface2XML(source, "virtio", seq, br.Type, "", "")
-		switch conf.Family {
-		case "linux":
-			obj.Model = &compute.InterfaceModelXML{
-				Type: "virtio",
-			}
-		case "windows":
-			obj.Model = &compute.InterfaceModelXML{
-				Type: "rtl8139", //e1000,rtl8139
-			}
-		default:
-			obj.Model = &compute.InterfaceModelXML{
-				Type: "rtl8139",
-			}
+		if conf.CloudInit != nil && len(conf.CloudInit.NetworkConfig) != 0 {
+			obj.Mac.Address = inf.Address
+		}
+		if arm {
+			obj.Address, obj.Driver = nil, nil
+		} else if conf.Family != "linux" {
+			obj.Model.Type = "rtl8139"
 		}
 		dom.Devices.Interfaces = append(dom.Devices.Interfaces, *obj)
 	}
@@ -380,34 +314,6 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 		Type: "tablet",
 		Bus:  "usb",
 	}
-	// sound
-	dom.Devices.Sound = compute.SoundDeviceXML{
-		Model: "ich6",
-	}
-	// video
-	dom.Devices.Video = compute.VideoDeviceXML{
-		Model: compute.VideoModelXML{
-			Type: "qxl",
-		},
-	}
-	// channel
-	dom.Devices.Channels = append(dom.Devices.Channels, compute.ChannelDeviceXML{
-		Type: "spicevmc",
-		Target: compute.ChannelTargetXML{
-			Type: "virtio",
-			Name: "com.redhat.spice.0",
-		},
-	})
-	dom.Devices.Channels = append(dom.Devices.Channels, compute.ChannelDeviceXML{
-		Type: "spiceport",
-		Source: compute.ChannelSourceXML{
-			Channel: "org.spice-space.webdav.0",
-		},
-		Target: compute.ChannelTargetXML{
-			Type: "virtio",
-			Name: "org.spice-space.webdav.0",
-		},
-	})
 	// qemu-guest-agent powers IP discovery and graceful shutdown.
 	dom.Devices.Channels = append(dom.Devices.Channels, compute.ChannelDeviceXML{
 		Type:   "unix",
@@ -431,6 +337,56 @@ func Instance2XML(conf *schema.Instance, guestDir string, created *[]string) (co
 		*created = append(*created, path)
 	}
 	return dom, nil
+}
+
+func configureARMDevices(dom *compute.DomainXML) {
+	dom.OS.Type.Machine = "virt"
+	dom.OS.Firmware = "efi"
+	if dom.Type == "qemu" {
+		// TCG cannot pass through an x86 CPU to an AArch64 guest.
+		dom.CPU = compute.CPUXML{Mode: "custom", Match: "exact", Check: "none", Model: "cortex-a72"}
+		dom.Features.GIC = &compute.GICXML{Version: "3"}
+	}
+	dom.Devices.Controllers = []compute.ControllerXML{
+		{Type: "scsi", Model: "virtio-scsi", Index: "0"},
+		{Type: "usb", Model: "qemu-xhci", Index: "0"},
+	}
+	dom.Devices.Inputs = append(dom.Devices.Inputs, compute.InputDeviceXML{Type: "keyboard", Bus: "usb"})
+	dom.Devices.Video.Model.Type = "virtio"
+}
+
+func configurePCDevices(dom *compute.DomainXML, pass string) {
+	dom.Features.Apic = &compute.APICXML{}
+	dom.Features.Pae = &compute.PaeXML{}
+	dom.Devices.Graphics = append(dom.Devices.Graphics, compute.GraphicsXML{
+		Type: "spice", Listen: "0.0.0.0", Port: "-1", AutoPort: "yes", Password: pass,
+	})
+	dom.Devices.Controllers = []compute.ControllerXML{{Type: "pci", Index: "0", Model: "pci-root"}}
+	for i := 1; i <= 3; i++ {
+		dom.Devices.Controllers = append(dom.Devices.Controllers, compute.ControllerXML{
+			Type: "pci", Index: strconv.Itoa(i), Model: "pci-bridge",
+		})
+	}
+	dom.Devices.Sound = &compute.SoundDeviceXML{Model: "ich6"}
+	dom.Devices.Video.Model.Type = "qxl"
+	// channel
+	dom.Devices.Channels = append(dom.Devices.Channels, compute.ChannelDeviceXML{
+		Type: "spicevmc",
+		Target: compute.ChannelTargetXML{
+			Type: "virtio",
+			Name: "com.redhat.spice.0",
+		},
+	})
+	dom.Devices.Channels = append(dom.Devices.Channels, compute.ChannelDeviceXML{
+		Type: "spiceport",
+		Source: compute.ChannelSourceXML{
+			Channel: "org.spice-space.webdav.0",
+		},
+		Target: compute.ChannelTargetXML{
+			Type: "virtio",
+			Name: "org.spice-space.webdav.0",
+		},
+	})
 }
 
 // consoleLogName is the per-guest serial console transcript.
@@ -608,6 +564,10 @@ func (ins Instance) Post(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if status, _, err := applyCatalogSource(conf); err != nil {
+		http.Error(w, err.Error(), status)
+		return
+	}
 	dom, xmlObj, status, err := createInstance(conf)
 	if err != nil {
 		http.Error(w, err.Error(), status)
@@ -766,7 +726,12 @@ var deleteInstance = func(dom *compute.Domain) (int, error) {
 	if err := dom.DropSnapshots(); err != nil {
 		return http.StatusConflict, err
 	}
-	if err := dom.Undefine(); err != nil {
+	if xml.OS.NVRAM != "" {
+		err = dom.UndefineWithNVRAM(true)
+	} else {
+		err = dom.Undefine()
+	}
+	if err != nil {
 		return http.StatusInternalServerError, err
 	}
 	if err := schema.AUTOSTART.Remove(schema.AutostartGuest, dom.Name); err != nil {
