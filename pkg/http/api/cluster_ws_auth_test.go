@@ -91,3 +91,68 @@ func TestClusterSSHAllowed(t *testing.T) {
 		}
 	}
 }
+
+// An environment-created guest may have no manager ledger record yet. Its
+// environment membership and node automation owner still authorize the owner's
+// console, SSH and diagnostics proxy reads; a later ledger assignment wins.
+func TestClusterEnvironmentGuestConsoleAndDiagnosticsWithoutLedger(t *testing.T) {
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	owners := clusterOwnersFixture(t)
+	store, _, _, _ := clusterEnvironmentFixture(t)
+	if err := store.Add(schema.ClusterEnvironmentRecord{
+		Name: "tt", Owner: "bob", State: "ready",
+		Members: []schema.ClusterEnvironmentMember{{
+			Name: "tt", Node: "node-a", Instance: "uuid-env",
+			InstanceName: "tt", Owner: "bob", State: "ready",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	instance := schema.Instance{UUID: "uuid-env", Name: "tt", Owner: "bob",
+		Labels: map[string]string{EnvironmentLabel: "tt"}}
+	server, _ := fakeFederationNode(t, map[string]http.HandlerFunc{
+		"GET /api/v1/node/instances/uuid-env": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, instance)
+		},
+		"GET /api/v1/node/instances/uuid-env/ssh": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, sshInfo{Name: "tt", UUID: "uuid-env", Host: "10.0.0.7", Port: 22})
+		},
+		"GET /api/v1/instance/uuid-env/facts": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, map[string]interface{}{"ok": true})
+		},
+	})
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-a", URL: server.URL, Token: "lst_ws_env",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	router := tokenRoleRouter(true)
+	Cluster{}.Router(router)
+	token := createTokenAsAdmin(t, router, password,
+		`{"name":"bob-guest","user":"bob","scopes":["guest:rw"]}`).Token
+	user := schema.User{Name: "bob", Type: "guest", Token: "bob-guest",
+		Scopes: []string{service.ScopeGuestRW}}
+	if !ClusterConsoleAllowed(user, "node-a", "uuid-env") {
+		t.Fatal("environment guest owner must be allowed to open the console")
+	}
+	if !ClusterSSHAllowed(user, "node-a", "10.0.0.7:22") {
+		t.Fatal("environment guest owner must be allowed to open WebSSH")
+	}
+	w := serveAPI(router, bearerTokenRequest("GET",
+		"http://lightstar/api/v1/nodes/node-a/proxy/api/v1/instance/uuid-env/facts", token, ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("diagnostics proxy = %d %s", w.Code, w.Body.String())
+	}
+
+	if err := owners.SetResourceVisibility(clusterResourceInstance, "node-a", "uuid-env", "tt", "admin", false, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if ClusterConsoleAllowed(user, "node-a", "uuid-env") || ClusterSSHAllowed(user, "node-a", "10.0.0.7:22") {
+		t.Fatal("manager ledger reassignment must override the environment fallback")
+	}
+	w = serveAPI(router, bearerTokenRequest("GET",
+		"http://lightstar/api/v1/nodes/node-a/proxy/api/v1/instance/uuid-env/facts", token, ""))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("reassigned diagnostics proxy = %d %s", w.Code, w.Body.String())
+	}
+}

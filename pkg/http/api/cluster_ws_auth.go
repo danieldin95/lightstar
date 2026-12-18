@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net"
 	"net/url"
 	"strconv"
@@ -27,7 +28,10 @@ func ClusterConsoleAllowed(user schema.User, node, id string) bool {
 	if user.Name == "" || (user.Token != "" && len(user.Scopes) == 0) {
 		return false
 	}
-	return clusterGuestOwnedBy(user.Name, node, id)
+	if clusterGuestOwnedBy(user.Name, node, id) {
+		return true
+	}
+	return clusterInstanceNodeOwner(context.Background(), node, id) == user.Name
 }
 
 // ClusterSSHAllowed reports whether the identity may open the WebSSH tunnel to
@@ -84,21 +88,48 @@ func clusterGuestOwnedBy(owner, node, id string) bool {
 // account on one node.
 func clusterOwnedRecords(node, owner string) []service.ClusterOwnerRecord {
 	store := clusterOwnerStore()
-	if store == nil {
-		return nil
-	}
 	node = strings.TrimSpace(node)
 	owner = strings.TrimSpace(owner)
 	if node == "" || owner == "" {
 		return nil
 	}
 	out := make([]service.ClusterOwnerRecord, 0, 4)
-	for _, record := range store.List() {
-		if record.Kind != "" && record.Kind != "instance" {
-			continue
+	seen := make(map[string]bool)
+	if store != nil {
+		for _, record := range store.List() {
+			if record.Kind != "" && record.Kind != "instance" {
+				continue
+			}
+			if record.Node == node && record.Owner == owner {
+				out = append(out, record)
+				seen[record.UUID] = true
+			}
 		}
-		if record.Node == node && record.Owner == owner {
-			out = append(out, record)
+	}
+	// Environment-created guests may predate manager ledger seeding. An
+	// environment member is an ownership fallback only while the ledger has no
+	// record for that guest; a manager reassignment remains authoritative.
+	if service.SERVICE.ClusterEnvs != nil {
+		for _, record := range service.SERVICE.ClusterEnvs.List("") {
+			for _, member := range record.Members {
+				if member.Node != node || member.Instance == "" || member.State != "ready" ||
+					normalizeResourceOwner(member.Owner) != owner {
+					continue
+				}
+				if store != nil {
+					if _, found := store.GetResource("instance", node, member.Instance); found {
+						continue
+					}
+				}
+				if seen[member.Instance] {
+					continue
+				}
+				seen[member.Instance] = true
+				out = append(out, service.ClusterOwnerRecord{
+					Kind: "instance", Node: node, UUID: member.Instance,
+					Name: member.InstanceName, Owner: owner,
+				})
+			}
 		}
 	}
 	return out

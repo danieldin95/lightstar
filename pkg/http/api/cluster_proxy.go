@@ -213,6 +213,17 @@ func proxyOwnerGuard(w http.ResponseWriter, r *http.Request, node string, target
 			fallback = item.Owner
 		}
 	}
+	if ref.kind == clusterResourceInstance && ref.id != "" {
+		// Diagnostics and console reads reach the node through this proxy.
+		// Environment-created guests may predate manager ledger seeding, so
+		// fall back to the node automation owner when no ledger record exists.
+		fallback = ""
+		if store := clusterOwnerStore(); store == nil {
+			fallback = clusterInstanceNodeOwner(r.Context(), node, ref.id)
+		} else if _, found := store.GetResource(clusterResourceInstance, node, ref.id); !found {
+			fallback = clusterInstanceNodeOwner(r.Context(), node, ref.id)
+		}
+	}
 	if _, ok := clusterResourceAllowed(w, r, ref.kind, node, ref.id, fallback); !ok {
 		return ref, schema.User{}, false
 	}

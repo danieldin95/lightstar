@@ -550,6 +550,22 @@ func requestedOwner(user schema.User, requested string) (string, error) {
 	return owner, nil
 }
 
+// clusterInstanceNodeOwner reads the effective owner of one guest from the
+// node when the manager ledger has no record. The node federation response
+// carries the automation metadata owner (environment-created guests rely on
+// it); applyClusterOwner still lets a manager assignment win.
+func clusterInstanceNodeOwner(ctx context.Context, nodeName, id string) string {
+	node, ok := service.SERVICE.Cluster.Get(strings.TrimSpace(nodeName))
+	if !ok {
+		return ""
+	}
+	instance, err := readNodeInstance(ctx, node, strings.TrimSpace(id), clusterReadTimeout)
+	if err != nil {
+		return ""
+	}
+	return normalizeResourceOwner(instance.Owner)
+}
+
 // applyClusterOwner overlays the manager ledger on the node-reported guest.
 // When the ledger has no record (for example a guest created by an older
 // environment task), the node automation metadata is the fallback; an empty
