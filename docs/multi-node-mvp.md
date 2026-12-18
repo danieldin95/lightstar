@@ -1557,3 +1557,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 254 升级：源码从 `git archive HEAD`（`40243c81`）导出到 `/root/lightstar-build-20261218-091852/`，`Dockerfile.deploy` + `--build-arg COMMIT=40243c81` 构建；镜像 `lightstar:2.1.0-polarstar-20261218-091852`（id `fbdd44b1286e6db283f539a5370336be21aef42f3c151664dc13d690da754818`，同时打 `lightstar:2.1.0`）。force-recreate `lightstar` 与 `polarstar`。
 - 验证结果：两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`40243c81`，`/ui/login` 均 200；容器内 `/var/lightstar/static` 全部 353 个文件与工作区 sha256 一致，静态客户机模块包含可见性字段；运行中客户机列表保持 `dpdk-es9.01`、`openlan-r2`、`openlan-r3`、`ovs-r12`、`ub24.2`；核心配置未变化，`cluster probe node-250/node-254 recovered`。
 - 备份与回滚：254 `/root/polarstar-deploy/20261218-091852/`（含升级前 compose/env、lightstar-conf、polarstar-conf、容器与镜像记录、`running-guests-before.txt`、`ROLLBACK.txt`）及 `/opt/lightstar/docker-compose.yml.bak-20261218-091852`；保留旧镜像 `lightstar:2.1.0-polarstar-20261218-085418`。回滚：恢复备份 compose，`docker tag lightstar:2.1.0-polarstar-20261218-085418 lightstar:2.1.0`，再 force-recreate 两容器。
+
+### 11.124 2026-12-18 修复 VXLAN 网络可见性更新并升级 254
+
+- 提交：`1a81ba2d`（`Fix manager VXLAN network visibility updates`，已推送 `origin/master`）。
+- 变更：`clusterNetworkView` 从归属账本读取并返回 `public`，同时写入嵌入网络视图的所有者与可见性；聚合网络列表对 manager-owned VXLAN 网络使用 `clusterResourceVisibleWithPublic`，公开 VXLAN 网络对非所有者可见；`owner_permission_matrix_test.go` 增加 VXLAN 列表/详情公开可见性和 owner/public 更新断言。
+- 验证：`go test -mod=vendor ./pkg/http/api -run 'TestOwnerAdminPermissionMatrix|TestClusterVXLANNetworkCreateAndTemplateEnvironment' -count=1`、`go test -mod=vendor ./pkg/http/api -count=1` 通过。
+- 254 升级：源码从 `git archive HEAD`（`1a81ba2d`）导出到 `/root/lightstar-build-20261218-092514/`，`Dockerfile.deploy` + `--build-arg COMMIT=1a81ba2d` 构建；镜像 `lightstar:2.1.0-polarstar-20261218-092514`（id `595b2957788c969bfd5623e5716895684b7cafb43a0e547a0c4466c63da5f666`，同时打 `lightstar:2.1.0`）。force-recreate `lightstar` 与 `polarstar`。
+- 验证结果：两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`1a81ba2d`，`/ui/login` 均 200；容器内 `/var/lightstar/static` 全部 353 个文件与工作区 sha256 一致；运行中客户机列表保持 `dpdk-es9.01`、`openlan-r2`、`openlan-r3`、`ovs-r12`、`ub24.2`；核心配置未变化，`cluster probe node-250/node-254 recovered`。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-092514/`（含升级前 compose/env、lightstar-conf、polarstar-conf、容器与镜像记录、`running-guests-before.txt`、`ROLLBACK.txt`）及 `/opt/lightstar/docker-compose.yml.bak-20261218-092514`；保留旧镜像 `lightstar:2.1.0-polarstar-20261218-091852`。回滚：恢复备份 compose，`docker tag lightstar:2.1.0-polarstar-20261218-091852 lightstar:2.1.0`，再 force-recreate 两容器。
