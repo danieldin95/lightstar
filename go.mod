@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.26.12
 
 require (
-	github.com/beevik/etree v1.1.0
+	github.com/beevik/etree v1.8.1
 	github.com/coreos/go-systemd/v22 v22.0.0
 	github.com/gorilla/mux v1.7.4
 	github.com/satori/go.uuid v1.2.0
