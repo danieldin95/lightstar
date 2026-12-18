@@ -212,7 +212,7 @@ Dashboard 的 **Codex 认证** 卡片可按提供方 **下载配置**：把该�
 `~/.codex` 文件打成 `lightstar-codex-auth-<provider>.zip`（内容取自 bootstrap 对已保存设置
 的渲染结果；config.toml 不含随项目路径生成的 `[projects...]` 信任项，auth.json 为保存的
 原文），解压到本机 `~/.codex` 即可直接使用；
-下载需要写权限，默认认证方式不影响可下载的提供方。节点本地环境读取节点 catalog；PolarStar 托管环境
+下载需要管理员权限（管理员会话或带 `admin` scope 的 admin 角色 token），默认认证方式不影响可下载的提供方。节点本地环境读取节点 catalog；PolarStar 托管环境
 读取管理面 catalog，并在创建节点环境时把三个提供方的凭据/设置与默认项一起随请求下发，
 管理面未配置时回退到节点 catalog。
 
@@ -405,7 +405,8 @@ API/CLI 稳定，Dashboard 用实际能力名称展示：
 PolarStar 管理面另有 `cluster-read`（`cluster:r`）、`cluster-write`（`cluster:r` + `cluster:rw`）、
 `env-automation`（`catalog:r` + `env:rw`）与 `owner-admin`（`catalog:rw` + `image:rw` +
 `guest:rw` + `network:rw`）。`owner-admin` 对齐管理员的资源操作，但只能管理 owner
-为令牌所属账号的资源，公开资源只读。
+为令牌所属账号的资源，公开资源只读；集群级 Codex/DeepSeek/codex-lb 凭据的修改/测试/
+导出/下载需要管理员会话或带 `admin` scope 的 admin 角色 token。
 
 权限组可以和细粒度 scope 混用、会自动去重，顺序按组的定义展开；未知名称仍然报错。
 旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受，

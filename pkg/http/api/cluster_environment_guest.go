@@ -132,10 +132,44 @@ func scopedGuestTarget(w http.ResponseWriter, r *http.Request, user schema.User,
 		return target.node, target, true
 	}
 	node, ok := clusterTargetNode(w, r, nodeName)
-	if !ok || !clusterGuestReadable(w, r, node, id) {
+	if !ok {
+		return schema.ClusterNode{}, nil, false
+	}
+	// Public visibility only grants a read. Mutations stay with the owner or
+	// an administrator, matching the proxy and typed resource guards.
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if !clusterGuestReadable(w, r, node, id) {
+			return schema.ClusterNode{}, nil, false
+		}
+	} else if !clusterGuestWritable(w, r, node, id) {
 		return schema.ClusterNode{}, nil, false
 	}
 	return node, nil, true
+}
+
+// clusterGuestWritable is the write counterpart of clusterGuestReadable: it
+// requires owner visibility rather than public visibility, so another owner's
+// public guest cannot be acted on or deleted. Hidden guests keep the same 404
+// as private ones.
+func clusterGuestWritable(w http.ResponseWriter, r *http.Request, node schema.ClusterNode, id string) bool {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return false
+	}
+	if isManagerAdmin(user) || (user.Token != "" && len(user.Scopes) == 0) {
+		return true
+	}
+	instance, err := readNodeInstance(r.Context(), node, id, clusterReadTimeout)
+	if err != nil {
+		writeInstanceLookupError(w, err)
+		return false
+	}
+	if !clusterResourceVisible(user, instance.Owner) {
+		ErrorJson(w, http.StatusNotFound, "instance_not_found", "instance not found")
+		return false
+	}
+	return true
 }
 
 // A deleted guest no longer grants access. Keep the original UUID so that

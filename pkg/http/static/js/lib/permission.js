@@ -230,9 +230,12 @@ export class Permission {
     }
 
     // Catalog-backed Codex credentials (Codex auth.json plus the DeepSeek and
-    // codex-lb backend API keys). The manager endpoint is catalog:* / cluster:*
-    // and never exposes secrets to a password guest; the node endpoint uses
-    // secret:* scopes.
+    // codex-lb backend API keys). The manager endpoint stores cluster-global
+    // credentials, so writing them requires an administrator identity: the
+    // admin role AND the admin scope (a password admin session, or an
+    // admin-owned token carrying the admin scope). Guest-owned owner-admin /
+    // catalog:rw / cluster:rw token sessions only get the read-only status
+    // summary. The node endpoint uses the secret:* scopes.
     static canReadCodexAuth() {
         if (isManagerShell()) {
             return this.isToken() ? this.canReadCatalog() : this.isAdmin();
@@ -241,7 +244,7 @@ export class Permission {
     }
 
     static canWriteCodexAuth() {
-        return isManagerShell() ? (this.has("cluster:rw") || this.has("catalog:rw")) : this.has("secret:rw");
+        return isManagerShell() ? (this.isAdmin() && this.has("admin")) : this.has("secret:rw");
     }
 
     static canWriteEnvironments(owner) {

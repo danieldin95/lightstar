@@ -111,6 +111,10 @@ export class Catalog extends Container {
         // Catalog writes require a cluster write or an owner-scoped catalog /
         // image scope; the API limits owner-scoped tokens to their resources.
         this.writer = Permission.canWriteCatalog();
+        // The Codex credentials are cluster-global, so their write controls
+        // are gated separately: only an admin role with the admin scope may
+        // save, clear, test or download them.
+        this.authWriter = Permission.canWriteCodexAuth();
         this.api = new ClusterApi({silent: true});
         this.tabs = TABS.filter((tab) =>
             (tab.id !== "tasks" || Permission.canReadEnvironments() || Permission.canReadResources()) &&
@@ -382,7 +386,7 @@ export class Catalog extends Container {
         const selector = this.id("#catalog-auth-panel");
         $(selector).removeClass("d-none");
         if (!this.authPanel) {
-            this.authPanel = new CodexAuthPanel({parent: selector, writer: this.writer});
+            this.authPanel = new CodexAuthPanel({parent: selector, writer: this.authWriter});
         } else {
             this.authPanel.load();
         }

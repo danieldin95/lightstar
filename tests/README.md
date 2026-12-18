@@ -64,13 +64,13 @@ POLARSTAR_TEST_IMAGE=jammy \
   python3 tests/polarstar-permission.py
 ```
 
-Besides ordinary PASS/FAIL the script reports known gaps (documented in
-`docs/api-permissions.md` §10 and the 250 test report) as `KNOWN-FAIL`: the
-legacy `/api/user*` bypass for admin-owned cluster tokens, node service-token
-metadata readable when the node is hidden, proxy `?name=` collection leaks,
-non-owner writes on public guests and guest-owned `catalog:rw` export of
-manager catalog credentials. Known gaps do not fail the exit status; set
-`POLARSTAR_STRICT=1` when validating a fix. `POLARSTAR_RESULTS=/path/results.json`
+The checks encode the 2026-12-18 fixes: an admin-owned cluster-read token
+cannot use legacy `/api/user` or mint tokens, node service-token metadata
+follows node visibility, proxy collection GET (even with `?name=`) is rejected,
+public guests are read-only for non-owners and guest-owned `catalog:rw` tokens
+cannot export/write manager catalog credentials. The `known_gap` mechanism
+remains for future documented gaps (`KNOWN-FAIL`; does not fail the exit status,
+or fails with `POLARSTAR_STRICT=1`). `POLARSTAR_RESULTS=/path/results.json`
 writes the machine-readable result to a file for a report.
 
 ## Automation feature suite

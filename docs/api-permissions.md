@@ -1,6 +1,6 @@
 # PolarStar 与 LightStar API 及权限设计
 
-> 状态：**当前实现对账 + 设计评审稿**（2026-12-13）。
+> 状态：**当前实现对账 + 设计评审稿**（2026-12-18 权限修复后更新）。
 > 基线：LightStar / PolarStar `2.1.0`，包含多节点 P1、Automation Phase A 与当前工作区的增量改动。
 > 范围：两套控制面的 API 分层、身份/凭据、scope、授权判定链、代理授权、节点生命周期门禁，以及当前实现中的风险点。
 > 关联文档：[多节点统一管理](multi-node-management.md)、[多节点管理 MVP](multi-node-mvp.md)、[多节点自动化与拓扑环境](automation-multi-node.md)、[架构说明](architecture.md)、[Dashboard 指南](dashboard.md)。
@@ -37,8 +37,9 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 1. 节点 API 分为 legacy `/api/*`、Automation `/api/v1/*`、Federation `/api/v1/node/*` 三层，授权方式不同；
 2. manager API 以 `/api/v1/nodes*`、`/api/v1/cluster/*` 为主，另有 manager 自己的 `/api/user` 与 `/api/v1/token`；
 3. `cluster:r`、`cluster:rw`、`catalog:r` 和 `env:rw` 只用于 manager，`node:*` 只用于节点联邦。
-4. 当前实现中 **legacy `/api/*` 对 admin 类型 token 存在 scope 绕过风险**，是优先级最高的权限问题；
-5. 当前跨节点代理还没有端到端身份断言，节点侧看到的是 service token，而不是真实操作者。
+4. **legacy `/api/*` 的 token 授权已统一（2026-12-18）**：token 不再继承 owner 的 admin 角色放行 legacy，而是按统一 scope 映射判定（见 §4.2/§4.7/§10.1）；manager `/api/user*` 对 token 要求 admin 角色 + `admin` scope；
+5. 当前跨节点代理还没有端到端身份断言，节点侧看到的是 service token，而不是真实操作者；
+6. manager 的 Codex/DeepSeek/codex-lb 凭据是**集群级**的：修改、测试、导出和配置下载要求管理员角色 + `admin` scope（token）或管理员会话，guest 的 `owner-admin`/`catalog:rw` 只能读取状态。
 
 ## 1. 控制面边界
 
@@ -97,7 +98,7 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 - 把 token 的 scope 带入 `user.Scopes`；
 - 把 token name/id 带入 `user.Token` / `user.TokenId`。
 
-因此：**token 的权限 = owner 角色 + token scope 的组合**。这也是第 10 节 legacy 绕过风险的根源。
+因此：**token 的权限 = owner 角色 + token scope 的组合**。在 `/api/v1/*` 上主要由 scope 决定；在 legacy `/api/*` 上按统一的 legacy scope 映射判定（admin scope 全权，节点资源按 `node:*`/`instance:*`/目录 scope 映射，manager `/api/user*` 需 admin 角色 + admin scope），owner 角色不再单独放行 legacy。
 
 ### 2.4 Manager 登记的节点凭据
 
@@ -123,7 +124,7 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 | 实例 | `instance:r` / `instance:rw` | 节点实例只读/读写 |
 | 目录 | `template:r` / `template:rw` | 模板只读/读写 |
 | 镜像 | `image:r` / `image:rw` | 镜像只读/读写、上传/下载 |
-| 部署密钥与 Agent 认证 | `secret:r` / `secret:rw` | deploy key 与 catalog 的 Codex/DeepSeek/codex-lb 认证只读/读写（`/api/v1/catalog/auth*`）；配置下载（明文）和 `/export` 需要写权限 |
+| 部署密钥与 Agent 认证 | `secret:r` / `secret:rw` | deploy key 读写；`/api/v1/catalog/auth*`：状态读取按 `secret:r/rw`、`catalog:r/rw`、`cluster:r/rw`；**修改/测试/导出/下载明文凭据还要求 admin 角色 + `admin` scope（token）或管理员会话** |
 | 节点身份 | `node:identity:r` | 节点身份读取 |
 | 节点事实 | `node:facts:r` | 节点 facts 读取 |
 | 节点实例联邦 | `node:instances:r` / `node:instances:rw` | 节点实例联邦读/写 |
@@ -131,7 +132,7 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 | 节点存储联邦 | `node:datastores:r` / `node:datastores:rw` | 节点存储联邦读/写、删除 |
 | 节点目录联邦 | `node:catalog:r` | 节点模板/镜像/环境名称读取 |
 | 集群 | `cluster:r` / `cluster:rw` | manager 读/写 |
-| 集群目录 | `catalog:r` / `catalog:rw` | 读取聚合模板、镜像和密钥公开信息；`catalog:rw` 可管理 owner 为自己的模板、密钥和 Codex 认证 |
+| 集群目录 | `catalog:r` / `catalog:rw` | 读取聚合模板、镜像和密钥公开信息；`catalog:rw` 可管理 owner 为自己的模板、密钥；Codex/DeepSeek/codex-lb 认证是集群级凭据，不按 owner 隔离，见 §3.1/§3.3 |
 | 集群环境 | `env:rw` | 管理本账号的托管环境和成员客户机，读取环境任务与引导日志 |
 | 管理面客户机 | `guest:rw` | 管理 owner 为自己的客户机（公开客户机只读） |
 | 管理面网络 | `network:rw` | 管理 owner 为自己的网络（公开网络只读） |
@@ -149,7 +150,7 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 | `cluster-read` | `cluster:r` | manager |
 | `cluster-write` | `cluster:r` + `cluster:rw` | manager |
 | `env-automation` | `catalog:r` + `env:rw` | PolarStar 环境自动化 |
-| `owner-admin` | `catalog:rw` + `image:rw` + `guest:rw` + `network:rw` | PolarStar owner 自管理资源 |
+| `owner-admin` | `catalog:rw` + `image:rw` + `guest:rw` + `network:rw` | PolarStar owner 自管理资源（不含 Codex/DeepSeek/codex-lb 凭据写/导出/下载） |
 
 ### 3.3 令牌签发与使用范围
 
@@ -163,6 +164,14 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 嵌入式部署共用令牌库。登录和访问受保护的接口时，服务端用 `ValidateTokenScopesForRole`
 检查令牌的全部 scope 是否适用于当前端口。此检查也覆盖令牌生成的会话。
 单独授予的 `admin` scope 两端均接受。
+
+### 3.3.1 集群级 Agent 凭据
+
+manager 的 `/api/v1/catalog/auth*` 保存 Codex/DeepSeek/codex-lb 认证，这些值会被安装到所有客户机，因此是**集群级凭据**，不按 owner 隔离：
+
+- `GET /api/v1/catalog/auth` 状态读取允许 `catalog:r/rw`、`cluster:r/rw`、`secret:r/rw` 和管理员会话；
+- 写入/清除/默认切换/后端测试/`/export`/`/download` 同时要求：具备写 scope（`catalog:rw`、`cluster:rw`、`secret:rw` 或 admin）**且** `IsAdmin(user) && HasScope(user, admin)`（token 需 owner 角色 admin 且带 `admin` scope；管理员会话通过）；
+- 因此 guest-owned 的 `owner-admin`、`catalog:rw`、`cluster:rw` 或仅 `admin` scope 的 token 均返回 403；admin-owned 但缺 `admin` scope 的 token 也返回 403（与 `/api/v1/token`、`/api/user*` 一致）。
 
 ### 3.4 node-service 的当前范围
 
@@ -213,8 +222,8 @@ secret:r/rw
 
 - admin 会话直接放行；
 - guest 会话必须匹配 `permission.json` 的 path/method 规则，并由 handler 再做实例归属检查；
-- token 身份在中间件中**理论上不是 admin 就直接走 guest 路径规则**；实际上 token 会继承 owner 的 `Type`，这带来第 10 节的风险；
-- 仅有一个很窄的 token 元数据例外：GET `/api/bridge` 需要 `template:rw`，GET `/api/datastore` 需要 `image:rw`。
+- token 身份不再继承 owner 的 `Type` 放行 legacy，而是走 `pkg/http/legacy_token.go` 的统一 scope 映射（见 §4.7）：admin scope 全权放行；`/api/me` 任意 token；`/api/user*`、`/api/audit*` 仅 admin scope（user handler 还要求 admin owner 角色）；资源路径映射到 `instance:*`/`node:instances:*`、`node:networks:*`、`node:datastores:*`、`image/template/node:datastores`、`node:facts:r` 等；未映射路径 admin-only；
+- token 元数据例外保留：GET `/api/bridge` 需要 `template:rw`（或 `node:networks:r`），GET `/api/datastore` 需要 `image:rw`（或 `node:datastores:r`）。
 
 ### 4.3 Automation v1
 
@@ -289,6 +298,7 @@ TTL 与回收（LS-1a/1b）：创建/批量/集群创建接受 `ttl`（如 `30m`
 - `/api/v1/token/self`：token 自描述，返回 name、owner、scopes、groups、expiry；
 - `/api/user`、`/api/user/{name}/token`：节点本地用户与 token 管理；
 - token 管理要求 admin 角色 + `admin` scope；`self` 仅要求 token 身份。
+- legacy `/api/user*` 对 token 身份同样要求 admin 角色 + `admin` scope（管理员会话不受影响）；因此 admin-owned `cluster:r` token 不能读取用户列表或通过 `/api/user/{name}/token` 签发 token。
 
 ### 4.6 WebSocket
 
@@ -301,12 +311,15 @@ TTL 与回收（LS-1a/1b）：创建/批量/集群创建接受 `ttl`（如 `30m`
 ```text
 1. 公共路径？ -> 放行
 2. 未认证？   -> /ui 跳登录，其他 401
-3. 是否 admin 类型？ -> 放行 legacy
+3. token 身份且非 /api/v1 /api/* -> nodeLegacyTokenAllowed 统一 scope 映射（§4.2）；拒绝则 403 JSON
 4. 是否 /api/v1/ token？ -> 交给 handler 按 scope 判定
-5. 是否 token 元数据例外？ -> GET bridge/datastore 按 scope 放行
-6. guest 权限文件是否允许？ -> 允许 / 403
-7. handler 内部再做归属、scope、节点目标校验
+5. 是否 token 元数据例外？ -> GET bridge/datastore 按 scope 放行（已在映射中处理）
+6. 管理员会话（或 manager 读取的 guest）-> 放行 legacy
+7. guest 权限文件是否允许？ -> 允许 / 403
+8. handler 内部再做归属、scope、节点目标校验
 ```
+
+token 在 legacy `/api/*` 上不再靠 owner 角色 `admin` 放行（§10.1 已修复）；manager 侧的 `/api/user*` 在 handler 中额外检查 admin 角色 + admin scope，`/api/audit*` 保留“管理员角色 + 集群读取”例外（admin-owned `cluster:r` token 仍可只读审计）。
 
 ## 5. PolarStar 管理面 API
 
@@ -318,9 +331,9 @@ TTL 与回收（LS-1a/1b）：创建/批量/集群创建接受 `ttl`（如 `30m`
 | UI | `/ui`、`/ui/console` | PolarStar Dashboard、控制台 | `/ui` 按身份和权限显示页面，控制台授权见 §5.6 |
 | 节点注册/生命周期 | `/api/v1/nodes*` | 注册、编辑、删除、probe、disable/enable、drain、maintenance、quarantine、facts、token 自检 | `clusterAccessAllowed`（guest 会话只读） |
 | 聚合读/typed 写 | `/api/v1/cluster/*` | 实例、网络、存储、模板、镜像、环境、任务、健康 | 集群权限或对应资源权限（见 §5.2） |
-| Manager 用户/token | `/api/user`、`/api/v1/token` | PolarStar 自己的用户与 token | admin 会话。管理员令牌访问用户接口须有集群读取权限，通过 `/api/v1/token` 签发令牌须有 `admin` scope |
+| Manager 用户/token | `/api/user`、`/api/v1/token` | PolarStar 自己的用户与 token | 管理员会话；token 访问 `/api/user*` 还须 admin owner 角色 + `admin` scope（`/api/v1/token` 同）；`/api/me` 任意 token |
 | Manager 审计 | `/api/audit`、`/api/audit/meta`、`/api/audit/export` | 管理面自己的写操作审计（含归属到节点的转发写） | admin 会话或具备集群读取权限的管理员令牌（见 §5.7） |
-| 通用代理 | `/api/v1/nodes/{node}/proxy/api/...`、`.../proxy/ext/...` | 请求原样转给节点 | admin 会话或 cluster token（guest 会话拒绝，即使 GET） |
+| 通用代理 | `/api/v1/nodes/{node}/proxy/api/...`、`.../proxy/ext/...` | 请求原样转给节点 | admin 会话或资源/cluster token（guest 会话拒绝，即使 GET）；token 只能代理自己可见/有权限的资源项，集合 GET/HEAD 一律 403（§5.5） |
 | 代理 WS | `/api/v1/nodes/{node}/proxy/ext/ws/graphics`、`.../ws/proxy/{target}` | 跨节点 noVNC / WebSSH | 同控制台（见 §5.6） |
 
 ### 5.2 clusterAccessAllowed
@@ -339,7 +352,7 @@ token 且有 env:rw                      -> 本账号托管环境及成员客户
 其他                                    -> 403
 ```
 
-注意：guest 会话的只读放行**不**包含通用代理 —— 代理会用节点 service token 触达节点 legacy `/api/*`，等价节点管理员，因此 `Cluster.Proxy` 对 guest 会话一律 403（含 GET）。
+注意：guest 会话的只读放行**不**包含通用代理 —— 代理会用节点 service token 触达节点 API，因此 `Cluster.Proxy` 对 guest 会话一律 403（含 GET）。节点 service token 在 legacy `/api/*` 上保留 instance/network/datastore/hyper/bridge/iso/upload 等映射权限，但 `/api/user*`、`/api/audit*` 需 admin scope，代理到这些路径会 403。
 
 同时设置：
 
@@ -365,7 +378,7 @@ token 且有 env:rw                      -> 本账号托管环境及成员客户
 | POST | `/api/v1/nodes/{node}/quarantine` | 隔离 | cluster:rw / admin |
 | POST | `/api/v1/nodes/{node}/release` | 解除隔离 | cluster:rw / admin |
 | GET | `/api/v1/nodes/{node}/facts` | 节点事实 | cluster:r / admin |
-| GET | `/api/v1/nodes/{node}/token` | 查看节点 service token 的 scope（不返回明文） | cluster:r / admin |
+| GET | `/api/v1/nodes/{node}/token` | 查看节点 service token 的 scope（不返回明文）；与 `/api/v1/nodes/{node}` 一样受节点可见性过滤（不可见返回 404 `node_not_found`） | cluster:r / admin（或可见该节点的资源 scope token） |
 
 ### 5.4 聚合读与 typed 写
 
@@ -399,6 +412,7 @@ token 且有 env:rw                      -> 本账号托管环境及成员客户
 - `env:rw` 可用 `GET /api/v1/cluster/tasks` 和 `GET /api/v1/cluster/tasks/{id}` 查询本账号的 `cluster.environment.*` 任务。它不授予删除任务、查询节点任务或访问节点代理的权限。
 - 权限组可叠加。额外授予 `cluster:r` 会扩大读取范围，环境写入仍限本账号。需要最小权限时只选 `env-automation`。
 - 写操作还要求具体节点可用（disabled/quarantine/maintenance 门禁）；
+- **public 只读**：`owner=admin, public=true` 或 owner 为其他账号的公开资源，对非 owner 只读；typed 客户机 `action`/`DELETE` 对非 owner 的 public 客户机返回 404 `instance_not_found`（owner 与管理员可用；代理路径同样写时要求 owner），`env:rw` 成员路径按成员归属校验；
 - manager 的聚合读返回 `nodes[]`、`errors[]`、`partial`、`metadata`，不因一个节点失败而整体失败。
 
 ### 5.4.1 Catalog 跨节点分发（copy）
@@ -445,10 +459,11 @@ token 且有 env:rw                      -> 本账号托管环境及成员客户
    - legacy_basic 且写操作 -> 409 `node_read_only`；
 3. 拒绝 `Upgrade` 请求（WS 走专用路由）；
 4. 拒绝 `X-LightStar-Proxy-Depth` 非空（防代理环路）；
-5. 把 `Authorization`/`Cookie` 等替换为节点凭据；
-6. 转发 `X-LightStar-Request-Id`、`Idempotency-Key`；
-7. 响应 401/403 收口为 `node_auth`，5xx 收口为 `node_error`；
-8. 写操作后失效该节点的聚合缓存。
+5. 资源归属守卫（`proxyOwnerGuard`）：admin 会话/admin-scope token 直接通过；其他 token 必须带对应资源 scope，只能代理可见/可写的资源项；**集合 GET/HEAD（即使带 `?name=`）一律 403 `forbidden` "use the filtered cluster resource endpoint"**；集合 POST 创建只允许 owner 为空或自己；目标以 `/owner` 结尾或环境代理对 token 拒绝；
+6. 把 `Authorization`/`Cookie` 等替换为节点凭据（节点 service token 的 legacy 权限按 §4.2 映射）；
+7. 转发 `X-LightStar-Request-Id`、`Idempotency-Key`；
+8. 响应 401/403 收口为 `node_auth`，5xx 收口为 `node_error`；
+9. 写操作后失效该节点的聚合缓存。
 
 ### 5.6 跨节点 WebSocket
 
@@ -513,8 +528,8 @@ manager listener 注册的是 `Manager: true` 版本（读管理面自己的记�
 | 未认证 | 仅公共路径 | 401 | 401 | 401 | 401 |
 | 节点 admin 会话 | 全部 | 全部 | 全部 | 允许 | 允许 |
 | 节点 guest 会话 | 权限文件 + 归属 | 多数 403；个别按归属 | 403 | 403 | 403 |
-| 节点 token | admin 类型可能绕过 scope（见 §10） | 按 scope | 按 node scope | admin 角色 + admin scope | admin 角色 |
-| 节点 service token | 同上（通常 admin owner） | 按其 scope | 按其 node scope | 一般不允许 | 一般不允许 |
+| 节点 token | 按 legacy scope 映射（§4.2）；`/api/user*`、`/api/audit*` 需 admin scope | 按 scope | 按 node scope | admin 角色 + admin scope | admin 角色 + admin scope |
+| 节点 service token | 按 legacy scope 映射（node:* / template / image / secret；无 admin scope） | 按其 scope | 按其 node scope | 不允许 | 不允许 |
 
 ### 6.2 PolarStar Manager
 
@@ -523,8 +538,8 @@ manager listener 注册的是 `Manager: true` 版本（读管理面自己的记�
 | 未认证 | 401 | 401 | 401 | 401 | 401 | 登录跳转 |
 | manager admin 会话 | 全部 | 全部 | 全部 | 允许 | 允许 | 允许 |
 | manager guest 会话 | 只读（GET/HEAD） | 只读（GET/HEAD）；guest/environment 按 owner 过滤 | 403 | 403 | 403 | `/ui` 只读；自己客户机的 console/SSH 允许，其他 403 |
-| manager `cluster:r` token | 只读 | 只读 | 只读 | admin 类型时可能绕过 | admin 角色 + admin scope | 可能绕过（risk） |
-| manager `cluster:rw` token | 读写 | 读写 | 读写 | admin 类型时可能绕过 | admin 角色 + admin scope | 可能绕过（risk） |
+| manager `cluster:r` token | 只读，owner/public 过滤 | 只读，owner/public 过滤 | 资源项只读；集合 GET/HEAD 403 | 403（需 admin 角色 + admin scope） | admin 角色 + admin scope（实际 403） | 仅可见资源；审计只读例外（admin owner + cluster:r） |
+| manager `cluster:rw` token | 读写，owner/public 过滤 | 读写，owner/public 过滤 | 资源项读写、集合 POST 创建（owner 自己/空）；集合 GET/HEAD 403 | 403（需 admin 角色 + admin scope） | admin 角色 + admin scope（实际 403） | 仅可见资源 |
 | manager `env-automation` token | 403 | 目录只读、本账号环境和成员读写、任务及引导日志查询 | 403 | 403 | 仅 `/self` | 环境、成员详情和目录页面，禁止控制台和 WebSSH |
 | manager `admin` token | 全部 | 全部 | 全部 | 允许 | 允许 | 允许 |
 
@@ -537,8 +552,8 @@ manager listener 注册的是 `Manager: true` 版本（读管理面自己的记�
 - 节点自己的 owner（节点 `instances.json` 元数据 + `PUT /api/v1/instance/{id}/owner`）属于 LightStar 节点本地语义，只服务节点 Dashboard，PolarStar 不依赖也不回写；
 - 节点专用令牌和管理面专用令牌不能跨端使用（见 §3.3）。
 - manager 的 cluster token 只能访问 manager API；
-- manager 的 `/api/user` 允许管理员会话和具备集群读取权限的管理员令牌。仅有资源权限的令牌在进入用户接口前即被拒绝。
-- manager guest 会话是**只读观察者**：可以登入 PolarStar 看统一视图，并能对自己的客户机使用 console/SSH（见下条），但不能写、不能管理用户/token、不能用节点通用代理；guest 和 environment 的列表/详情按 `owner == PolarStar 用户名` 过滤，网络/存储/模板/镜像等没有 owner 概念的聚合资源仍是集群范围。完整多租户隔离仍需后续的授权快照/身份断言。
+- manager 的 `/api/user*` 允许管理员会话以及 **admin owner 角色 + admin scope** 的令牌；仅有资源权限或 admin-owned 但缺 `admin` scope 的令牌返回 403。`/api/audit*` 保留“管理员角色 + 集群读取”例外（admin-owned `cluster:r` token 可只读）。
+- manager guest 会话是**只读观察者**：可以登入 PolarStar 看统一视图，并能对自己的客户机使用 console/SSH（见下条），但不能写、不能管理用户/token、不能用节点通用代理；guest 和 environment 的列表/详情按 `owner == PolarStar 用户名` 过滤；节点、网络、存储、模板、镜像等资源按 `owner == 用户名` 或 public 过滤（因此默认 admin-owned 私有节点对 guest 不可见）。完整多租户隔离仍需后续的授权快照/身份断言。
 - manager 审计 `/api/audit*` 要求管理员身份，使用令牌时还须具备集群读取权限（见 §5.7）。
 
 ## 7. 双层授权与代理模型
@@ -621,18 +636,16 @@ manager 的聚合读还会在成功响应中带：
 
 ## 10. 风险与设计缺口
 
-### 10.1 Legacy `/api/*` 对 admin 类型 token 的 scope 绕过（P0）
+### 10.1 Legacy `/api/*` 的 token 授权（2026-12-18 已统一修复）
 
-节点中间件对 `user.Type == "admin"` 直接放行 legacy `/api/*`。token 解析时会继承 owner 的 `Type`，因此：
+旧实现中节点中间件对 `user.Type == "admin"` 直接放行 legacy `/api/*`，token 继承 owner 角色导致 admin-owned 低权限 token（以及 manager 的 `cluster:r` token）可读写节点 legacy 管理 API、管理 manager 用户并签发 admin-scope token。现在：
 
-- admin 拥有的节点 token 即使只有 node scope，也可以调用节点 legacy 管理 API；
-- manager 通用代理允许 `/api/*`，所以 `cluster:r` token 可以代理读取节点 legacy API，`cluster:rw` 可以写；
-- 管理员名下的 `cluster:r` 令牌仍可通过 `/api/user` 管理用户，仅有 `env-automation` 权限的令牌无法访问该接口。
-- 节点 `/api/user`、`/api/audit` 等 legacy 管理面同样受影响。
+- token 身份在 legacy `/api/*` 走 `pkg/http/legacy_token.go` 的统一 scope 映射（admin scope 全权；节点资源按 `instance:*`/`node:instances:*`、`node:networks:*`、`node:datastores:*`、`image/template/node:datastores`、`node:facts:r` 等映射；`/api/user*`、`/api/audit*` admin-only；`/api/me` 任意 token；未映射路径 admin-only）；
+- manager `/api/user*` 对 token 要求 admin owner 角色 + `admin` scope（管理用户/签发 token 仍需两者）；`/api/audit*` 保留管理员角色 + 集群读取例外；manager legacy 写操作要求 admin scope；
+- 节点 service token 仍可经映射代理 instance/network/datastore/hyper/bridge/iso/upload/proxy-tcp 等 legacy 路径，但代理到节点 `/api/user*`、`/api/audit*` 返回 403；
+- 节点 admin 会话、节点 guest 的 permission.json、manager guest 只读视图不受影响。
 
-现有 `tokenMetadataRead` 只对两个 GET 路径做了 scope 例外，说明 legacy API 还没有统一的 token scope 模型。
-
-**影响**：scope 设计在 legacy 路径上不成立，低权限 cluster token 可能获得超出预期的节点管理能力。
+残留：admin scope 仍是 break-glass 全权；manager 审计对 admin-owned `cluster:r` 的只读例外保留（管理员角色 + cluster 读取）；manager 审计/管理员接口若需更细粒度可再拆 scope。节点服务 token 的权限面仍较大（§10.4），代理身份仍无端到端断言（§10.3）。
 
 ### 10.2 WebSocket 代理权限不一致（P1）
 
@@ -661,7 +674,7 @@ manager 到节点只使用 service token，节点无法知道真实操作者。r
 
 manager guest 会话可以登录 PolarStar 并以 GET/HEAD 只读浏览统一视图。当前实现已把 **guest 列表/详情**和 **环境列表/详情** 按 `owner == PolarStar 用户名` 过滤；guest 的 owner 来自 manager 本地账本（`cluster/owners.json`），环境 owner 来自 manager 环境记录，二者都不依赖节点。通用节点代理对 guest 会话直接 403，避免绕过 typed 端点的 owner 过滤。
 
-仍需注意：网络、存储、模板、镜像等聚合资源没有 owner 概念，guest 仍能看到集群范围；这属于后续的租户隔离/授权快照问题。`nodes`/`health` 等节点级视图也保持只读全量。UI 侧通过 `Permission.has("cluster:rw")` 隐藏写入口，后端同时拒绝写请求。
+注意：47ec3324 之后 owner/public 过滤已覆盖节点、实例、网络、存储、模板、镜像、密钥与环境；guest 只能看到自己的或 public 的行（默认 admin-owned 私有节点/资源对 guest 不可见），`/api/v1/nodes/{node}` 与 `/api/v1/nodes/{node}/token` 使用同一节点可见性。UI 侧隐藏写入口，后端同时拒绝写请求；public 客户机的非 owner 写（typed action/delete）已于 2026-12-18 关闭。
 
 ### 10.7 其他
 
@@ -673,11 +686,11 @@ manager guest 会话可以登录 PolarStar 并以 GET/HEAD 只读浏览统一视
 
 ## 11. 改进建议
 
-### P0：先修权限绕过
+### P0：先修权限绕过（2026-12-18 已完成）
 
-1. 对 token 身份访问 legacy `/api/*` 要求 `admin` scope，或只允许 `user.Token == ""` 的会话；
-2. manager `/api/user` 等 legacy 管理 API 统一要求 `admin` scope；
-3. 通用代理优先限制到 `/api/v1/` 白名单；若保留 `/api/*`，必须显式校验节点 scope。
+1. ~~对 token 身份访问 legacy `/api/*` 要求 `admin` scope，或只允许 `user.Token == ""` 的会话~~（2026-12-18 已完成统一 legacy scope 映射：admin scope 全权、节点资源按 scope 映射、`/api/user*`/`/api/audit*` admin-only；见 §4.2/§10.1）；
+2. ~~manager `/api/user` 等 legacy 管理 API 统一要求 `admin` scope~~（2026-12-18 已完成：admin 角色 + admin scope）；
+3. ~~通用代理优先限制到 `/api/v1/` 白名单；若保留 `/api/*`，必须显式校验节点 scope~~（2026-12-18 已完成：集合 GET/HEAD 一律 403，资源项按 owner/scope，节点侧 legacy 按 scope 映射）；
 
 ### P1：统一代理与 WS
 
@@ -710,6 +723,8 @@ manager guest 会话可以登录 PolarStar 并以 GET/HEAD 只读浏览统一视
 | 节点 Automation v1 scope | [pkg/http/api/v1_catalog.go](../pkg/http/api/v1_catalog.go) |
 | 节点中间件、guest 权限、token 分流 | [pkg/http/server.go](../pkg/http/server.go) |
 | 跨节点 WebSocket | [pkg/http/cluster_ws.go](../pkg/http/cluster_ws.go) |
+| Legacy token 授权映射 | [pkg/http/legacy_token.go](../pkg/http/legacy_token.go)、[pkg/http/server.go](../pkg/http/server.go) |
+| 集群级 Agent 凭据权限 | [pkg/http/api/catalog_auth.go](../pkg/http/api/catalog_auth.go) |
 | 实例归属判断 | [pkg/http/api/instance.go](../pkg/http/api/instance.go) |
 | 多节点设计 | [docs/multi-node-management.md](multi-node-management.md) |
 | Automation 控制面设计 | [docs/automation-multi-node.md](automation-multi-node.md) |

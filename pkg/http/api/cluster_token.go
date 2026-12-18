@@ -19,6 +19,11 @@ func (Cluster) NodeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "node")
+	// A node the caller cannot see through /api/v1/nodes/{node} must not
+	// reveal its service token metadata here either.
+	if !clusterNodeAllowed(w, r, name) {
+		return
+	}
 	node, ok := clusterTargetNode(w, r, name)
 	if !ok {
 		return

@@ -33,7 +33,12 @@ func (u User) Router(router *mux.Router) {
 
 func userAdmin(w http.ResponseWriter, r *http.Request) bool {
 	user, ok := GetUser(r)
-	if !ok || user.Type != "admin" {
+	// User management is administrator-only. Token identities additionally
+	// need the admin scope: HasScope is true for sessions (user.Token == ""),
+	// so administrator sessions are unchanged, while an administrator-owned
+	// token with only a resource scope cannot manage users. A guest-owned
+	// token stays denied by the role check.
+	if !ok || user.Type != "admin" || !HasScope(user, service.ScopeAdmin) {
 		http.Error(w, "administrator access required", http.StatusForbidden)
 		return false
 	}
@@ -41,14 +46,16 @@ func userAdmin(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // userTokenAdmin authorizes the per-user token endpoints, which are new API
-// surface and therefore use the v1 error envelope.
+// surface and therefore use the v1 error envelope. Like userAdmin, a token
+// identity needs the admin scope in addition to an admin owner; an admin
+// session is not scope limited.
 func userTokenAdmin(w http.ResponseWriter, r *http.Request) bool {
 	user, ok := GetUser(r)
 	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return false
 	}
-	if user.Type != "admin" {
+	if user.Type != "admin" || !HasScope(user, service.ScopeAdmin) {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator access required")
 		return false
 	}

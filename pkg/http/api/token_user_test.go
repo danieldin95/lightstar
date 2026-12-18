@@ -583,3 +583,89 @@ func TestTokenScopeAuthorizesCatalogAndSecrets(t *testing.T) {
 		t.Fatalf("admin Basic could not list secrets: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// The legacy user manager authorizes token identities by admin scope as well as
+// by the admin owner role. Password sessions are not scope limited; admin-owned
+// tokens without the admin scope keep the historical plain / JSON error shapes
+// and cannot mint tokens; guest-owned admin-scope tokens stay denied by role.
+func TestLegacyUserTokenScopeRequiresAdminScope(t *testing.T) {
+	password := v1Fixture(t)
+	creator := v1Router()
+	narrow := createToken(t, creator, password, `{"name":"narrow-admin-owner","scopes":["instance:r"]}`)
+	full := createToken(t, creator, password, `{"name":"full-admin-owner","scopes":["admin"]}`)
+	router := tokenUserRouter()
+
+	serve := func(method, target, token, body string) *httptest.ResponseRecorder {
+		var req *http.Request
+		if body == "" {
+			req = httptest.NewRequest(method, target, nil)
+		} else {
+			req = httptest.NewRequest(method, target, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	// /api/user keeps its plain-text denial for a token without admin scope.
+	w := serve("GET", "http://lightstar/api/user", narrow.Token, "")
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("narrow token GET /api/user = %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "administrator access required") ||
+		strings.Contains(w.Body.String(), `"error"`) {
+		t.Fatalf("narrow token /api/user error shape changed: %s", w.Body.String())
+	}
+
+	// The token manager keeps the v1 JSON envelope and denies before creating.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{"GET", "http://lightstar/api/user/bob/token", ""},
+		{"POST", "http://lightstar/api/user/bob/token", `{"name":"narrow-escalate","scopes":["admin"]}`},
+		{"DELETE", "http://lightstar/api/user/bob/token/t-1", ""},
+	} {
+		w = serve(tc.method, tc.path, narrow.Token, tc.body)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("narrow token %s %s = %d %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+		if envelope := decodeError(t, w.Body.String()); envelope.Error.Code != "forbidden" {
+			t.Fatalf("narrow token %s %s error = %+v", tc.method, tc.path, envelope.Error)
+		}
+	}
+	for _, item := range service.SERVICE.Tokens.List("bob") {
+		if item.Name == "narrow-escalate" {
+			t.Fatal("narrow token created an admin-scope token")
+		}
+	}
+
+	// An administrator-owned admin-scope token may still manage users/tokens.
+	w = serve("GET", "http://lightstar/api/user", full.Token, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin-scope token GET /api/user = %d %s", w.Code, w.Body.String())
+	}
+	w = serve("GET", "http://lightstar/api/user/bob/token", full.Token, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin-scope token GET /api/user/bob/token = %d %s", w.Code, w.Body.String())
+	}
+	w = serve("POST", "http://lightstar/api/user/bob/token", full.Token,
+		`{"name":"full-created","scopes":["instance:r"]}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("admin-scope token create = %d %s", w.Code, w.Body.String())
+	}
+
+	// An admin session remains unconstrained by token scopes.
+	admin := httptest.NewRequest("GET", "http://lightstar/api/user", nil)
+	admin.SetBasicAuth("admin", password)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, admin)
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin session GET /api/user = %d %s", w.Code, w.Body.String())
+	}
+}

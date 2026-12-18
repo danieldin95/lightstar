@@ -43,7 +43,7 @@ func TestCatalogAuthAPIStoresWriteOnlySecrets(t *testing.T) {
 	password := v1Fixture(t)
 	catalogAuthAPIFixture(t)
 	router := v1Router()
-	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw"]}`)
+	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw","admin"]}`)
 	call := func(token, method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "http://lightstar"+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -226,7 +226,7 @@ func TestCatalogAuthAPICodexAuthJSONMode(t *testing.T) {
 	password := v1Fixture(t)
 	catalogAuthAPIFixture(t)
 	router := v1Router()
-	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw"]}`)
+	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw","admin"]}`)
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "http://lightstar"+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+writer.Token)
@@ -436,7 +436,7 @@ func TestCatalogAuthAPIDownloadsProviderBundles(t *testing.T) {
 	password := v1Fixture(t)
 	catalogAuthAPIFixture(t)
 	router := v1Router()
-	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw"]}`)
+	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw","admin"]}`)
 
 	// Store every provider with distinct settings. DeepSeek is the stored
 	// active provider, so a download must force the requested provider rather
@@ -597,7 +597,7 @@ func TestCatalogAuthAPIDownloadCodexAuthJSONMode(t *testing.T) {
 	password := v1Fixture(t)
 	catalogAuthAPIFixture(t)
 	router := v1Router()
-	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw"]}`)
+	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw","admin"]}`)
 	rawAuth := `{"auth_mode":"chatgpt","tokens":{"access_token":"sk-codex-raw"}}`
 	body, err := json.Marshal(map[string]string{
 		"authMode": "authjson", "content": rawAuth,
@@ -660,7 +660,7 @@ func TestCatalogAuthAPIDownloadPermissions(t *testing.T) {
 	password := v1Fixture(t)
 	catalogAuthAPIFixture(t)
 	router := v1Router()
-	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw"]}`)
+	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw","admin"]}`)
 	reader := createToken(t, router, password, `{"name":"catalog-reader","scopes":["secret:r"]}`)
 	w := catalogAuthRequest(t, router, writer.Token, "PUT", "/api/v1/catalog/auth/codex",
 		`{"authMode":"apikey","apiKey":"sk-codex-perm"}`)
@@ -706,7 +706,7 @@ func TestCatalogAuthAPIDownloadUnconfiguredProvider(t *testing.T) {
 	password := v1Fixture(t)
 	catalogAuthAPIFixture(t)
 	router := v1Router()
-	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw"]}`)
+	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw","admin"]}`)
 
 	// Nothing is stored yet: every provider reports auth_not_configured.
 	for _, provider := range []string{
@@ -762,5 +762,171 @@ func TestCatalogAuthAPIDownloadUnconfiguredProvider(t *testing.T) {
 	code, message := decodeCatalogAuthError(t, w.Body.Bytes())
 	if code != "auth_not_configured" || message != "codex is not configured" {
 		t.Fatalf("cleared codex error = {%q, %q}", code, message)
+	}
+}
+
+// TestCatalogAuthAPIAdminOnlyCredentials pins the cluster-global credential
+// policy. The Codex/DeepSeek/codex-lb values are installed into every guest
+// home, so changing, testing, exporting or downloading them requires an
+// administrator identity: the owner account must be admin AND a token identity
+// must carry the admin scope. A guest-owned token keeps its status read and is
+// denied every sensitive operation, even with catalog:rw, owner-admin or the
+// admin scope. Admin-owned tokens without the admin scope are denied too.
+func TestCatalogAuthAPIAdminOnlyCredentials(t *testing.T) {
+	password := v1Fixture(t)
+	catalogAuthAPIFixture(t)
+	router := tokenRoleRouter(true)
+	CatalogAuth{}.Router(router)
+
+	adminWriter := createTokenAsAdmin(t, router, password,
+		`{"name":"catalog-admin","scopes":["catalog:rw","admin"]}`)
+	adminScopeOnly := createTokenAsAdmin(t, router, password,
+		`{"name":"catalog-admin-scope","scopes":["admin"]}`)
+	adminCatalogOnly := createTokenAsAdmin(t, router, password,
+		`{"name":"catalog-owned-catalog-only","scopes":["catalog:rw"]}`)
+	bobOwnerAdmin := createTokenAsAdmin(t, router, password,
+		`{"name":"bob-owner-admin","user":"bob","scopes":["owner-admin"]}`)
+	bobCatalog := createTokenAsAdmin(t, router, password,
+		`{"name":"bob-catalog","user":"bob","scopes":["catalog:rw"]}`)
+	bobAdminScope := createTokenAsAdmin(t, router, password,
+		`{"name":"bob-admin-scope","user":"bob","scopes":["admin"]}`)
+	bobReader := createTokenAsAdmin(t, router, password,
+		`{"name":"bob-reader","user":"bob","scopes":["catalog:r"]}`)
+
+	// A node listener can mint an admin-owned secret:rw token without the admin
+	// scope. The shared token store lets the manager authenticate it; the
+	// sensitive catalog auth operations must still refuse it.
+	nodeRouter := tokenRoleRouter(false)
+	nodeWriter := createTokenAsAdmin(t, nodeRouter, password,
+		`{"name":"node-catalog","scopes":["secret:r","secret:rw"]}`)
+
+	basicCall := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		return serveAPI(router, basicRequest(method, "http://lightstar"+path, "admin", password, body))
+	}
+	call := func(token, method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		return catalogAuthRequest(t, router, token, method, path, body)
+	}
+	mustStatus := func(w *httptest.ResponseRecorder, want int, what string) {
+		t.Helper()
+		if w.Code != want {
+			t.Fatalf("%s = %d, want %d: %s", what, w.Code, want, w.Body.String())
+		}
+	}
+	mustForbidden := func(w *httptest.ResponseRecorder, what string) {
+		t.Helper()
+		mustStatus(w, http.StatusForbidden, what)
+		if code, _ := decodeCatalogAuthError(t, w.Body.Bytes()); code != "forbidden" {
+			t.Fatalf("%s error code = %q, want forbidden: %s", what, code, w.Body.String())
+		}
+	}
+
+	// A standard administrator session passes every sensitive operation.
+	mustStatus(basicCall("PUT", "/api/v1/catalog/auth/codex",
+		`{"authMode":"apikey","apiKey":"sk-codex-policy"}`), http.StatusOK,
+		"admin session set codex")
+	adminExport := basicCall("GET", "/api/v1/catalog/auth/export", "")
+	mustStatus(adminExport, http.StatusOK, "admin session export")
+	if !strings.Contains(adminExport.Body.String(), `"codexApiKey":"sk-codex-policy"`) {
+		t.Fatalf("admin session export missing the saved key: %s", adminExport.Body.String())
+	}
+	mustStatus(basicCall("GET", "/api/v1/catalog/auth/codex/download", ""), http.StatusOK,
+		"admin session download")
+
+	// An admin-owned writer token with the admin scope manages the store.
+	mustStatus(call(adminWriter.Token, "PUT", "/api/v1/catalog/auth/codex",
+		`{"authMode":"apikey","apiKey":"sk-codex-policy"}`), http.StatusOK, "admin writer set codex")
+	mustStatus(call(adminWriter.Token, "PUT", "/api/v1/catalog/auth/active", `{"provider":"codex"}`),
+		http.StatusOK, "admin writer set active")
+	mustStatus(call(adminWriter.Token, "GET", "/api/v1/catalog/auth/export", ""), http.StatusOK,
+		"admin writer export")
+	mustStatus(call(adminWriter.Token, "GET", "/api/v1/catalog/auth/codex/download", ""), http.StatusOK,
+		"admin writer download")
+	// The backend test endpoint's auth gate passes; the empty DeepSeek
+	// credential is then rejected as unprocessable rather than forbidden.
+	mustStatus(call(adminWriter.Token, "POST", "/api/v1/catalog/auth/deepseek/test", `{}`),
+		http.StatusUnprocessableEntity, "admin writer backend test")
+
+	// An admin-owned token with only the admin scope is admin-equivalent and
+	// works even though it lacks the catalog write scope.
+	mustStatus(call(adminScopeOnly.Token, "PUT", "/api/v1/catalog/auth/deepseek",
+		`{"apiKey":"sk-deepseek-policy"}`), http.StatusOK, "admin-scope token set deepseek")
+	mustStatus(call(adminScopeOnly.Token, "PUT", "/api/v1/catalog/auth/active", `{"provider":"deepseek"}`),
+		http.StatusOK, "admin-scope token set active")
+	mustStatus(call(adminScopeOnly.Token, "GET", "/api/v1/catalog/auth/export", ""), http.StatusOK,
+		"admin-scope token export")
+	mustStatus(call(adminScopeOnly.Token, "GET", "/api/v1/catalog/auth/deepseek/download", ""),
+		http.StatusOK, "admin-scope token download")
+	mustStatus(call(adminScopeOnly.Token, "DELETE", "/api/v1/catalog/auth/deepseek", ""),
+		http.StatusOK, "admin-scope token clear deepseek")
+
+	// Read-only scopes still expose the status metadata to guests and to
+	// admin-owned tokens, whatever their admin scope.
+	beforeStatus := call(adminWriter.Token, "GET", "/api/v1/catalog/auth", "").Body.String()
+	for _, reader := range []struct{ name, token string }{
+		{"bob catalog:r", bobReader.Token},
+		{"bob catalog:rw", bobCatalog.Token},
+		{"bob owner-admin", bobOwnerAdmin.Token},
+		{"bob admin scope", bobAdminScope.Token},
+		{"admin-owned catalog:rw", adminCatalogOnly.Token},
+		{"admin-owned secret:rw", nodeWriter.Token},
+	} {
+		w := call(reader.token, "GET", "/api/v1/catalog/auth", "")
+		mustStatus(w, http.StatusOK, reader.name+" status read")
+		if w.Body.String() != beforeStatus {
+			t.Fatalf("%s status = %s, want %s", reader.name, w.Body.String(), beforeStatus)
+		}
+	}
+
+	// Every sensitive operation is forbidden for guest-owned tokens carrying
+	// resource or admin scopes, and for admin-owned tokens lacking admin scope.
+	beforeStore, err := service.SERVICE.CatalogAuths.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied := []struct{ name, token string }{
+		{"admin-owned catalog:rw token", adminCatalogOnly.Token},
+		{"admin-owned secret:rw token", nodeWriter.Token},
+		{"guest-owned owner-admin token", bobOwnerAdmin.Token},
+		{"guest-owned catalog:rw token", bobCatalog.Token},
+		{"guest-owned admin-scope token", bobAdminScope.Token},
+	}
+	for _, actor := range denied {
+		for _, request := range []struct{ method, path, body string }{
+			{"PUT", "/api/v1/catalog/auth/codex", `{"authMode":"apikey","apiKey":"sk-denied"}`},
+			{"DELETE", "/api/v1/catalog/auth/codex", ""},
+			{"PUT", "/api/v1/catalog/auth/deepseek", `{"apiKey":"sk-denied"}`},
+			{"DELETE", "/api/v1/catalog/auth/deepseek", ""},
+			{"PUT", "/api/v1/catalog/auth/codex-lb", `{"apiKey":"sk-denied"}`},
+			{"DELETE", "/api/v1/catalog/auth/codex-lb", ""},
+			{"PUT", "/api/v1/catalog/auth/active", `{"provider":"deepseek"}`},
+			{"POST", "/api/v1/catalog/auth/codex/test", `{}`},
+			{"POST", "/api/v1/catalog/auth/deepseek/test", `{}`},
+			{"POST", "/api/v1/catalog/auth/codex-lb/test", `{}`},
+			{"GET", "/api/v1/catalog/auth/export", ""},
+			{"GET", "/api/v1/catalog/auth/codex/download", ""},
+			{"GET", "/api/v1/catalog/auth/deepseek/download", ""},
+			{"GET", "/api/v1/catalog/auth/codex-lb/download", ""},
+		} {
+			w := call(actor.token, request.method, request.path, request.body)
+			mustForbidden(w, actor.name+" "+request.method+" "+request.path)
+		}
+	}
+	afterStore, err := service.SERVICE.CatalogAuths.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(beforeStore, afterStore) {
+		t.Fatalf("forbidden catalog auth requests mutated the store:\nbefore: %+v\nafter:  %+v", beforeStore, afterStore)
+	}
+
+	// Anonymous callers keep the 401 envelope.
+	for _, path := range []string{"/api/v1/catalog/auth/export", "/api/v1/catalog/auth/codex/download"} {
+		w := catalogAuthRequest(t, router, "", "GET", path, "")
+		mustStatus(w, http.StatusUnauthorized, "anonymous "+path)
+		if code, _ := decodeCatalogAuthError(t, w.Body.Bytes()); code != "unauthorized" {
+			t.Fatalf("anonymous %s error code = %q, want unauthorized", path, code)
+		}
 	}
 }

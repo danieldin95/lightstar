@@ -63,9 +63,30 @@ func requireCatalogAuthRead(w http.ResponseWriter, r *http.Request) bool {
 	return ok
 }
 
-func requireCatalogAuthWrite(w http.ResponseWriter, r *http.Request) bool {
-	_, ok := requireScope(w, r, catalogAuthWriteScopes...)
-	return ok
+// catalogAuthAdmin reports whether the caller may change the cluster-global
+// agent credentials. The Codex/DeepSeek/codex-lb values are installed into
+// every guest home, so the resource write scopes alone are not enough: like
+// token and user management, a token identity must also carry the admin scope.
+// An administrator account (password session, Basic or admin-owned token)
+// passes through IsAdmin; a guest-owned token is denied even when it has the
+// admin or owner-admin scope.
+func catalogAuthAdmin(user schema.User) bool {
+	return IsAdmin(user) && HasScope(user, service.ScopeAdmin)
+}
+
+// requireCatalogAuthAdmin gates the sensitive catalog auth handlers: the caller
+// needs one of the write scopes AND an administrator identity. Status reads
+// keep using requireCatalogAuthRead.
+func requireCatalogAuthAdmin(w http.ResponseWriter, r *http.Request) bool {
+	user, ok := requireScope(w, r, catalogAuthWriteScopes...)
+	if !ok {
+		return false
+	}
+	if !catalogAuthAdmin(user) {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role and admin scope required")
+		return false
+	}
+	return true
 }
 
 func catalogAuthStore(w http.ResponseWriter) *service.CatalogAuths {
@@ -111,7 +132,7 @@ type catalogActiveAuthRequest struct {
 // SetCodex stores the raw ~/.codex/auth.json document or an API key for the
 // auth.json apikey mode, plus the requested model and think mode.
 func (CatalogAuth) SetCodex(w http.ResponseWriter, r *http.Request) {
-	if !requireCatalogAuthWrite(w, r) {
+	if !requireCatalogAuthAdmin(w, r) {
 		return
 	}
 	req := catalogCodexAuthRequest{}
@@ -153,7 +174,7 @@ func (CatalogAuth) SetCodex(w http.ResponseWriter, r *http.Request) {
 // SetActive selects the provider bootstrap uses. The provider must already be
 // configured; all three credentials stay stored.
 func (CatalogAuth) SetActive(w http.ResponseWriter, r *http.Request) {
-	if !requireCatalogAuthWrite(w, r) {
+	if !requireCatalogAuthAdmin(w, r) {
 		return
 	}
 	req := catalogActiveAuthRequest{}
@@ -174,7 +195,7 @@ func (CatalogAuth) SetActive(w http.ResponseWriter, r *http.Request) {
 
 // ClearCodex removes the stored Codex auth document.
 func (CatalogAuth) ClearCodex(w http.ResponseWriter, r *http.Request) {
-	if !requireCatalogAuthWrite(w, r) {
+	if !requireCatalogAuthAdmin(w, r) {
 		return
 	}
 	store := catalogAuthStore(w)
@@ -190,7 +211,7 @@ func (CatalogAuth) ClearCodex(w http.ResponseWriter, r *http.Request) {
 
 // SetDeepSeek stores the DeepSeek API key used by Codex's DeepSeek backend.
 func (CatalogAuth) SetDeepSeek(w http.ResponseWriter, r *http.Request) {
-	if !requireCatalogAuthWrite(w, r) {
+	if !requireCatalogAuthAdmin(w, r) {
 		return
 	}
 	req := catalogProviderKeyRequest{}
@@ -213,7 +234,7 @@ func (CatalogAuth) SetDeepSeek(w http.ResponseWriter, r *http.Request) {
 
 // ClearDeepSeek removes the stored DeepSeek API key.
 func (CatalogAuth) ClearDeepSeek(w http.ResponseWriter, r *http.Request) {
-	if !requireCatalogAuthWrite(w, r) {
+	if !requireCatalogAuthAdmin(w, r) {
 		return
 	}
 	store := catalogAuthStore(w)
@@ -229,7 +250,7 @@ func (CatalogAuth) ClearDeepSeek(w http.ResponseWriter, r *http.Request) {
 
 // SetCodexLB stores the bearer token used by Codex's codex-lb backend.
 func (CatalogAuth) SetCodexLB(w http.ResponseWriter, r *http.Request) {
-	if !requireCatalogAuthWrite(w, r) {
+	if !requireCatalogAuthAdmin(w, r) {
 		return
 	}
 	req := catalogProviderKeyRequest{}
@@ -252,7 +273,7 @@ func (CatalogAuth) SetCodexLB(w http.ResponseWriter, r *http.Request) {
 
 // ClearCodexLB removes the stored codex-lb bearer token.
 func (CatalogAuth) ClearCodexLB(w http.ResponseWriter, r *http.Request) {
-	if !requireCatalogAuthWrite(w, r) {
+	if !requireCatalogAuthAdmin(w, r) {
 		return
 	}
 	store := catalogAuthStore(w)
@@ -268,7 +289,7 @@ func (CatalogAuth) ClearCodexLB(w http.ResponseWriter, r *http.Request) {
 
 // Export returns the plaintext credentials for the manager's catalog sync.
 func (CatalogAuth) Export(w http.ResponseWriter, r *http.Request) {
-	if !requireCatalogAuthWrite(w, r) {
+	if !requireCatalogAuthAdmin(w, r) {
 		return
 	}
 	store := catalogAuthStore(w)
@@ -323,7 +344,7 @@ func catalogAuthProviderConfigured(provider string, auth schema.CatalogAuthExpor
 // can fetch any configured provider's bundle; the download only snapshots the
 // store and does not change the active selection or settings.
 func catalogAuthDownload(w http.ResponseWriter, r *http.Request, provider string) {
-	if !requireCatalogAuthWrite(w, r) {
+	if !requireCatalogAuthAdmin(w, r) {
 		return
 	}
 	store := catalogAuthStore(w)

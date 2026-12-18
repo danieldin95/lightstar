@@ -35,14 +35,13 @@ Other environment:
   POLARSTAR_TIMEOUT=30                    per-request timeout (seconds)
   POLARSTAR_RESULTS=/path/results.json    optional machine-readable result file
 
-Known gaps (documented in docs/api-permissions.md §10 and the 250 test report)
-are executed and reported as KNOWN-FAIL, not as ordinary failures; pass
-POLARSTAR_STRICT=1 when validating a fix. They are: an admin-owned cluster-read
-token reaching the legacy /api/user API and minting an admin-scope token, node
-service-token metadata readable when the node is hidden, proxy collection GET
-with ?name= returning the node's full collection, public guests being writable
-by non-owners, and guest-owned catalog:rw tokens exporting manager catalog
-credentials.
+The checks encode the permission model including the 2026-12-18 fixes: an
+admin-owned cluster-read token cannot use legacy /api/user or mint tokens, node
+service-token metadata follows node visibility, proxy collection GET (even
+with ?name=) is rejected, public guests are read-only for non-owners, and
+guest-owned catalog:rw tokens cannot export/write manager catalog credentials.
+The known-gap reporting machinery remains for future documented gaps
+(known_gap="..." marks a check as KNOWN-FAIL; POLARSTAR_STRICT=1 counts them).
 """
 from __future__ import annotations
 
@@ -365,6 +364,16 @@ class Suite:
         self.check(A, "admin-scope token lists tokens", "GET", "/api/v1/token", "admin_admin", 200)
         self.check(A, "admin-scope token proxies node legacy API", "GET",
                    "/api/v1/nodes/%s/proxy/api/instance" % self.node, "admin_admin", 200)
+        # Admin-session proxy to node legacy resources uses the node service
+        # token, whose scopes map onto the legacy resource prefixes.
+        for kind in ("instance", "network", "datastore", "hyper"):
+            self.check(A, "admin proxies node legacy %s via the service token" % kind, "GET",
+                       "/api/v1/nodes/%s/proxy/api/%s" % (self.node, kind), "admin", 200)
+        # Node user/audit legacy paths need admin scope, which the node service
+        # token does not carry; the proxy must not be an admin bypass.
+        for kind in ("user", "audit"):
+            self.check(A, "admin proxy to node legacy %s is denied for the service token" % kind, "GET",
+                       "/api/v1/nodes/%s/proxy/api/%s" % (self.node, kind), "admin", 403)
 
     # -- guest area --------------------------------------------------------
     def area_guest(self):
@@ -441,8 +450,7 @@ class Suite:
                    "/api/v1/nodes/%s/facts" % self.node, bob_sess, 200 if visible else 404)
         if not visible:
             self.check(G, "hidden node service-token metadata is not readable by a guest", "GET",
-                       "/api/v1/nodes/%s/token" % self.node, bob_sess, (403, 404),
-                       known_gap="NodeToken skips clusterNodeAllowed (report C51/G5)")
+                       "/api/v1/nodes/%s/token" % self.node, bob_sess, (403, 404))
         else:
             self.skip(G, "hidden node service-token metadata", "node is visible to this guest")
 
@@ -612,12 +620,10 @@ class Suite:
             ("cluster-read proxy collection is forbidden", "GET",
              "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403, None),
         ])
-        self.check(P, "cluster-read token cannot manage legacy users", "GET", "/api/user", "bob_cr", 403,
-                   known_gap="P0: legacy /api/user bypass for admin-owned cluster tokens (report B28)")
+        self.check(P, "cluster-read token cannot manage legacy users", "GET", "/api/user", "bob_cr", 403)
         self.check(P, "cluster-read token cannot mint tokens via legacy user endpoint", "POST",
                    "/api/user/%s/token" % u_bob, "bob_cr", 403,
                    body={"name": self.prefix + "-minted", "scopes": ["cluster:r"], "expires": "1h"},
-                   known_gap="P0: legacy /api/user bypass lets cluster:r mint tokens (report B28/J22)",
                    sensitive=True)
 
         # cluster-write: write-capable cluster token.
@@ -718,12 +724,10 @@ class Suite:
             ("admin-owned cluster-read reads manager audit", "GET", "/api/audit?limit=1", 200, None),
         ])
         self.check(P, "admin-owned cluster-read cannot manage legacy users", "GET", "/api/user",
-                   "admin_cr", 403,
-                   known_gap="P0: legacy /api/user bypass for admin-owned cluster tokens (report B28)")
+                   "admin_cr", 403)
         self.check(P, "admin-owned cluster-read cannot mint tokens via legacy user endpoint", "POST",
                    "/api/user/%s/token" % u_bob, "admin_cr", 403,
                    body={"name": self.prefix + "-minted-admin", "scopes": ["admin"], "expires": "1h"},
-                   known_gap="P0: legacy /api/user mint admin-scope token (report B28/J22)",
                    sensitive=True)
         paths("admin_crw", [
             ("admin-owned cluster-write passes node validation", "POST", "/api/v1/nodes", 400, {}),
@@ -743,8 +747,9 @@ class Suite:
         self.check(P, "owner-admin can read manager catalog auth status", "GET",
                    "/api/v1/catalog/auth", "bob_oa", 200)
         self.check(P, "guest-owned catalog:rw token cannot export manager catalog credentials", "GET",
-                   "/api/v1/catalog/auth/export", "bob_oa", 403, sensitive=True,
-                   known_gap="manager catalog auth has no owner scope: guest-owned catalog:rw exports plaintext credentials")
+                   "/api/v1/catalog/auth/export", "bob_oa", 403, sensitive=True)
+        self.check(P, "guest-owned catalog:rw token cannot download the Codex auth bundle", "GET",
+                   "/api/v1/catalog/auth/codex/download", "bob_oa", 403, sensitive=True)
 
     # -- resource owner area ----------------------------------------------
     def area_owner(self):
@@ -838,17 +843,10 @@ class Suite:
                    "/api/v1/cluster/secrets/%s/owner?node=%s" % (secret, self.node), "admin", 200,
                    body={"owner": u_bob, "public": False})
 
-        # The ?name= collection leak (known gap): must not expose other owners' rows.
-        before_owner = {"names": list(admin_private_secret_names)}
-        def secret_query_leak(r, before=before_owner):
-            if r.status == 403:
-                return True, "denied"
-            seen = set(r.names())
-            leaked = sorted(set(before["names"]) & seen)
-            return not leaked, "leaked=%s" % ",".join(leaked[:3])
-        self.check(O, "proxy ?name= collection GET does not leak other owners' secrets", "GET",
-                   proxy + "/api/v1/secret?name=%s" % secret, "bob_oa", (200, 403),
-                   predicate=secret_query_leak, known_gap="proxy ?name= collection leak (report D39/D40)")
+        # The ?name= collection GET must be rejected (mid-2026 fix for the
+        # collection leak); it must never reach the node's unfiltered list.
+        self.check(O, "proxy ?name= collection GET is rejected for secrets", "GET",
+                   proxy + "/api/v1/secret?name=%s" % secret, "bob_oa", 403)
         deleted = self.check(O, "owner-admin bob can delete own secret", "DELETE",
                              proxy + "/api/v1/secret/%s" % secret, "bob_oa", 200)
         if deleted.status in (200, 204):
@@ -899,15 +897,8 @@ class Suite:
             self.check(O, "admin can transfer the template back to bob (private)", "PUT",
                        "/api/v1/cluster/templates/%s/owner?node=%s" % (tpl, self.node), "admin", 200,
                        body={"owner": u_bob, "public": False})
-            before_tpl = {"names": list(admin_private_template_names)}
-            def template_query_leak(r, before=before_tpl):
-                if r.status == 403:
-                    return True, "denied"
-                leaked = sorted(set(before["names"]) & set(r.names()))
-                return not leaked, "leaked=%s" % ",".join(leaked[:3])
-            self.check(O, "proxy ?name= collection GET does not leak other owners' templates", "GET",
-                       proxy + "/api/v1/template?name=%s" % tpl, "bob_oa", (200, 403),
-                       predicate=template_query_leak, known_gap="proxy ?name= collection leak (report E37/E38)")
+            self.check(O, "proxy ?name= collection GET is rejected for templates", "GET",
+                       proxy + "/api/v1/template?name=%s" % tpl, "bob_oa", 403)
 
         # ---- disposable guest (instance owner) ---------------------------
         if not self.created["template"]:
@@ -948,19 +939,8 @@ class Suite:
                                predicate=lambda r, expected=expected: (
                                    any(i.get("uuid") == uuid for i in r.items()) == expected,
                                    "present=%s" % any(i.get("uuid") == uuid for i in r.items())))
-                admin_private_guests = sorted({
-                    str(i.get("name")) for i in self.admin_list("instances")
-                    if isinstance(i, dict) and i.get("node") == self.node and not i.get("public") and
-                    (i.get("owner") or "admin") not in (u_bob, u_carol)
-                })
-                def guest_query_leak(r, before=admin_private_guests):
-                    if r.status == 403:
-                        return True, "denied"
-                    leaked = sorted(set(before) & set(r.names()))
-                    return not leaked, "leaked=%s" % ",".join(leaked[:3])
-                self.check(O, "proxy ?name= collection GET does not leak other owners' guests", "GET",
-                           proxy + "/api/v1/instance?name=%s" % guest, "bob_oa", (200, 403),
-                           predicate=guest_query_leak, known_gap="proxy ?name= collection leak (report F58)")
+                self.check(O, "proxy ?name= collection GET is rejected for guests", "GET",
+                           proxy + "/api/v1/instance?name=%s" % guest, "bob_oa", 403)
                 self.check(O, "admin can transfer the guest to carol", "PUT",
                            "/api/v1/cluster/instances/%s/owner?node=%s" % (uuid, self.node), "admin", 200,
                            body={"owner": u_carol, "public": False})
@@ -980,8 +960,7 @@ class Suite:
                     self.check(O, "%s %s the public guest" % (who, "sees" if expected else "does not see"),
                                "GET", detail, actor, 200 if expected else 404)
                 self.check(O, "non-owner cannot delete a public guest (public is read-only)", "DELETE",
-                           "/api/v1/cluster/instances/%s?node=%s" % (uuid, self.node), "carol_oa", (403, 404),
-                           known_gap="typed instance action/delete allow non-owner writes on public guests (report F39)")
+                           "/api/v1/cluster/instances/%s?node=%s" % (uuid, self.node), "carol_oa", (403, 404))
                 # Some builds accept the delete; record what actually happened for cleanup.
                 probe = self.request("GET", detail)
                 if probe.status == 404:

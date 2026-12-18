@@ -203,8 +203,10 @@ scope，因此 v1 接口执行与 Bearer 请求完全相同的 scope 校验；�
 `cluster-read`、`cluster-write`、`env-automation` 和 `owner-admin` 仅在
 [PolarStar 管理面](#用户与访问令牌)签发。`owner-admin` 展开为
 `catalog:rw`、`image:rw`、`guest:rw`、`network:rw`，对齐管理员的资源权限，
-但管理面按 owner 限制为令牌所属账号自己的资源（公开资源只读）。节点不接受
-这些权限组及其 scope。PolarStar 同样拒绝节点专用的权限组和 scope。
+但管理面按 owner 限制为令牌所属账号自己的资源（公开资源只读）。它不授予集群级
+Codex/DeepSeek/codex-lb 凭据的修改/测试/导出/下载（这些需要管理员会话或带
+`admin` scope 的 admin 角色 token）。节点不接受这些权限组及其 scope。PolarStar
+同样拒绝节点专用的权限组和 scope。
 
 创建对话框为每个权限组提供一个复选框（默认 `instance-write`）；令牌列表和详情对话框
 用徽章显示权限组，同时保留令牌保存的 scope 明细。API
@@ -746,7 +748,9 @@ VXLAN 网络不在环境向导中配置：先在 **网络 → 新建网络** 创
 内容取自 bootstrap 对同一已保存设置的渲染结果，config.toml 不含项目信任项、auth.json
 为保存的原文；解压到本机 `~/.codex` 即可使用。
 下载的是已保存配置，不使用表单中尚未保存的修改，也不受默认认证方式影响。由于下载包含
-凭据明文，只对有写权限的会话显示（只读会话只能查看状态和有效设置摘要）。
+凭据明文，只对管理员会话或带 `admin` scope 的 admin 角色 token 显示（其他会话包括
+`cluster:rw`/`catalog:rw` 与 `owner-admin` token 只能查看状态和有效设置摘要，写/测试/
+导出/下载由 API 返回 403）。
 Codex 可在 OpenAI API Key 模式（生成 `~/.codex/auth.json`，`auth_mode=apikey`）
 和 auth.json 模式（上传或粘贴原文）之间切换。三个提供方都提供服务器地址（Codex 仅
 API Key 模式使用）、可输入自定义模型名的模型输入框和思考模式下拉框，默认值会预填；
@@ -838,7 +842,8 @@ ID、状态、结果和客户端地址。
 | `owner-admin` | `catalog:rw`、`image:rw`、`guest:rw`、`network:rw` |
 
 `owner-admin` 拥有与管理面管理员相同的目录、镜像、客户机和网络操作权限，
-但只能操作 owner 为令牌所属账号的资源（公开资源只读；节点管理、用户、审计和令牌不在范围内）。
+但只能操作 owner 为令牌所属账号的资源（公开资源只读；节点管理、用户、审计、令牌以及
+集群级 Codex/DeepSeek/codex-lb 凭据写/导出/下载不在范围内）。
 
 自动化任务只需勾选 **环境自动化**。用此令牌登录后，默认打开 **环境**，还可访问
 **目录**。令牌可以读取模板、镜像和密钥公开信息，管理所属账号的托管环境并查询相关任务。

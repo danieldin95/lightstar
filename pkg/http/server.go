@@ -341,6 +341,31 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 				api.ErrorJson(w, http.StatusForbidden, "forbidden", "cluster access required")
 				return
 			}
+			// Token identities on the legacy /api/* surface are authorized by
+			// scope on both listeners; sessions (user.Token == "") never enter
+			// this gate and keep their existing role/permission rules. The
+			// manager keeps its read, audit and user-handler semantics; the
+			// node uses the resource map in legacy_token.go. Denials are JSON
+			// 403 to match the manager middleware's other token errors.
+			legacyToken := user.Token != "" && !public && !tokenV1 &&
+				strings.HasPrefix(r.URL.Path, "/api/")
+			legacyTokenOK := false
+			if legacyToken {
+				if h.clusterOnly {
+					if !managerLegacyTokenAllowed(user, r) {
+						api.ErrorJson(w, http.StatusForbidden, "forbidden",
+							"admin scope required for legacy manager writes")
+						return
+					}
+				} else {
+					legacyTokenOK = nodeLegacyTokenAllowed(user, r)
+					if !legacyTokenOK {
+						api.ErrorJson(w, http.StatusForbidden, "forbidden",
+							"token scope does not allow this legacy API request")
+						return
+					}
+				}
+			}
 			tokenMeta := tokenMetadataRead(user, r)
 			// The manager listener has its own authorization model: every
 			// authenticated account, including a guest, may read the cluster
@@ -350,13 +375,25 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 			clusterRead := h.clusterOnly &&
 				(r.Method == http.MethodGet || r.Method == http.MethodHead)
 			legacyGuest := !h.clusterOnly && service.SERVICE.Permission.Has(r)
-			if user.Type == "admin" || clusterRead || tokenV1 || tokenMeta || public || legacyGuest {
+			// On the node listener a token identity on the legacy API was
+			// already authorized by nodeLegacyTokenAllowed above; its owner
+			// role must not grant a second, broader legacy path. The manager
+			// keeps its existing role/cluster-read allow list after the legacy
+			// token write gate.
+			if (user.Type == "admin" && !(legacyToken && !h.clusterOnly)) ||
+				legacyTokenOK || clusterRead || tokenV1 || tokenMeta || public || legacyGuest {
 				api.UpdateCookie(w, r, user)
 				if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
 					// A write can change what any cached GET should return.
 					defer readCache.Clear()
 				}
-				if readCache.Serve(w, r, user.Name, next) {
+				// The read cache is keyed by the owner's username, but a token's
+				// legacy authorization can be narrower than its owner's session
+				// (a cluster:r token must not receive an administrator session's
+				// cached /api/user list). Send token /api/user* reads straight
+				// to the handler.
+				tokenUserCache := user.Token != "" && strings.HasPrefix(r.URL.Path, "/api/user")
+				if !tokenUserCache && readCache.Serve(w, r, user.Name, next) {
 					return
 				}
 				rw := &historyResponseWriter{ResponseWriter: w}

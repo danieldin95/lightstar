@@ -15,7 +15,7 @@ func TestCatalogAuthBackendTestEndpoint(t *testing.T) {
 	password := v1Fixture(t)
 	catalogAuthAPIFixture(t)
 	router := v1Router()
-	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw"]}`)
+	writer := createToken(t, router, password, `{"name":"catalog","scopes":["secret:r","secret:rw","admin"]}`)
 	reader := createToken(t, router, password, `{"name":"catalog-reader","scopes":["secret:r"]}`)
 	call := func(token, method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "http://lightstar"+path, strings.NewReader(body))

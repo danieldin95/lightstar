@@ -188,19 +188,15 @@ func proxyOwnerGuard(w http.ResponseWriter, r *http.Request, node string, target
 		return ref, schema.User{}, false
 	}
 	// A collection proxy would disclose records from every owner. Typed
-	// aggregate endpoints provide the filtered collection view instead.
-	if ref.collection && ref.id == "" {
-		if r.Method == http.MethodPost {
-			if !proxyOwnerRequestAllowed(r, user) {
-				ErrorJson(w, http.StatusForbidden, "forbidden", "only administrators can assign another owner")
-				return ref, schema.User{}, false
-			}
-			return ref, user, true
+	// aggregate endpoints provide the filtered collection view instead. The
+	// node collection handlers ignore ?name=, so a GET that names an
+	// owner-visible row must not be mistaken for an item read: only a POST
+	// create may pass through as a collection request.
+	if ref.collection {
+		if r.Method != http.MethodPost {
+			ErrorJson(w, http.StatusForbidden, "forbidden", "use the filtered cluster resource endpoint")
+			return ref, schema.User{}, false
 		}
-		ErrorJson(w, http.StatusForbidden, "forbidden", "use the filtered cluster resource endpoint")
-		return ref, schema.User{}, false
-	}
-	if ref.collection && r.Method == http.MethodPost {
 		if !proxyOwnerRequestAllowed(r, user) {
 			ErrorJson(w, http.StatusForbidden, "forbidden", "only administrators can assign another owner")
 			return ref, schema.User{}, false

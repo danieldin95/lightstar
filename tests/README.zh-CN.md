@@ -365,11 +365,11 @@ POLARSTAR_TEST_IMAGE=jammy \
   python3 tests/polarstar-permission.py
 ```
 
-除 PASS/FAIL 外，脚本把已知缺口（`docs/api-permissions.md` §10 与 250 实测
-报告）报为 `KNOWN-FAIL`：admin owner 的 cluster token 走 legacy `/api/user*`
-绕过、节点被隐藏时仍可读其 service token 元数据、代理 `?name=` 集合泄露、
-非 owner 可写 public 客户机、guest 所有的 `catalog:rw` token 可导出管理面
-catalog 凭据。已知缺口默认不影响退出码；修复验证时设 `POLARSTAR_STRICT=1`。
+用例已编码 2026-12-18 的修复：admin owner 的 cluster-read token 不能走 legacy
+`/api/user` 或签发 token；节点被隐藏时其 service token 元数据不可读；代理集合
+GET（即使带 `?name=`）被拒绝；public 客户机对非 owner 只读；guest 所有的
+`catalog:rw` token 不能导出/写入管理面 catalog 凭据。`known_gap` 机制保留给
+后续已知缺口（`KNOWN-FAIL` 默认不影响退出码，`POLARSTAR_STRICT=1` 时计为失败）。
 `POLARSTAR_RESULTS=/path/results.json` 可输出机器可读结果。
 
 ## 覆盖范围

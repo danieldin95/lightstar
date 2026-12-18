@@ -185,6 +185,10 @@ const server = createServer(async (req, res) => {
     // the API handlers aligned with the shell that was rendered.
     const role = /(?:^|;\s*)polarstar-role=guest(?:;|$)/.test(req.headers.cookie || "") ? "guest" : "admin";
     const guestShell = pathname === "/guest" || pathname.startsWith("/guest/");
+    // A guest-owned token session for the owner-admin preset: the guest role
+    // with catalog/image/guest/network write scopes but no admin scope. The
+    // Codex auth tab must stay a read-only summary for it.
+    const ownerAdminShell = pathname === "/owner-admin";
     if (pathname === "/__requests") {
         reply(res, requests);
         return;
@@ -816,11 +820,13 @@ const server = createServer(async (req, res) => {
         return;
     }
     const headers = {"Content-Type": "text/html; charset=utf-8"};
-    if (guestShell) {
+    if (guestShell || ownerAdminShell) {
         headers["Set-Cookie"] = "polarstar-role=guest; Path=/";
     }
     res.writeHead(200, headers);
-    res.end(renderShell(guestShell ? "guest" : role, pathname === "/runner" ? "catalog:r env:rw" : ""));
+    res.end(renderShell(guestShell || ownerAdminShell ? "guest" : role,
+        pathname === "/runner" ? "catalog:r env:rw"
+            : ownerAdminShell ? "catalog:rw image:rw guest:rw network:rw" : ""));
 });
 
 const profile = await mkdtemp(resolve(tmpdir(), "polarstar-batch-"));
@@ -3839,6 +3845,25 @@ try {
         !/^\/api\/v1\/cluster\/(environments|tasks|templates|images|secrets|instances\/g-1)([/?]|$)/.test(r.path)), []);
     environments[0].owner = "alice";
     console.log("PASS automation token tracks bootstrap and operates one environment member");
+
+    // A guest-owned token session with the owner-admin preset can read the
+    // Codex auth status, but the cluster-global credentials are administrator
+    // only (admin role AND admin scope): the tab is a read-only summary with
+    // no save, clear, test or download controls.
+    await send("Page.navigate", {url: new URL("/owner-admin#/catalog?tab=auth", url).href}, sessionId);
+    await waitFor("!$('#catalog-auth-panel').hasClass('d-none') && " +
+        "$('#catalog-auth-panel [data-auth-card]').length === 3 && " +
+        "$('#catalog-auth-panel [data-auth-summary=codex]').text().includes('Codex auth mode')");
+    await check("guest owner-admin token Codex auth tab is a read-only summary", `
+        $('#catalog-auth-panel [data-auth-card]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-save]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-clear]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-test]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-key]').length === 0 &&
+        $('#catalog-auth-panel a[href*="/download"]').length === 0 &&
+        $('#catalog-auth-panel').text().includes('Read-only identity cannot change credentials')`);
+    console.log("PASS guest owner-admin token Codex auth tab stays read-only");
 
     // ---- guest read-only shell -------------------------------------------
     // A guest account can sign in to PolarStar but only browse: the Users tab

@@ -240,9 +240,11 @@ Issue `cluster-read`, `cluster-write`, `env-automation` and `owner-admin` on the
 [PolarStar Dashboard](#users-and-access-tokens). `owner-admin` expands to
 `catalog:rw`, `image:rw`, `guest:rw` and `network:rw`: it aligns with the
 administrator resource permissions, but the manager's ownership checks limit it
-to resources owned by the token owner (public resources stay read-only). The
-node API rejects these manager presets and their scopes. PolarStar rejects node
-presets and scopes.
+to resources owned by the token owner (public resources stay read-only). It
+does not grant the cluster-global Codex/DeepSeek/codex-lb credential
+write/test/export/download operations, which need an administrator session or
+an admin-role token with the `admin` scope. The node API rejects these manager
+presets and their scopes. PolarStar rejects node presets and scopes.
 
 The create dialog offers one checkbox per group and defaults to
 `instance-write`; the token list and detail dialog show the groups as badges
@@ -947,8 +949,10 @@ guest install (without project trust entries; `auth.json` is the stored
 document); extract it into `~/.codex` on the local machine.
 The download uses the saved configuration, not unsaved form edits, and does not
 depend on which provider is the default. Because it contains plaintext
-credentials, the action is shown only to sessions with write permission; a
-read-only identity sees status and effective settings only. Codex switches between an OpenAI API key
+credentials, the action is shown only to an administrator session or an
+admin-role token with the `admin` scope; other identities (including
+`cluster:rw`/`catalog:rw` and `owner-admin` tokens) see status and effective
+settings only, and the API rejects write/test/export/download with 403. Codex switches between an OpenAI API key
 mode (written as `~/.codex/auth.json` with `auth_mode=apikey`) and an
 `auth.json` mode that accepts an uploaded or pasted document. All three
 providers expose a server URL (for Codex in API-key mode), a model field that
@@ -1079,8 +1083,9 @@ but only the manager presets are offered:
 
 `owner-admin` gives the same catalog, image, guest and network actions as an
 administrator, but only for resources whose owner is the token owner (public
-resources remain read-only; node management, users, audit and tokens stay out
-of scope).
+resources remain read-only; node management, users, audit, tokens and the
+cluster-global Codex/DeepSeek/codex-lb credential write/export/download stay
+out of scope).
 
 Select only **Environment automation** for a runner. Its dashboard opens
 **Environments** and also offers **Catalog**. It can read templates, images

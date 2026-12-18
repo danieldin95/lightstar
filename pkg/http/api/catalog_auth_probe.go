@@ -45,7 +45,7 @@ func (CatalogAuth) TestCodexLB(w http.ResponseWriter, r *http.Request) {
 }
 
 func catalogAuthTestBackend(w http.ResponseWriter, r *http.Request, provider string) {
-	if !requireCatalogAuthWrite(w, r) {
+	if !requireCatalogAuthAdmin(w, r) {
 		return
 	}
 	req := catalogProviderKeyRequest{}
