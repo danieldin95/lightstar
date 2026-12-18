@@ -337,6 +337,41 @@ POLARSTAR_NODE_TOKEN=lst_xxx \
 cookie）或 `POLARSTAR_USER`/`POLARSTAR_PASSWORD`。成功后自动删除测试节点；
 `POLARSTAR_KEEP=1` 保留节点便于排查。
 
+## PolarStar 权限与资源 owner 检查
+
+`tests/polarstar-permission.py` 对一台已登记节点实测管理面权限模型，按
+`POLARSTAR_AREAS` 选择区域（默认全部）：
+
+| 区域 | 覆盖内容 |
+| --- | --- |
+| `admin` | 管理员会话与 admin scope token：用户/token/审计访问、节点可见性、节点代理与 service token 元数据 |
+| `guest` | 口令 guest 会话：可读聚合视图、写/管理接口/代理被拒、owner/public 可见性过滤、节点可见性 |
+| `groups` | token 权限组：`owner-admin`、`env-automation`、`cluster-read`、`cluster-write` 展开；默认 scope；拒绝 node-only 组/scope；各组的接口与代理边界 |
+| `owner` | 密钥、模板与一次性客户机的 owner/public 规则；owner 转移与自分配限制；公开资源只读；网络/数据存储 owner 只读检查；代理 `?name=` 集合检查 |
+
+脚本自建唯一前缀的管理面临时用户/token，以及目标节点上的一个部署密钥、
+一个模板和一台最小客户机，结束后清理（撤销 token、删除用户与资源），除非
+`POLARSTAR_KEEP=1`。只依赖 Python 3 标准库；目标节点由 `POLARSTAR_NODE`
+指定（默认 `node-250`）。管理面认证同节点管理脚本：`POLARSTAR_COOKIE`（会话
+cookie）、`POLARSTAR_TOKEN`（admin scope bearer）或 `POLARSTAR_USER`/
+`POLARSTAR_PASSWORD`。临时模板使用 `POLARSTAR_TEST_IMAGE` 或节点上的第一个
+镜像；`POLARSTAR_SKIP_INSTANCE=1` 跳过一次性客户机用例。
+
+```bash
+POLARSTAR_URL=https://127.0.0.1:10011 \
+POLARSTAR_COOKIE=<管理员会话 cookie> \
+POLARSTAR_NODE=node-250 \
+POLARSTAR_TEST_IMAGE=jammy \
+  python3 tests/polarstar-permission.py
+```
+
+除 PASS/FAIL 外，脚本把已知缺口（`docs/api-permissions.md` §10 与 250 实测
+报告）报为 `KNOWN-FAIL`：admin owner 的 cluster token 走 legacy `/api/user*`
+绕过、节点被隐藏时仍可读其 service token 元数据、代理 `?name=` 集合泄露、
+非 owner 可写 public 客户机、guest 所有的 `catalog:rw` token 可导出管理面
+catalog 凭据。已知缺口默认不影响退出码；修复验证时设 `POLARSTAR_STRICT=1`。
+`POLARSTAR_RESULTS=/path/results.json` 可输出机器可读结果。
+
 ## 覆盖范围
 
 - 登录、无会话访问、虚拟机监控程序和客户机统计、网桥，以及带 CSV 导出的

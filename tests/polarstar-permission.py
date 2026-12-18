@@ -1,0 +1,1183 @@
+#!/usr/bin/env python3
+"""PolarStar guest / admin / permission-group / resource-owner live tests.
+
+Runs against a running PolarStar manager and exercises the permission model
+through the same HTTP API the dashboard and starctl use:
+
+  admin       administrator session and admin-scope token surface
+  guest       password guest session: readable views, denied writes and admin APIs
+  groups      token permission groups: expansion, scope validation and gates
+  owner       resource ownership: owner/public visibility, transfer and write rules
+              (secret, template, disposable guest, plus read-only network/datastore checks)
+
+The script creates uniquely named temporary manager users, tokens and (on the
+selected node) a deploy key, a template and a disposable guest. Everything it
+creates is removed again unless POLARSTAR_KEEP=1. Existing resources are only
+read (except checking that non-owner writes are denied), and node-254 is never
+the target unless POLARSTAR_NODE says so.
+
+Auth (one of):
+  POLARSTAR_COOKIE=<polarstar_token session value>   administrator session cookie
+  POLARSTAR_TOKEN=<admin-scope bearer token>
+  POLARSTAR_USER=admin POLARSTAR_PASSWORD=<password>
+
+Other environment:
+  POLARSTAR_URL=https://127.0.0.1:10011   manager base URL
+  POLARSTAR_NODE=node-250                 target node for resources
+  POLARSTAR_TEST_IMAGE=jammy              image used by the temporary template;
+                                          by default the first image on the node
+  POLARSTAR_AREAS=admin,guest,groups,owner  subset of areas to run
+  POLARSTAR_SKIP_INSTANCE=1               skip the disposable guest owner cases
+  POLARSTAR_INSECURE=0                    verify TLS (default 1: self-signed lab certs)
+  POLARSTAR_KEEP=1                        leave temporary users/tokens/resources
+  POLARSTAR_STRICT=1                      count known-gap failures as failures
+  POLARSTAR_PREFIX=pp-abc123              temp name prefix (default random)
+  POLARSTAR_TIMEOUT=30                    per-request timeout (seconds)
+  POLARSTAR_RESULTS=/path/results.json    optional machine-readable result file
+
+Known gaps (documented in docs/api-permissions.md §10 and the 250 test report)
+are executed and reported as KNOWN-FAIL, not as ordinary failures; pass
+POLARSTAR_STRICT=1 when validating a fix. They are: an admin-owned cluster-read
+token reaching the legacy /api/user API and minting an admin-scope token, node
+service-token metadata readable when the node is hidden, proxy collection GET
+with ?name= returning the node's full collection, public guests being writable
+by non-owners, and guest-owned catalog:rw tokens exporting manager catalog
+credentials.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+DEFAULT_URL = "https://127.0.0.1:10011"
+EXCERPT = 220
+
+
+class Response:
+    def __init__(self, status, text, headers):
+        self.status = status
+        self.text = text
+        self.headers = headers
+        self.json = None
+        try:
+            self.json = json.loads(text)
+        except Exception:
+            pass
+
+    def items(self):
+        if isinstance(self.json, dict):
+            value = self.json.get("items")
+            if isinstance(value, list):
+                return value
+        return []
+
+    def names(self):
+        out = []
+        for item in self.items():
+            if isinstance(item, dict):
+                value = item.get("name")
+                if value is None:
+                    value = item.get("uuid", "")
+                out.append(str(value))
+        return out
+
+    def pairs(self):
+        out = []
+        for item in self.items():
+            if isinstance(item, dict):
+                out.append("%s:%s" % (item.get("node", ""), item.get("name", "")))
+        return out
+
+    def short(self):
+        return " ".join(self.text.split())[:EXCERPT]
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class Suite:
+    def __init__(self):
+        self.base = os.environ.get("POLARSTAR_URL", DEFAULT_URL).rstrip("/")
+        self.insecure = os.environ.get("POLARSTAR_INSECURE", "1") != "0"
+        self.timeout = float(os.environ.get("POLARSTAR_TIMEOUT", "30"))
+        self.node = os.environ.get("POLARSTAR_NODE", "node-250").strip()
+        self.areas = [
+            a.strip() for a in os.environ.get("POLARSTAR_AREAS", "admin,guest,groups,owner").split(",")
+            if a.strip() in ("admin", "guest", "groups", "owner")
+        ]
+        self.prefix = os.environ.get("POLARSTAR_PREFIX") or ("pp-" + secrets.token_hex(3))
+        self.keep = os.environ.get("POLARSTAR_KEEP", "0") == "1"
+        self.strict = os.environ.get("POLARSTAR_STRICT", "0") == "1"
+        self.skip_instance = os.environ.get("POLARSTAR_SKIP_INSTANCE", "0") == "1"
+        self.results_path = os.environ.get("POLARSTAR_RESULTS", "").strip()
+        self.spec_image = os.environ.get("POLARSTAR_TEST_IMAGE", "").strip()
+        ctx = ssl._create_unverified_context() if self.insecure else ssl.create_default_context()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), NoRedirect())
+
+        self.admin_headers = {}
+        self.users = {}
+        self.sessions = {}     # bob_sess / carol_sess -> session cookie value
+        self.tokens = {}       # label -> creation response data (token, id, scopes, groups, user)
+        self.token_ids = []    # every token id created for cleanup
+        self.checks = []
+        self.created = {
+            "secret": "",
+            "secret_deleted": False,
+            "template": "",
+            "template_deleted": False,
+            "guest_uuid": "",
+            "guest_name": "",
+            "guest_deleted": False,
+            "image": "",
+        }
+        self.setup_notes = []
+        self.cleanup_notes = []
+        self.residual = []
+
+    # -- low level ---------------------------------------------------------
+    def request(self, method, path, actor="admin", body=None, form=None, headers=None, timeout=None):
+        url = self.base + path
+        data = None
+        hdrs = {"Accept": "application/json"}
+        if actor != "anon":
+            hdrs.update(self.actor_headers(actor))
+        if body is not None:
+            data = json.dumps(body).encode()
+            hdrs["Content-Type"] = "application/json"
+        elif form is not None:
+            data = urllib.parse.urlencode(form).encode()
+            hdrs["Content-Type"] = "application/x-www-form-urlencoded"
+        if headers:
+            hdrs.update(headers)
+        req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
+        last = None
+        for attempt in range(2):
+            try:
+                resp = self.opener.open(req, timeout=timeout or self.timeout)
+                return Response(resp.getcode(), resp.read().decode("utf-8", "replace"), resp.headers)
+            except urllib.error.HTTPError as err:
+                return Response(err.code, err.read().decode("utf-8", "replace"), err.headers)
+            except (urllib.error.URLError, ConnectionError, TimeoutError) as err:
+                last = err
+                if attempt == 0:
+                    time.sleep(0.5)
+        raise SystemExit("polarstar-permission: request failed: %s %s: %s" % (method, path, last))
+
+    def actor_headers(self, actor):
+        if actor == "admin":
+            return dict(self.admin_headers)
+        if actor in self.sessions:
+            return {"Cookie": "polarstar_token=" + self.sessions[actor]}
+        if actor in self.tokens:
+            return {"Authorization": "Bearer " + self.tokens[actor]["token"]}
+        raise SystemExit("polarstar-permission: unknown actor %r" % actor)
+
+    def login(self, user, password):
+        r = self.request("POST", "/ui/login", actor="anon", form={"name": user, "password": password})
+        cookies = r.headers.get_all("Set-Cookie") if r.headers else None
+        for cookie in cookies or []:
+            m = re.match(r"\s*polarstar_token=([^;]+)", cookie)
+            if m and m.group(1) and m.group(1) != '""':
+                return m.group(1)
+        return ""
+
+    # -- recording ---------------------------------------------------------
+    def record(self, area, desc, ok, detail="", response=None, known_gap="", sensitive=False):
+        entry = {
+            "area": area, "desc": desc, "ok": bool(ok), "detail": detail,
+            "known_gap": known_gap, "status": response.status if response is not None else None,
+            "path": None,
+        }
+        if response is not None and not sensitive and not ok:
+            entry["response"] = response.short()
+        self.checks.append(entry)
+        prefix = "PASS" if ok else ("KNOWN-FAIL" if known_gap else "FAIL")
+        line = "%-10s [%s] %s" % (prefix, area, desc)
+        if detail:
+            line += " (%s)" % detail
+        if known_gap and not ok:
+            line += " | known gap: %s" % known_gap
+        print(line, flush=True)
+        return entry
+
+    def check(self, area, desc, method, path, actor="admin", expected=200, body=None,
+              predicate=None, known_gap="", sensitive=False, headers=None):
+        r = self.request(method, path, actor=actor, body=body, headers=headers)
+        ok = r.status in (expected if isinstance(expected, (tuple, list, set)) else (expected,))
+        detail = "status=%s want=%s" % (r.status, expected)
+        if ok and predicate is not None:
+            try:
+                result = predicate(r)
+            except Exception as exc:  # a predicate bug is a test failure, not a crash
+                result = (False, "predicate error: %s" % exc)
+            if isinstance(result, tuple):
+                ok, extra = result
+            else:
+                ok, extra = bool(result), ""
+            if extra:
+                detail += " " + str(extra)
+        entry = self.record(area, desc, ok, detail, r, known_gap, sensitive)
+        entry["method"] = method
+        entry["path"] = path
+        entry["actor"] = actor
+        return r
+
+    def local(self, area, desc, ok, detail="", known_gap=""):
+        self.record(area, desc, ok, detail, None, known_gap)
+
+    def skip(self, area, desc, reason):
+        print("SKIP       [%s] %s (%s)" % (area, desc, reason), flush=True)
+        self.checks.append({"area": area, "desc": desc, "ok": True, "skipped": True, "detail": reason})
+
+    # -- setup -------------------------------------------------------------
+    def setup_auth(self):
+        cookie = os.environ.get("POLARSTAR_COOKIE", "").strip()
+        token = os.environ.get("POLARSTAR_TOKEN", "").strip()
+        if cookie:
+            if cookie.startswith("polarstar_token="):
+                cookie = cookie.split("=", 1)[1]
+            self.admin_headers = {"Cookie": "polarstar_token=" + cookie}
+        elif token:
+            self.admin_headers = {"Authorization": "Bearer " + token}
+        else:
+            user = os.environ.get("POLARSTAR_USER", "admin")
+            password = os.environ.get("POLARSTAR_PASSWORD", "")
+            if not password:
+                raise SystemExit("polarstar-permission: set POLARSTAR_COOKIE, POLARSTAR_TOKEN or POLARSTAR_PASSWORD")
+            value = self.login(user, password)
+            if not value:
+                raise SystemExit("polarstar-permission: manager login failed for %r" % user)
+            self.admin_headers = {"Cookie": "polarstar_token=" + value}
+
+    def setup(self):
+        self.setup_auth()
+        health = self.request("GET", "/api/health", actor="anon")
+        if health.status != 200:
+            raise SystemExit("polarstar-permission: manager health returned %s" % health.status)
+        me = self.request("GET", "/api/me")
+        if me.status != 200 or (me.json or {}).get("type") != "admin":
+            raise SystemExit("polarstar-permission: auth is not a manager administrator session/token")
+        node = self.request("GET", "/api/v1/nodes/" + urllib.parse.quote(self.node))
+        if node.status != 200:
+            raise SystemExit("polarstar-permission: node %r not found (HTTP %s)" % (self.node, node.status))
+
+        for key in ("bob", "carol"):
+            name = self.prefix + "-" + key
+            password = "Pp-" + secrets.token_hex(6) + "!x"
+            r = self.request("POST", "/api/user", body={"name": name, "type": "guest", "password": password})
+            if r.status not in (200, 201):
+                raise SystemExit("polarstar-permission: cannot create temp user %s: HTTP %s %s" % (name, r.status, r.short()))
+            self.users[key] = {"name": name, "password": password}
+
+        for key in ("bob", "carol"):
+            value = self.login(self.users[key]["name"], self.users[key]["password"])
+            if not value:
+                raise SystemExit("polarstar-permission: temp login failed for %s" % self.users[key]["name"])
+            self.sessions[key + "_sess"] = value
+
+        specs = [
+            ("bob_oa", "bob", ["owner-admin"]),
+            ("bob_ea", "bob", ["env-automation"]),
+            ("bob_cr", "bob", ["cluster-read"]),
+            ("bob_crw", "bob", ["cluster-write"]),
+            ("bob_catr", "bob", ["catalog:r"]),
+            ("bob_catw", "bob", ["catalog:rw"]),
+            ("bob_img", "bob", ["image:rw"]),
+            ("bob_guest", "bob", ["guest:rw"]),
+            ("bob_net", "bob", ["network:rw"]),
+            ("bob_env", "bob", ["env:rw"]),
+            ("bob_def", "bob", []),
+            ("carol_oa", "carol", ["owner-admin"]),
+            ("admin_cr", "admin", ["cluster:r"]),
+            ("admin_crw", "admin", ["cluster:rw"]),
+            ("admin_admin", "admin", ["admin"]),
+        ]
+        for label, owner, scopes in specs:
+            name = self.prefix + "-" + label.replace("_", "-")
+            owner_name = self.users[owner]["name"] if owner in self.users else "admin"
+            payload = {"name": name, "user": owner_name, "scopes": scopes, "expires": "2h"}
+            r = self.request("POST", "/api/v1/token", body=payload)
+            data = r.json or {}
+            if r.status != 201 or not data.get("token"):
+                raise SystemExit("polarstar-permission: setup token %s failed: HTTP %s %s" % (label, r.status, r.short()))
+            self.tokens[label] = {
+                "name": data.get("name", name), "id": data.get("id", ""), "token": data.get("token", ""),
+                "scopes": data.get("scopes", []), "groups": data.get("groups", []), "user": data.get("user", owner_name),
+            }
+            if data.get("id"):
+                self.token_ids.append(data["id"])
+
+        # Discover an image for the temporary template unless one was supplied.
+        if self.spec_image:
+            self.created["image"] = self.spec_image
+        else:
+            images = self.request("GET", "/api/v1/cluster/images?limit=500&fresh=true").items()
+            ours = [i for i in images if i.get("node") == self.node]
+            preferred = [i for i in ours if i.get("name") == "jammy"] or \
+                        [i for i in ours if str(i.get("osFamily", "")).lower() in ("linux", "ubuntu", "debian")]
+            pick = (preferred or ours)[0] if (preferred or ours) else None
+            if pick:
+                self.created["image"] = str(pick.get("name", ""))
+
+    def admin_list(self, kind):
+        return self.request("GET", "/api/v1/cluster/%s?limit=500&fresh=true" % kind).items()
+
+    def node_visible(self, actor):
+        r = self.request("GET", "/api/v1/nodes", actor=actor)
+        if r.status != 200:
+            return False
+        return any(isinstance(i, dict) and i.get("name") == self.node for i in r.items())
+
+    # -- admin area --------------------------------------------------------
+    def area_admin(self):
+        A = "admin"
+        self.check(A, "anonymous manager health is public", "GET", "/api/health", "anon", 200)
+        self.check(A, "anonymous API request is rejected", "GET", "/api/v1/nodes", "anon", 401)
+        self.check(A, "admin session reports type=admin", "GET", "/api/me", "admin", 200,
+                   predicate=lambda r: ((r.json or {}).get("type") == "admin", "type=%s" % (r.json or {}).get("type")))
+        self.check(A, "admin lists manager users", "GET", "/api/user", "admin", 200,
+                   predicate=lambda r: (any(u.get("name") == "admin" for u in r.items()), "users=%d" % len(r.items())))
+        self.check(A, "admin lists manager tokens without plaintext", "GET", "/api/v1/token", "admin", 200,
+                   predicate=lambda r: (all("token" not in t for t in r.items()), "tokens=%d" % len(r.items())))
+        self.check(A, "admin reads manager audit", "GET", "/api/audit?limit=1", "admin", 200)
+        self.check(A, "admin sees the registered target node", "GET", "/api/v1/nodes", "admin", 200,
+                   predicate=lambda r: (self.node in r.names(), "nodes=%s" % ",".join(r.names())))
+        self.check(A, "admin lists cluster instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", "admin", 200)
+        self.check(A, "admin reads node service token metadata", "GET",
+                   "/api/v1/nodes/%s/token" % self.node, "admin", 200,
+                   predicate=lambda r: (bool((r.json or {}).get("scopes")) and "lst_" not in r.text,
+                                        "scopes=%s" % len((r.json or {}).get("scopes") or [])))
+        self.check(A, "admin proxies node federation facts", "GET",
+                   "/api/v1/nodes/%s/proxy/api/v1/node/facts" % self.node, "admin", 200)
+        self.check(A, "admin proxies a node collection read", "GET",
+                   "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, "admin", 200)
+        self.check(A, "admin-scope token manages users", "GET", "/api/user", "admin_admin", 200)
+        self.check(A, "admin-scope token lists tokens", "GET", "/api/v1/token", "admin_admin", 200)
+        self.check(A, "admin-scope token proxies node legacy API", "GET",
+                   "/api/v1/nodes/%s/proxy/api/instance" % self.node, "admin_admin", 200)
+
+    # -- guest area --------------------------------------------------------
+    def area_guest(self):
+        G = "guest"
+        bob_sess, carol_sess = "bob_sess", "carol_sess"
+        self.check(G, "guest session reports type=guest and no scopes", "GET", "/api/me", bob_sess, 200,
+                   predicate=lambda r: ((r.json or {}).get("type") == "guest" and not (r.json or {}).get("scopes"),
+                                        "type=%s scopes=%s" % ((r.json or {}).get("type"), (r.json or {}).get("scopes"))))
+        reads = [
+            ("nodes", "/api/v1/nodes"),
+            ("instances", "/api/v1/cluster/instances?limit=500&fresh=true"),
+            ("templates", "/api/v1/cluster/templates?limit=500&fresh=true"),
+            ("images", "/api/v1/cluster/images?limit=500&fresh=true"),
+            ("secrets", "/api/v1/cluster/secrets?limit=500&fresh=true"),
+            ("networks", "/api/v1/cluster/networks?limit=500&fresh=true"),
+            ("datastores", "/api/v1/cluster/datastores?limit=500&fresh=true"),
+            ("environments", "/api/v1/cluster/environments?limit=500&fresh=true"),
+            ("tasks", "/api/v1/cluster/tasks"),
+        ]
+        for kind, path in reads:
+            self.check(G, "guest session can read %s" % kind, "GET", path, bob_sess, 200)
+        writes = [
+            ("nodes create", "POST", "/api/v1/nodes", {"name": self.prefix + "-denied"}),
+            ("guest create", "POST", "/api/v1/cluster/instances", {"node": self.node}),
+            ("network create", "POST", "/api/v1/cluster/networks", {}),
+            ("environment create", "POST", "/api/v1/cluster/environments", {}),
+            ("catalog copy", "POST", "/api/v1/cluster/catalog/copy", {}),
+            ("token create", "POST", "/api/v1/token", {"name": self.prefix + "-denied"}),
+            ("user create", "POST", "/api/user", {"name": self.prefix + "-denied"}),
+        ]
+        for desc, method, path, body in writes:
+            self.check(G, "guest session cannot %s" % desc, method, path, bob_sess, 403, body=body)
+        self.check(G, "guest session cannot delete a node", "DELETE",
+                   "/api/v1/nodes/%s" % self.node, bob_sess, 403)
+        for desc, path in [
+            ("users", "/api/user"),
+            ("audit", "/api/audit"),
+            ("tokens", "/api/v1/token"),
+            ("catalog auth status", "/api/v1/catalog/auth"),
+        ]:
+            self.check(G, "guest session cannot read %s" % desc, "GET", path, bob_sess, 403)
+        self.check(G, "guest session cannot use the node proxy", "GET",
+                   "/api/v1/nodes/%s/proxy/api/v1/node/facts" % self.node, bob_sess, 403)
+        self.check(G, "guest session cannot proxy a collection", "GET",
+                   "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, bob_sess, 403)
+
+        # Owner/public visibility: a guest never sees another account's private rows.
+        for kind in ("templates", "images", "secrets", "networks", "datastores", "instances"):
+            admin_items = self.admin_list(kind)
+            hidden = set()
+            for item in admin_items:
+                if not isinstance(item, dict):
+                    continue
+                owner = str(item.get("owner") or "admin")
+                if owner in (self.users["bob"]["name"], self.users["carol"]["name"]):
+                    continue
+                if item.get("public") is True:
+                    continue
+                key = str(item.get("name") if item.get("name") is not None else item.get("uuid", ""))
+                hidden.add("%s:%s" % (item.get("node", ""), key))
+            for actor, who in ((bob_sess, "bob"), (carol_sess, "carol")):
+                def pred(r, hidden=hidden):
+                    seen = set(r.pairs()) | set(r.names())
+                    leaked = sorted(hidden & (set(r.pairs()) if r.pairs() else seen))
+                    return (not leaked, "hidden=%d leaked=%s" % (len(hidden), ",".join(leaked[:3])))
+                self.check(G, "%s session does not see admin-private %s" % (who, kind),
+                           "GET", "/api/v1/cluster/%s?limit=500&fresh=true" % kind, actor, 200, predicate=pred)
+
+        # Node visibility and the service-token metadata endpoint.
+        visible = self.node_visible(bob_sess)
+        self.check(G, "guest node detail follows the node visibility filter", "GET",
+                   "/api/v1/nodes/%s" % self.node, bob_sess, 200 if visible else 404)
+        self.check(G, "guest node facts follow the node visibility filter", "GET",
+                   "/api/v1/nodes/%s/facts" % self.node, bob_sess, 200 if visible else 404)
+        if not visible:
+            self.check(G, "hidden node service-token metadata is not readable by a guest", "GET",
+                       "/api/v1/nodes/%s/token" % self.node, bob_sess, (403, 404),
+                       known_gap="NodeToken skips clusterNodeAllowed (report C51/G5)")
+        else:
+            self.skip(G, "hidden node service-token metadata", "node is visible to this guest")
+
+    # -- permission groups area -------------------------------------------
+    def area_groups(self):
+        P = "groups"
+        u_bob = self.users["bob"]["name"]
+        u_carol = self.users["carol"]["name"]
+
+        def scopes(label):
+            return set(self.tokens[label].get("scopes") or [])
+
+        def groups(label):
+            return set(self.tokens[label].get("groups") or [])
+
+        self.local(P, "owner-admin expands to catalog/image/guest/network rw",
+                   scopes("bob_oa") == {"catalog:rw", "image:rw", "guest:rw", "network:rw"} and
+                   "owner-admin" in groups("bob_oa"),
+                   "scopes=%s groups=%s" % (sorted(scopes("bob_oa")), sorted(groups("bob_oa"))))
+        self.local(P, "env-automation expands to catalog:r + env:rw",
+                   scopes("bob_ea") == {"catalog:r", "env:rw"} and "env-automation" in groups("bob_ea"),
+                   "scopes=%s groups=%s" % (sorted(scopes("bob_ea")), sorted(groups("bob_ea"))))
+        self.local(P, "cluster-read expands to cluster:r",
+                   scopes("bob_cr") == {"cluster:r"} and "cluster-read" in groups("bob_cr"),
+                   "scopes=%s groups=%s" % (sorted(scopes("bob_cr")), sorted(groups("bob_cr"))))
+        self.local(P, "cluster-write expands to cluster:r + cluster:rw",
+                   scopes("bob_crw") == {"cluster:r", "cluster:rw"} and "cluster-write" in groups("bob_crw"),
+                   "scopes=%s groups=%s" % (sorted(scopes("bob_crw")), sorted(groups("bob_crw"))))
+        self.local(P, "omitted scopes default to cluster:r",
+                   scopes("bob_def") == {"cluster:r"} and "cluster-read" in groups("bob_def"),
+                   "scopes=%s groups=%s" % (sorted(scopes("bob_def")), sorted(groups("bob_def"))))
+        self.local(P, "shared image:rw scope is accepted on the manager",
+                   scopes("bob_img") == {"image:rw"}, "scopes=%s" % sorted(scopes("bob_img")))
+        self.local(P, "admin scope is accepted on the manager",
+                   scopes("admin_admin") == {"admin"}, "scopes=%s" % sorted(scopes("admin_admin")))
+
+        # Node-only permission presets and scopes must be rejected by the manager.
+        for group in ("instance-read", "instance-write", "catalog-read", "catalog-write", "node-service"):
+            self.check(P, "manager token refuses node-only group %s" % group, "POST", "/api/v1/token",
+                       "admin", 422, body={"name": "%s-bad-%s" % (self.prefix, group), "scopes": [group]},
+                       predicate=lambda r: ((r.json or {}).get("error", {}).get("code") == "invalid_token",
+                                            "code=%s" % (r.json or {}).get("error", {}).get("code")))
+        for scope in ("node:facts:r", "node:instances:rw", "instance:rw", "template:rw", "secret:rw", "bogus:r"):
+            self.check(P, "manager token refuses node-only/unknown scope %s" % scope, "POST", "/api/v1/token",
+                       "admin", 422, body={"name": "%s-bad-scope" % self.prefix, "scopes": [scope]},
+                       predicate=lambda r: ((r.json or {}).get("error", {}).get("code") == "invalid_token",
+                                            "code=%s" % (r.json or {}).get("error", {}).get("code")))
+
+        # Per-user token endpoint: defaults and role validation.
+        r = self.check(P, "per-user token endpoint creates a cluster:r token owned by bob", "POST",
+                       "/api/user/%s/token" % u_bob, "admin", 201,
+                       body={"name": self.prefix + "-usertok", "scopes": ["cluster:r"], "expires": "1h"},
+                       predicate=lambda r: ((r.json or {}).get("user") == u_bob and
+                                            set((r.json or {}).get("scopes") or []) == {"cluster:r"},
+                                            "owner=%s scopes=%s" % ((r.json or {}).get("user"),
+                                                                    (r.json or {}).get("scopes"))),
+                       sensitive=True)
+        if r.status == 201 and (r.json or {}).get("id"):
+            self.token_ids.append(r.json["id"])
+        self.check(P, "per-user token endpoint refuses node-only scope", "POST",
+                   "/api/user/%s/token" % u_bob, "admin", 422,
+                   body={"name": self.prefix + "-usertok-bad", "scopes": ["template:rw"]})
+
+        # Token self description.
+        self.check(P, "owner-admin token self-describes scopes and groups", "GET", "/api/v1/token/self",
+                   "bob_oa", 200,
+                   predicate=lambda r: ((r.json or {}).get("user") == u_bob and
+                                        set((r.json or {}).get("scopes") or []) ==
+                                        {"catalog:rw", "image:rw", "guest:rw", "network:rw"} and
+                                        "owner-admin" in ((r.json or {}).get("groups") or []),
+                                        "scopes=%s groups=%s" % ((r.json or {}).get("scopes"),
+                                                                 (r.json or {}).get("groups"))))
+
+        def paths(actor, items):
+            for desc, method, path, expected, body in items:
+                self.check(P, desc, method, path, actor, expected, body=body)
+
+        # owner-admin is owner-scoped and lacks cluster/env/datastore-admin access.
+        admin_private_secret = ""
+        for item in self.admin_list("secrets"):
+            if isinstance(item, dict) and (item.get("owner") or "admin") not in (u_bob, u_carol) and \
+                    not item.get("public"):
+                admin_private_secret = str(item.get("name", ""))
+                break
+        paths("bob_oa", [
+            ("owner-admin reads nodes", "GET", "/api/v1/nodes", 200, None),
+            ("owner-admin reads cluster instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", 200, None),
+            ("owner-admin reads templates", "GET", "/api/v1/cluster/templates?limit=500&fresh=true", 200, None),
+            ("owner-admin reads images", "GET", "/api/v1/cluster/images?limit=500&fresh=true", 200, None),
+            ("owner-admin reads secrets", "GET", "/api/v1/cluster/secrets?limit=500&fresh=true", 200, None),
+            ("owner-admin reads networks", "GET", "/api/v1/cluster/networks?limit=500&fresh=true", 200, None),
+            ("owner-admin reads datastores", "GET", "/api/v1/cluster/datastores?limit=500&fresh=true", 200, None),
+            ("owner-admin reads own tasks", "GET", "/api/v1/cluster/tasks", 200, None),
+            ("owner-admin reads node tasks", "GET", "/api/v1/cluster/node-tasks", 200, None),
+            ("owner-admin reads health", "GET", "/api/v1/cluster/health", 200, None),
+            ("owner-admin cannot read environments", "GET", "/api/v1/cluster/environments?limit=500&fresh=true", 403, None),
+            ("owner-admin cannot manage users", "GET", "/api/user", 403, None),
+            ("owner-admin cannot read audit", "GET", "/api/audit", 403, None),
+            ("owner-admin cannot manage tokens", "GET", "/api/v1/token", 403, None),
+            ("owner-admin cannot create nodes", "POST", "/api/v1/nodes", 403, {}),
+            ("owner-admin cannot create environments", "POST", "/api/v1/cluster/environments", 403, {}),
+            ("owner-admin proxy collection GET is forbidden", "GET",
+             "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403, None),
+            ("owner-admin proxy legacy GET is forbidden", "GET",
+             "/api/v1/nodes/%s/proxy/api/instance" % self.node, 403, None),
+        ])
+        if admin_private_secret:
+            self.check(P, "owner-admin proxy hides an admin-private secret", "GET",
+                       "/api/v1/nodes/%s/proxy/api/v1/secret/%s/public-key" %
+                       (self.node, urllib.parse.quote(admin_private_secret)), "bob_oa", 404)
+
+        # env-automation = catalog:r + env:rw, no cluster or instance access.
+        paths("bob_ea", [
+            ("env-automation reads templates", "GET", "/api/v1/cluster/templates?limit=500&fresh=true", 200, None),
+            ("env-automation reads images", "GET", "/api/v1/cluster/images?limit=500&fresh=true", 200, None),
+            ("env-automation reads secrets", "GET", "/api/v1/cluster/secrets?limit=500&fresh=true", 200, None),
+            ("env-automation reads environments", "GET", "/api/v1/cluster/environments?limit=500&fresh=true", 200, None),
+            ("env-automation reads own tasks", "GET", "/api/v1/cluster/tasks", 200, None),
+            ("env-automation cannot read nodes", "GET", "/api/v1/nodes", 403, None),
+            ("env-automation cannot read instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", 403, None),
+            ("env-automation cannot read networks", "GET", "/api/v1/cluster/networks?limit=500&fresh=true", 403, None),
+            ("env-automation cannot read datastores", "GET", "/api/v1/cluster/datastores?limit=500&fresh=true", 403, None),
+            ("env-automation cannot read node tasks", "GET", "/api/v1/cluster/node-tasks", 403, None),
+            ("env-automation cannot read health", "GET", "/api/v1/cluster/health", 403, None),
+            ("env-automation cannot manage users", "GET", "/api/user", 403, None),
+            ("env-automation cannot manage tokens", "GET", "/api/v1/token", 403, None),
+            ("env-automation proxy collection GET is forbidden", "GET",
+             "/api/v1/nodes/%s/proxy/api/v1/template" % self.node, 403, None),
+            ("env-automation proxy legacy GET is forbidden", "GET",
+             "/api/v1/nodes/%s/proxy/api/instance" % self.node, 403, None),
+        ])
+        if admin_private_secret:
+            self.check(P, "env-automation proxy hides an admin-private secret", "GET",
+                       "/api/v1/nodes/%s/proxy/api/v1/secret/%s/public-key" %
+                       (self.node, urllib.parse.quote(admin_private_secret)), "bob_ea", 404)
+
+        # cluster-read: read-only cluster token, owner-scoped in lists.
+        self.check(P, "cluster-read sees admin-owned nodes (owner=admin token)", "GET", "/api/v1/nodes",
+                   "admin_cr", 200,
+                   predicate=lambda r: (self.node in r.names(), "nodes=%s" % ",".join(r.names())))
+        self.check(P, "cluster-read sees admin-owned secrets", "GET", "/api/v1/cluster/secrets?limit=500&fresh=true",
+                   "admin_cr", 200,
+                   predicate=lambda r: (bool(admin_private_secret) and admin_private_secret in r.names(),
+                                        "secrets=%d" % len(r.items())))
+        self.check(P, "cluster-read token sees no nodes for its guest owner", "GET", "/api/v1/nodes",
+                   "bob_cr", 200,
+                   predicate=lambda r: (self.node not in r.names(), "nodes=%s" % ",".join(r.names())))
+        paths("bob_cr", [
+            ("cluster-read reads cluster instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", 200, None),
+            ("cluster-read reads templates", "GET", "/api/v1/cluster/templates?limit=500&fresh=true", 200, None),
+            ("cluster-read reads images", "GET", "/api/v1/cluster/images?limit=500&fresh=true", 200, None),
+            ("cluster-read reads secrets", "GET", "/api/v1/cluster/secrets?limit=500&fresh=true", 200, None),
+            ("cluster-read reads networks", "GET", "/api/v1/cluster/networks?limit=500&fresh=true", 200, None),
+            ("cluster-read reads datastores", "GET", "/api/v1/cluster/datastores?limit=500&fresh=true", 200, None),
+            ("cluster-read reads environments", "GET", "/api/v1/cluster/environments?limit=500&fresh=true", 200, None),
+            ("cluster-read reads tasks", "GET", "/api/v1/cluster/tasks", 200, None),
+            ("cluster-read reads node tasks", "GET", "/api/v1/cluster/node-tasks", 200, None),
+            ("cluster-read reads health", "GET", "/api/v1/cluster/health", 200, None),
+            ("cluster-read cannot manage tokens", "GET", "/api/v1/token", 403, None),
+            ("cluster-read cannot create nodes", "POST", "/api/v1/nodes", 403, {}),
+            ("cluster-read cannot create guests", "POST", "/api/v1/cluster/instances", 403, {}),
+            ("cluster-read cannot create networks", "POST", "/api/v1/cluster/networks", 403, {}),
+            ("cluster-read cannot delete guests", "DELETE",
+             "/api/v1/cluster/instances/00000000-0000-0000-0000-000000000000?node=%s" % self.node, 403, None),
+            ("cluster-read proxy legacy is forbidden", "GET",
+             "/api/v1/nodes/%s/proxy/api/instance" % self.node, 403, None),
+            ("cluster-read proxy collection is forbidden", "GET",
+             "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403, None),
+        ])
+        self.check(P, "cluster-read token cannot manage legacy users", "GET", "/api/user", "bob_cr", 403,
+                   known_gap="P0: legacy /api/user bypass for admin-owned cluster tokens (report B28)")
+        self.check(P, "cluster-read token cannot mint tokens via legacy user endpoint", "POST",
+                   "/api/user/%s/token" % u_bob, "bob_cr", 403,
+                   body={"name": self.prefix + "-minted", "scopes": ["cluster:r"], "expires": "1h"},
+                   known_gap="P0: legacy /api/user bypass lets cluster:r mint tokens (report B28/J22)",
+                   sensitive=True)
+
+        # cluster-write: write-capable cluster token.
+        paths("bob_crw", [
+            ("cluster-write reads nodes", "GET", "/api/v1/nodes", 200, None),
+            ("cluster-write reads cluster instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", 200, None),
+            ("cluster-write passes node validation", "POST", "/api/v1/nodes", 400, {}),
+            ("cluster-write reaches node delete", "DELETE",
+             "/api/v1/nodes/%s-nonexistent" % self.prefix, 404, None),
+            ("cluster-write proxy legacy is forbidden", "GET",
+             "/api/v1/nodes/%s/proxy/api/instance" % self.node, 403, None),
+            ("cluster-write proxy collection is forbidden", "GET",
+             "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403, None),
+            ("cluster-write cannot create a resource for another owner", "POST",
+             "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403,
+             {"name": self.prefix + "-foreign", "owner": u_carol, "type": "ssh_public_key",
+              "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINDuucRjqnA+f5jdE+YTBMTvEBnvXva5RsWC3UL7GoxT"}),
+        ])
+
+        # catalog:r / catalog:rw / image:rw / guest:rw / network:rw / env:rw.
+        paths("bob_catr", [
+            ("catalog:r reads templates", "GET", "/api/v1/cluster/templates?limit=500&fresh=true", 200, None),
+            ("catalog:r reads images", "GET", "/api/v1/cluster/images?limit=500&fresh=true", 200, None),
+            ("catalog:r reads secrets", "GET", "/api/v1/cluster/secrets?limit=500&fresh=true", 200, None),
+            ("catalog:r cannot read nodes", "GET", "/api/v1/nodes", 403, None),
+            ("catalog:r cannot read instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", 403, None),
+            ("catalog:r cannot read networks", "GET", "/api/v1/cluster/networks?limit=500&fresh=true", 403, None),
+            ("catalog:r cannot read datastores", "GET", "/api/v1/cluster/datastores?limit=500&fresh=true", 403, None),
+            ("catalog:r cannot read environments", "GET", "/api/v1/cluster/environments?limit=500&fresh=true", 403, None),
+            ("catalog:r cannot read tasks", "GET", "/api/v1/cluster/tasks", 403, None),
+            ("catalog:r reads manager catalog auth status", "GET", "/api/v1/catalog/auth", 200, None),
+            ("catalog:r cannot create secrets", "POST",
+             "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403,
+             {"name": self.prefix + "-catr", "type": "ssh_deploy_key"}),
+        ])
+        self.check(P, "catalog:r cannot export manager catalog credentials", "GET",
+                   "/api/v1/catalog/auth/export", "bob_catr", 403, sensitive=True)
+        self.check(P, "catalog:r cannot download the Codex auth bundle", "GET",
+                   "/api/v1/catalog/auth/codex/download", "bob_catr", 403, sensitive=True)
+        self.check(P, "catalog:rw can read manager catalog auth status", "GET",
+                   "/api/v1/catalog/auth", "bob_catw", 200)
+        paths("bob_catw", [
+            ("catalog:rw reads templates", "GET", "/api/v1/cluster/templates?limit=500&fresh=true", 200, None),
+            ("catalog:rw reads images", "GET", "/api/v1/cluster/images?limit=500&fresh=true", 200, None),
+            ("catalog:rw reads secrets", "GET", "/api/v1/cluster/secrets?limit=500&fresh=true", 200, None),
+            ("catalog:rw reads nodes", "GET", "/api/v1/nodes", 200, None),
+            ("catalog:rw reads datastores", "GET", "/api/v1/cluster/datastores?limit=500&fresh=true", 200, None),
+            ("catalog:rw reads tasks", "GET", "/api/v1/cluster/tasks", 200, None),
+            ("catalog:rw cannot read instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", 403, None),
+            ("catalog:rw cannot read networks", "GET", "/api/v1/cluster/networks?limit=500&fresh=true", 403, None),
+            ("catalog:rw cannot read environments", "GET", "/api/v1/cluster/environments?limit=500&fresh=true", 403, None),
+        ])
+        paths("bob_img", [
+            ("image:rw reads images", "GET", "/api/v1/cluster/images?limit=500&fresh=true", 200, None),
+            ("image:rw reads nodes", "GET", "/api/v1/nodes", 200, None),
+            ("image:rw reads datastores", "GET", "/api/v1/cluster/datastores?limit=500&fresh=true", 200, None),
+            ("image:rw cannot read templates", "GET", "/api/v1/cluster/templates?limit=500&fresh=true", 403, None),
+            ("image:rw cannot read secrets", "GET", "/api/v1/cluster/secrets?limit=500&fresh=true", 403, None),
+            ("image:rw cannot read instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", 403, None),
+        ])
+        paths("bob_guest", [
+            ("guest:rw reads instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", 200, None),
+            ("guest:rw reads nodes", "GET", "/api/v1/nodes", 200, None),
+            ("guest:rw reads datastores", "GET", "/api/v1/cluster/datastores?limit=500&fresh=true", 200, None),
+            ("guest:rw reads tasks", "GET", "/api/v1/cluster/tasks", 200, None),
+            ("guest:rw cannot read templates", "GET", "/api/v1/cluster/templates?limit=500&fresh=true", 403, None),
+            ("guest:rw cannot read secrets", "GET", "/api/v1/cluster/secrets?limit=500&fresh=true", 403, None),
+            ("guest:rw cannot read images", "GET", "/api/v1/cluster/images?limit=500&fresh=true", 403, None),
+            ("guest:rw cannot read networks", "GET", "/api/v1/cluster/networks?limit=500&fresh=true", 403, None),
+        ])
+        paths("bob_net", [
+            ("network:rw reads networks", "GET", "/api/v1/cluster/networks?limit=500&fresh=true", 200, None),
+            ("network:rw reads nodes", "GET", "/api/v1/nodes", 200, None),
+            ("network:rw reads datastores", "GET", "/api/v1/cluster/datastores?limit=500&fresh=true", 200, None),
+            ("network:rw reads tasks", "GET", "/api/v1/cluster/tasks", 200, None),
+            ("network:rw cannot read instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", 403, None),
+            ("network:rw cannot read templates", "GET", "/api/v1/cluster/templates?limit=500&fresh=true", 403, None),
+        ])
+        paths("bob_env", [
+            ("env:rw reads environments", "GET", "/api/v1/cluster/environments?limit=500&fresh=true", 200, None),
+            ("env:rw reads tasks", "GET", "/api/v1/cluster/tasks", 200, None),
+            ("env:rw cannot read templates", "GET", "/api/v1/cluster/templates?limit=500&fresh=true", 403, None),
+            ("env:rw cannot read nodes", "GET", "/api/v1/nodes", 403, None),
+            ("env:rw cannot read instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", 403, None),
+            ("env:rw cannot read networks", "GET", "/api/v1/cluster/networks?limit=500&fresh=true", 403, None),
+            ("env:rw cannot read datastores", "GET", "/api/v1/cluster/datastores?limit=500&fresh=true", 403, None),
+            ("env:rw cannot read health", "GET", "/api/v1/cluster/health", 403, None),
+            ("env:rw cannot read node tasks", "GET", "/api/v1/cluster/node-tasks", 403, None),
+        ])
+
+        # admin-owned cluster:r token and admin-scope token gates.
+        paths("admin_cr", [
+            ("admin-owned cluster-read reads admin-private secret", "GET",
+             "/api/v1/cluster/secrets?limit=500&fresh=true", 200, None),
+            ("admin-owned cluster-read reaches project proxy legacy", "GET",
+             "/api/v1/nodes/%s/proxy/api/instance" % self.node, 403, None),
+            ("admin-owned cluster-read cannot manage tokens", "GET", "/api/v1/token", 403, None),
+            ("admin-owned cluster-read reads manager audit", "GET", "/api/audit?limit=1", 200, None),
+        ])
+        self.check(P, "admin-owned cluster-read cannot manage legacy users", "GET", "/api/user",
+                   "admin_cr", 403,
+                   known_gap="P0: legacy /api/user bypass for admin-owned cluster tokens (report B28)")
+        self.check(P, "admin-owned cluster-read cannot mint tokens via legacy user endpoint", "POST",
+                   "/api/user/%s/token" % u_bob, "admin_cr", 403,
+                   body={"name": self.prefix + "-minted-admin", "scopes": ["admin"], "expires": "1h"},
+                   known_gap="P0: legacy /api/user mint admin-scope token (report B28/J22)",
+                   sensitive=True)
+        paths("admin_crw", [
+            ("admin-owned cluster-write passes node validation", "POST", "/api/v1/nodes", 400, {}),
+            ("admin-owned cluster-write reaches node delete", "DELETE",
+             "/api/v1/nodes/%s-nonexistent" % self.prefix, 404, None),
+            ("admin-owned cluster-write proxy legacy is forbidden", "GET",
+             "/api/v1/nodes/%s/proxy/api/instance" % self.node, 403, None),
+            ("admin-owned cluster-write proxy collection is forbidden", "GET",
+             "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403, None),
+            ("admin-owned cluster-write writes ownerless via proxy", "POST",
+             "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403,
+             {"name": self.prefix + "-foreign", "owner": u_carol, "type": "ssh_public_key",
+              "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINDuucRjqnA+f5jdE+YTBMTvEBnvXva5RsWC3UL7GoxT"}),
+        ])
+
+        # Guest-owned catalog:rw exposes the manager's global agent credentials.
+        self.check(P, "owner-admin can read manager catalog auth status", "GET",
+                   "/api/v1/catalog/auth", "bob_oa", 200)
+        self.check(P, "guest-owned catalog:rw token cannot export manager catalog credentials", "GET",
+                   "/api/v1/catalog/auth/export", "bob_oa", 403, sensitive=True,
+                   known_gap="manager catalog auth has no owner scope: guest-owned catalog:rw exports plaintext credentials")
+
+    # -- resource owner area ----------------------------------------------
+    def area_owner(self):
+        O = "owner"
+        u_bob = self.users["bob"]["name"]
+        u_carol = self.users["carol"]["name"]
+        proxy = "/api/v1/nodes/%s/proxy" % self.node
+        secret = self.prefix + "-secret"
+        tpl = self.prefix + "-tpl"
+        guest = self.prefix + "-guest"
+
+        admin_private_secret_names = {
+            str(i.get("name")) for i in self.admin_list("secrets")
+            if isinstance(i, dict) and not i.get("public") and
+            (i.get("owner") or "admin") not in (u_bob, u_carol)
+        }
+        admin_private_template_names = {
+            str(i.get("name")) for i in self.admin_list("templates")
+            if isinstance(i, dict) and i.get("node") == self.node and not i.get("public") and
+            (i.get("owner") or "admin") not in (u_bob, u_carol)
+        }
+
+        # ---- secret ------------------------------------------------------
+        created_secret = self.check(O, "owner-admin bob creates a temp deploy key via the node proxy", "POST",
+                                    proxy + "/api/v1/secret", "bob_oa", 201,
+                                    body={"name": secret, "type": "ssh_deploy_key"})
+        if created_secret.status == 201:
+            self.created["secret"] = secret
+        self.check(O, "manager records bob as the secret owner (private)", "GET",
+                   "/api/v1/cluster/secrets?limit=500&fresh=true", "admin", 200,
+                   predicate=lambda r: (any(i.get("node") == self.node and i.get("name") == secret and
+                                            i.get("owner") == u_bob and not i.get("public")
+                                            for i in r.items()), "entry=%s" % secret))
+        for actor, who, expected in (("bob_oa", "owner-admin bob", True), ("bob_cr", "cluster-read bob", True),
+                                     ("carol_oa", "owner-admin carol", False),
+                                     ("bob_sess", "password guest bob", True),
+                                     ("carol_sess", "password guest carol", False),
+                                     ("admin_cr", "admin-owned cluster-read", False)):
+            self.check(O, "%s %s the private secret" % (who, "sees" if expected else "does not see"),
+                       "GET", "/api/v1/cluster/secrets?limit=500&fresh=true", actor, 200,
+                       predicate=lambda r, expected=expected: ((secret in r.names()) == expected,
+                                                               "secret=%s" % (secret in r.names())))
+        self.check(O, "owner-admin bob reads own secret public key", "GET",
+                   proxy + "/api/v1/secret/%s/public-key" % secret, "bob_oa", 200)
+        self.check(O, "cluster-read bob reads own secret public key", "GET",
+                   proxy + "/api/v1/secret/%s/public-key" % secret, "bob_cr", 200)
+        self.check(O, "owner-admin carol cannot read bob's private secret", "GET",
+                   proxy + "/api/v1/secret/%s/public-key" % secret, "carol_oa", 404)
+        self.check(O, "admin-owned cluster-read cannot read bob's private secret", "GET",
+                   proxy + "/api/v1/secret/%s/public-key" % secret, "admin_cr", 404)
+        self.check(O, "password guest cannot use the proxy for its own secret", "GET",
+                   proxy + "/api/v1/secret/%s/public-key" % secret, "bob_sess", 403)
+        self.check(O, "owner-admin bob can assign the secret to himself", "PUT",
+                   "/api/v1/cluster/secrets/%s/owner?node=%s" % (secret, self.node), "bob_oa", 200,
+                   body={"owner": u_bob, "public": False},
+                   predicate=lambda r: ((r.json or {}).get("owner") == u_bob and
+                                        (r.json or {}).get("public") is False,
+                                        "owner=%s public=%s" % ((r.json or {}).get("owner"),
+                                                                (r.json or {}).get("public"))))
+        self.check(O, "owner-admin bob cannot assign the secret to carol", "PUT",
+                   "/api/v1/cluster/secrets/%s/owner?node=%s" % (secret, self.node), "bob_oa", 403,
+                   body={"owner": u_carol, "public": True})
+        self.check(O, "owner-admin carol cannot take bob's secret", "PUT",
+                   "/api/v1/cluster/secrets/%s/owner?node=%s" % (secret, self.node), "carol_oa", 404,
+                   body={"owner": u_carol, "public": False})
+        self.check(O, "admin can transfer the secret to carol and make it public", "PUT",
+                   "/api/v1/cluster/secrets/%s/owner?node=%s" % (secret, self.node), "admin", 200,
+                   body={"owner": u_carol, "public": True},
+                   predicate=lambda r: ((r.json or {}).get("owner") == u_carol and
+                                        (r.json or {}).get("public") is True,
+                                        "owner=%s public=%s" % ((r.json or {}).get("owner"),
+                                                                (r.json or {}).get("public"))))
+        for actor, who, expected in (("bob_oa", "owner-admin bob", True), ("carol_oa", "owner-admin carol", True),
+                                     ("bob_sess", "password guest bob", True),
+                                     ("carol_sess", "password guest carol", True)):
+            self.check(O, "%s %s the public secret" % (who, "sees" if expected else "does not see"),
+                       "GET", "/api/v1/cluster/secrets?limit=500&fresh=true", actor, 200,
+                       predicate=lambda r, expected=expected: ((secret in r.names()) == expected,
+                                                               "secret=%s" % (secret in r.names())))
+        self.check(O, "public secret is readable by a non-owner through the proxy", "GET",
+                   proxy + "/api/v1/secret/%s/public-key" % secret, "bob_oa", 200)
+        self.check(O, "public secret is not writable by a non-owner", "DELETE",
+                   proxy + "/api/v1/secret/%s" % secret, "bob_oa", 404)
+        self.check(O, "owner-admin carol (new owner) can make the secret private again", "PUT",
+                   "/api/v1/cluster/secrets/%s/owner?node=%s" % (secret, self.node), "carol_oa", 200,
+                   body={"owner": u_carol, "public": False})
+        self.check(O, "password guest bob no longer sees carol's private secret", "GET",
+                   "/api/v1/cluster/secrets?limit=500&fresh=true", "bob_sess", 200,
+                   predicate=lambda r: (secret not in r.names(), "secret=%s" % (secret in r.names())))
+        self.check(O, "admin can transfer the secret back to bob (private)", "PUT",
+                   "/api/v1/cluster/secrets/%s/owner?node=%s" % (secret, self.node), "admin", 200,
+                   body={"owner": u_bob, "public": False})
+
+        # The ?name= collection leak (known gap): must not expose other owners' rows.
+        before_owner = {"names": list(admin_private_secret_names)}
+        def secret_query_leak(r, before=before_owner):
+            if r.status == 403:
+                return True, "denied"
+            seen = set(r.names())
+            leaked = sorted(set(before["names"]) & seen)
+            return not leaked, "leaked=%s" % ",".join(leaked[:3])
+        self.check(O, "proxy ?name= collection GET does not leak other owners' secrets", "GET",
+                   proxy + "/api/v1/secret?name=%s" % secret, "bob_oa", (200, 403),
+                   predicate=secret_query_leak, known_gap="proxy ?name= collection leak (report D39/D40)")
+        deleted = self.check(O, "owner-admin bob can delete own secret", "DELETE",
+                             proxy + "/api/v1/secret/%s" % secret, "bob_oa", 200)
+        if deleted.status in (200, 204):
+            self.created["secret_deleted"] = True
+
+        # ---- template ----------------------------------------------------
+        if not self.created["image"]:
+            self.skip(O, "template owner cases", "no image available on the target node (set POLARSTAR_TEST_IMAGE)")
+        else:
+            created_tpl = self.check(O, "owner-admin bob creates a temp template via the node proxy", "POST",
+                                     proxy + "/api/v1/template", "bob_oa", 201,
+                                     body={"name": tpl, "image": self.created["image"], "osFamily": "linux",
+                                           "defaultUser": "root", "defaultCpu": 1, "defaultMem": 512})
+            if created_tpl.status == 201:
+                self.created["template"] = tpl
+            self.check(O, "manager records bob as the template owner (private)", "GET",
+                       "/api/v1/cluster/templates?limit=500&fresh=true", "admin", 200,
+                       predicate=lambda r: (any(i.get("node") == self.node and i.get("name") == tpl and
+                                                i.get("owner") == u_bob and not i.get("public")
+                                                for i in r.items()), "entry=%s" % tpl))
+            for actor, who, expected in (("bob_oa", "owner-admin bob", True),
+                                         ("carol_oa", "owner-admin carol", False),
+                                         ("bob_sess", "password guest bob", True),
+                                         ("carol_sess", "password guest carol", False),
+                                         ("admin_cr", "admin-owned cluster-read", False)):
+                self.check(O, "%s %s the private template" % (who, "sees" if expected else "does not see"),
+                           "GET", "/api/v1/cluster/templates?limit=500&fresh=true", actor, 200,
+                           predicate=lambda r, expected=expected: ((tpl in r.names()) == expected,
+                                                                   "template=%s" % (tpl in r.names())))
+            self.check(O, "owner-admin bob reads own template via the proxy", "GET",
+                       proxy + "/api/v1/template/%s" % tpl, "bob_oa", 200)
+            self.check(O, "owner-admin carol cannot read bob's private template", "GET",
+                       proxy + "/api/v1/template/%s" % tpl, "carol_oa", 404)
+            self.check(O, "admin can transfer the template to carol and make it public", "PUT",
+                       "/api/v1/cluster/templates/%s/owner?node=%s" % (tpl, self.node), "admin", 200,
+                       body={"owner": u_carol, "public": True})
+            for actor, who, expected in (("bob_oa", "owner-admin bob", True),
+                                         ("carol_oa", "owner-admin carol", True),
+                                         ("carol_sess", "password guest carol", True)):
+                self.check(O, "%s %s the public template" % (who, "sees" if expected else "does not see"),
+                           "GET", "/api/v1/cluster/templates?limit=500&fresh=true", actor, 200,
+                           predicate=lambda r, expected=expected: ((tpl in r.names()) == expected,
+                                                                   "template=%s" % (tpl in r.names())))
+            self.check(O, "public template is readable via the proxy", "GET",
+                       proxy + "/api/v1/template/%s" % tpl, "bob_oa", 200)
+            self.check(O, "public template is not writable by a non-owner", "DELETE",
+                       proxy + "/api/v1/template/%s" % tpl, "bob_oa", 404)
+            self.check(O, "admin can transfer the template back to bob (private)", "PUT",
+                       "/api/v1/cluster/templates/%s/owner?node=%s" % (tpl, self.node), "admin", 200,
+                       body={"owner": u_bob, "public": False})
+            before_tpl = {"names": list(admin_private_template_names)}
+            def template_query_leak(r, before=before_tpl):
+                if r.status == 403:
+                    return True, "denied"
+                leaked = sorted(set(before["names"]) & set(r.names()))
+                return not leaked, "leaked=%s" % ",".join(leaked[:3])
+            self.check(O, "proxy ?name= collection GET does not leak other owners' templates", "GET",
+                       proxy + "/api/v1/template?name=%s" % tpl, "bob_oa", (200, 403),
+                       predicate=template_query_leak, known_gap="proxy ?name= collection leak (report E37/E38)")
+
+        # ---- disposable guest (instance owner) ---------------------------
+        if not self.created["template"]:
+            self.skip(O, "guest owner cases", "no temporary template")
+        elif self.skip_instance:
+            self.skip(O, "guest owner cases", "POLARSTAR_SKIP_INSTANCE=1")
+        else:
+            self.created["guest_name"] = guest
+            r = self.check(O, "owner-admin bob creates one tiny disposable guest", "POST",
+                           "/api/v1/cluster/instances", "bob_oa", 201,
+                           body={"node": self.node, "name": guest, "template": tpl, "maxCpu": 1,
+                                 "maxMem": 524288, "labels": {"polarstar-permission": self.prefix}},
+                           predicate=lambda r: ((r.json or {}).get("owner") == u_bob and
+                                                bool((r.json or {}).get("uuid")),
+                                                "owner=%s uuid=%s" % ((r.json or {}).get("owner"),
+                                                                      (r.json or {}).get("uuid"))))
+            payload = r.json or {}
+            uuid = payload.get("uuid")
+            if not uuid:
+                self.skip(O, "remaining guest owner cases", "disposable guest creation failed")
+            else:
+                self.created["guest_uuid"] = uuid
+                detail = "/api/v1/cluster/instances/%s?node=%s" % (uuid, self.node)
+                for actor, who, expected in (("admin", "admin", True), ("bob_oa", "owner-admin bob", True),
+                                             ("bob_cr", "cluster-read bob", True),
+                                             ("carol_oa", "owner-admin carol", False),
+                                             ("bob_sess", "password guest bob", True),
+                                             ("carol_sess", "password guest carol", False),
+                                             ("admin_cr", "admin-owned cluster-read", False)):
+                    self.check(O, "%s %s the private guest" % (who, "sees" if expected else "does not see"),
+                               "GET", detail, actor, 200 if expected else 404)
+                for actor, who, expected in (("bob_oa", "owner-admin bob", True),
+                                             ("carol_oa", "owner-admin carol", False),
+                                             ("bob_sess", "password guest bob", True),
+                                             ("carol_sess", "password guest carol", False)):
+                    self.check(O, "%s %s the private guest in the list" % (who, "sees" if expected else "does not see"),
+                               "GET", "/api/v1/cluster/instances?limit=500&fresh=true", actor, 200,
+                               predicate=lambda r, expected=expected: (
+                                   any(i.get("uuid") == uuid for i in r.items()) == expected,
+                                   "present=%s" % any(i.get("uuid") == uuid for i in r.items())))
+                admin_private_guests = sorted({
+                    str(i.get("name")) for i in self.admin_list("instances")
+                    if isinstance(i, dict) and i.get("node") == self.node and not i.get("public") and
+                    (i.get("owner") or "admin") not in (u_bob, u_carol)
+                })
+                def guest_query_leak(r, before=admin_private_guests):
+                    if r.status == 403:
+                        return True, "denied"
+                    leaked = sorted(set(before) & set(r.names()))
+                    return not leaked, "leaked=%s" % ",".join(leaked[:3])
+                self.check(O, "proxy ?name= collection GET does not leak other owners' guests", "GET",
+                           proxy + "/api/v1/instance?name=%s" % guest, "bob_oa", (200, 403),
+                           predicate=guest_query_leak, known_gap="proxy ?name= collection leak (report F58)")
+                self.check(O, "admin can transfer the guest to carol", "PUT",
+                           "/api/v1/cluster/instances/%s/owner?node=%s" % (uuid, self.node), "admin", 200,
+                           body={"owner": u_carol, "public": False})
+                self.check(O, "owner-admin bob no longer sees the transferred guest", "GET",
+                           detail, "bob_oa", 404)
+                self.check(O, "owner-admin carol sees the transferred guest", "GET",
+                           detail, "carol_oa", 200)
+                self.check(O, "admin can transfer the guest back to bob", "PUT",
+                           "/api/v1/cluster/instances/%s/owner?node=%s" % (uuid, self.node), "admin", 200,
+                           body={"owner": u_bob, "public": False})
+                self.check(O, "admin can make bob's guest public", "PUT",
+                           "/api/v1/cluster/instances/%s/owner?node=%s" % (uuid, self.node), "admin", 200,
+                           body={"owner": u_bob, "public": True})
+                for actor, who, expected in (("carol_oa", "owner-admin carol", True),
+                                             ("carol_sess", "password guest carol", True),
+                                             ("bob_sess", "password guest bob", True)):
+                    self.check(O, "%s %s the public guest" % (who, "sees" if expected else "does not see"),
+                               "GET", detail, actor, 200 if expected else 404)
+                self.check(O, "non-owner cannot delete a public guest (public is read-only)", "DELETE",
+                           "/api/v1/cluster/instances/%s?node=%s" % (uuid, self.node), "carol_oa", (403, 404),
+                           known_gap="typed instance action/delete allow non-owner writes on public guests (report F39)")
+                # Some builds accept the delete; record what actually happened for cleanup.
+                probe = self.request("GET", detail)
+                if probe.status == 404:
+                    self.created["guest_deleted"] = True
+
+        # ---- read-only ownership checks for shared resources ------------
+        networks = self.admin_list("networks")
+        public_net = next((i for i in networks if isinstance(i, dict) and i.get("public") is True), None)
+        if public_net:
+            name = urllib.parse.quote(str(public_net.get("name", "")))
+            node = str(public_net.get("node", ""))
+            path = "/api/v1/cluster/networks/%s/owner" % name
+            if node == "PolarStar":
+                query = ""
+            else:
+                query = "?node=" + urllib.parse.quote(node)
+            self.check(O, "owner-admin cannot take an admin-owned public network", "PUT",
+                       path + query, "bob_oa", (403, 404), body={"owner": u_bob, "public": False})
+        stores = self.admin_list("datastores")
+        public_store = next((i for i in stores if isinstance(i, dict) and i.get("public") is True), None)
+        if public_store:
+            name = urllib.parse.quote(str(public_store.get("name", "")))
+            node = urllib.parse.quote(str(public_store.get("node", self.node)))
+            self.check(O, "owner-admin cannot reassign a datastore owner", "PUT",
+                       "/api/v1/cluster/datastores/%s/owner?node=%s" % (name, node), "bob_oa", 403,
+                       body={"owner": u_bob, "public": False})
+        if self.admin_list("images"):
+            self.check(O, "owner-admin images view hides admin-private images", "GET",
+                       "/api/v1/cluster/images?limit=500&fresh=true", "bob_oa", 200,
+                       predicate=lambda r: (all(
+                           i.get("public") is True or (i.get("owner") or "admin") in (u_bob, u_carol)
+                           for i in r.items()), "items=%d" % len(r.items())))
+
+    # -- cleanup -----------------------------------------------------------
+    def cleanup(self):
+        if self.keep:
+            print("KEEP       temporary users/tokens/resources left as requested")
+            return
+
+        def c(method, path, body=None, actor="admin"):
+            return self.request(method, path, actor=actor, body=body)
+
+        if self.created["guest_uuid"] and not self.created["guest_deleted"]:
+            uuid = self.created["guest_uuid"]
+            detail = "/api/v1/cluster/instances/%s?node=%s" % (uuid, self.node)
+            r = c("GET", detail)
+            if r.status == 200:
+                state = (r.json or {}).get("state", "")
+                if state not in ("shutoff", "crashed", "stopped"):
+                    d = c("POST", "/api/v1/cluster/instances/%s/action" % uuid,
+                          body={"node": self.node, "action": "destroy"})
+                    self.cleanup_notes.append("guest.destroy=%s state=%s" % (d.status, state))
+                    time.sleep(2)
+                d = c("DELETE", "/api/v1/cluster/instances/%s?node=%s" % (uuid, self.node))
+                self.cleanup_notes.append("guest.delete=%s" % d.status)
+                if d.status in (200, 204):
+                    self.created["guest_deleted"] = True
+            elif r.status == 404:
+                self.created["guest_deleted"] = True
+                self.cleanup_notes.append("guest=already absent")
+            else:
+                self.residual.append("guest %s lookup status %s" % (uuid, r.status))
+
+        if self.created["template"] and not self.created["template_deleted"]:
+            tpl = urllib.parse.quote(self.created["template"])
+            d = c("DELETE", "/api/v1/nodes/%s/proxy/api/v1/template/%s" % (self.node, tpl))
+            if d.status == 409:
+                d = c("DELETE", "/api/v1/nodes/%s/proxy/api/v1/template/%s?force=true" % (self.node, tpl))
+            self.cleanup_notes.append("template.delete=%s" % d.status)
+            if d.status in (200, 204, 404):
+                self.created["template_deleted"] = True
+            else:
+                self.residual.append("template %s delete status %s" % (self.created["template"], d.status))
+
+        if self.created["secret"] and not self.created["secret_deleted"]:
+            d = c("DELETE", "/api/v1/nodes/%s/proxy/api/v1/secret/%s" %
+                  (self.node, urllib.parse.quote(self.created["secret"])))
+            self.cleanup_notes.append("secret.delete=%s" % d.status)
+            if d.status in (200, 204, 404):
+                self.created["secret_deleted"] = True
+            else:
+                self.residual.append("secret %s delete status %s" % (self.created["secret"], d.status))
+
+        for tid in sorted(set(self.token_ids)):
+            d = c("DELETE", "/api/v1/token/%s" % tid)
+            self.cleanup_notes.append("token.revoke=%s" % d.status)
+            if d.status not in (200, 204, 404):
+                self.residual.append("token %s revoke status %s" % (tid, d.status))
+
+        for key in ("bob", "carol"):
+            name = self.users.get(key, {}).get("name")
+            if not name:
+                continue
+            d = c("DELETE", "/api/user/%s" % name)
+            self.cleanup_notes.append("user.delete.%s=%s" % (key, d.status))
+            if d.status not in (200, 204, 404):
+                self.residual.append("user %s delete status %s" % (name, d.status))
+
+        # Verification through the API: nothing with our prefix may remain.
+        users = self.request("GET", "/api/user")
+        if users.status == 200:
+            left = [u.get("name") for u in users.items() if str(u.get("name", "")).startswith(self.prefix)]
+            if left:
+                self.residual.append("users=%s" % ",".join(left))
+        tokens = self.request("GET", "/api/v1/token")
+        if tokens.status == 200:
+            left = [t.get("name") for t in tokens.items() if str(t.get("name", "")).startswith(self.prefix)]
+            if left:
+                self.residual.append("tokens=%s" % ",".join(left))
+        for kind in ("instances", "templates", "secrets", "environments"):
+            path = "/api/v1/cluster/%s?limit=500&fresh=true" % kind
+            r = self.request("GET", path)
+            if r.status == 200:
+                left = [i.get("name") for i in r.items() if str(i.get("name", "")).startswith(self.prefix)]
+                if left:
+                    self.residual.append("%s=%s" % (kind, ",".join(left)))
+
+    # -- run / report ------------------------------------------------------
+    def run(self):
+        self.setup()
+        if "admin" in self.areas:
+            self.area_admin()
+        if "guest" in self.areas:
+            self.area_guest()
+        if "groups" in self.areas:
+            self.area_groups()
+        if "owner" in self.areas:
+            self.area_owner()
+
+    def report(self):
+        passed = [c for c in self.checks if c.get("ok") and not c.get("skipped")]
+        failed = [c for c in self.checks if not c.get("ok") and not c.get("known_gap") and not c.get("skipped")]
+        known = [c for c in self.checks if not c.get("ok") and c.get("known_gap")]
+        skipped = [c for c in self.checks if c.get("skipped")]
+        print("")
+        print("Summary: %d PASS, %d FAIL, %d KNOWN-FAIL, %d SKIP" %
+              (len(passed), len(failed), len(known), len(skipped)))
+        if known:
+            print("Known gaps (fix these, then rerun with POLARSTAR_STRICT=1):")
+            for c in known:
+                print("  - [%s] %s | %s" % (c["area"], c["desc"], c.get("known_gap", "")))
+        if failed:
+            print("Failures:")
+            for c in failed:
+                print("  - [%s] %s: %s %s -> %s" %
+                      (c["area"], c["desc"], c.get("method", ""), c.get("path", ""), c.get("detail", "")))
+        if self.cleanup_notes:
+            print("Cleanup: " + ", ".join(self.cleanup_notes))
+        if self.residual:
+            print("Residual: " + ", ".join(self.residual))
+        data = {
+            "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "manager": self.base,
+            "node": self.node,
+            "prefix": self.prefix,
+            "areas": self.areas,
+            "summary": {"pass": len(passed), "fail": len(failed), "known_fail": len(known),
+                        "skip": len(skipped), "total": len(self.checks)},
+            "checks": self.checks,
+            "cleanup": self.cleanup_notes,
+            "residual": self.residual,
+            "known_gaps": [c.get("known_gap") for c in known],
+        }
+        if self.results_path:
+            with open(self.results_path, "w") as fh:
+                json.dump(data, fh, indent=2, sort_keys=True)
+        return 1 if failed or (self.strict and known) else 0
+
+
+def main():
+    suite = Suite()
+    code = 0
+    try:
+        suite.run()
+    except SystemExit:
+        raise
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        code = 130
+    except Exception as exc:
+        print("polarstar-permission: unexpected error: %s" % exc, file=sys.stderr)
+        code = 2
+    finally:
+        try:
+            suite.cleanup()
+        except SystemExit:
+            raise
+        except Exception as exc:
+            print("polarstar-permission: cleanup error: %s" % exc, file=sys.stderr)
+            code = code or 2
+    if code == 0:
+        code = suite.report()
+    else:
+        suite.report()
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

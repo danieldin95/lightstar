@@ -33,6 +33,46 @@ Manager auth can be `POLARSTAR_TOKEN` (admin bearer), `POLARSTAR_COOKIE`
 (session cookie value) or `POLARSTAR_USER`/`POLARSTAR_PASSWORD`. The node is
 deleted at the end; set `POLARSTAR_KEEP=1` to stop after the enable check.
 
+## PolarStar permission and resource-owner checks
+
+`tests/polarstar-permission.py` exercises the manager permission model live
+against one registered node. It has four selectable areas (`POLARSTAR_AREAS`,
+default all):
+
+| Area | Coverage |
+| --- | --- |
+| `admin` | administrator session and admin-scope token: user/token/audit access, node visibility, node proxy and service-token metadata |
+| `guest` | password guest session: readable cluster views, denied writes/admin APIs/proxy, owner/public visibility filtering, node visibility |
+| `groups` | token permission groups: `owner-admin`, `env-automation`, `cluster-read`, `cluster-write` expansion; default scopes; rejection of node-only groups/scopes; each group's effective endpoint and proxy gates |
+| `owner` | owner/public rules for secrets, templates and a disposable guest; owner transfer and self-assignment restrictions; public read-only writes; read-only network/datastore ownership checks; proxy `?name=` collection checks |
+
+It creates uniquely prefixed temporary manager users/tokens and, on the target
+node, a deploy key, a template and one tiny guest, then removes them (and
+revokes tokens) unless `POLARSTAR_KEEP=1`. It needs Python 3 (stdlib only) and
+never targets a node other than `POLARSTAR_NODE` (default `node-250`). Manager
+auth is the same as the node-manager script: `POLARSTAR_COOKIE` (session cookie
+value), `POLARSTAR_TOKEN` (admin-scope bearer) or `POLARSTAR_USER`/
+`POLARSTAR_PASSWORD`. The image for the temporary template is
+`POLARSTAR_TEST_IMAGE` or the first image on the node; pass
+`POLARSTAR_SKIP_INSTANCE=1` to skip the disposable guest cases.
+
+```bash
+POLARSTAR_URL=https://127.0.0.1:10011 \
+POLARSTAR_COOKIE=<admin session cookie> \
+POLARSTAR_NODE=node-250 \
+POLARSTAR_TEST_IMAGE=jammy \
+  python3 tests/polarstar-permission.py
+```
+
+Besides ordinary PASS/FAIL the script reports known gaps (documented in
+`docs/api-permissions.md` §10 and the 250 test report) as `KNOWN-FAIL`: the
+legacy `/api/user*` bypass for admin-owned cluster tokens, node service-token
+metadata readable when the node is hidden, proxy `?name=` collection leaks,
+non-owner writes on public guests and guest-owned `catalog:rw` export of
+manager catalog credentials. Known gaps do not fail the exit status; set
+`POLARSTAR_STRICT=1` when validating a fix. `POLARSTAR_RESULTS=/path/results.json`
+writes the machine-readable result to a file for a report.
+
 ## Automation feature suite
 
 `tests/automation.sh` is the entry point for the `/api/v1` automation surface
