@@ -639,7 +639,7 @@ const server = createServer(async (req, res) => {
         return;
     case "/api/v1/nodes":
         reply(res, {items: [
-            {name: "node-a", status: {state: "ready"}},
+            {name: "node-a", status: {state: "ready"}, labels: {site: "lab", gpu: "a100"}},
             {name: "node-b", status: {state: nodeBState}},
         ]});
         return;
@@ -1174,13 +1174,18 @@ try {
         $('#node-body tr[data-name=node-a] .cell-node-name .node-arch').text() === 'aarch64' &&
         $('#node-body tr[data-name=node-b] .node-arch').length === 0`);
     await check("Cluster nodes show CPU, memory and disk capacity from facts", `
-        $('#cluster-nodes thead th').length === 10 &&
+        $('#cluster-nodes thead th').length === 11 &&
         $('#node-body tr[data-name=node-a]').text().includes('4 / 8') &&
         $('#node-body tr[data-name=node-a]').text().includes('4 / 16 GiB') &&
         $('#node-body tr[data-name=node-a]').text().includes('360 / 800 GiB') &&
         $('#node-body tr[data-name=node-b]').text().includes('2 / 4') &&
         $('#node-body tr[data-name=node-b]').text().includes('2 / 8 GiB') &&
         $('#node-body tr[data-name=node-b]').text().includes('400 / 1000 GiB')`);
+    await check("Cluster nodes show their labels", `
+        $('#cluster-nodes thead th').map((i, el) => $(el).text().trim()).get().includes('Labels') &&
+        $('#node-body tr[data-name=node-a] .node-labels').text().includes('site=lab') &&
+        $('#node-body tr[data-name=node-a] .node-labels').text().includes('gpu=a100') &&
+        $('#node-body tr[data-name=node-b] .node-labels').text().trim() === '—'`);
 
     // Node selection feeds a batch bar: lifecycle actions ask once, then run
     // sequentially; remove reuses the remove dialog with a batch name.
@@ -3674,7 +3679,7 @@ try {
     await check("guest cluster page hides node writes", `
         $('#add-node').length === 0 &&
         $('#node-body .table-row-more').length === 0 &&
-        $('#cluster-nodes thead th').length === 8`);
+        $('#cluster-nodes thead th').length === 9`);
     await check("guest cluster page still renders the nodes and capacity", `
         $('#node-body .js-node-row').length === 2 &&
         $('#node-body').text().includes('node-a') &&

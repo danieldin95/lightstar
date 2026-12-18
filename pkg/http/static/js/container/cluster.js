@@ -88,8 +88,8 @@ export class Cluster extends Container {
     // The actions column only exists for a cluster writer; a read-only shell
     // renders the same registry without the per-node action menu.
     columnCount() {
-        // select + node/auth/id/state/version/instances/capacity/last seen + actions
-        return this.writer ? 10 : 8;
+        // select + node/labels/auth/id/state/version/instances/capacity/last seen + actions
+        return this.writer ? 11 : 9;
     }
 
     loading() {
@@ -593,6 +593,9 @@ export class Cluster extends Container {
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                     {{if v.arch}}<span class="node-role-badge node-arch" title="{{'arch' | i}}">{{v.arch}}</span>{{/if}}
                     {{if v.url}}<span class="node-url" title="{{v.url}}">{{v.url}}</span>{{/if}}
+                </td>
+                <td class="node-labels">
+                    {{if v.labelsText}}<span class="node-labels-text" title="{{v.labelsText}}">{{v.labelsText}}</span>{{else}}—{{/if}}
                 </td>
                 <td>
                     <span title="{{v.authLabel}}">{{v.authLabel}}</span>
@@ -1114,6 +1117,7 @@ export class Cluster extends Container {
                             ${this.writer ? `<th class="cell-select"><input id="node-select-all" type="checkbox"
                                     aria-label="{{'select all rows' | i}}" disabled></th>` : ""}
                             <th>{{'node name' | i}}</th>
+                            <th>{{'labels' | i}}</th>
                             <th>{{'auth type' | i}}</th>
                             <th>{{'node id' | i}}</th>
                             <th>{{'status' | i}}</th>

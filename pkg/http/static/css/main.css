@@ -6017,3 +6017,21 @@ select {
         grid-template-columns: 1fr;
     }
 }
+
+/* Cluster node labels: keep each key=value pair readable without stretching
+   the node registry row across the page. */
+.node-labels {
+    max-width: 18rem;
+}
+
+.node-labels-text {
+    display: block;
+    overflow: hidden;
+    color: #c8c8c8;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .7rem;
+    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
