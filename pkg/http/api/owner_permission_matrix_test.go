@@ -21,9 +21,15 @@ func TestOwnerAdminPermissionMatrix(t *testing.T) {
 	owners := clusterOwnersFixture(t)
 	catalogAuthAPIFixture(t)
 	oldNetworks := service.SERVICE.ClusterNetworks
-	service.SERVICE.ClusterNetworks = &service.ClusterNetworks{
-		Items: map[string]*schema.ClusterNetworkRecord{},
-	}
+	managedNetworks := &service.ClusterNetworks{Items: map[string]*schema.ClusterNetworkRecord{
+		"vxlan-bob": {Name: "vxlan-bob", Owner: "bob", ID: "cn-vxlan-bob",
+			Provider: "vxlan-mesh", VNI: 40001, Prefix: "10.200.0.0/24", State: "ready"},
+		"vxlan-public": {Name: "vxlan-public", Owner: "admin", Public: true, ID: "cn-vxlan-public",
+			Provider: "vxlan-mesh", VNI: 40002, Prefix: "10.201.0.0/24", State: "ready"},
+		"vxlan-admin": {Name: "vxlan-admin", Owner: "admin", ID: "cn-vxlan-admin",
+			Provider: "vxlan-mesh", VNI: 40003, Prefix: "10.202.0.0/24", State: "ready"},
+	}}
+	service.SERVICE.ClusterNetworks = managedNetworks
 	t.Cleanup(func() { service.SERVICE.ClusterNetworks = oldNetworks })
 
 	instances := schema.ListInstance{Items: []schema.Instance{
@@ -82,6 +88,19 @@ func TestOwnerAdminPermissionMatrix(t *testing.T) {
 	seed(clusterResourceSecret,
 		map[string]string{"key-bob": "bob", "key-admin": "admin", "key-public": "admin", "key-bob-del": "bob"},
 		map[string]bool{"key-public": true})
+	for id, entry := range map[string]struct {
+		owner  string
+		public bool
+	}{
+		"vxlan-bob":    {owner: "bob"},
+		"vxlan-public": {owner: "admin", public: true},
+		"vxlan-admin":  {owner: "admin"},
+	} {
+		if err := owners.SetResourceVisibility(clusterResourceNetwork, schema.ClusterManagerNode,
+			id, id, entry.owner, entry.public, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	findInstance := func(id string) schema.Instance {
 		for _, item := range instances.Items {
@@ -221,9 +240,9 @@ func TestOwnerAdminPermissionMatrix(t *testing.T) {
 	expectList(adminAdmin.Token, "cluster/instances", "admin-guest",
 		[]string{"public-guest", "legacy-guest"}, []string{"bob-guest"})
 	expectList(bobAdmin.Token, "cluster/networks", "net-bob",
-		[]string{"net-public"}, []string{"net-admin", "net-legacy"})
+		[]string{"net-public", "vxlan-bob", "vxlan-public"}, []string{"net-admin", "net-legacy", "vxlan-admin"})
 	expectList(adminAdmin.Token, "cluster/networks", "net-admin",
-		[]string{"net-public", "net-legacy"}, []string{"net-bob"})
+		[]string{"net-public", "net-legacy", "vxlan-admin", "vxlan-public"}, []string{"net-bob", "vxlan-bob"})
 	expectList(bobAdmin.Token, "cluster/templates", "tpl-bob",
 		[]string{"tpl-public"}, []string{"tpl-admin", "tpl-legacy"})
 	expectList(adminAdmin.Token, "cluster/templates", "tpl-admin",
@@ -246,6 +265,15 @@ func TestOwnerAdminPermissionMatrix(t *testing.T) {
 	call(bobAdmin.Token, http.MethodGet, "cluster/networks/net-bob?node=node-a", "", http.StatusOK)
 	call(bobAdmin.Token, http.MethodGet, "cluster/networks/net-admin?node=node-a", "", http.StatusNotFound)
 	call(bobAdmin.Token, http.MethodGet, "cluster/networks/net-public?node=node-a", "", http.StatusOK)
+	managedPublic := call(bobAdmin.Token, http.MethodGet, "cluster/networks/vxlan-public?node=PolarStar", "", http.StatusOK)
+	var managedPublicView schema.ClusterNetwork
+	if err := json.Unmarshal(managedPublic.Body.Bytes(), &managedPublicView); err != nil {
+		t.Fatal(err)
+	}
+	if !managedPublicView.Managed || !managedPublicView.Public || managedPublicView.Owner != "admin" {
+		t.Fatalf("managed public VXLAN view = %+v", managedPublicView)
+	}
+	call(bobAdmin.Token, http.MethodGet, "cluster/networks/vxlan-admin?node=PolarStar", "", http.StatusNotFound)
 
 	// Owner mutation is also limited to the owner or an administrator. A
 	// non-admin token cannot hand its own resource to another account.
@@ -258,6 +286,20 @@ func TestOwnerAdminPermissionMatrix(t *testing.T) {
 	call(bobAdmin.Token, http.MethodPut, "cluster/network/net-bob/owner?node=node-a",
 		`{"owner":"bob","public":true}`, http.StatusOK)
 	call(bobAdmin.Token, http.MethodPut, "cluster/network/net-admin/owner?node=node-a",
+		`{"owner":"bob"}`, http.StatusNotFound)
+	managedUpdated := call(bobAdmin.Token, http.MethodPut, "cluster/network/vxlan-bob/owner?node=PolarStar",
+		`{"owner":"bob","public":true}`, http.StatusOK)
+	var managedUpdatedView schema.ClusterNetwork
+	if err := json.Unmarshal(managedUpdated.Body.Bytes(), &managedUpdatedView); err != nil {
+		t.Fatal(err)
+	}
+	if !managedUpdatedView.Public || managedUpdatedView.Owner != "bob" {
+		t.Fatalf("managed VXLAN owner update = %+v", managedUpdatedView)
+	}
+	if record, ok := managedNetworks.Get("vxlan-bob"); !ok || !record.Public || record.Owner != "bob" {
+		t.Fatalf("managed VXLAN record = %+v, ok=%v", record, ok)
+	}
+	call(bobAdmin.Token, http.MethodPut, "cluster/network/vxlan-admin/owner?node=PolarStar",
 		`{"owner":"bob"}`, http.StatusNotFound)
 	call(bobAdmin.Token, http.MethodPut, "cluster/template/tpl-bob/owner?node=node-a",
 		`{"owner":"admin"}`, http.StatusForbidden)

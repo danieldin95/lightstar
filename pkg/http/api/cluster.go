@@ -2193,7 +2193,7 @@ func (Cluster) Networks(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		managed := clusterNetworkView(record)
-		if clusterResourceVisible(user, managed.Owner) {
+		if clusterResourceVisibleWithPublic(user, managed.Owner, managed.Public) {
 			items = append(items, managed)
 		}
 	}

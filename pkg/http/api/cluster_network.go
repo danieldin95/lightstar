@@ -64,6 +64,8 @@ func clusterNetworkPeers(remotes []string, local string) []string {
 
 func clusterNetworkView(record schema.ClusterNetworkRecord) schema.ClusterNetwork {
 	prefix, _ := netip.ParsePrefix(record.Prefix)
+	owner := clusterResourceOwner(clusterResourceNetwork, schema.ClusterManagerNode, record.Name, record.Owner)
+	public := clusterResourcePublic(clusterResourceNetwork, schema.ClusterManagerNode, record.Name, record.Public)
 	network := schema.Network{
 		Name:    record.Name,
 		Bridge:  fmt.Sprintf("vr-%d", record.VNI),
@@ -73,10 +75,13 @@ func clusterNetworkView(record schema.ClusterNetworkRecord) schema.ClusterNetwor
 		Prefix:  strconv.Itoa(prefix.Bits()),
 		Mode:    "vxlan",
 		Type:    record.Provider,
+		Owner:   owner,
+		Public:  public,
 	}
 	return schema.ClusterNetwork{
 		Node:     schema.ClusterManagerNode,
-		Owner:    clusterResourceOwner(clusterResourceNetwork, schema.ClusterManagerNode, record.Name, record.Owner),
+		Owner:    owner,
+		Public:   public,
 		Network:  network,
 		Managed:  true,
 		Provider: record.Provider,
