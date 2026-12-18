@@ -106,7 +106,9 @@ func (c *Images) Get(name string) (schema.Image, bool) {
 	if image == nil {
 		return schema.Image{}, false
 	}
-	return *image, true
+	copy := *image
+	copy.Owner = schema.NormalizeOwner(copy.Owner)
+	return copy, true
 }
 
 // SetOwner updates the manager-visible owner metadata without changing the
@@ -154,7 +156,9 @@ func (c *Images) List() []schema.Image {
 	out := make([]schema.Image, 0, len(c.Items))
 	for _, image := range c.Items {
 		if image != nil {
-			out = append(out, *image)
+			copy := *image
+			copy.Owner = schema.NormalizeOwner(copy.Owner)
+			out = append(out, copy)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -248,7 +252,9 @@ func (t *Templates) Get(name string) (schema.Template, bool) {
 	if template == nil {
 		return schema.Template{}, false
 	}
-	return *template, true
+	copy := *template
+	copy.Owner = schema.NormalizeOwner(copy.Owner)
+	return copy, true
 }
 
 // SetOwner updates the owner metadata of one template.
@@ -295,7 +301,9 @@ func (t *Templates) List() []schema.Template {
 	out := make([]schema.Template, 0, len(t.Items))
 	for _, template := range t.Items {
 		if template != nil {
-			out = append(out, *template)
+			copy := *template
+			copy.Owner = schema.NormalizeOwner(copy.Owner)
+			out = append(out, copy)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })

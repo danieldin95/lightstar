@@ -285,7 +285,7 @@ func (EnvV1) SecretDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func ownerOrAdmin(user schema.User, environment schema.Environment) bool {
-	return isManagerAdmin(user) || environment.Owner == user.Name
+	return isManagerAdmin(user) || normalizeResourceOwner(environment.Owner) == user.Name
 }
 
 // Environments lists project environments.

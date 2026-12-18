@@ -181,6 +181,13 @@ func IsAdmin(user schema.User) bool {
 	return user.Type == "admin"
 }
 
+// normalizeResourceOwner treats an empty legacy owner as the administrator
+// account, matching the default owner used for records written before owner
+// metadata existed.
+func normalizeResourceOwner(owner string) string {
+	return schema.NormalizeOwner(owner)
+}
+
 // AuthenticateTokenValue resolves a plaintext API token to its owner user and
 // returns the matching token metadata. The returned user carries the transient
 // Token/TokenId/Scopes identity used by scope checks and audit logging.

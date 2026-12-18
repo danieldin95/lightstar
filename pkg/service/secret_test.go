@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/danieldin95/lightstar/pkg/schema"
 )
 
 func secretFixture(t *testing.T) *Secrets {
@@ -57,6 +59,7 @@ func TestImportLoginPublicKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, ok := reloaded.Get("laptop")
+	imported.Owner = schema.DefaultOwner
 	if !ok || got != imported {
 		t.Fatalf("public key did not survive reload: %+v", got)
 	}

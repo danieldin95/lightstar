@@ -163,7 +163,9 @@ func (e *ClusterEnvironments) Get(name string) (schema.ClusterEnvironmentRecord,
 	if !ok {
 		return schema.ClusterEnvironmentRecord{}, false
 	}
-	return *record, true
+	copy := *record
+	copy.Owner = schema.NormalizeOwner(copy.Owner)
+	return copy, true
 }
 
 func (e *ClusterEnvironments) List(owner string) []schema.ClusterEnvironmentRecord {
@@ -171,10 +173,12 @@ func (e *ClusterEnvironments) List(owner string) []schema.ClusterEnvironmentReco
 	defer e.Lock.RUnlock()
 	out := make([]schema.ClusterEnvironmentRecord, 0, len(e.Items))
 	for _, record := range e.Items {
-		if owner != "" && record.Owner != owner {
+		if owner != "" && schema.NormalizeOwner(record.Owner) != owner {
 			continue
 		}
-		out = append(out, *record)
+		copy := *record
+		copy.Owner = schema.NormalizeOwner(copy.Owner)
+		out = append(out, copy)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

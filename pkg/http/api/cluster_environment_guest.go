@@ -64,7 +64,8 @@ func requestedEnvironmentGuest(w http.ResponseWriter, r *http.Request, user sche
 // Check both the manager's placement and the node's live automation identity.
 // Neither a matching name nor an assignment in the guest ledger grants access.
 func verifyEnvironmentGuest(w http.ResponseWriter, r *http.Request, owner, environment string, member schema.ClusterEnvironmentMember) (*environmentGuest, bool) {
-	if environment == "" || owner == "" || member.Owner != owner || member.State != "ready" ||
+	owner = normalizeResourceOwner(owner)
+	if environment == "" || normalizeResourceOwner(member.Owner) != owner || member.State != "ready" ||
 		!service.ValidCatalogName(member.Instance) || member.InstanceName == "" ||
 		strings.TrimSpace(member.Node) == "" || member.Node == schema.LocalNodeName {
 		guestNotFound(w)
@@ -90,7 +91,8 @@ func verifyEnvironmentGuest(w http.ResponseWriter, r *http.Request, owner, envir
 		writeEnvironmentGuestError(w, err)
 		return nil, false
 	}
-	if guest.UUID != member.Instance || guest.Name != member.InstanceName || guest.Owner != owner ||
+	if guest.UUID != member.Instance || guest.Name != member.InstanceName ||
+		normalizeResourceOwner(guest.Owner) != owner ||
 		guest.Labels[EnvironmentLabel] != clusterMemberEnvironmentName(environment, member.Name) {
 		guestNotFound(w)
 		return nil, false

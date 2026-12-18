@@ -154,13 +154,7 @@ func clusterCatalogOwner(kind, node, name string) string {
 }
 
 func clusterCatalogAllowed(user schema.User, kind, node, name string) bool {
-	owner := clusterCatalogOwner(kind, node, name)
-	// Catalog records written before ownership was introduced have no owner.
-	// Keep them usable by automation tokens; administrator-assigned and public
-	// records always carry an owner in the manager ledger.
-	if strings.TrimSpace(owner) == "" {
-		return true
-	}
+	owner := normalizeResourceOwner(clusterCatalogOwner(kind, node, name))
 	public := clusterResourcePublic(kind, node, name, false)
 	return clusterResourceVisibleWithPublic(user, owner, public)
 }
@@ -596,7 +590,7 @@ func runClusterEnvironmentCreate(taskID, name, owner string) {
 			expectedSegmentID = attachment.ID
 		}
 		if attachment != nil && (created.SegmentID != expectedSegmentID || created.Instance == "" ||
-			created.Name != body.Name || created.Owner != owner) {
+			created.Name != body.Name || normalizeResourceOwner(created.Owner) != normalizeResourceOwner(owner)) {
 			fail("create_failed", errors.New("node did not confirm the environment network attachment"))
 			return
 		}
@@ -654,7 +648,7 @@ func requestedClusterEnvironment(w http.ResponseWriter, r *http.Request) (schema
 	if user.Token != "" {
 		all = HasScope(user, service.ScopeClusterRW) || (r.Method == http.MethodGet && CanReadCluster(user))
 	}
-	if !found || (!all && record.Owner != user.Name) {
+	if !found || (!all && normalizeResourceOwner(record.Owner) != user.Name) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "cluster environment not found")
 		return schema.User{}, schema.ClusterEnvironmentRecord{}, false
 	}
@@ -725,7 +719,7 @@ func reclaimEnvironmentResources(record schema.ClusterEnvironmentRecord) error {
 		if member.Instance == "" && !(overlay && member.State == "unknown") {
 			continue
 		}
-		if assigned := clusterOwnerFor(member.Node, member.Instance); assigned != "" && assigned != record.Owner {
+		if assigned := clusterOwnerFor(member.Node, member.Instance); assigned != "" && assigned != normalizeResourceOwner(record.Owner) {
 			if overlay {
 				return errors.New("member ownership has changed")
 			}
@@ -744,7 +738,8 @@ func reclaimEnvironmentResources(record schema.ClusterEnvironmentRecord) error {
 		if member.Instance == "" && overlay {
 			member.Instance = current.Environment.Instance
 		}
-		if current.Environment.Instance != member.Instance || current.Environment.Owner != record.Owner ||
+		if current.Environment.Instance != member.Instance ||
+			normalizeResourceOwner(current.Environment.Owner) != normalizeResourceOwner(record.Owner) ||
 			(member.InstanceName != "" && current.Environment.InstanceName != member.InstanceName) ||
 			(current.SSH.UUID != "" && current.SSH.UUID != member.Instance) {
 			continue
@@ -942,7 +937,7 @@ func (Cluster) DeleteClusterTask(w http.ResponseWriter, r *http.Request) {
 func managedClusterEnvironmentItem(record schema.ClusterEnvironmentRecord) schema.ClusterEnvironment {
 	env := record.Spec
 	env.Name = record.Name
-	env.Owner = record.Owner
+	env.Owner = normalizeResourceOwner(record.Owner)
 	if env.CreatedAt == "" {
 		env.CreatedAt = record.CreatedAt
 	}

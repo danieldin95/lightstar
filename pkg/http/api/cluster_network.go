@@ -92,7 +92,7 @@ func clusterNetworkView(record schema.ClusterNetworkRecord) schema.ClusterNetwor
 func clusterNetworkEnvironment(record schema.ClusterNetworkRecord) schema.EnvironmentNetwork {
 	return schema.EnvironmentNetwork{
 		Name:     record.Name,
-		Owner:    record.Owner,
+		Owner:    normalizeResourceOwner(record.Owner),
 		Provider: record.Provider,
 		DHCP:     record.DHCP,
 		Prefix:   record.Prefix,

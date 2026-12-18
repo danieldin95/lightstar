@@ -105,7 +105,9 @@ func (e *Environments) Get(name string) (schema.Environment, bool) {
 	if environment == nil {
 		return schema.Environment{}, false
 	}
-	return *environment, true
+	copy := *environment
+	copy.Owner = schema.NormalizeOwner(copy.Owner)
+	return copy, true
 }
 
 func (e *Environments) List(owner string) []schema.Environment {
@@ -116,10 +118,12 @@ func (e *Environments) List(owner string) []schema.Environment {
 		if environment == nil {
 			continue
 		}
-		if owner != "" && environment.Owner != owner {
+		if owner != "" && schema.NormalizeOwner(environment.Owner) != owner {
 			continue
 		}
-		out = append(out, *environment)
+		copy := *environment
+		copy.Owner = schema.NormalizeOwner(copy.Owner)
+		out = append(out, copy)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

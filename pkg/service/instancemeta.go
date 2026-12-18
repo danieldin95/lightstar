@@ -30,6 +30,7 @@ type InstanceMeta struct {
 
 func (m InstanceMeta) Clone() InstanceMeta {
 	copy := m
+	copy.Owner = schema.NormalizeOwner(copy.Owner)
 	if m.Labels != nil {
 		copy.Labels = make(map[string]string, len(m.Labels))
 		for key, value := range m.Labels {
@@ -153,7 +154,7 @@ func (m InstanceMeta) Apply(inst *schema.Instance) {
 			inst.Labels[key] = value
 		}
 	}
-	inst.Owner = m.Owner
+	inst.Owner = schema.NormalizeOwner(m.Owner)
 	inst.CreatedAt = m.CreatedAt
 	inst.Lifecycle = m.Lifecycle
 	if inst.Lifecycle == "" {

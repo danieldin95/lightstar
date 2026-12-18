@@ -417,7 +417,9 @@ func (s *Secrets) Get(name string) (schema.Secret, bool) {
 	if record == nil {
 		return schema.Secret{}, false
 	}
-	return record.Secret, true
+	secret := record.Secret
+	secret.Owner = schema.NormalizeOwner(secret.Owner)
+	return secret, true
 }
 
 // SetOwner updates manager-visible ownership metadata for one secret.
@@ -480,7 +482,9 @@ func (s *Secrets) List() []schema.Secret {
 	out := make([]schema.Secret, 0, len(s.Items))
 	for _, record := range s.Items {
 		if record != nil {
-			out = append(out, record.Secret)
+			secret := record.Secret
+			secret.Owner = schema.NormalizeOwner(secret.Owner)
+			out = append(out, secret)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })

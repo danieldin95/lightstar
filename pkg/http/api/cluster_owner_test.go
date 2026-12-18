@@ -37,6 +37,51 @@ func TestClusterOwnerVisibility(t *testing.T) {
 	}
 }
 
+func TestOwnerEmptyNormalizesToAdmin(t *testing.T) {
+	admin := schema.User{Name: "admin", Type: "admin"}
+	guest := schema.User{Name: "bob", Type: "guest"}
+	scopedGuest := schema.User{Name: "bob", Type: "guest", Token: "ci", Scopes: []string{service.ScopeClusterR}}
+	if got := normalizeResourceOwner(""); got != schema.DefaultOwner {
+		t.Fatalf("empty owner normalized to %q", got)
+	}
+	if schema.DefaultOwner != "admin" {
+		t.Fatalf("default owner = %q", schema.DefaultOwner)
+	}
+	if !clusterOwnerVisible(admin, "") || clusterOwnerVisible(guest, "") || clusterOwnerVisible(scopedGuest, "") {
+		t.Fatal("ownerless resources must be visible only to administrators and admin-owned identities")
+	}
+	if !clusterResourceVisible(admin, "") || clusterResourceVisible(guest, "") || clusterResourceVisible(scopedGuest, "") {
+		t.Fatal("cluster visibility must treat an empty owner as admin")
+	}
+	if !clusterResourceVisibleWithPublic(guest, "", true) {
+		t.Fatal("public ownerless resources must stay readable")
+	}
+	if !catalogOwnerVisible(admin, "") || catalogOwnerVisible(guest, "") || catalogOwnerVisible(scopedGuest, "") {
+		t.Fatal("catalog visibility must treat an empty owner as admin")
+	}
+	if !catalogOwnerWritable(admin, "") || catalogOwnerWritable(guest, "") {
+		t.Fatal("only administrators may write ownerless catalog records")
+	}
+}
+
+func TestEnvironmentListMatchesLegacyEmptyOwnerAsAdmin(t *testing.T) {
+	old := service.SERVICE.Environments
+	service.SERVICE.Environments = &service.Environments{Items: map[string]*schema.Environment{
+		"legacy": {Name: "legacy"},
+		"bob":    {Name: "bob-env", Owner: "bob"},
+	}}
+	t.Cleanup(func() { service.SERVICE.Environments = old })
+
+	admin := service.SERVICE.Environments.List("admin")
+	if len(admin) != 1 || admin[0].Name != "legacy" || admin[0].Owner != schema.DefaultOwner {
+		t.Fatalf("admin owner filter = %+v", admin)
+	}
+	bob := service.SERVICE.Environments.List("bob")
+	if len(bob) != 1 || bob[0].Name != "bob-env" {
+		t.Fatalf("bob owner filter = %+v", bob)
+	}
+}
+
 // clusterOwnersFixture installs a temporary manager-local ownership ledger.
 func clusterOwnersFixture(t *testing.T) *service.ClusterOwners {
 	t.Helper()

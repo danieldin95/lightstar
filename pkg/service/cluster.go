@@ -657,7 +657,9 @@ func (c *Cluster) Get(name string) (schema.ClusterNode, bool) {
 	if !ok {
 		return schema.ClusterNode{}, false
 	}
-	return *node, true
+	copy := *node
+	copy.Owner = schema.NormalizeOwner(copy.Owner)
+	return copy, true
 }
 
 // List returns every registered node sorted by name. The local node is not
@@ -667,7 +669,9 @@ func (c *Cluster) List() []schema.ClusterNode {
 	defer c.Lock.RUnlock()
 	items := make([]schema.ClusterNode, 0, len(c.Nodes))
 	for _, node := range c.Nodes {
-		items = append(items, *node)
+		copy := *node
+		copy.Owner = schema.NormalizeOwner(copy.Owner)
+		items = append(items, copy)
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 	return items

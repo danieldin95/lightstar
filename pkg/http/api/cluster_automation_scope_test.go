@@ -12,6 +12,10 @@ import (
 func TestManagerAutomationToken(t *testing.T) {
 	password := v1Fixture(t)
 	cluster := clusterApiFixture(t)
+	owners := clusterOwnersFixture(t)
+	if err := owners.SetResource(clusterResourceTemplate, "node-a", "ubuntu", "ubuntu", "bob", "test"); err != nil {
+		t.Fatal(err)
+	}
 	store, server, _, _ := clusterEnvironmentFixture(t)
 	injectNode(t, cluster, schema.ClusterNode{
 		Name: "node-a", URL: server.URL, Status: schema.NodeStatus{State: schema.NodeStateReady},

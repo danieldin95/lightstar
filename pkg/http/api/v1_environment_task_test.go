@@ -110,7 +110,13 @@ func TestEnvironmentAsyncSuccessAndSyncCompatibility(t *testing.T) {
 	password := automationFixture(t)
 	seedImage(t, "ubuntu")
 	seedTemplate(t, "ubuntu", "ubuntu", false)
+	if err := service.SERVICE.Templates.SetOwner("ubuntu", "bob"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := service.SERVICE.Secrets.CreateDeployKey("git-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SERVICE.Secrets.SetOwner("git-key", "bob"); err != nil {
 		t.Fatal(err)
 	}
 	withPreflight(t, func(url, ref, key string) (string, error) {

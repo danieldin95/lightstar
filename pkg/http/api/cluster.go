@@ -329,7 +329,7 @@ func clusterOwnerVisible(user schema.User, owner string) bool {
 	if isManagerAdmin(user) || (user.Token != "" && len(user.Scopes) == 0) {
 		return true
 	}
-	return user.Type == "guest" && user.Name != "" && owner != "" && owner == user.Name
+	return user.Type == "guest" && user.Name != "" && normalizeResourceOwner(owner) == user.Name
 }
 
 // filterClusterOwnedGuests applies the manager guest view to an aggregated
@@ -373,10 +373,10 @@ const (
 func clusterResourceOwner(kind, node, id, fallback string) string {
 	if store := clusterOwnerStore(); store != nil {
 		if record, ok := store.GetResource(kind, node, id); ok {
-			return record.Owner
+			return normalizeResourceOwner(record.Owner)
 		}
 	}
-	return strings.TrimSpace(fallback)
+	return normalizeResourceOwner(fallback)
 }
 
 func clusterResourcePublic(kind, node, id string, fallback bool) bool {
@@ -397,12 +397,12 @@ func clusterResourceVisible(user schema.User, owner string) bool {
 	if user.Token != "" && len(user.Scopes) == 0 {
 		return true
 	}
-	return user.Name != "" && strings.TrimSpace(owner) != "" && strings.TrimSpace(owner) == user.Name
+	return user.Name != "" && normalizeResourceOwner(owner) == user.Name
 }
 
 func clusterResourceVisibleWithPublic(user schema.User, owner string, public bool) bool {
 	return isManagerAdmin(user) || public || (user.Token != "" && len(user.Scopes) == 0) ||
-		(user.Name != "" && strings.TrimSpace(owner) != "" && strings.TrimSpace(owner) == user.Name)
+		(user.Name != "" && normalizeResourceOwner(owner) == user.Name)
 }
 
 func clusterResourceAllowed(w http.ResponseWriter, r *http.Request, kind, node, id, fallback string) (schema.User, bool) {
@@ -494,11 +494,11 @@ func applyClusterOwner(node string, inst *schema.Instance) {
 	}
 	if store := clusterOwnerStore(); store != nil {
 		if record, ok := store.GetResource(clusterResourceInstance, node, inst.UUID); ok {
-			inst.Owner, inst.Public = record.Owner, record.Public
+			inst.Owner, inst.Public = normalizeResourceOwner(record.Owner), record.Public
 			return
 		}
 	}
-	inst.Owner = clusterOwnerFor(node, inst.UUID)
+	inst.Owner = normalizeResourceOwner(clusterOwnerFor(node, inst.UUID))
 }
 
 // clusterOwnerStoreSet records one ownership assignment (or clears it when

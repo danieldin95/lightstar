@@ -66,17 +66,11 @@ func catalogOwnerVisible(user schema.User, owner string, public ...bool) bool {
 	if isManagerAdmin(user) || (len(public) > 0 && public[0]) {
 		return true
 	}
-	// Catalog records written before owner metadata was introduced remain
-	// usable by password sessions. New records always carry an owner, while
-	// scoped API tokens stay isolated from legacy ownerless records.
-	if user.Token == "" && strings.TrimSpace(owner) == "" {
-		return true
-	}
-	return strings.TrimSpace(owner) != "" && strings.TrimSpace(owner) == user.Name
+	return user.Name != "" && normalizeResourceOwner(owner) == user.Name
 }
 
 func catalogOwnerWritable(user schema.User, owner string) bool {
-	return isManagerAdmin(user) || (user.Name != "" && strings.TrimSpace(owner) == user.Name)
+	return isManagerAdmin(user) || (user.Name != "" && normalizeResourceOwner(owner) == user.Name)
 }
 
 // Resolve the current image so older templates also report its architecture.
