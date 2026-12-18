@@ -1451,3 +1451,10 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 验证：`tests/dashboard-tasks.mjs` 通过（204 PASS，新增日志文本区 `margin-bottom: 0` 断言）；`tests/dashboard-polarstar.mjs` 通过（308 PASS）。
 - 254 部署：`lightstar:2.1.0-polarstar-20261217-201143`（构建标识 `8d78886a-log-margin`）；两容器 `healthy`，`/api/health` 返回 `2.1.0`/`8d78886a-log-margin`，静态 JS 已包含 `bootstrap-log diag-log mb-0`，探测 `node-250/node-254 recovered`，客户机列表未变化。
 - 备份与回滚：254 `/root/polarstar-deploy/20261217-201143/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-200633`。
+
+### 11.110 2026-12-18 Codex 认证配置卡片改为紧凑网格
+
+- 变更：Catalog → Codex 认证页的三个提供方卡片不再各自占满一行，改为响应式网格（`col-12 col-md-6 col-xl-4`，宽屏 3 张/行、中等屏 2 张/行）；卡片内边距和表单项间距收紧，模型与思考模式字段改为卡片内上下排列，卡片使用 `h-100` 等高，操作按钮支持换行。
+- 验证：`tests/dashboard-polarstar.mjs` 通过。
+- 254 部署：`lightstar:2.1.0-polarstar-20261218-011215`（构建标识 `bb61a2ef-auth-cards-grid`）；两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`bb61a2ef-auth-cards-grid`；容器内 `codexauthpanel.js`、`main.css` 的 sha256 与工作区一致，静态 JS 已包含 `codex-auth-cards` 与 `col-12 col-md-6 col-xl-4`，探测 `node-250/node-254 recovered`。部署窗口内客户机列表发生其他会话操作（`ovs-r10`/`ovs-r11` 移除、`ovs-r12` 新增），本次仅重建容器未操作客户机。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-011215/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-201143`。

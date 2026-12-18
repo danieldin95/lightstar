@@ -5824,8 +5824,8 @@ select {
     padding: .4rem 1rem .8rem;
 }
 
-/* The three Codex credential cards are separate configuration surfaces; use a
-   slightly brighter border than the generic card so they read as distinct. */
+/* The three Codex credential cards are compact grid tiles rather than
+   full-width rows; a slightly brighter border keeps them distinct. */
 .codex-auth-panel [data-auth-card] {
     border-color: #4a4a4a !important;
 }

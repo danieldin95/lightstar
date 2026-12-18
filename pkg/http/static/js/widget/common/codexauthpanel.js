@@ -99,7 +99,9 @@ export class CodexAuthPanel {
                     </div>
                     <small class="form-text text-muted">${I18N.i("codex auth default hint")}</small>
                 </div>
-                ${PROVIDERS.map((item) => this.cardHTML(item)).join("")}
+                <div class="row codex-auth-cards">
+                    ${PROVIDERS.map((item) => this.cardHTML(item)).join("")}
+                </div>
                 <div id="codex-auth-confirm" class="modal fade" tabindex="-1" role="dialog"
                      aria-hidden="true"></div>
             </div>`);
@@ -121,22 +123,24 @@ export class CodexAuthPanel {
 
     cardHTML(item) {
         return `
-            <div class="card border mb-3" data-auth-card="${item.id}">
-                <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-start mb-1">
-                        <h6 class="mb-0">
-                            ${I18N.i(item.label)}
-                            <span class="badge badge-success ml-1 d-none"
-                                  data-auth-in-use="${item.id}">${I18N.i("codex auth in use")}</span>
-                        </h6>
-                        <span class="small text-muted text-nowrap">
-                            <span class="badge badge-secondary"
-                                  data-auth-badge="${item.statusKey}">—</span>
-                            <span class="ml-2" data-auth-updated="${item.statusKey}">—</span>
-                        </span>
+            <div class="col-12 col-md-6 col-xl-4">
+                <div class="card border mb-3 h-100" data-auth-card="${item.id}">
+                    <div class="card-body p-3">
+                        <div class="d-flex justify-content-between align-items-start mb-1">
+                            <h6 class="mb-0">
+                                ${I18N.i(item.label)}
+                                <span class="badge badge-success ml-1 d-none"
+                                      data-auth-in-use="${item.id}">${I18N.i("codex auth in use")}</span>
+                            </h6>
+                            <span class="small text-muted text-nowrap">
+                                <span class="badge badge-secondary"
+                                      data-auth-badge="${item.statusKey}">—</span>
+                                <span class="ml-2" data-auth-updated="${item.statusKey}">—</span>
+                            </span>
+                        </div>
+                        <p class="text-muted small mb-2">${I18N.i(item.hint)}</p>
+                        ${this.writer ? this.fieldsHTML(item) : this.readOnlySummaryHTML(item)}
                     </div>
-                    <p class="text-muted small mb-2">${I18N.i(item.hint)}</p>
-                    ${this.writer ? this.fieldsHTML(item) : this.readOnlySummaryHTML(item)}
                 </div>
             </div>`;
     }
@@ -159,7 +163,7 @@ export class CodexAuthPanel {
 
     codexFieldsHTML(item) {
         return `
-            <div class="form-group">
+            <div class="form-group mb-2">
                 <label class="small mb-1">${I18N.i("codex auth auth mode")}</label>
                 <div>
                     <div class="form-check form-check-inline">
@@ -180,19 +184,19 @@ export class CodexAuthPanel {
                 </div>
             </div>
             <div data-auth-codex-panel="apikey">
-                <div class="form-group">
+                <div class="form-group mb-2">
                     <input type="password" class="form-control form-control-sm" autocomplete="new-password"
                            data-auth-key="${item.id}" placeholder="${I18N.i("api key placeholder")}">
                 </div>
                 ${this.baseURLHTML(item)}
             </div>
             <div data-auth-codex-panel="authjson" class="d-none">
-                <div class="form-group">
-                    <textarea class="form-control form-control-sm" rows="5" spellcheck="false"
+                <div class="form-group mb-2">
+                    <textarea class="form-control form-control-sm" rows="4" spellcheck="false"
                               autocomplete="off" data-auth-json="${item.id}"
                               placeholder='{"OPENAI_API_KEY":"..."}'></textarea>
                 </div>
-                <div class="form-group">
+                <div class="form-group mb-2">
                     <label class="small mb-1" for="codex-auth-file-${item.id}">${I18N.i("codex auth file")}</label>
                     <input id="codex-auth-file-${item.id}" type="file"
                            accept=".json,application/json"
@@ -203,7 +207,7 @@ export class CodexAuthPanel {
 
     keyFieldsHTML(item) {
         return `
-            <div class="form-group">
+            <div class="form-group mb-2">
                 <input type="password" class="form-control form-control-sm" autocomplete="new-password"
                        data-auth-key="${item.id}" placeholder="${I18N.i("api key placeholder")}">
             </div>
@@ -212,7 +216,7 @@ export class CodexAuthPanel {
 
     baseURLHTML(item) {
         return `
-            <div class="form-group">
+            <div class="form-group mb-2">
                 <label class="small mb-1" for="codex-auth-base-url-${item.id}">${I18N.i("codex base url")}</label>
                 <input id="codex-auth-base-url-${item.id}" type="url"
                        class="form-control form-control-sm" autocomplete="off"
@@ -228,7 +232,7 @@ export class CodexAuthPanel {
             `<option value="${value}">${value}</option>`).join("");
         return `
             <div class="form-row">
-                <div class="form-group col-md-6">
+                <div class="form-group col-12 mb-2">
                     <label class="small mb-1" for="codex-auth-model-${item.id}">${I18N.i("codex auth model")}</label>
                     <input id="codex-auth-model-${item.id}" type="text"
                            class="form-control form-control-sm" autocomplete="off"
@@ -236,7 +240,7 @@ export class CodexAuthPanel {
                     <datalist id="codex-auth-models-${item.id}">${models}</datalist>
                     <small class="form-text text-muted">${I18N.i("codex auth model hint")}</small>
                 </div>
-                <div class="form-group col-md-6">
+                <div class="form-group col-12 mb-2">
                     <label class="small mb-1" for="codex-auth-reasoning-${item.id}">${I18N.i("codex auth think mode")}</label>
                     <select class="form-control form-control-sm"
                             data-auth-reasoning="${item.id}">${think}</select>
@@ -246,7 +250,7 @@ export class CodexAuthPanel {
 
     actionsHTML(item) {
         return `
-            <div class="d-flex align-items-center mt-3">
+            <div class="d-flex flex-wrap align-items-center mt-2">
                 <button type="button" class="btn btn-outline-success btn-sm mr-2" data-auth-save="${item.id}">
                     <i class="bi bi-check-lg" aria-hidden="true"></i>${I18N.i("save")}
                 </button>
