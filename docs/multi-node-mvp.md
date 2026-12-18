@@ -1584,3 +1584,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 254 升级：源码从 `git archive HEAD`（`bf73ee1a`）导出到 `/root/lightstar-build-20261218-094750/`，`Dockerfile.deploy` + `--build-arg COMMIT=bf73ee1a` 构建；镜像 `lightstar:2.1.0-polarstar-20261218-094750`（id `8519f204ab87de30cd23e61d3b29eb2d823952466915c221ccf2c146bec9b97e`，同时打 `lightstar:2.1.0`）。force-recreate `lightstar` 与 `polarstar`。
 - 验证结果：两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`bf73ee1a`，`/ui/login` 均 200；容器内 `/var/lightstar/static` 全部 353 个文件与工作区 sha256 一致；运行中客户机列表保持 `dpdk-es9.01`、`openlan-r2`、`openlan-r3`、`ovs-r12`、`tt`、`ub24.2`；核心配置未变化，`cluster probe node-250/node-254 recovered`。
 - 备份与回滚：254 `/root/polarstar-deploy/20261218-094750/`（含升级前 compose/env、lightstar-conf、polarstar-conf、容器与镜像记录、`running-guests-before.txt`、`ROLLBACK.txt`）及 `/opt/lightstar/docker-compose.yml.bak-20261218-094750`；保留旧镜像 `lightstar:2.1.0-polarstar-20261218-093714`。回滚：恢复备份 compose，`docker tag lightstar:2.1.0-polarstar-20261218-093714 lightstar:2.1.0`，再 force-recreate 两容器。
+
+### 11.127 2026-12-18 Cluster 节点列表显示 node label 并升级 254
+
+- 提交：`f8375ff2`（`Show node labels in the cluster node list`，已推送 `origin/master`）。
+- 变更：PolarStar Cluster 节点表新增 **Labels/标签** 列，按 `key=value` 多行显示 `labels`（空值显示 `—`）；同步 writer/只读 shell 的 `columnCount()` 和表头；补充浏览器测试中的节点 label mock 与显示断言。
+- 验证：`LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 node tests/dashboard-polarstar.mjs` 通过（含 `Cluster nodes show their labels`）。
+- 254 升级：源码从 `git archive HEAD`（`f8375ff2`）导出到 `/root/lightstar-build-20261218-095239/`，`Dockerfile.deploy` + `--build-arg COMMIT=f8375ff2` 构建；镜像 `lightstar:2.1.0-polarstar-20261218-095239`（id `5220f687a81d22e7d2f3a63aa7a75419c6444ab40348d187bea9f5b0a781aed6`，同时打 `lightstar:2.1.0`）。force-recreate `lightstar` 与 `polarstar`。
+- 验证结果：两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`f8375ff2`，`/ui/login` 均 200；容器内 `/var/lightstar/static` 全部 353 个文件与工作区 sha256 一致，`cluster.js` 含 `node-labels`；运行中客户机列表保持 `dpdk-es9.01`、`openlan-r2`、`openlan-r3`、`ovs-r12`、`tt`、`ub24.2`；`cluster probe node-250/node-254 recovered`。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-095239/`（含升级前 compose/env、lightstar-conf、polarstar-conf、容器与镜像记录、`running-guests-before.txt`、`ROLLBACK.txt`）及 `/opt/lightstar/docker-compose.yml.bak-20261218-095239`；保留旧镜像 `lightstar:2.1.0-polarstar-20261218-094750`。回滚：恢复备份 compose，`docker tag lightstar:2.1.0-polarstar-20261218-094750 lightstar:2.1.0`，再 force-recreate 两容器。
