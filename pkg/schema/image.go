@@ -5,6 +5,8 @@ package schema
 // that templates and clones rely on.
 type Image struct {
 	Name        string `json:"name"`
+	Owner       string `json:"owner,omitempty"`
+	Public      bool   `json:"public,omitempty"`
 	Datastore   string `json:"datastore"` // datastore@NN
 	File        string `json:"file"`      // path relative to the datastore root
 	Format      string `json:"format"`    // qcow2 | raw

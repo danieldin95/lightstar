@@ -93,7 +93,12 @@ export class Guest extends Container {
             });
         new SshInfoWid({id: this.id('#sshModal'), uuid: this.uuid});
         new ConsoleLogWid({id: this.id('#consoleLogModal'), uuid: this.uuid, name: data.name});
-        new DiagnosticsWid({id: this.id('#diagnosticsModal'), uuid: this.uuid, name: data.name});
+        new DiagnosticsWid({
+            id: this.id('#diagnosticsModal'), uuid: this.uuid, name: data.name,
+            sshFactory: (selector, target) => new SshInfoWid({
+                id: selector, uuid: target.uuid, embedded: true,
+            }),
+        });
         if (Permission.has("instance:rw") && Permission.has("image:rw")) {
             const exportImageModal = new ImageExportWid({
                 id: this.id('#exportImageModal'),

@@ -1317,6 +1317,8 @@ func TestUserDataCatalogAuth(t *testing.T) {
 		`model_provider = "deepseek"`,
 		`model_catalog_json = "~/.codex/models.json"`,
 		codexConfigMarker,
+		`[projects."/home/dev/repo"]`,
+		`trust_level = "trusted"`,
 		`"deepseek-flash"`, `"deepseek-v4-pro"`,
 		`/home/dev/.codex/.lightstar-auth.managed`,
 	} {
@@ -1387,6 +1389,7 @@ func TestRerunCommandStagesCatalogAuth(t *testing.T) {
 		`model_reasoning_effort = "max"`,
 		`model_catalog_json = "~/.codex/models.json"`, `"deepseek-flash"`,
 		`base_url = "https://ds.example/v1"`,
+		`[projects."/home/dev/repo"]`, `trust_level = "trusted"`,
 	} {
 		if !strings.Contains(command, want) {
 			t.Fatalf("rerun command missing %q:\n%s", want, command)
@@ -1459,6 +1462,8 @@ func TestDefaultPostCreateRunsCodexAnalysisAfterCase(t *testing.T) {
 	}
 	for _, want := range []string{
 		"case_exit_code: 0", "job: test-auto",
+		"失败原因分析", "分析失败原因",
+		"失败用例清单", "逐 case 原因",
 		"report_path: " + report, "bootstrap_log: " + bootLog,
 	} {
 		if !strings.Contains(string(prompt), want) {

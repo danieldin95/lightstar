@@ -41,7 +41,7 @@ func (Automation) Task(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "task not found")
 		return
 	}
-	if !IsAdmin(user) && obj.User != user.Name {
+	if !isManagerAdmin(user) && obj.User != user.Name {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "task belongs to another user")
 		return
 	}
@@ -73,7 +73,7 @@ func (Automation) TaskDelete(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "task not found")
 		return
 	}
-	if !IsAdmin(user) && item.User != user.Name {
+	if !isManagerAdmin(user) && item.User != user.Name {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "task belongs to another user")
 		return
 	}
@@ -161,7 +161,7 @@ func (Automation) Tasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner := ""
-	if !IsAdmin(user) {
+	if !isManagerAdmin(user) {
 		owner = user.Name
 	}
 	items := task.List(owner)

@@ -407,7 +407,7 @@ func sshInfoFor(dom *compute.Domain) sshInfo {
 // canManageSSHAddress keeps address overrides with the guest owner or an
 // administrator; an assigned guest user cannot point the tunnel elsewhere.
 func canManageSSHAddress(user schema.User, inst schema.Instance) bool {
-	if IsAdmin(user) {
+	if isManagerAdmin(user) {
 		return true
 	}
 	if service.SERVICE.Meta == nil {

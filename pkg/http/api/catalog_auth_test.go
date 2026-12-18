@@ -341,3 +341,30 @@ func TestEnvironmentBootstrapConfigCatalogAuth(t *testing.T) {
 		t.Fatalf("codex-lb active setting not applied: %+v", cfg)
 	}
 }
+
+func TestEnvironmentBootstrapConfigPrefersManagerCatalogAuth(t *testing.T) {
+	automationFixture(t)
+	catalogAuthAPIFixture(t)
+	env := schema.Environment{
+		Name: "app", LoginUser: "root",
+		Project: schema.EnvironmentProject{Url: "https://example.com/app.git"},
+	}
+	override := schema.CatalogAuthExport{
+		Active:                  schema.AuthProviderDeepSeek,
+		DeepSeekAPIKey:          "sk-manager-override",
+		DeepSeekBaseURL:         "https://ds.example/v1",
+		DeepSeekModel:           "deepseek-v4-pro",
+		DeepSeekReasoningEffort: "max",
+	}
+	cfg, err := environmentBootstrapConfig(env, &override)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ActiveAuth != schema.AuthProviderDeepSeek ||
+		cfg.DeepSeekKey != "sk-manager-override" ||
+		cfg.DeepSeekBaseURL != "https://ds.example/v1" ||
+		cfg.DeepSeekModel != "deepseek-v4-pro" ||
+		cfg.DeepSeekReasoningEffort != "max" {
+		t.Fatalf("manager catalog override was not applied: %+v", cfg)
+	}
+}

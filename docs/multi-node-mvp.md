@@ -1458,3 +1458,59 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 验证：`tests/dashboard-polarstar.mjs` 通过。
 - 254 部署：`lightstar:2.1.0-polarstar-20261218-011215`（构建标识 `bb61a2ef-auth-cards-grid`）；两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`bb61a2ef-auth-cards-grid`；容器内 `codexauthpanel.js`、`main.css` 的 sha256 与工作区一致，静态 JS 已包含 `codex-auth-cards` 与 `col-12 col-md-6 col-xl-4`，探测 `node-250/node-254 recovered`。部署窗口内客户机列表发生其他会话操作（`ovs-r10`/`ovs-r11` 移除、`ovs-r12` 新增），本次仅重建容器未操作客户机。
 - 备份与回滚：254 `/root/polarstar-deploy/20261218-011215/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261217-201143`。
+
+### 11.111 2026-12-18 Codex 认证卡片去掉绿色状态高亮
+
+- 变更：Catalog → Codex 认证三个卡片的 `Configured`/`Not configured` 状态徽章、默认认证单选旁徽章和 `In use` 徽章不再使用 `badge-success` 绿色，统一为中性 `badge-secondary` 灰色。
+- 254 部署：`lightstar:2.1.0-polarstar-20261218-022307`（构建标识 `60158d0b-neutral-badges`，基于 `60158d0b` 加本次 `codexauthpanel.js` 改动构建，未包含工作区其他并行改动）；两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`60158d0b-neutral-badges`；容器内 `codexauthpanel.js` sha256 与工作区一致，探测 `node-250/node-254 recovered`，运行中客户机列表未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-022307/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261218-011215`。
+
+### 11.112 2026-12-18 Diagnostics 支持下载 AI 报告，修复 bootstrap 路径持久化
+
+- 变更：Diagnostics 的日志页签现在会列出项目仓库 `.star/ai-report.md`（通过 guest agent `guest-exec` 读取），可在线查看并下载为 `ai-report.md`；新增 `GuestExecWait` 等待 guest-exec 输出。SSH access 也作为 Diagnostics 的一个页签（节点本地可编辑地址/端口映射，PolarStar 下只读）。Codex 认证卡片的绿色状态徽章改为中性灰色。创建环境时把解析后的 `project.path`/`project.auto.path` 写回环境记录；默认 post-create runner 从 `/var/lib/lightstar-bootstrap/env` 的 `BOOT_REPO`/`BOOT_AUTO` 恢复工作目录与自动化仓库，手动从其他目录执行也能找到正确路径。
+- 验证：`pkg/http/api` 的日志/环境/诊断相关测试、`pkg/compute`、`pkg/bootstrap` 通过；`tests/dashboard-tasks.mjs` 与 `tests/dashboard-polarstar.mjs` 通过（此前回归）。
+- 254 升级：`lightstar:2.1.0-polarstar-20261218-024446`（构建标识 `60158d0b-diag-ai-report`，基于 `60158d0b` 加本轮本地修改构建，未包含工作区中其他会话的 cluster/schema/service 改动）；两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`60158d0b-diag-ai-report`，容器内 `sshinfo.js`、`diagnostics.js`、`codexauthpanel.js` 的 sha256 与工作区一致，探测 `node-250/node-254 recovered`，运行中客户机列表未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-024446/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261218-022307`。
+
+### 11.113 2026-12-18 Diagnostics 按 Markdown 渲染 AI 报告，AI 复核增加失败原因分析
+
+- 变更：Diagnostics 日志查看器对 `ai-report` 按 Markdown 渲染（标题、列表、表格、引用、代码块、强调、链接；原始 HTML 转义，仅 http(s)/mailto 链接可点击，客户机本地路径链接显示为带提示的文本）；新增前端 `lib/markdown.js` 与对应样式、`tests/markdown.mjs`。默认 post-create 的 AI prompt 增加失败原因分析要求：失败时必须列出失败项、直接原因、根因判断（区分证据与推测）、排查/修复建议，证据不足标记无法确认；同步更新 CLI/自动化文档。
+- 验证：`tests/markdown.mjs`、`tests/dashboard-tasks.mjs`（新增 AI 报告 Markdown 断言）、`tests/dashboard-polarstar.mjs`、`pkg/bootstrap` 相关测试通过。
+- 254 升级：`lightstar:2.1.0-polarstar-20261218-025637`（构建标识 `60158d0b-ai-failure-md`，基于 `60158d0b` 叠加本轮本地修改，未包含其他会话的 cluster/schema/service 改动）；两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`60158d0b-ai-failure-md`，容器内 `markdown.js`、`diagnostics.js`、`main.css` 的 sha256 与工作区一致，二进制包含“失败原因分析” prompt，探测 `node-250/node-254 recovered`，运行中客户机列表未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-025637/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261218-024446`。
+
+### 11.114 2026-12-18 AI 报告要求先列失败 case 清单再逐个分析原因
+
+- 变更：默认 post-create 的 AI prompt 要求测试失败时先列出所有具体失败的 case/测试名称清单（尽量带完整名称、文件或行号），再按清单顺序逐个 case 分析错误输出/失败断言、直接原因、根因判断（区分证据与推测）和排查/修复建议；允许附共性根因汇总但不能替代逐 case 分析。同步更新 CLI、自动化文档和模板 README。
+- 验证：`pkg/bootstrap` 相关测试通过（断言 prompt 包含失败用例清单与逐 case 原因要求）。
+- 254 升级：`lightstar:2.1.0-polarstar-20261218-030343`（构建标识 `60158d0b-ai-fail-list`，基于 `60158d0b` 叠加本轮本地修改，未包含其他会话改动）；两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`60158d0b-ai-fail-list`，二进制包含“失败用例清单”与“逐 case 原因”prompt，探测 `node-250/node-254 recovered`，运行中客户机列表未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-030343/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261218-025637`。
+
+### 11.115 2026-12-18 Codex 生成配置自动信任项目仓库目录
+
+- 变更：bootstrap 生成的 `~/.codex/config.toml`（各认证提供方，首启与 rerun 一致）追加 `[projects."<项目检出路径>"]` 与 `trust_level = "trusted"`，使 AI 复核及后续 Codex 会话信任项目仓库目录；补充配置/rerun 测试断言，并更新 CLI、自动化文档。同步把最新 `post-create.sh` 与保留 prepare/build/case 注释的 `ai.sh` 更新到客户机 ovs-r12（192.168.236.110），guest 的 `.codex/config.toml` 已包含信任项。
+- 验证：`go test ./pkg/bootstrap -count=1` 通过。
+- 254 升级：`lightstar:2.1.0-polarstar-20261218-032253`（构建标识 `60158d0b-codex-trust`，基于 `60158d0b` 叠加本轮本地修改，未包含其他会话改动）；两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`60158d0b-codex-trust`，二进制包含信任配置与“失败用例清单”prompt，探测 `node-250/node-254 recovered`，运行中客户机列表未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-032253/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261218-030343`。
+
+### 11.116 2026-12-18 调小 Diagnostics 弹窗与文本框高度
+
+- 变更：诊断弹窗高度由 `min(90vh, 860px)` 调小为 `min(80vh, 720px)`；日志/AI 报告文本框 `.diag-log` 最小高度由 `12rem` 调为 `9rem`、最大高度由 `32rem` 调为 `24rem`。同步更新浏览器测试的高度断言。
+- 验证：`tests/dashboard-tasks.mjs` 全部通过。
+- 254 升级：`lightstar:2.1.0-polarstar-20261218-034102`（构建标识 `60158d0b-diag-height`，基于 `60158d0b` 叠加本轮本地修改，未包含其他会话改动）；两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`60158d0b-diag-height`，容器内 `main.css`/`modal.css` sha256 与工作区一致，探测 `node-250/node-254 recovered`，运行中客户机列表未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-034102/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261218-032253`。
+
+### 11.117 2026-12-18 Diagnostics 弹窗去掉主体滚动条并合并本地全部修改升级 254
+
+- 变更：诊断弹窗高度由 `min(80vh, 720px)` 调为 `min(90vh, 780px)`，日志/AI 报告文本框仍为 `9rem–24rem`，使日志页签内容完整显示且 `.modal-body` 不再出现滚动条；浏览器测试增加 `scrollHeight <= clientHeight` 断言。随后按要求将工作区全部本地修改（包含其他会话的 cluster/schema/service/API 及本轮 AI/Diagnostics 改动）一并构建升级。
+- 验证：`tests/dashboard-tasks.mjs` 全部通过；全量本地源码构建成功。
+- 254 升级：最终运行镜像 `lightstar:2.1.0-polarstar-20261218-034923`（构建标识 `60158d0b-all-local-ai`，包含当前工作区全部修改）；两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`60158d0b-all-local-ai`，容器内 `modal.css`/`main.css` sha256 与工作区一致，二进制包含“失败用例清单”与 `trust_level` 配置，探测 `node-250/node-254 recovered`，运行中客户机列表未变化；中间镜像 `lightstar:2.1.0-polarstar-20261218-034733`（`60158d0b-diag-fit`）已构建过。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-034923/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261218-034733`。
+
+### 11.118 2026-12-18 修复 bootstrap rerun 丢失 Codex 认证配置
+
+- 问题：ovs-r12 执行 bootstrap rerun 后 `/root/.codex/config.toml` 与 `auth.json` 消失，`star-ai.log` 报 `Not logged in`。根因：PolarStar 托管环境创建时由管理面下发 catalog 认证，但 rerun 请求经通用节点代理到达节点后，节点只读取自己的 catalog（254 节点无该文件），`planCodexAuth` 为空触发清理命令，删除了带托管标记的 `config.toml`/`auth.json`。
+- 修复：管理面代理对管理面托管环境成员的 `/bootstrap/rerun`（instance 与 environment 路径）注入管理面 catalog 快照；节点 rerun 接口读取可选 `catalogAuth` 并优先用于 `environmentBootstrapConfig`，无值时仍回退节点 catalog。补充 override 与代理注入测试。
+- 验证：`pkg/http/api` 相关 catalog auth/rerun 测试通过。
+- 254 升级：`lightstar:2.1.0-polarstar-20261218-055043`（构建标识 `60158d0b-rerun-catalog-auth`，包含当前工作区全部修改）；两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`60158d0b-rerun-catalog-auth`，探测 `node-250/node-254 recovered`，运行中客户机列表未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-055043/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261218-034923`。

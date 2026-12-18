@@ -3738,10 +3738,113 @@ select {
 }
 
 .diag-log {
-    min-height: 12rem;
-    max-height: 32rem;
+    min-height: 9rem;
+    max-height: 24rem;
     white-space: pre;
     word-break: normal;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.diag-log.diag-markdown {
+    white-space: normal;
+    word-break: normal;
+    font-family: inherit;
+    font-size: .875rem;
+    line-height: 1.55;
+}
+
+.diag-markdown > :first-child {
+    margin-top: 0;
+}
+
+.diag-markdown > :last-child {
+    margin-bottom: 0;
+}
+
+.diag-markdown h1,
+.diag-markdown h2,
+.diag-markdown h3,
+.diag-markdown h4,
+.diag-markdown h5,
+.diag-markdown h6 {
+    margin: .9rem 0 .45rem;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.diag-markdown h1 { font-size: 1.25rem; }
+.diag-markdown h2 { font-size: 1.125rem; }
+.diag-markdown h3 { font-size: 1rem; }
+.diag-markdown h4,
+.diag-markdown h5,
+.diag-markdown h6 { font-size: .9375rem; }
+
+.diag-markdown p,
+.diag-markdown ul,
+.diag-markdown ol,
+.diag-markdown blockquote,
+.diag-markdown .table-responsive {
+    margin-bottom: .6rem;
+}
+
+.diag-markdown ul,
+.diag-markdown ol {
+    padding-left: 1.4rem;
+}
+
+.diag-markdown li {
+    margin-bottom: .2rem;
+}
+
+.diag-markdown code {
+    padding: .1rem .3rem;
+    color: #e3e3e3;
+    background: #1c1c1c;
+    border-radius: .25rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.diag-markdown pre.md-code {
+    margin: .5rem 0 .6rem;
+    padding: .6rem .75rem;
+    color: #e3e3e3;
+    background: #141414;
+    border: 1px solid #2e2e2e;
+    border-radius: .375rem;
+    overflow: auto;
+    white-space: pre;
+    word-break: normal;
+}
+
+.diag-markdown pre.md-code code {
+    padding: 0;
+    background: transparent;
+}
+
+.diag-markdown blockquote {
+    padding-left: .75rem;
+    color: #b8b8b8;
+    border-left: 3px solid #4a4a4a;
+}
+
+.diag-markdown a {
+    color: #7cc7ff;
+}
+
+.diag-markdown .md-link-local {
+    color: #e3e3e3;
+    border-bottom: 1px dotted #777;
+    cursor: help;
+}
+
+.diag-markdown hr.md-hr {
+    margin: .75rem 0;
+    border-top: 1px solid #4a4a4a;
+}
+
+.diag-markdown .md-table {
+    margin-bottom: 0;
+    color: inherit;
 }
 
 .diag-loading,

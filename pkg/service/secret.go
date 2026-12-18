@@ -420,6 +420,39 @@ func (s *Secrets) Get(name string) (schema.Secret, bool) {
 	return record.Secret, true
 }
 
+// SetOwner updates manager-visible ownership metadata for one secret.
+func (s *Secrets) SetOwner(name, owner string) error {
+	s.Lock.Lock()
+	defer s.Lock.Unlock()
+	item, ok := s.Items[name]
+	if !ok || item == nil {
+		return os.ErrNotExist
+	}
+	old := item.Owner
+	item.Owner = strings.TrimSpace(owner)
+	if err := s.saveLocked(); err != nil {
+		item.Owner = old
+		return err
+	}
+	return nil
+}
+
+func (s *Secrets) SetPublic(name string, public bool) error {
+	s.Lock.Lock()
+	defer s.Lock.Unlock()
+	item, ok := s.Items[name]
+	if !ok || item == nil {
+		return os.ErrNotExist
+	}
+	old := item.Public
+	item.Public = public
+	if err := s.saveLocked(); err != nil {
+		item.Public = old
+		return err
+	}
+	return nil
+}
+
 // PrivateKey decrypts the deploy key PEM for a bootstrap run.
 func (s *Secrets) PrivateKey(name string) (string, error) {
 	s.Lock.Lock()

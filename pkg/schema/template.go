@@ -4,6 +4,8 @@ package schema
 // clone from plus the defaults for CPU, memory and the initial user.
 type Template struct {
 	Name        string      `json:"name"`
+	Owner       string      `json:"owner,omitempty"`
+	Public      bool        `json:"public,omitempty"`
 	Version     string      `json:"version"`        // e.g. v1
 	Image       string      `json:"image"`          // image name
 	Arch        string      `json:"arch,omitempty"` // derived from the image

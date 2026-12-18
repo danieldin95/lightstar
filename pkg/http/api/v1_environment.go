@@ -69,7 +69,8 @@ type secretRequest struct {
 // SecretCreate generates a deploy key or imports a login public key. Only
 // public material is returned; generated private keys remain on the server.
 func (EnvV1) SecretCreate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireScope(w, r, service.ScopeSecretRW); !ok {
+	user, ok := requireScope(w, r, service.ScopeSecretRW)
+	if !ok {
 		return
 	}
 	req := secretRequest{}
@@ -101,12 +102,15 @@ func (EnvV1) SecretCreate(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_secret", err.Error())
 		return
 	}
+	_ = service.SERVICE.Secrets.SetOwner(secret.Name, user.Name)
+	secret.Owner = user.Name
 	writeJSON(w, http.StatusCreated, secret)
 }
 
 // SecretPublicKey downloads only the public half of either key type.
 func (EnvV1) SecretPublicKey(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireScope(w, r, service.ScopeSecretR, service.ScopeSecretRW); !ok {
+	user, ok := requireScope(w, r, service.ScopeSecretR, service.ScopeSecretRW)
+	if !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -116,6 +120,10 @@ func (EnvV1) SecretPublicKey(w http.ResponseWriter, r *http.Request) {
 	}
 	key, exists := service.SERVICE.Secrets.Get(name)
 	if !exists {
+		ErrorJson(w, http.StatusNotFound, "not_found", "key not found")
+		return
+	}
+	if !catalogOwnerVisible(user, key.Owner) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "key not found")
 		return
 	}
@@ -135,7 +143,8 @@ type SecretExport struct {
 // SecretPrivateKey exports a deploy key for the manager's catalog sync. Only
 // the write scope may read private material; login public keys have none.
 func (EnvV1) SecretPrivateKey(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireScope(w, r, service.ScopeSecretRW); !ok {
+	user, ok := requireScope(w, r, service.ScopeSecretRW)
+	if !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -145,6 +154,10 @@ func (EnvV1) SecretPrivateKey(w http.ResponseWriter, r *http.Request) {
 	}
 	key, exists := service.SERVICE.Secrets.Get(name)
 	if !exists {
+		ErrorJson(w, http.StatusNotFound, "not_found", "key not found")
+		return
+	}
+	if !catalogOwnerVisible(user, key.Owner) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "key not found")
 		return
 	}
@@ -171,7 +184,8 @@ type secretImportRequest struct {
 // SecretImport stores a key exported from another node. Deploy keys keep the
 // same pair; login public keys import their public half only.
 func (EnvV1) SecretImport(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireScope(w, r, service.ScopeSecretRW); !ok {
+	user, ok := requireScope(w, r, service.ScopeSecretRW)
+	if !ok {
 		return
 	}
 	req := secretImportRequest{}
@@ -201,12 +215,15 @@ func (EnvV1) SecretImport(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_secret", err.Error())
 		return
 	}
+	_ = service.SERVICE.Secrets.SetOwner(secret.Name, user.Name)
+	secret.Owner = user.Name
 	writeJSON(w, http.StatusCreated, secret)
 }
 
 // Secrets lists generated deploy keys and imported login public keys.
 func (EnvV1) Secrets(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireScope(w, r, service.ScopeSecretR, service.ScopeSecretRW); !ok {
+	user, ok := requireScope(w, r, service.ScopeSecretR, service.ScopeSecretRW)
+	if !ok {
 		return
 	}
 	if service.SERVICE.Secrets == nil {
@@ -214,6 +231,13 @@ func (EnvV1) Secrets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := service.SERVICE.Secrets.List()
+	filtered := items[:0]
+	for _, item := range items {
+		if catalogOwnerVisible(user, item.Owner) {
+			filtered = append(filtered, item)
+		}
+	}
+	items = filtered
 	ResponseJson(w, schema.ListSecret{Items: items, Total: len(items)})
 }
 
@@ -231,7 +255,8 @@ func secretInUse(name string) (string, bool) {
 
 // SecretDelete removes a deploy key unless an environment still references it.
 func (EnvV1) SecretDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireScope(w, r, service.ScopeSecretRW); !ok {
+	user, ok := requireScope(w, r, service.ScopeSecretRW)
+	if !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -239,7 +264,12 @@ func (EnvV1) SecretDelete(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "secret not found")
 		return
 	}
-	if _, exists := service.SERVICE.Secrets.Get(name); !exists {
+	secret, exists := service.SERVICE.Secrets.Get(name)
+	if !exists {
+		ErrorJson(w, http.StatusNotFound, "not_found", "secret not found")
+		return
+	}
+	if !catalogOwnerVisible(user, secret.Owner) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "secret not found")
 		return
 	}
@@ -255,7 +285,7 @@ func (EnvV1) SecretDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func ownerOrAdmin(user schema.User, environment schema.Environment) bool {
-	return IsAdmin(user) || environment.Owner == user.Name
+	return isManagerAdmin(user) || environment.Owner == user.Name
 }
 
 // Environments lists project environments.
@@ -266,7 +296,7 @@ func (EnvV1) Environments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner := ""
-	if !IsAdmin(user) {
+	if !isManagerAdmin(user) {
 		owner = user.Name
 	}
 	if service.SERVICE.Environments == nil {
@@ -527,6 +557,40 @@ func createEnvironment(w http.ResponseWriter, r *http.Request, user schema.User,
 		ErrorJson(w, status, code, err.Error())
 		return
 	}
+	if plan.Request.Template != "" && !catalogOwnerVisible(user, plan.Template.Owner) {
+		ErrorJson(w, http.StatusNotFound, "invalid_template", "template not found")
+		return
+	}
+	if plan.Request.Template == "" && plan.Request.Image != "" && !catalogOwnerVisible(user, plan.Image.Owner) {
+		ErrorJson(w, http.StatusNotFound, "invalid_image", "image not found")
+		return
+	}
+	for _, secret := range []string{plan.Request.Project.Auth.SecretRef} {
+		if strings.TrimSpace(secret) == "" {
+			continue
+		}
+		var key schema.Secret
+		var exists bool
+		if service.SERVICE.Secrets != nil {
+			key, exists = service.SERVICE.Secrets.Get(strings.TrimSpace(secret))
+		}
+		if !exists || !catalogOwnerVisible(user, key.Owner) {
+			ErrorJson(w, http.StatusNotFound, "invalid_auth", "secret not found")
+			return
+		}
+	}
+	if plan.Request.Project.Auto != nil && strings.TrimSpace(plan.Request.Project.Auto.Auth.SecretRef) != "" {
+		secret := strings.TrimSpace(plan.Request.Project.Auto.Auth.SecretRef)
+		var key schema.Secret
+		var exists bool
+		if service.SERVICE.Secrets != nil {
+			key, exists = service.SERVICE.Secrets.Get(secret)
+		}
+		if !exists || !catalogOwnerVisible(user, key.Owner) {
+			ErrorJson(w, http.StatusNotFound, "invalid_auth", "secret not found")
+			return
+		}
+	}
 	req = plan.Request
 	// Reserve names across both sync and async requests until creation finishes.
 	if !reserveEnvironmentCreation(req.Name) {
@@ -631,6 +695,32 @@ func (EnvV1) EnvironmentPreflight(w http.ResponseWriter, r *http.Request) {
 		req.Auto.SecretRef = strings.TrimSpace(req.Auto.SecretRef)
 		if req.Auto.Url == "" {
 			ErrorJson(w, http.StatusUnprocessableEntity, "invalid_project", "project.auto.url is required when project.auto is set")
+			return
+		}
+	}
+	for _, secret := range []string{req.SecretRef} {
+		if secret == "" {
+			continue
+		}
+		key, exists := schema.Secret{}, false
+		if service.SERVICE.Secrets != nil {
+			key, exists = service.SERVICE.Secrets.Get(secret)
+		}
+		// A missing secret is reported by resolveEnvironmentAuth as a 422
+		// invalid_auth, matching the create endpoint; only hide a secret that
+		// exists but belongs to another user.
+		if exists && !catalogOwnerVisible(user, key.Owner) {
+			ErrorJson(w, http.StatusNotFound, "invalid_auth", "secret not found")
+			return
+		}
+	}
+	if req.Auto != nil && req.Auto.SecretRef != "" {
+		key, exists := schema.Secret{}, false
+		if service.SERVICE.Secrets != nil {
+			key, exists = service.SERVICE.Secrets.Get(req.Auto.SecretRef)
+		}
+		if exists && !catalogOwnerVisible(user, key.Owner) {
+			ErrorJson(w, http.StatusNotFound, "invalid_auth", "secret not found")
 			return
 		}
 	}
@@ -827,6 +917,9 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 	if repoPath == "" {
 		repoPath = schema.UserHome(loginUser) + "/repo"
 	}
+	// Persist the resolved checkout path: a later bootstrap rerun must use the
+	// same directory even if the default landing path changes between builds.
+	req.Project.Path = repoPath
 	cfg := bootstrap.Config{
 		User:       loginUser,
 		RepoURL:    req.Project.Url,
@@ -841,6 +934,7 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 		if autoPath == "" {
 			autoPath = schema.UserHome(loginUser) + "/star-auto"
 		}
+		req.Project.Auto.Path = autoPath
 		autoDeployKey := ""
 		if strings.TrimSpace(req.Project.Auto.Auth.Type) != "" {
 			autoDeployKey = plan.AutoPrivateKey

@@ -48,6 +48,10 @@ const (
 	clusterWriteTimeout = 30 * time.Second
 )
 
+func isManagerAdmin(user schema.User) bool {
+	return IsAdmin(user) || (user.Token != "" && HasScope(user, service.ScopeAdmin))
+}
+
 // clusterHTTP caches the client/transport so connections are reused across
 // fan-out reads. The TLS configuration is immutable for the process lifetime
 // except in tests, which call SetClusterTLS to reset it.
@@ -211,6 +215,7 @@ func (Cluster) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/cluster/instances/{id}", Cluster{}.Instance).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/instances/{id}/action", Cluster{}.InstanceAction).Methods("POST")
 	router.HandleFunc("/api/v1/cluster/instances/{id}/owner", Cluster{}.SetInstanceOwner).Methods("PUT")
+	router.HandleFunc("/api/v1/cluster/{resource}/{id}/owner", Cluster{}.SetResourceOwner).Methods("PUT")
 	router.HandleFunc("/api/v1/cluster/instances/{id}", Cluster{}.DeleteInstance).Methods("DELETE")
 	router.HandleFunc("/api/v1/cluster/networks", Cluster{}.Networks).Methods("GET")
 	router.HandleFunc("/api/v1/cluster/instances/{id}/snapshots", Cluster{}.InstanceSnapshots).Methods("GET")
@@ -321,10 +326,7 @@ func authorizeCluster(w http.ResponseWriter, r *http.Request, resourceScope stri
 // metadata owner is its PolarStar username, and token identities stay governed
 // by their cluster scopes. Node-local ownership rules are not consulted.
 func clusterOwnerVisible(user schema.User, owner string) bool {
-	if user.Token != "" {
-		return true
-	}
-	if IsAdmin(user) {
+	if isManagerAdmin(user) || (user.Token != "" && len(user.Scopes) == 0) {
 		return true
 	}
 	return user.Type == "guest" && user.Name != "" && owner != "" && owner == user.Name
@@ -356,11 +358,145 @@ func clusterOwnerFor(node, uuid string) string {
 	return ""
 }
 
+// Manager resource kinds share the same persisted owner ledger. The node
+// value is the registered node name, or PolarStar for manager-owned records.
+const (
+	clusterResourceNode      = "node"
+	clusterResourceInstance  = "instance"
+	clusterResourceNetwork   = "network"
+	clusterResourceDatastore = "datastore"
+	clusterResourceTemplate  = "template"
+	clusterResourceImage     = "image"
+	clusterResourceSecret    = "secret"
+)
+
+func clusterResourceOwner(kind, node, id, fallback string) string {
+	if store := clusterOwnerStore(); store != nil {
+		if record, ok := store.GetResource(kind, node, id); ok {
+			return record.Owner
+		}
+	}
+	return strings.TrimSpace(fallback)
+}
+
+func clusterResourcePublic(kind, node, id string, fallback bool) bool {
+	if store := clusterOwnerStore(); store != nil {
+		if record, ok := store.GetResource(kind, node, id); ok {
+			return record.Public
+		}
+	}
+	return fallback
+}
+
+func clusterResourceVisible(user schema.User, owner string) bool {
+	if isManagerAdmin(user) {
+		return true
+	}
+	// Keep compatibility for synthetic/legacy token identities that carry no
+	// scopes. Real manager tokens always carry a scope and are owner-scoped.
+	if user.Token != "" && len(user.Scopes) == 0 {
+		return true
+	}
+	return user.Name != "" && strings.TrimSpace(owner) != "" && strings.TrimSpace(owner) == user.Name
+}
+
+func clusterResourceVisibleWithPublic(user schema.User, owner string, public bool) bool {
+	return isManagerAdmin(user) || public || (user.Token != "" && len(user.Scopes) == 0) ||
+		(user.Name != "" && strings.TrimSpace(owner) != "" && strings.TrimSpace(owner) == user.Name)
+}
+
+func clusterResourceAllowed(w http.ResponseWriter, r *http.Request, kind, node, id, fallback string) (schema.User, bool) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return schema.User{}, false
+	}
+	owner := clusterResourceOwner(kind, node, id, fallback)
+	public := clusterResourcePublic(kind, node, id, false)
+	if !clusterResourceVisibleWithPublic(user, owner, public) ||
+		(r.Method != http.MethodGet && r.Method != http.MethodHead && !clusterResourceVisible(user, owner)) {
+		ErrorJson(w, http.StatusNotFound, "resource_not_found", "resource not found")
+		return schema.User{}, false
+	}
+	return user, true
+}
+
+func setClusterResourceOwner(kind, node, id, name, owner, actor string) {
+	setClusterResourceOwnerVisibility(kind, node, id, name, owner, false, actor)
+}
+
+func setClusterResourceOwnerVisibility(kind, node, id, name, owner string, public bool, actor string) {
+	if store := clusterOwnerStore(); store != nil {
+		if err := store.SetResourceVisibility(kind, node, id, name, owner, public, actor); err != nil {
+			libstar.Warn("cluster resource owner %s/%s/%s: %s", kind, node, id, err)
+		}
+	}
+}
+
+func clearClusterResourceOwner(kind, node, id string) {
+	if store := clusterOwnerStore(); store != nil {
+		if err := store.SetResource(kind, node, id, "", "", ""); err != nil {
+			libstar.Warn("cluster resource owner delete %s/%s/%s: %s", kind, node, id, err)
+		}
+	}
+}
+
+func clusterNodeVisible(user schema.User, node schema.ClusterNode) bool {
+	node.Owner = clusterResourceOwner(clusterResourceNode, node.Name, node.Name, node.Owner)
+	node.Public = clusterResourcePublic(clusterResourceNode, node.Name, node.Name, node.Public)
+	return clusterResourceVisibleWithPublic(user, node.Owner, node.Public)
+}
+
+func clusterNodeAllowed(w http.ResponseWriter, r *http.Request, name string) bool {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return false
+	}
+	if name == schema.LocalNodeName {
+		if !localNodeEnabled {
+			ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+			return false
+		}
+		if !clusterNodeVisible(user, schema.ClusterNode{Name: name}) {
+			ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+			return false
+		}
+		return true
+	}
+	node, exists := service.SERVICE.Cluster.Get(name)
+	if !exists || !clusterNodeVisible(user, node) {
+		ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+		return false
+	}
+	return true
+}
+
+func requestedOwner(user schema.User, requested string) (string, error) {
+	owner := strings.TrimSpace(requested)
+	if !isManagerAdmin(user) || owner == "" {
+		owner = user.Name
+	}
+	if owner == "" {
+		return "", errors.New("owner is required")
+	}
+	if _, exists := service.SERVICE.Users.Get(owner); !exists {
+		return "", errors.New("owner must be a PolarStar user")
+	}
+	return owner, nil
+}
+
 // applyClusterOwner replaces the node-reported owner with the manager ledger,
 // so PolarStar views and guest filtering never depend on the node version.
 func applyClusterOwner(node string, inst *schema.Instance) {
 	if inst == nil {
 		return
+	}
+	if store := clusterOwnerStore(); store != nil {
+		if record, ok := store.GetResource(clusterResourceInstance, node, inst.UUID); ok {
+			inst.Owner, inst.Public = record.Owner, record.Public
+			return
+		}
 	}
 	inst.Owner = clusterOwnerFor(node, inst.UUID)
 }
@@ -376,7 +512,7 @@ func clusterOwnerStoreSet(node string, inst schema.Instance, owner, actor string
 }
 
 func filterClusterOwnedGuests(items []schema.ClusterInstance, user schema.User) []schema.ClusterInstance {
-	if user.Token != "" || IsAdmin(user) {
+	if isManagerAdmin(user) || (user.Token != "" && len(user.Scopes) == 0) {
 		return items
 	}
 	out := make([]schema.ClusterInstance, 0, len(items))
@@ -396,7 +532,7 @@ func clusterGuestReadable(w http.ResponseWriter, r *http.Request, node schema.Cl
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return false
 	}
-	if user.Token != "" || IsAdmin(user) {
+	if isManagerAdmin(user) || (user.Token != "" && len(user.Scopes) == 0) {
 		return true
 	}
 	instance, err := readNodeInstance(r.Context(), node, id, clusterReadTimeout)
@@ -421,12 +557,18 @@ func (Cluster) ListNodes(w http.ResponseWriter, r *http.Request) {
 	if !clusterAccessAllowed(w, r) {
 		return
 	}
+	user, _ := GetUser(r)
 	items := make([]schema.ClusterNode, 0, 8)
 	if localNodeEnabled {
-		items = append(items, localNodeView())
+		local := localNodeView()
+		if clusterNodeVisible(user, local) {
+			items = append(items, local)
+		}
 	}
 	for _, node := range service.SERVICE.Cluster.List() {
-		items = append(items, sanitizeNode(node))
+		if clusterNodeVisible(user, node) {
+			items = append(items, sanitizeNode(node))
+		}
 	}
 	list := schema.ListNode{Items: items}
 	list.Metadata.Size = len(items)
@@ -443,6 +585,13 @@ func (Cluster) AddNode(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
 		return
 	}
+	user, _ := GetUser(r)
+	owner, err := requestedOwner(user, data.Owner)
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "unknown_owner", err.Error())
+		return
+	}
+	data.Owner = owner
 	if err := service.SERVICE.Cluster.Add(data); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_node", err.Error())
 		return
@@ -486,6 +635,11 @@ func (Cluster) GetNode(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
 		return
 	}
+	user, _ := GetUser(r)
+	if !clusterNodeVisible(user, node) {
+		ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+		return
+	}
 	ResponseJson(w, sanitizeNode(node))
 }
 
@@ -494,6 +648,12 @@ func (Cluster) PatchNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "node")
+	current, exists := service.SERVICE.Cluster.Get(name)
+	user, _ := GetUser(r)
+	if exists && !clusterNodeVisible(user, current) {
+		ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+		return
+	}
 	// Pointer fields make "explicit false" representable for flags such as
 	// insecure; absent fields keep their stored values.
 	patch := struct {
@@ -534,7 +694,6 @@ func (Cluster) PatchNode(w http.ResponseWriter, r *http.Request) {
 		Tenant:   patch.Tenant,
 	}
 	if patch.Capacity != nil || patch.Reserved != nil {
-		current, _ := service.SERVICE.Cluster.Get(name)
 		if patch.Capacity != nil {
 			merged := current.Capacity
 			if patch.Capacity.CPU != nil {
@@ -585,6 +744,9 @@ func (Cluster) DeleteNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "node")
+	if !clusterNodeAllowed(w, r, name) {
+		return
+	}
 	force := isTruthy(r.URL.Query().Get("force"))
 	if !force {
 		if node, ok := service.SERVICE.Cluster.Get(name); ok && node.Instances != nil && node.Instances.Total > 0 {
@@ -606,6 +768,9 @@ func (Cluster) ProbeNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "node")
+	if !clusterNodeAllowed(w, r, name) {
+		return
+	}
 	if name == schema.LocalNodeName {
 		if !localNodeEnabled {
 			ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
@@ -631,6 +796,9 @@ func (Cluster) NodeFacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "node")
+	if !clusterNodeAllowed(w, r, name) {
+		return
+	}
 	include := strings.TrimSpace(r.URL.Query().Get("include"))
 	fresh := isTruthy(r.URL.Query().Get("fresh"))
 	timeout := queryTimeout(r, clusterReadTimeout)
@@ -768,12 +936,18 @@ func (Cluster) Health(w http.ResponseWriter, r *http.Request) {
 	if !clusterAccessAllowed(w, r) {
 		return
 	}
+	user, _ := GetUser(r)
 	items := make([]schema.ClusterNode, 0, 8)
 	if localNodeEnabled {
-		items = append(items, localNodeView())
+		local := localNodeView()
+		if clusterNodeVisible(user, local) {
+			items = append(items, local)
+		}
 	}
 	for _, node := range service.SERVICE.Cluster.List() {
-		items = append(items, sanitizeNode(node))
+		if clusterNodeVisible(user, node) {
+			items = append(items, sanitizeNode(node))
+		}
 	}
 	ResponseJson(w, schema.ClusterHealth{
 		Nodes:       items,
@@ -1469,6 +1643,9 @@ func (Cluster) setLifecycle(w http.ResponseWriter, r *http.Request, action strin
 		return
 	}
 	name, _ := GetArg(r, "node")
+	if !clusterNodeAllowed(w, r, name) {
+		return
+	}
 	if err := service.SERVICE.Cluster.SetLifecycle(name, action, enabled); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_node", err.Error())
 		return
@@ -1528,6 +1705,9 @@ func (Cluster) DisableNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "node")
+	if !clusterNodeAllowed(w, r, name) {
+		return
+	}
 	if name == schema.LocalNodeName {
 		ErrorJson(w, http.StatusBadRequest, "invalid_node", "the local node cannot be disabled")
 		return
@@ -1547,6 +1727,9 @@ func (Cluster) EnableNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "node")
+	if !clusterNodeAllowed(w, r, name) {
+		return
+	}
 	if name == schema.LocalNodeName {
 		ErrorJson(w, http.StatusBadRequest, "invalid_node", "the local node cannot be disabled")
 		return
@@ -1663,7 +1846,7 @@ func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
 		}(node)
 	}
 	wg.Wait()
-	if user.Token == "" && !IsAdmin(user) {
+	if !(isManagerAdmin(user) || (user.Token != "" && len(user.Scopes) == 0)) {
 		owned := make([]hit, 0, len(hits))
 		for _, item := range hits {
 			if clusterOwnerVisible(user, item.instance.Owner) {
@@ -1915,6 +2098,23 @@ func (Cluster) Networks(w http.ResponseWriter, r *http.Request) {
 		writeNodesUnavailable(w, errs)
 		return
 	}
+	user, _ := GetUser(r)
+	owned := items[:0]
+	for i := range items {
+		item := &items[i]
+		fallback := ""
+		if item.Node == schema.LocalNodeName {
+			fallback = item.Owner
+		}
+		item.Owner = clusterResourceOwner(clusterResourceNetwork, item.Node, item.Name, fallback)
+		item.Public = clusterResourcePublic(clusterResourceNetwork, item.Node, item.Name, item.Public)
+		item.Network.Owner = item.Owner
+		item.Network.Public = item.Public
+		if clusterResourceVisibleWithPublic(user, item.Owner, item.Public) {
+			owned = append(owned, *item)
+		}
+	}
+	items = owned
 	for _, record := range clusterNetworkStore().List() {
 		if len(q.nodes) > 0 && !selected(q.nodes, schema.ClusterManagerNode) {
 			matched := false
@@ -1928,7 +2128,10 @@ func (Cluster) Networks(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		items = append(items, clusterNetworkView(record))
+		managed := clusterNetworkView(record)
+		if clusterResourceVisible(user, managed.Owner) {
+			items = append(items, managed)
+		}
 	}
 	sortClusterList(items, q.sort,
 		func(item schema.ClusterNetwork) string { return item.Node },
@@ -1959,12 +2162,19 @@ func (Cluster) NetworkAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, managed := clusterNetworkStore().Get(name); managed &&
 		(body.Node == "" || body.Node == schema.ClusterManagerNode) {
+		record, _ := clusterNetworkStore().Get(name)
+		if _, ok := clusterResourceAllowed(w, r, clusterResourceNetwork, schema.ClusterManagerNode, name, record.Owner); !ok {
+			return
+		}
 		ErrorJson(w, http.StatusConflict, "unsupported_action",
 			"manager-owned VXLAN networks have no start/stop action")
 		return
 	}
 	node, ok := clusterTargetNode(w, r, body.Node)
 	if !ok {
+		return
+	}
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceNetwork, node.Name, name, ""); !ok {
 		return
 	}
 	if node.Name == schema.LocalNodeName {
@@ -2008,6 +2218,10 @@ func (Cluster) DeleteNetwork(w http.ResponseWriter, r *http.Request) {
 	nodeParam := strings.TrimSpace(r.URL.Query().Get("node"))
 	if _, managed := clusterNetworkStore().Get(name); managed &&
 		(nodeParam == "" || nodeParam == schema.ClusterManagerNode) {
+		record, _ := clusterNetworkStore().Get(name)
+		if _, ok := clusterResourceAllowed(w, r, clusterResourceNetwork, schema.ClusterManagerNode, name, record.Owner); !ok {
+			return
+		}
 		if err := deleteClusterVXLANNetwork(name); err != nil {
 			switch {
 			case errors.Is(err, errClusterNetworkInUse):
@@ -2019,11 +2233,15 @@ func (Cluster) DeleteNetwork(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		clearClusterResourceOwner(clusterResourceNetwork, schema.ClusterManagerNode, name)
 		ResponseMsg(w, 0, "success")
 		return
 	}
 	node, ok := clusterTargetNode(w, r, "")
 	if !ok {
+		return
+	}
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceNetwork, node.Name, name, ""); !ok {
 		return
 	}
 	if node.Name == schema.LocalNodeName {
@@ -2038,6 +2256,7 @@ func (Cluster) DeleteNetwork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	clearClusterResourceOwner(clusterResourceNetwork, node.Name, name)
 	clusterCache.invalidateNode(node.Name)
 	ResponseMsg(w, 0, "success")
 }
@@ -2052,6 +2271,9 @@ func (Cluster) DeleteDatastore(w http.ResponseWriter, r *http.Request) {
 	name, _ := GetArg(r, "name")
 	node, ok := clusterTargetNode(w, r, "")
 	if !ok {
+		return
+	}
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceDatastore, node.Name, name, ""); !ok {
 		return
 	}
 	if node.Name == schema.LocalNodeName {
@@ -2074,6 +2296,7 @@ func (Cluster) DeleteDatastore(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	clearClusterResourceOwner(clusterResourceDatastore, node.Name, name)
 	clusterCache.invalidateNode(node.Name)
 	ResponseMsg(w, 0, "success")
 }
@@ -2089,6 +2312,9 @@ func (Cluster) DeleteDatastoreVolume(w http.ResponseWriter, r *http.Request) {
 	directory := strings.TrimSpace(r.URL.Query().Get("directory"))
 	node, ok := clusterTargetNode(w, r, "")
 	if !ok {
+		return
+	}
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceDatastore, node.Name, store, ""); !ok {
 		return
 	}
 	if node.Name == schema.LocalNodeName {
@@ -2167,6 +2393,19 @@ func (Cluster) Datastores(w http.ResponseWriter, r *http.Request) {
 		writeNodesUnavailable(w, errs)
 		return
 	}
+	user, _ := GetUser(r)
+	owned := items[:0]
+	for i := range items {
+		item := &items[i]
+		item.Owner = clusterResourceOwner(clusterResourceDatastore, item.Node, item.Name, "")
+		item.Public = clusterResourcePublic(clusterResourceDatastore, item.Node, item.Name, item.Public)
+		item.DataStore.Owner = item.Owner
+		item.DataStore.Public = item.Public
+		if clusterResourceVisibleWithPublic(user, item.Owner, item.Public) {
+			owned = append(owned, *item)
+		}
+	}
+	items = owned
 	sortClusterList(items, q.sort,
 		func(item schema.ClusterDataStore) string { return item.Node },
 		func(item schema.ClusterDataStore) string { return item.Name },
@@ -2362,15 +2601,13 @@ func (Cluster) Environments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items = mergeManagedClusterEnvironments(items)
-	if user.Token == "" && !IsAdmin(user) {
-		owned := make([]schema.ClusterEnvironment, 0, len(items))
-		for _, item := range items {
-			if item.Owner == user.Name {
-				owned = append(owned, item)
-			}
+	owned := make([]schema.ClusterEnvironment, 0, len(items))
+	for _, item := range items {
+		if clusterResourceVisible(user, item.Owner) {
+			owned = append(owned, item)
 		}
-		items = owned
 	}
+	items = owned
 	writeClusterEnvironments(w, q, items, results, errs)
 }
 
@@ -2438,6 +2675,23 @@ func (Cluster) Templates(w http.ResponseWriter, r *http.Request) {
 		writeNodesUnavailable(w, errs)
 		return
 	}
+	user, _ := GetUser(r)
+	owned := items[:0]
+	for i := range items {
+		item := &items[i]
+		fallback := ""
+		if item.Node == schema.LocalNodeName {
+			fallback = item.Owner
+		}
+		item.Owner = clusterResourceOwner(clusterResourceTemplate, item.Node, item.Name, fallback)
+		item.Public = clusterResourcePublic(clusterResourceTemplate, item.Node, item.Name, item.Public)
+		item.Template.Owner = item.Owner
+		item.Template.Public = item.Public
+		if clusterResourceVisibleWithPublic(user, item.Owner, item.Public) {
+			owned = append(owned, *item)
+		}
+	}
+	items = owned
 	sortClusterList(items, q.sort,
 		func(item schema.ClusterTemplate) string { return item.Node },
 		func(item schema.ClusterTemplate) string { return item.Name },
@@ -2487,6 +2741,23 @@ func (Cluster) Images(w http.ResponseWriter, r *http.Request) {
 		writeNodesUnavailable(w, errs)
 		return
 	}
+	user, _ := GetUser(r)
+	owned := items[:0]
+	for i := range items {
+		item := &items[i]
+		fallback := ""
+		if item.Node == schema.LocalNodeName {
+			fallback = item.Owner
+		}
+		item.Owner = clusterResourceOwner(clusterResourceImage, item.Node, item.Name, fallback)
+		item.Public = clusterResourcePublic(clusterResourceImage, item.Node, item.Name, item.Public)
+		item.Image.Owner = item.Owner
+		item.Image.Public = item.Public
+		if clusterResourceVisibleWithPublic(user, item.Owner, item.Public) {
+			owned = append(owned, *item)
+		}
+	}
+	items = owned
 	sortClusterList(items, q.sort,
 		func(item schema.ClusterImage) string { return item.Node },
 		func(item schema.ClusterImage) string { return item.Name },
@@ -2539,6 +2810,23 @@ func (Cluster) Secrets(w http.ResponseWriter, r *http.Request) {
 		writeNodesUnavailable(w, errs)
 		return
 	}
+	user, _ := GetUser(r)
+	owned := items[:0]
+	for i := range items {
+		item := &items[i]
+		fallback := ""
+		if item.Node == schema.LocalNodeName {
+			fallback = item.Owner
+		}
+		item.Owner = clusterResourceOwner(clusterResourceSecret, item.Node, item.Name, fallback)
+		item.Public = clusterResourcePublic(clusterResourceSecret, item.Node, item.Name, item.Public)
+		item.Secret.Owner = item.Owner
+		item.Secret.Public = item.Public
+		if clusterResourceVisibleWithPublic(user, item.Owner, item.Public) {
+			owned = append(owned, *item)
+		}
+	}
+	items = owned
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].Node != items[j].Node {
 			return items[i].Node < items[j].Node
@@ -2592,6 +2880,16 @@ func (Cluster) NodeTasks(w http.ResponseWriter, r *http.Request) {
 		writeNodesUnavailable(w, errs)
 		return
 	}
+	user, _ := GetUser(r)
+	owned := items[:0]
+	for i := range items {
+		item := &items[i]
+		item.Owner = item.User
+		if clusterResourceVisible(user, item.Owner) {
+			owned = append(owned, *item)
+		}
+	}
+	items = owned
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].Node != items[j].Node {
 			return items[i].Node < items[j].Node
@@ -2620,13 +2918,10 @@ func (Cluster) CreateInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, _ := GetUser(r)
-	owner := strings.TrimSpace(body.Instance.Owner)
-	if owner == "" {
-		owner = user.Name
-	}
-	if _, exists := service.SERVICE.Users.Get(owner); !exists {
+	owner, err := requestedOwner(user, body.Instance.Owner)
+	if err != nil {
 		ErrorJson(w, http.StatusUnprocessableEntity, "unknown_owner",
-			"owner must be a PolarStar user")
+			err.Error())
 		return
 	}
 	body.Instance.Owner = owner
@@ -2679,13 +2974,27 @@ func (Cluster) CreateNetwork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		body.Provider = provider
-		createClusterVXLANNetwork(w, body)
+		user, _ := GetUser(r)
+		owner, err := requestedOwner(user, body.Network.Owner)
+		if err != nil {
+			ErrorJson(w, http.StatusUnprocessableEntity, "unknown_owner", err.Error())
+			return
+		}
+		body.Network.Owner = owner
+		createClusterVXLANNetwork(w, body, user)
 		return
 	}
 	node, ok := clusterTargetNode(w, r, body.Node)
 	if !ok {
 		return
 	}
+	user, _ := GetUser(r)
+	owner, err := requestedOwner(user, body.Network.Owner)
+	if err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "unknown_owner", err.Error())
+		return
+	}
+	body.Network.Owner = owner
 	if node.Name == schema.LocalNodeName {
 		status, err := createNetwork(body.Network)
 		if err != nil {
@@ -2701,7 +3010,8 @@ func (Cluster) CreateNetwork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	setClusterResourceOwner(clusterResourceNetwork, node.Name, body.Network.Name, body.Network.Name, owner, user.Name)
 	clusterCache.invalidateNode(node.Name)
 	w.WriteHeader(http.StatusCreated)
-	ResponseJson(w, schema.ClusterNetwork{Node: node.Name, Network: body.Network})
+	ResponseJson(w, schema.ClusterNetwork{Node: node.Name, Owner: owner, Network: body.Network})
 }

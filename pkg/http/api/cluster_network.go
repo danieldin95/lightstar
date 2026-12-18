@@ -76,6 +76,7 @@ func clusterNetworkView(record schema.ClusterNetworkRecord) schema.ClusterNetwor
 	}
 	return schema.ClusterNetwork{
 		Node:     schema.ClusterManagerNode,
+		Owner:    clusterResourceOwner(clusterResourceNetwork, schema.ClusterManagerNode, record.Name, record.Owner),
 		Network:  network,
 		Managed:  true,
 		Provider: record.Provider,
@@ -91,6 +92,7 @@ func clusterNetworkView(record schema.ClusterNetworkRecord) schema.ClusterNetwor
 func clusterNetworkEnvironment(record schema.ClusterNetworkRecord) schema.EnvironmentNetwork {
 	return schema.EnvironmentNetwork{
 		Name:     record.Name,
+		Owner:    record.Owner,
 		Provider: record.Provider,
 		DHCP:     record.DHCP,
 		Prefix:   record.Prefix,
@@ -192,7 +194,7 @@ func normalizeClusterNetworkRemotes(values []string) ([]string, error) {
 	return out, nil
 }
 
-func createClusterVXLANNetwork(w http.ResponseWriter, body schema.ClusterNetworkCreate) {
+func createClusterVXLANNetwork(w http.ResponseWriter, body schema.ClusterNetworkCreate, user schema.User) {
 	if body.DHCP == nil || *body.DHCP {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_topology",
 			"VXLAN networks do not provide DHCP; declare \"dhcp\": false and use static IP allocation")
@@ -284,8 +286,12 @@ func createClusterVXLANNetwork(w http.ResponseWriter, body schema.ClusterNetwork
 		return
 	}
 	now := time.Now().Format(time.RFC3339)
+	owner := strings.TrimSpace(body.Network.Owner)
+	if owner == "" {
+		owner = user.Name
+	}
 	record := schema.ClusterNetworkRecord{
-		Name: name, ID: id, Provider: "vxlan-mesh", DHCP: false, VNI: vni, Prefix: prefix, MTU: mtu,
+		Name: name, Owner: owner, ID: id, Provider: "vxlan-mesh", DHCP: false, VNI: vni, Prefix: prefix, MTU: mtu,
 		Remotes: append([]string(nil), remotes...), ExtraRemotes: append([]string(nil), extras...),
 		State: "creating", Allocations: make(map[string]string), CreatedAt: now, UpdatedAt: now,
 	}
@@ -357,6 +363,7 @@ func createClusterVXLANNetwork(w http.ResponseWriter, body schema.ClusterNetwork
 		return
 	}
 	created, _ := clusterNetworkStore().Get(name)
+	setClusterResourceOwner(clusterResourceNetwork, schema.ClusterManagerNode, name, name, created.Owner, user.Name)
 	w.WriteHeader(http.StatusCreated)
 	ResponseJson(w, clusterNetworkView(created))
 }
@@ -559,6 +566,14 @@ func (Cluster) UpdateNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "name")
+	record, exists := clusterNetworkStore().Get(name)
+	if !exists {
+		ErrorJson(w, http.StatusNotFound, "not_found", "VXLAN network not found")
+		return
+	}
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceNetwork, schema.ClusterManagerNode, name, record.Owner); !ok {
+		return
+	}
 	body := schema.ClusterNetworkUpdate{}
 	if err := GetData(r, &body); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())

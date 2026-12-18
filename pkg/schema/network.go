@@ -8,6 +8,8 @@ type Range struct {
 type Network struct {
 	UUID    string   `json:"uuid"`
 	Name    string   `json:"name"`
+	Owner   string   `json:"owner,omitempty"`
+	Public  bool     `json:"public,omitempty"`
 	Bridge  string   `json:"bridge"`
 	State   string   `json:"state"`
 	Auto    bool     `json:"autostart"`

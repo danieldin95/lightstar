@@ -24,5 +24,6 @@ chmod +x <repo>/.star/auto/*.sh
 
 默认 runner 在 `case` 阶段结束、`post` 收尾执行后，会调用已安装并认证的 Codex 复核
 引导/测试日志，并把 AI 验证报告写到 `.star/ai-report.md`（结论为 `AGREE`、
-`DISAGREE` 或 `UNCONFIRMED`）。Codex 以最高权限运行，但 prompt 禁止修改源码、测试和
+`DISAGREE` 或 `UNCONFIRMED`；测试失败时先列出失败 case 清单，再逐个 case 说明直接
+原因、根因判断和排查/修复建议）。Codex 以最高权限运行，但 prompt 禁止修改源码、测试和
 产物；`LIGHTSTAR_ANALYZE=0` 可关闭，分析失败不影响用例结果。

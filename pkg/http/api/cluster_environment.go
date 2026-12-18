@@ -123,6 +123,48 @@ func validateClusterEnvironmentNode(name string) (schema.ClusterNode, int, strin
 	return node, 0, "", nil
 }
 
+func clusterCatalogOwner(kind, node, name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	if node == schema.LocalNodeName {
+		switch kind {
+		case clusterResourceTemplate:
+			if service.SERVICE.Templates != nil {
+				if item, ok := service.SERVICE.Templates.Get(name); ok {
+					return item.Owner
+				}
+			}
+		case clusterResourceImage:
+			if service.SERVICE.Images != nil {
+				if item, ok := service.SERVICE.Images.Get(name); ok {
+					return item.Owner
+				}
+			}
+		case clusterResourceSecret:
+			if service.SERVICE.Secrets != nil {
+				if item, ok := service.SERVICE.Secrets.Get(name); ok {
+					return item.Owner
+				}
+			}
+		}
+	}
+	return clusterResourceOwner(kind, node, name, "")
+}
+
+func clusterCatalogAllowed(user schema.User, kind, node, name string) bool {
+	owner := clusterCatalogOwner(kind, node, name)
+	// Catalog records written before ownership was introduced have no owner.
+	// Keep them usable by automation tokens; administrator-assigned and public
+	// records always carry an owner in the manager ledger.
+	if strings.TrimSpace(owner) == "" {
+		return true
+	}
+	public := clusterResourcePublic(kind, node, name, false)
+	return clusterResourceVisibleWithPublic(user, owner, public)
+}
+
 // prepareClusterEnvironment validates the single or multi-member form. Every
 // member is a single-VM node environment. Without an explicit shared network
 // the original single-node placement rules still apply.
@@ -248,10 +290,31 @@ func prepareClusterEnvironment(req schema.ClusterEnvironmentCreate, user schema.
 		if _, status, code, err := validateClusterEnvironmentNode(member.Node); err != nil {
 			return schema.ClusterEnvironmentRecord{}, status, code, err
 		}
+		if member.Template != "" && !clusterCatalogAllowed(user, clusterResourceTemplate, member.Node, member.Template) {
+			return schema.ClusterEnvironmentRecord{}, http.StatusNotFound, "not_found", fmt.Errorf("template %q not found", member.Template)
+		}
+		if member.Image != "" && !clusterCatalogAllowed(user, clusterResourceImage, member.Node, member.Image) {
+			return schema.ClusterEnvironmentRecord{}, http.StatusNotFound, "not_found", fmt.Errorf("image %q not found", member.Image)
+		}
+		secrets := []string{strings.TrimSpace(req.Project.Auth.SecretRef)}
+		if req.Project.Auto != nil {
+			secrets = append(secrets, strings.TrimSpace(req.Project.Auto.Auth.SecretRef))
+		}
+		for _, secret := range secrets {
+			if secret != "" && !clusterCatalogAllowed(user, clusterResourceSecret, member.Node, secret) {
+				return schema.ClusterEnvironmentRecord{}, http.StatusNotFound, "not_found", fmt.Errorf("secret %q not found", secret)
+			}
+		}
 	}
 	networks, err := prepareEnvironmentNetwork(req, members)
 	if err != nil {
 		return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "invalid_topology", err
+	}
+	for i := range networks {
+		networks[i].Owner = user.Name
+		if existing, ok := clusterNetworkStore().Get(networks[i].Name); ok && !clusterResourceVisible(user, clusterResourceOwner(clusterResourceNetwork, schema.ClusterManagerNode, existing.Name, existing.Owner)) {
+			return schema.ClusterEnvironmentRecord{}, http.StatusNotFound, "not_found", fmt.Errorf("network %q not found", networks[i].Name)
+		}
 	}
 	sharedNetwork := ""
 	if len(networks) == 0 {
@@ -260,6 +323,10 @@ func prepareClusterEnvironment(req schema.ClusterEnvironmentCreate, user schema.
 			return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "invalid_topology", err
 		}
 		if sharedNetwork != "" {
+			network, exists := clusterNetworkStore().Get(sharedNetwork)
+			if !exists || !clusterResourceVisible(user, clusterResourceOwner(clusterResourceNetwork, schema.ClusterManagerNode, sharedNetwork, network.Owner)) {
+				return schema.ClusterEnvironmentRecord{}, http.StatusNotFound, "not_found", fmt.Errorf("network %q not found", sharedNetwork)
+			}
 			if err := allocateClusterEnvironmentIPs(req.Name, sharedNetwork, members); err != nil {
 				status, code := http.StatusUnprocessableEntity, "invalid_topology"
 				if !errors.Is(err, service.ErrClusterNetworkIPExhausted) && !errors.Is(err, os.ErrNotExist) {
@@ -580,6 +647,9 @@ func requestedClusterEnvironment(w http.ResponseWriter, r *http.Request) (schema
 	}
 	name, _ := GetArg(r, "name")
 	record, found := clusterEnvironmentStore().Get(name)
+	// An env:rw token acts on its owner's managed environments. Adding
+	// cluster:r broadens reads only, even when the token belongs to an
+	// administrator.
 	all := IsAdmin(user)
 	if user.Token != "" {
 		all = HasScope(user, service.ScopeClusterRW) || (r.Method == http.MethodGet && CanReadCluster(user))
@@ -782,7 +852,7 @@ func clusterTaskVisible(user schema.User, item task.Task) bool {
 	if !CanReadCluster(user) {
 		return item.User == user.Name && strings.HasPrefix(item.Op, "cluster.environment.")
 	}
-	return IsAdmin(user) || item.User == user.Name
+	return isManagerAdmin(user) || item.User == user.Name
 }
 
 // ClusterTasks lists ct- tasks only; node tasks use a different prefix and
@@ -849,7 +919,7 @@ func (Cluster) DeleteClusterTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, _ := GetUser(r)
-	if !IsAdmin(user) && item.User != user.Name {
+	if !isManagerAdmin(user) && item.User != user.Name {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "task belongs to another user")
 		return
 	}

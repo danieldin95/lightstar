@@ -305,6 +305,9 @@ func RerunCommand(cfg Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if plan.config != "" {
+		plan.config += codexTrustConfig(cfg.RepoPath)
+	}
 	if plan.auth != "" {
 		out.WriteString(stageFile(path.Join(StagingDir, "codex_auth.json"), "LIGHTSTAR_CODEX_AUTH", plan.auth))
 	}
@@ -414,6 +417,16 @@ func planCodexAuth(cfg Config) (codexAuthPlan, error) {
 	default:
 		return codexAuthPlan{}, fmt.Errorf("unknown active auth provider %q", active)
 	}
+}
+
+// codexTrustConfig appends the project trust entry for one checkout path. The
+// section is kept with the managed config so a rerun does not drop it.
+func codexTrustConfig(repoPath string) string {
+	repoPath = strings.TrimSpace(repoPath)
+	if repoPath == "" {
+		return ""
+	}
+	return fmt.Sprintf("\n[projects.%s]\ntrust_level = \"trusted\"\n", strconv.Quote(repoPath))
 }
 
 // codexAPIKeyAuthJSON renders ~/.codex/auth.json for the API-key mode.
@@ -679,6 +692,12 @@ func renderScript(cfg Config) (string, []interface{}, error) {
 	authPlan, planErr := planCodexAuth(cfg)
 	if planErr != nil {
 		return "", nil, planErr
+	}
+	// Mark the project checkout as trusted in the user-level Codex config so
+	// the post-create AI review (and later interactive Codex sessions) do not
+	// ask to trust the repository and may load its project-local config.
+	if authPlan.config != "" {
+		authPlan.config += codexTrustConfig(repoPath)
 	}
 
 	script := []string{

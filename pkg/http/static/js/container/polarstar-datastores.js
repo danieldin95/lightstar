@@ -1,4 +1,6 @@
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
+import {I18N} from "../lib/i18n.js";
+import {Alert} from "../lib/alert.js";
 
 // Storage pools aggregated across nodes. The overview reports capacity and
 // allocation; the only write routed from here is bulk removal, which the
@@ -28,6 +30,7 @@ export class DataStores extends PolarStarPage {
         return `${this.selectHeader()}
                             <th>{{'node' | i}}</th>
                             <th>{{'name' | i}}</th>
+							<th>{{'owner' | i}}</th>
                             <th>{{'type' | i}}</th>
                             <th>{{'state' | i}}</th>
                             <th>{{'capacity' | i}}</th>
@@ -37,7 +40,7 @@ export class DataStores extends PolarStarPage {
 
     columnCount() {
         // select + node, name, type, state, capacity, available, used
-        return this.writer ? 8 : 7;
+        return this.writer ? 9 : 8;
     }
 
     fetch(done, fail) {
@@ -50,6 +53,7 @@ export class DataStores extends PolarStarPage {
             item = item || {};
             const node = item.node ? String(item.node) : "";
             const name = item.name ? String(item.name) : "";
+            const owner = item.owner ? String(item.owner) : "—";
             const type = item.type ? String(item.type) : "";
             const state = item.state ? String(item.state).toLowerCase() : "unknown";
             const capacity = Number(item.capacity) || 0;
@@ -69,6 +73,8 @@ export class DataStores extends PolarStarPage {
                 local: node === "localhost",
                 uuid: item.uuid ? String(item.uuid) : "",
                 name,
+                owner,
+                public: item.public === true,
                 detailHref: `#/datastores/${encodeURIComponent(node)}/${encodeURIComponent(name)}`,
                 type: type || "—",
                 state,
@@ -80,7 +86,7 @@ export class DataStores extends PolarStarPage {
                 usedWidth: percent.toFixed(1),
                 usedTone: tone,
                 usedTitle: `${percent.toFixed(1)}%`,
-                search: [node, name, type, state].join(" ").toLowerCase(),
+                search: [node, name, owner, type, state].join(" ").toLowerCase(),
             };
         });
     }
@@ -116,6 +122,7 @@ export class DataStores extends PolarStarPage {
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                 </td>
                 <td>{{if v.detailHref}}<a href="{{v.detailHref}}">{{v.name}}</a>{{else}}{{v.name}}{{/if}}</td>
+				<td>{{v.owner}}{{if v.public}} <span class="badge badge-success">public</span>{{/if}}</td>
                 <td>{{v.type}}</td>
                 <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>
                 <td class="text-nowrap">{{if v.capacity}}{{v.capacity | prettyByte}}{{else}}—{{/if}}</td>
@@ -128,10 +135,24 @@ export class DataStores extends PolarStarPage {
                     </div>
                     {{/if}}
                 </td>
+				${this.writer ? `<td><button type="button" class="btn btn-outline-dark btn-sm" data-action="owner">{{'set owner' | i}}</button></td>` : ""}
             </tr>
             {{/each}}
             <tr id="filter-empty" class="d-none">
                 <td colspan="${this.columnCount()}" class="text-center text-muted">{{'no matching entries' | i}}</td>
             </tr>`, {items: items}));
+    }
+
+    onAction(button) {
+        if (String(button.attr("data-action") || "") !== "owner") return;
+        const row = button.closest("tr");
+        const node = String(row.attr("data-node") || "");
+        const name = String(row.attr("data-name") || "");
+        const item = (this.items || []).find((entry) => entry.node === node && entry.name === name) || {};
+        const owner = window.prompt(I18N.i("owner"), item.owner === "—" ? "" : item.owner);
+        if (owner === null) return;
+        const publicValue = window.confirm("Make this resource public?");
+        this.api.setResourceOwner("datastore", name, node, owner, publicValue,
+            () => this.refresh(), (err) => Alert.danger(this.api.tasks, this.reason(err)));
     }
 }

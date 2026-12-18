@@ -383,7 +383,7 @@ func (BundleV1) List(w http.ResponseWriter, r *http.Request) {
 	environment := strings.TrimSpace(GetQueryOne(r, "environment"))
 	views := make([]bundleResponse, 0, 16)
 	for _, bundle := range evidence.List(instance) {
-		if !IsAdmin(user) && bundle.Owner != user.Name {
+		if !isManagerAdmin(user) && bundle.Owner != user.Name {
 			continue
 		}
 		if environment != "" && bundle.Environment != environment {
@@ -407,7 +407,7 @@ func v1BundleResolve(w http.ResponseWriter, r *http.Request) (evidence.Bundle, s
 		ErrorJson(w, http.StatusNotFound, "not_found", "bundle not found")
 		return evidence.Bundle{}, schema.User{}, false
 	}
-	if !IsAdmin(user) && bundle.Owner != user.Name {
+	if !isManagerAdmin(user) && bundle.Owner != user.Name {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "bundle belongs to another user")
 		return evidence.Bundle{}, schema.User{}, false
 	}

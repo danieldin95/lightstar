@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -400,7 +401,8 @@ func (Cluster) SetInstanceOwner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := struct {
-		Owner string `json:"owner"`
+		Owner  string `json:"owner"`
+		Public *bool  `json:"public,omitempty"`
 	}{}
 	if err := GetData(r, &body); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
@@ -428,12 +430,172 @@ func (Cluster) SetInstanceOwner(w http.ResponseWriter, r *http.Request) {
 		writeInstanceLookupError(w, err)
 		return
 	}
-	if err := clusterOwnerStoreSet(node.Name, instance, owner, user.Name); err != nil {
+	if !isManagerAdmin(user) {
+		currentOwner := clusterOwnerFor(node.Name, instance.UUID)
+		if currentOwner != user.Name || (owner != "" && owner != user.Name) {
+			ErrorJson(w, http.StatusNotFound, "instance_not_found", "instance not found")
+			return
+		}
+	}
+	public := clusterResourcePublic(clusterResourceInstance, node.Name, instance.UUID, instance.Public)
+	if body.Public != nil {
+		public = *body.Public
+	}
+	if store := clusterOwnerStore(); store == nil {
 		ErrorJson(w, http.StatusServiceUnavailable, "owner_store",
 			"manager owner ledger is not available")
+		return
+	} else if err := store.SetResourceVisibility(clusterResourceInstance, node.Name, instance.UUID, instance.Name, owner, public, user.Name); err != nil {
+		ErrorJson(w, http.StatusServiceUnavailable, "owner_store", "manager owner ledger is not available")
 		return
 	}
 	applyClusterOwner(node.Name, &instance)
 	clusterCache.invalidateNode(node.Name)
 	ResponseJson(w, schema.ClusterInstance{Node: node.Name, Instance: instance})
+}
+
+// SetResourceOwner assigns a manager resource to a PolarStar account. Node
+// resources use ?node=, while manager-owned resources use PolarStar as their
+// ledger node. The owner check is applied before any subsequent operation.
+func (Cluster) SetResourceOwner(w http.ResponseWriter, r *http.Request) {
+	if !clusterAccessAllowed(w, r) {
+		return
+	}
+	resource, _ := GetArg(r, "resource")
+	id, _ := GetArg(r, "id")
+	resource = strings.TrimSuffix(strings.TrimSpace(resource), "s")
+	if resource == "" || id == "" {
+		ErrorJson(w, http.StatusBadRequest, "invalid_resource", "resource and id are required")
+		return
+	}
+	kind := resource
+	switch kind {
+	case "network", "datastore", "template", "image", "secret", "node":
+	default:
+		ErrorJson(w, http.StatusNotFound, "not_found", "resource not found")
+		return
+	}
+	body := struct {
+		Owner  string `json:"owner"`
+		Public *bool  `json:"public,omitempty"`
+	}{}
+	if err := GetData(r, &body); err != nil {
+		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	owner := strings.TrimSpace(body.Owner)
+	if owner == "" {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_owner", "owner is required")
+		return
+	}
+	if _, exists := service.SERVICE.Users.Get(owner); !exists {
+		ErrorJson(w, http.StatusUnprocessableEntity, "unknown_owner", "owner must be a PolarStar user")
+		return
+	}
+	user, _ := GetUser(r)
+	if !isManagerAdmin(user) && owner != user.Name {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "only administrators can assign another owner")
+		return
+	}
+	node := schema.ClusterManagerNode
+	if kind == "node" {
+		node = id
+		public := clusterResourcePublic(kind, node, id, false)
+		if body.Public != nil {
+			public = *body.Public
+		}
+		if current, ok := service.SERVICE.Cluster.Get(id); !ok {
+			ErrorJson(w, http.StatusNotFound, "not_found", "node not found")
+			return
+		} else if !isManagerAdmin(user) && clusterResourceOwner(kind, node, id, current.Owner) != user.Name {
+			ErrorJson(w, http.StatusNotFound, "not_found", "resource not found")
+			return
+		} else if err := service.SERVICE.Cluster.Update(id, schema.ClusterNode{Owner: owner}); err != nil {
+			ErrorJson(w, http.StatusInternalServerError, "owner_store", err.Error())
+			return
+		} else {
+			current.Owner, current.Public = owner, public
+			setClusterResourceOwnerVisibility(kind, node, id, current.Name, owner, public, user.Name)
+			ResponseJson(w, sanitizeNode(current))
+			return
+		}
+	}
+	if kind == clusterResourceNetwork {
+		public := clusterResourcePublic(kind, node, id, false)
+		if body.Public != nil {
+			public = *body.Public
+		}
+		if record, ok := clusterNetworkStore().Get(id); !ok || node != schema.ClusterManagerNode {
+			ErrorJson(w, http.StatusNotFound, "not_found", "network not found")
+			return
+		} else if !isManagerAdmin(user) && clusterResourceOwner(kind, node, id, record.Owner) != user.Name {
+			ErrorJson(w, http.StatusNotFound, "not_found", "resource not found")
+			return
+		} else {
+			_ = clusterNetworkStore().Update(id, func(item *schema.ClusterNetworkRecord) { item.Owner, item.Public = owner, public })
+			setClusterResourceOwnerVisibility(kind, node, id, record.Name, owner, public, user.Name)
+			ResponseJson(w, clusterNetworkView(func() schema.ClusterNetworkRecord { updated, _ := clusterNetworkStore().Get(id); return updated }()))
+			return
+		}
+	}
+	if strings.TrimSpace(r.URL.Query().Get("node")) == "" {
+		ErrorJson(w, http.StatusBadRequest, "ambiguous_node", "node is required for this resource")
+		return
+	}
+	node = strings.TrimSpace(r.URL.Query().Get("node"))
+	public := clusterResourcePublic(kind, node, id, false)
+	if body.Public != nil {
+		public = *body.Public
+	}
+	if _, ok := service.SERVICE.Cluster.Get(node); !ok && node != schema.LocalNodeName {
+		ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+		return
+	}
+	if !isManagerAdmin(user) && clusterResourceOwner(kind, node, id, "") != user.Name {
+		ErrorJson(w, http.StatusNotFound, "not_found", "resource not found")
+		return
+	}
+	if node == schema.LocalNodeName {
+		var err error
+		switch kind {
+		case clusterResourceTemplate:
+			if service.SERVICE.Templates == nil {
+				err = os.ErrNotExist
+			} else {
+				err = service.SERVICE.Templates.SetOwner(id, owner)
+			}
+		case clusterResourceImage:
+			if service.SERVICE.Images == nil {
+				err = os.ErrNotExist
+			} else {
+				err = service.SERVICE.Images.SetOwner(id, owner)
+			}
+		case clusterResourceSecret:
+			if service.SERVICE.Secrets == nil {
+				err = os.ErrNotExist
+			} else {
+				err = service.SERVICE.Secrets.SetOwner(id, owner)
+			}
+		}
+		if err != nil {
+			ErrorJson(w, http.StatusNotFound, "not_found", "resource not found")
+			return
+		}
+		if body.Public != nil {
+			switch kind {
+			case clusterResourceTemplate:
+				err = service.SERVICE.Templates.SetPublic(id, public)
+			case clusterResourceImage:
+				err = service.SERVICE.Images.SetPublic(id, public)
+			case clusterResourceSecret:
+				err = service.SERVICE.Secrets.SetPublic(id, public)
+			}
+			if err != nil {
+				ErrorJson(w, http.StatusNotFound, "not_found", "resource not found")
+				return
+			}
+		}
+	}
+	setClusterResourceOwnerVisibility(kind, node, id, id, owner, public, user.Name)
+	ResponseJson(w, map[string]interface{}{"resource": resource, "id": id, "owner": owner, "public": public, "node": node})
 }

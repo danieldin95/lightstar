@@ -975,6 +975,9 @@ export class EnvironmentsPage extends AutomationPage {
         this.diagnosticsWid = new DiagnosticsWid({
             id: this.parent + " #envDiagnosticsModal",
             onError: (e, reason) => this.fail(e, reason),
+            sshFactory: (selector, target) => new SshInfoWid({
+                id: selector, uuid: target.uuid, embedded: true,
+            }),
         });
         this.createWid = new EnvironmentCreateWid({id: this.createModal});
         this.createWid.onsubmit(() => { this.create(); return false; });

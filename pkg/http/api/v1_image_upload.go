@@ -305,7 +305,8 @@ func (Catalog) ImagePreflight(w http.ResponseWriter, r *http.Request) {
 // it as an image. Metadata travels in the query string (name, datastore, file,
 // arch, osFamily, defaultUser, sha256) so the body stays a single streamed file.
 func (Catalog) ImageUpload(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireScope(w, r, service.ScopeImageRW); !ok {
+	user, ok := requireScope(w, r, service.ScopeImageRW)
+	if !ok {
 		return
 	}
 	query := r.URL.Query()
@@ -427,6 +428,8 @@ func (Catalog) ImageUpload(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, status, code, err.Error())
 		return
 	}
+	_ = service.SERVICE.Images.SetOwner(image.Name, user.Name)
+	image.Owner = user.Name
 	writeJSON(w, http.StatusCreated, image)
 }
 
@@ -605,6 +608,12 @@ func downloadImage(taskID string, req imageDownloadRequest, target string) {
 		fail(code, fmt.Sprintf("%d %s", status, err))
 		return
 	}
+	owner := ""
+	if created, ok := task.Get(taskID); ok {
+		owner = created.User
+	}
+	_ = service.SERVICE.Images.SetOwner(image.Name, owner)
+	image.Owner = owner
 	task.Update(taskID, func(item *task.Task) {
 		item.State = task.StateDone
 		item.Stage = "done"

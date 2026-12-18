@@ -62,6 +62,23 @@ func requireScope(w http.ResponseWriter, r *http.Request, scopes ...string) (sch
 	return user, true
 }
 
+func catalogOwnerVisible(user schema.User, owner string, public ...bool) bool {
+	if isManagerAdmin(user) || (len(public) > 0 && public[0]) {
+		return true
+	}
+	// Catalog records written before owner metadata was introduced remain
+	// usable by password sessions. New records always carry an owner, while
+	// scoped API tokens stay isolated from legacy ownerless records.
+	if user.Token == "" && strings.TrimSpace(owner) == "" {
+		return true
+	}
+	return strings.TrimSpace(owner) != "" && strings.TrimSpace(owner) == user.Name
+}
+
+func catalogOwnerWritable(user schema.User, owner string) bool {
+	return isManagerAdmin(user) || (user.Name != "" && strings.TrimSpace(owner) == user.Name)
+}
+
 // Resolve the current image so older templates also report its architecture.
 func templateWithArch(template schema.Template) schema.Template {
 	if service.SERVICE.Images != nil {
@@ -131,7 +148,8 @@ type imageRequest struct {
 
 // ImageCreate registers an existing datastore file as an image.
 func (Catalog) ImageCreate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireScope(w, r, service.ScopeImageRW); !ok {
+	user, ok := requireScope(w, r, service.ScopeImageRW)
+	if !ok {
 		return
 	}
 	req := imageRequest{}
@@ -158,6 +176,8 @@ func (Catalog) ImageCreate(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, status, code, err.Error())
 		return
 	}
+	_ = service.SERVICE.Images.SetOwner(image.Name, user.Name)
+	image.Owner = user.Name
 	writeJSON(w, http.StatusCreated, image)
 }
 
@@ -217,7 +237,8 @@ func registerImage(req imageRequest, path, sum string) (schema.Image, int, strin
 
 // Images lists registered images.
 func (Catalog) Images(w http.ResponseWriter, r *http.Request) {
-	if _, ok := GetUser(r); !ok {
+	user, ok := GetUser(r)
+	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
@@ -226,11 +247,19 @@ func (Catalog) Images(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := service.SERVICE.Images.List()
+	filtered := items[:0]
+	for _, item := range items {
+		if catalogOwnerVisible(user, item.Owner, item.Public) {
+			filtered = append(filtered, item)
+		}
+	}
+	items = filtered
 	ResponseJson(w, schema.ListImage{Items: items, Total: len(items)})
 }
 
 func (Catalog) ImageGet(w http.ResponseWriter, r *http.Request) {
-	if _, ok := GetUser(r); !ok {
+	user, ok := GetUser(r)
+	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
@@ -244,11 +273,16 @@ func (Catalog) ImageGet(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "image not found")
 		return
 	}
+	if !catalogOwnerWritable(user, image.Owner) {
+		ErrorJson(w, http.StatusNotFound, "not_found", "image not found")
+		return
+	}
 	ResponseJson(w, image)
 }
 
 func (Catalog) ImageDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireScope(w, r, service.ScopeImageRW); !ok {
+	user, ok := requireScope(w, r, service.ScopeImageRW)
+	if !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -258,6 +292,10 @@ func (Catalog) ImageDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	image, exists := service.SERVICE.Images.Get(name)
 	if !exists {
+		ErrorJson(w, http.StatusNotFound, "not_found", "image not found")
+		return
+	}
+	if !catalogOwnerVisible(user, image.Owner, image.Public) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "image not found")
 		return
 	}
@@ -297,7 +335,8 @@ type templateRequest struct {
 
 // TemplateCreate registers a template on top of an image.
 func (Catalog) TemplateCreate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireScope(w, r, service.ScopeTemplateRW); !ok {
+	user, ok := requireScope(w, r, service.ScopeTemplateRW)
+	if !ok {
 		return
 	}
 	req := templateRequest{}
@@ -327,6 +366,10 @@ func (Catalog) TemplateCreate(w http.ResponseWriter, r *http.Request) {
 	image, ok := service.SERVICE.Images.Get(req.Image)
 	if !ok {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_image", "image "+req.Image+" does not exist")
+		return
+	}
+	if !catalogOwnerVisible(user, image.Owner, image.Public) {
+		ErrorJson(w, http.StatusNotFound, "invalid_image", "image "+req.Image+" does not exist")
 		return
 	}
 	if _, code, err := checkImageArch(req.Arch, image); err != nil {
@@ -375,6 +418,7 @@ func (Catalog) TemplateCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	template := schema.Template{
 		Name:        req.Name,
+		Owner:       user.Name,
 		Version:     req.Version,
 		Image:       req.Image,
 		OsFamily:    req.OsFamily,
@@ -395,7 +439,8 @@ func (Catalog) TemplateCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (Catalog) Templates(w http.ResponseWriter, r *http.Request) {
-	if _, ok := GetUser(r); !ok {
+	user, ok := GetUser(r)
+	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
@@ -404,6 +449,13 @@ func (Catalog) Templates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := service.SERVICE.Templates.List()
+	filtered := items[:0]
+	for _, item := range items {
+		if catalogOwnerVisible(user, item.Owner, item.Public) {
+			filtered = append(filtered, item)
+		}
+	}
+	items = filtered
 	for i := range items {
 		items[i] = templateForResponse(items[i])
 	}
@@ -411,7 +463,8 @@ func (Catalog) Templates(w http.ResponseWriter, r *http.Request) {
 }
 
 func (Catalog) TemplateGet(w http.ResponseWriter, r *http.Request) {
-	if _, ok := GetUser(r); !ok {
+	user, ok := GetUser(r)
+	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
@@ -425,11 +478,16 @@ func (Catalog) TemplateGet(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "template not found")
 		return
 	}
+	if !catalogOwnerWritable(user, template.Owner) {
+		ErrorJson(w, http.StatusNotFound, "not_found", "template not found")
+		return
+	}
 	ResponseJson(w, templateForResponse(template))
 }
 
 func (Catalog) TemplateDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireScope(w, r, service.ScopeTemplateRW); !ok {
+	user, ok := requireScope(w, r, service.ScopeTemplateRW)
+	if !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -439,6 +497,10 @@ func (Catalog) TemplateDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	template, ok := service.SERVICE.Templates.Get(name)
 	if !ok {
+		ErrorJson(w, http.StatusNotFound, "not_found", "template not found")
+		return
+	}
+	if !catalogOwnerVisible(user, template.Owner, template.Public) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "template not found")
 		return
 	}

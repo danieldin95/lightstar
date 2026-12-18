@@ -9,22 +9,25 @@ import (
 	"time"
 )
 
-// ClusterOwnerRecord binds one cluster guest (node + uuid) to a PolarStar
-// account. Ownership is manager-local state: it never travels to the node, so
-// the feature works with every node version and does not depend on LightStar
-// metadata. The node's own automation owner (used by the node dashboard for
-// node-local access rules) is a separate concept.
+// ClusterOwnerRecord binds one manager resource (kind + node + id) to a
+// PolarStar account. Ownership is manager-local state: it never travels to the
+// node, so the feature works with every node version and does not depend on
+// LightStar metadata. The node's own automation owner is a separate concept.
 type ClusterOwnerRecord struct {
+	// Kind identifies the manager resource. Empty is treated as instance for
+	// compatibility with the original guest-only ledger.
+	Kind      string `json:"kind,omitempty"`
 	Node      string `json:"node"`
 	UUID      string `json:"uuid"`
 	Name      string `json:"name,omitempty"`
 	Owner     string `json:"owner"`
+	Public    bool   `json:"public,omitempty"`
 	UpdatedAt string `json:"updatedAt"`
 	UpdatedBy string `json:"updatedBy,omitempty"`
 }
 
-// ClusterOwners is the manager-owned owner ledger for cluster guests. It lives
-// in <conf>/cluster/owners.json next to the node registry and survives manager
+// ClusterOwners is the manager-owned resource owner ledger. It lives in
+// <conf>/cluster/owners.json next to the node registry and survives manager
 // restarts.
 type ClusterOwners struct {
 	Lock  sync.RWMutex
@@ -33,7 +36,15 @@ type ClusterOwners struct {
 }
 
 func clusterOwnerKey(node, uuid string) string {
-	return strings.TrimSpace(node) + "\x00" + strings.TrimSpace(uuid)
+	return resourceOwnerKey("instance", node, uuid)
+}
+
+func resourceOwnerKey(kind, node, id string) string {
+	kind = strings.TrimSpace(kind)
+	if kind == "" {
+		kind = "instance"
+	}
+	return kind + "\x00" + strings.TrimSpace(node) + "\x00" + strings.TrimSpace(id)
 }
 
 // Load reads cluster/owners.json. A missing file means no ownership assigned
@@ -56,13 +67,17 @@ func (o *ClusterOwners) Load(file string) error {
 		return err
 	}
 	for _, record := range records {
+		if strings.TrimSpace(record.Kind) == "" {
+			record.Kind = "instance"
+		}
+		record.Kind = strings.TrimSpace(record.Kind)
 		record.Node = strings.TrimSpace(record.Node)
 		record.UUID = strings.TrimSpace(record.UUID)
 		record.Owner = strings.TrimSpace(record.Owner)
 		if record.Node == "" || record.UUID == "" || record.Owner == "" {
 			continue
 		}
-		o.Items[clusterOwnerKey(record.Node, record.UUID)] = record
+		o.Items[resourceOwnerKey(record.Kind, record.Node, record.UUID)] = record
 	}
 	return nil
 }
@@ -82,6 +97,9 @@ func (o *ClusterOwners) saveLocked() error {
 		records = append(records, record)
 	}
 	sort.Slice(records, func(i, j int) bool {
+		if records[i].Kind != records[j].Kind {
+			return records[i].Kind < records[j].Kind
+		}
 		if records[i].Node != records[j].Node {
 			return records[i].Node < records[j].Node
 		}
@@ -90,11 +108,26 @@ func (o *ClusterOwners) saveLocked() error {
 	return savePrivateJSON(o.File, records)
 }
 
-// Get returns the manager-local owner of one guest.
+// Get returns the manager-local owner of one instance.
 func (o *ClusterOwners) Get(node, uuid string) (ClusterOwnerRecord, bool) {
 	o.Lock.RLock()
 	defer o.Lock.RUnlock()
 	record, ok := o.Items[clusterOwnerKey(node, uuid)]
+	if ok && record.Kind == "" {
+		record.Kind = "instance"
+	}
+	return record, ok
+}
+
+// GetResource returns the owner of a manager resource identified by kind,
+// node and id. The node value may be PolarStar for manager-owned resources.
+func (o *ClusterOwners) GetResource(kind, node, id string) (ClusterOwnerRecord, bool) {
+	o.Lock.RLock()
+	defer o.Lock.RUnlock()
+	record, ok := o.Items[resourceOwnerKey(kind, node, id)]
+	if ok && record.Kind == "" {
+		record.Kind = "instance"
+	}
 	return record, ok
 }
 
@@ -114,12 +147,47 @@ func (o *ClusterOwners) Set(node, uuid, name, owner, actor string) error {
 		return o.saveLocked()
 	}
 	o.Items[key] = ClusterOwnerRecord{
+		Kind:      "instance",
 		Node:      node,
 		UUID:      uuid,
 		Name:      strings.TrimSpace(name),
 		Owner:     owner,
 		UpdatedAt: time.Now().Format(time.RFC3339),
 		UpdatedBy: strings.TrimSpace(actor),
+	}
+	return o.saveLocked()
+}
+
+// SetResource records (or clears) ownership for any manager resource. It is
+// intentionally manager-local so a remote node never needs to understand the
+// PolarStar account namespace.
+func (o *ClusterOwners) SetResource(kind, node, id, name, owner, actor string) error {
+	return o.SetResourceVisibility(kind, node, id, name, owner, false, actor)
+}
+
+// SetResourceVisibility records ownership and whether other users may read
+// the resource. Public never grants mutation rights.
+func (o *ClusterOwners) SetResourceVisibility(kind, node, id, name, owner string, public bool, actor string) error {
+	kind = strings.TrimSpace(kind)
+	if kind == "" {
+		kind = "instance"
+	}
+	node = strings.TrimSpace(node)
+	id = strings.TrimSpace(id)
+	owner = strings.TrimSpace(owner)
+	o.Lock.Lock()
+	defer o.Lock.Unlock()
+	if o.Items == nil {
+		o.Items = make(map[string]ClusterOwnerRecord)
+	}
+	key := resourceOwnerKey(kind, node, id)
+	if owner == "" {
+		delete(o.Items, key)
+		return o.saveLocked()
+	}
+	o.Items[key] = ClusterOwnerRecord{
+		Kind: kind, Node: node, UUID: id, Name: strings.TrimSpace(name),
+		Owner: owner, Public: public, UpdatedAt: time.Now().Format(time.RFC3339), UpdatedBy: strings.TrimSpace(actor),
 	}
 	return o.saveLocked()
 }
@@ -132,6 +200,9 @@ func (o *ClusterOwners) Del(node, id string) error {
 	id = strings.TrimSpace(id)
 	removed := false
 	for key, record := range o.Items {
+		if record.Kind != "" && record.Kind != "instance" {
+			continue
+		}
 		if record.Node != node {
 			continue
 		}

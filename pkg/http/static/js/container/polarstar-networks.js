@@ -488,6 +488,7 @@ export class Networks extends PolarStarPage {
         return `${this.selectHeader()}
                             <th>{{'node' | i}}</th>
                             <th>{{'name' | i}}</th>
+							<th>{{'owner' | i}}</th>
                             <th>{{'state' | i}}</th>
                             <th>{{'mode' | i}}</th>
                             <th>{{'bridge' | i}}</th>
@@ -497,7 +498,7 @@ export class Networks extends PolarStarPage {
 
     columnCount() {
         // select + node, name, state, mode, bridge, address + actions
-        return this.writer ? 8 : 6;
+        return this.writer ? 9 : 7;
     }
 
     fetch(done, fail) {
@@ -510,6 +511,7 @@ export class Networks extends PolarStarPage {
             item = item || {};
             const node = item.node ? String(item.node) : "";
             const name = item.name ? String(item.name) : "";
+            const owner = item.owner ? String(item.owner) : "—";
             const state = item.state ? String(item.state).toLowerCase() : "inactive";
             const address = item.address ? String(item.address) : "";
             const netmask = item.netmask ? String(item.netmask) : "";
@@ -526,6 +528,8 @@ export class Networks extends PolarStarPage {
                 local: node === "localhost",
                 uuid: item.uuid ? String(item.uuid) : "",
                 name,
+                owner,
+                public: item.public === true,
                 detailHref: managed ? "" : `#/networks/${encodeURIComponent(node)}/${encodeURIComponent(name)}`,
                 state,
                 stateClass: stateClass(state),
@@ -544,7 +548,7 @@ export class Networks extends PolarStarPage {
                 active,
                 canStart: !managed && !active,
                 canStop: !managed && active,
-                search: [node, name, mode, type, bridge, address, state, item.provider || "",
+                    search: [node, name, owner, mode, type, bridge, address, state, item.provider || "",
                     item.vni || "", segmentNodes.join(" "), (item.remotes || []).join(" ")]
                     .join(" ").toLowerCase(),
             };
@@ -569,6 +573,7 @@ export class Networks extends PolarStarPage {
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                 </td>
                 <td>{{if v.detailHref}}<a href="{{v.detailHref}}">{{v.name}}</a>{{else}}{{v.name}}{{/if}}</td>
+				<td>{{v.owner}}{{if v.public}} <span class="badge badge-success">public</span>{{/if}}</td>
                 <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>
                 <td title="{{v.modeTitle}}">{{v.mode}}</td>
                 <td>{{v.bridge}}</td>
@@ -586,6 +591,7 @@ export class Networks extends PolarStarPage {
                                 <i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}
                             </button>
                             {{/if}}
+							<button type="button" class="dropdown-item" data-action="owner"><i class="bi bi-person-badge"></i>{{'set owner' | i}}</button>
                             <button type="button" class="dropdown-item" data-action="start"
                                     {{if !v.canStart}}disabled{{/if}}>
                                 <i class="bi bi-play-fill" aria-hidden="true"></i>{{'start' | i}}
@@ -643,6 +649,14 @@ export class Networks extends PolarStarPage {
             return;
         }
         switch (action) {
+        case "owner": {
+            const owner = window.prompt(I18N.i("owner"), item.owner === "—" ? "" : item.owner);
+            if (owner === null) break;
+            const publicValue = window.confirm("Make this resource public?");
+            this.api.setResourceOwner("network", item.name, item.node, owner, publicValue,
+                () => this.refresh(), (err) => Alert.danger(this.api.tasks, this.reason(err)));
+            break;
+        }
         case "edit":
             this.openEdit(item);
             break;

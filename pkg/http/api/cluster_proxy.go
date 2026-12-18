@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,17 +24,212 @@ import (
 // Path shape: /api/v1/nodes/{node}/proxy/api/... or .../proxy/ext/...
 // Idempotency-Key and X-LightStar-Request-Id are passed through unchanged so
 // the node's own deduplication and audit records line up with the manager.
+type proxyResourceRef struct {
+	kind        string
+	createdKind string
+	id          string
+	name        string
+	collection  bool
+}
+
+func proxyResourceRefFor(target string, r *http.Request) proxyResourceRef {
+	parts := strings.Split(strings.Trim(target, "/"), "/")
+	if len(parts) < 3 || parts[0] != "api" || parts[1] != "v1" {
+		return proxyResourceRef{}
+	}
+	if parts[2] == "node" {
+		if len(parts) < 4 {
+			return proxyResourceRef{}
+		}
+		if parts[3] == "identity" || parts[3] == "facts" {
+			return proxyResourceRef{kind: clusterResourceNode, id: nodeNameFromProxy(r)}
+		}
+		kindByPath := map[string]string{
+			"instances":    clusterResourceInstance,
+			"networks":     clusterResourceNetwork,
+			"datastores":   clusterResourceDatastore,
+			"templates":    clusterResourceTemplate,
+			"images":       clusterResourceImage,
+			"environments": "environment",
+		}
+		kind, ok := kindByPath[parts[3]]
+		if !ok {
+			return proxyResourceRef{}
+		}
+		ref := proxyResourceRef{kind: kind, collection: len(parts) == 4}
+		if ref.collection {
+			ref.id = strings.TrimSpace(r.URL.Query().Get("name"))
+			ref.name = ref.id
+		}
+		if len(parts) > 4 && parts[4] != "" {
+			ref.id, ref.name = parts[4], parts[4]
+		}
+		if ref.collection && r.Body != nil && strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "json") {
+			data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			if err == nil {
+				r.Body = io.NopCloser(bytes.NewReader(data))
+				var body struct {
+					Name string `json:"name"`
+				}
+				if json.Unmarshal(data, &body) == nil {
+					ref.id, ref.name = strings.TrimSpace(body.Name), strings.TrimSpace(body.Name)
+				}
+			}
+		}
+		return ref
+	}
+	kind := ""
+	switch parts[2] {
+	case "network":
+		kind = clusterResourceNetwork
+	case "datastore":
+		kind = clusterResourceDatastore
+	case "template":
+		kind = clusterResourceTemplate
+	case "image":
+		kind = clusterResourceImage
+	case "secret":
+		kind = clusterResourceSecret
+	case "environment":
+		kind = "environment"
+	case "instance":
+		kind = "instance"
+	default:
+		return proxyResourceRef{}
+	}
+	ref := proxyResourceRef{kind: kind, collection: len(parts) == 3}
+	if len(parts) > 3 && parts[3] != "" {
+		ref.id = parts[3]
+		ref.name = parts[3]
+	}
+	if kind == clusterResourceInstance && len(parts) > 4 && parts[4] == "export" {
+		ref.createdKind = clusterResourceImage
+	}
+	// Catalog import/upload endpoints create a named resource even though
+	// their URL has an action suffix. Treat them as collection writes so the
+	// owner is recorded after the node confirms success.
+	if (kind == clusterResourceImage && len(parts) > 3 &&
+		(parts[3] == "upload" || parts[3] == "download")) ||
+		(kind == clusterResourceSecret && len(parts) > 3 && parts[3] == "import") {
+		ref.collection = true
+		ref.id = strings.TrimSpace(r.URL.Query().Get("name"))
+		ref.name = ref.id
+	}
+	if ref.collection {
+		ref.id = strings.TrimSpace(r.URL.Query().Get("name"))
+		ref.name = ref.id
+		if ref.id == "" && r.Body != nil && strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "json") {
+			data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			if err == nil {
+				r.Body = io.NopCloser(bytes.NewReader(data))
+				var body struct {
+					Name string `json:"name"`
+				}
+				if json.Unmarshal(data, &body) == nil {
+					ref.id, ref.name = strings.TrimSpace(body.Name), strings.TrimSpace(body.Name)
+				}
+			}
+		}
+	}
+	return ref
+}
+
+func nodeNameFromProxy(r *http.Request) string {
+	return strings.TrimSpace(mux.Vars(r)["node"])
+}
+
+func proxyOwnerGuard(w http.ResponseWriter, r *http.Request, node string, target string) (proxyResourceRef, schema.User, bool) {
+	ref := proxyResourceRefFor(target, r)
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return ref, schema.User{}, false
+	}
+	if isManagerAdmin(user) {
+		return ref, user, true
+	}
+	if user.Token == "" {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "node proxy requires an API token or administrator session")
+		return ref, schema.User{}, false
+	}
+	if ref.kind == "" {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "resource ownership is required")
+		return ref, schema.User{}, false
+	}
+	if strings.HasSuffix(strings.TrimSuffix(target, "/"), "/owner") {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "only administrators can change resource ownership")
+		return ref, schema.User{}, false
+	}
+	if ref.kind == "environment" {
+		ErrorJson(w, http.StatusForbidden, "forbidden", "use the filtered cluster environment endpoint")
+		return ref, schema.User{}, false
+	}
+	// A collection proxy would disclose records from every owner. Typed
+	// aggregate endpoints provide the filtered collection view instead.
+	if ref.collection && ref.id == "" {
+		if r.Method == http.MethodPost {
+			if !proxyOwnerRequestAllowed(r, user) {
+				ErrorJson(w, http.StatusForbidden, "forbidden", "only administrators can assign another owner")
+				return ref, schema.User{}, false
+			}
+			return ref, user, true
+		}
+		ErrorJson(w, http.StatusForbidden, "forbidden", "use the filtered cluster resource endpoint")
+		return ref, schema.User{}, false
+	}
+	if ref.collection && r.Method == http.MethodPost {
+		if !proxyOwnerRequestAllowed(r, user) {
+			ErrorJson(w, http.StatusForbidden, "forbidden", "only administrators can assign another owner")
+			return ref, schema.User{}, false
+		}
+		return ref, user, true
+	}
+	fallback := ""
+	if ref.kind == clusterResourceNode {
+		if item, exists := service.SERVICE.Cluster.Get(node); exists {
+			fallback = item.Owner
+		}
+	}
+	if _, ok := clusterResourceAllowed(w, r, ref.kind, node, ref.id, fallback); !ok {
+		return ref, schema.User{}, false
+	}
+	return ref, user, true
+}
+
+func proxyOwnerRequestAllowed(r *http.Request, user schema.User) bool {
+	if r.Body == nil || !strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "json") {
+		return true
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return true
+	}
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	var body struct {
+		Owner string `json:"owner"`
+	}
+	if json.Unmarshal(data, &body) != nil {
+		return true
+	}
+	owner := strings.TrimSpace(body.Owner)
+	return owner == "" || owner == user.Name
+}
+
 func (Cluster) Proxy(w http.ResponseWriter, r *http.Request) {
 	if !clusterAccessAllowed(w, r) {
 		return
 	}
 	// The pass-through reaches the node with its service token, which is
 	// administrator-equivalent on the node's legacy /api/* paths. A read-only
-	// manager guest must not inherit that authority, so the proxy stays limited
-	// to an administrator session or a cluster token even for reads.
-	if user, ok := GetUser(r); !ok || (user.Token == "" && user.Type != "admin") {
+	// password guest must not inherit that authority, so reject it before the
+	// node lookup and keep the proxy limited to an administrator session or an
+	// API token (whose resource ownership is checked below).
+	if user, ok := GetUser(r); !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	} else if user.Token == "" && !IsAdmin(user) {
 		ErrorJson(w, http.StatusForbidden, "forbidden",
-			"node proxy requires an administrator session or a cluster token")
+			"node proxy requires an administrator session or an API token")
 		return
 	}
 	name := strings.TrimSpace(mux.Vars(r)["node"])
@@ -83,11 +280,16 @@ func (Cluster) Proxy(w http.ResponseWriter, r *http.Request) {
 			"proxy path must start with /api/ or /ext/")
 		return
 	}
+	ref, user, ok := proxyOwnerGuard(w, r, name, target)
+	if !ok {
+		return
+	}
 	if node.AuthType == schema.NodeAuthLegacyBasic && !strings.HasPrefix(target, "/api/") {
 		ErrorJson(w, http.StatusBadRequest, "unsupported",
 			"legacy_basic nodes only expose the node API")
 		return
 	}
+	injectProxyRerunCatalogAuth(r, name, target)
 	base, err := url.Parse(strings.TrimRight(node.URL, "/"))
 	if err != nil {
 		ErrorJson(w, http.StatusBadGateway, "node_error", err.Error())
@@ -156,12 +358,121 @@ func (Cluster) Proxy(w http.ResponseWriter, r *http.Request) {
 	copyProxyResponseHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead {
-		streamResponseBody(w, resp.Body)
+		createdKind := ref.createdKind
+		if createdKind == "" && ref.collection {
+			createdKind = ref.kind
+		}
+		if r.Method == http.MethodPost && createdKind != "" {
+			body, err := io.ReadAll(resp.Body)
+			if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				id := proxyCreatedResourceID(createdKind, ref.id, body)
+				if id != "" {
+					setClusterResourceOwner(createdKind, name, id, ref.id, user.Name, user.Name)
+				}
+			}
+			_, _ = w.Write(body)
+		} else {
+			streamResponseBody(w, resp.Body)
+		}
+	}
+	if r.Method == http.MethodDelete && ref.kind != "" && ref.id != "" && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		clearClusterResourceOwner(ref.kind, name, ref.id)
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		// The next aggregated read must not show pre-write state.
 		clusterCache.invalidateNode(node.Name)
 	}
+}
+
+// proxyCreatedResourceID extracts the stable manager-ledger key from a node
+// create response. Instance creates return a UUID, while catalog and network
+// creates are keyed by their requested name.
+func proxyCreatedResourceID(kind, requested string, body []byte) string {
+	requested = strings.TrimSpace(requested)
+	var value struct {
+		UUID string `json:"uuid"`
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(body, &value) == nil {
+		if kind == clusterResourceInstance && strings.TrimSpace(value.UUID) != "" {
+			return strings.TrimSpace(value.UUID)
+		}
+		if strings.TrimSpace(value.Name) != "" {
+			return strings.TrimSpace(value.Name)
+		}
+	}
+	return requested
+}
+
+// proxyRerunCatalogAuth returns the manager catalog snapshot when the proxy
+// target is a bootstrap rerun for a manager-managed environment member. Node
+// local environments keep using the node's own catalog.
+func proxyRerunCatalogAuth(nodeName, target string) *schema.CatalogAuthExport {
+	parts := strings.Split(strings.Trim(target, "/"), "/")
+	if len(parts) != 6 || parts[0] != "api" || parts[1] != "v1" ||
+		parts[4] != "bootstrap" || parts[5] != "rerun" {
+		return nil
+	}
+	kind, key := parts[2], parts[3]
+	if kind != "instance" && kind != "environment" {
+		return nil
+	}
+	if service.SERVICE.CatalogAuths == nil {
+		return nil
+	}
+	for _, record := range clusterEnvironmentStore().List("") {
+		for _, member := range record.Members {
+			if member.Node != nodeName {
+				continue
+			}
+			matched := false
+			if kind == "instance" {
+				matched = member.Instance == key || member.InstanceName == key
+			} else {
+				matched = record.Name == key || clusterMemberEnvironmentName(record.Name, member.Name) == key
+			}
+			if !matched {
+				continue
+			}
+			auth, err := service.SERVICE.CatalogAuths.Snapshot()
+			if err != nil || !auth.HasCredentials() {
+				return nil
+			}
+			return &auth
+		}
+	}
+	return nil
+}
+
+// injectProxyRerunCatalogAuth adds the manager's catalog credentials to a
+// proxied bootstrap rerun request. Requests for node-local environments are
+// left untouched.
+func injectProxyRerunCatalogAuth(r *http.Request, nodeName, target string) {
+	if r.Method != http.MethodPost || !strings.HasSuffix(strings.TrimSuffix(target, "/"), "/bootstrap/rerun") {
+		return
+	}
+	auth := proxyRerunCatalogAuth(nodeName, target)
+	if auth == nil {
+		return
+	}
+	payload := map[string]interface{}{}
+	if r.Body != nil {
+		data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err == nil && strings.TrimSpace(string(data)) != "" {
+			_ = json.Unmarshal(data, &payload)
+		}
+	}
+	if payload == nil {
+		payload = map[string]interface{}{}
+	}
+	payload["catalogAuth"] = auth
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	r.ContentLength = int64(len(data))
+	r.Header.Set("Content-Type", "application/json")
 }
 
 // proxyTargetPath strips /api/v1/nodes/{node}/proxy from the request path and

@@ -53,6 +53,8 @@ type NodeCapacity struct {
 // encrypts it at rest and every response blanks it.
 type ClusterNode struct {
 	Name    string `json:"name"`
+	Owner   string `json:"owner,omitempty"`
+	Public  bool   `json:"public,omitempty"`
 	URL     string `json:"url"`
 	NodeID  string `json:"nodeId,omitempty"`
 	TokenID string `json:"tokenId,omitempty"`
@@ -253,7 +255,9 @@ const ClusterManagerNode = "PolarStar"
 
 // ClusterNetwork is one network in the aggregated cluster view.
 type ClusterNetwork struct {
-	Node string `json:"node"`
+	Node   string `json:"node"`
+	Owner  string `json:"owner,omitempty"`
+	Public bool   `json:"public,omitempty"`
 	Network
 	Managed  bool                 `json:"managed,omitempty"`
 	Provider string               `json:"provider,omitempty"`
@@ -274,7 +278,9 @@ type ListClusterNetwork struct {
 
 // ClusterDataStore is one datastore in the aggregated cluster view.
 type ClusterDataStore struct {
-	Node string `json:"node"`
+	Node   string `json:"node"`
+	Owner  string `json:"owner,omitempty"`
+	Public bool   `json:"public,omitempty"`
 	DataStore
 }
 
@@ -337,7 +343,9 @@ type ListClusterEnvironment struct {
 
 // ClusterTemplate is one template in the aggregated catalog view.
 type ClusterTemplate struct {
-	Node string `json:"node"`
+	Node   string `json:"node"`
+	Owner  string `json:"owner,omitempty"`
+	Public bool   `json:"public,omitempty"`
 	Template
 }
 
@@ -350,7 +358,9 @@ type ListClusterTemplate struct {
 
 // ClusterImage is one image in the aggregated catalog view.
 type ClusterImage struct {
-	Node string `json:"node"`
+	Node   string `json:"node"`
+	Owner  string `json:"owner,omitempty"`
+	Public bool   `json:"public,omitempty"`
 	Image
 }
 
@@ -363,7 +373,9 @@ type ListClusterImage struct {
 
 // ClusterSecret is one deploy key in the aggregated catalog view.
 type ClusterSecret struct {
-	Node string `json:"node"`
+	Node   string `json:"node"`
+	Owner  string `json:"owner,omitempty"`
+	Public bool   `json:"public,omitempty"`
 	Secret
 }
 
@@ -376,7 +388,8 @@ type ListClusterSecret struct {
 
 // ClusterNodeTask is one node-local background task in the aggregated view.
 type ClusterNodeTask struct {
-	Node string `json:"node"`
+	Node  string `json:"node"`
+	Owner string `json:"owner,omitempty"`
 	task.Task
 }
 

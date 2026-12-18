@@ -1,8 +1,11 @@
 package compute
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/danieldin95/lightstar/pkg/libstar"
 )
@@ -70,4 +73,91 @@ func (d *Domain) GuestExec(command string) (string, error) {
 		return "", libstar.NewErr("guest agent error: %s", strings.TrimSpace(out))
 	}
 	return out, nil
+}
+
+type guestExecReply struct {
+	Return struct {
+		Pid      int    `json:"pid"`
+		Exited   bool   `json:"exited"`
+		ExitCode int    `json:"exitcode"`
+		OutData  string `json:"out-data"`
+		ErrData  string `json:"err-data"`
+	} `json:"return"`
+	Error *struct {
+		Desc string `json:"desc"`
+	} `json:"error"`
+}
+
+func (r guestExecReply) err() error {
+	if r.Error != nil && r.Error.Desc != "" {
+		return libstar.NewErr("guest agent error: %s", r.Error.Desc)
+	}
+	return nil
+}
+
+// GuestExecWait runs a shell command through qemu-guest-agent and waits for it
+// to exit, returning its captured stdout, stderr and exit code. guest-exec is
+// disabled on some guest images; callers should treat the error as optional.
+func (d *Domain) GuestExecWait(command string, timeout time.Duration) (stdout, stderr string, exitCode int, err error) {
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	startPayload, err := json.Marshal(map[string]interface{}{
+		"execute": "guest-exec",
+		"arguments": map[string]interface{}{
+			"path":           "/bin/sh",
+			"arg":            []string{"-c", command},
+			"capture-output": true,
+		},
+	})
+	if err != nil {
+		return "", "", 0, err
+	}
+	out, err := d.run("qemu-agent-command", d.domainRef(), string(startPayload))
+	if err != nil {
+		return "", "", 0, err
+	}
+	reply := guestExecReply{}
+	if err := json.Unmarshal([]byte(out), &reply); err != nil {
+		return "", "", 0, libstar.NewErr("guest-exec reply: %v", err)
+	}
+	if err := reply.err(); err != nil {
+		return "", "", 0, err
+	}
+	if reply.Return.Pid <= 0 {
+		return "", "", 0, libstar.NewErr("guest-exec returned no pid")
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		time.Sleep(25 * time.Millisecond)
+		statusPayload, _ := json.Marshal(map[string]interface{}{
+			"execute":   "guest-exec-status",
+			"arguments": map[string]interface{}{"pid": reply.Return.Pid},
+		})
+		statusOut, err := d.run("qemu-agent-command", d.domainRef(), string(statusPayload))
+		if err != nil {
+			return "", "", 0, err
+		}
+		status := guestExecReply{}
+		if err := json.Unmarshal([]byte(statusOut), &status); err != nil {
+			return "", "", 0, libstar.NewErr("guest-exec-status reply: %v", err)
+		}
+		if err := status.err(); err != nil {
+			return "", "", 0, err
+		}
+		if status.Return.Exited {
+			rawOut, decodeErr := base64.StdEncoding.DecodeString(status.Return.OutData)
+			if decodeErr != nil {
+				return "", "", 0, libstar.NewErr("guest-exec stdout: %v", decodeErr)
+			}
+			rawErr, decodeErr := base64.StdEncoding.DecodeString(status.Return.ErrData)
+			if decodeErr != nil {
+				return "", "", 0, libstar.NewErr("guest-exec stderr: %v", decodeErr)
+			}
+			return string(rawOut), string(rawErr), status.Return.ExitCode, nil
+		}
+		if time.Now().After(deadline) {
+			return "", "", 0, libstar.NewErr("guest-exec timed out after %s", timeout)
+		}
+	}
 }

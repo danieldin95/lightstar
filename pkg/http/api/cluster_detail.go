@@ -39,6 +39,9 @@ func (Cluster) Network(w http.ResponseWriter, r *http.Request) {
 	nodeParam := strings.TrimSpace(r.URL.Query().Get("node"))
 	if record, managed := clusterNetworkStore().Get(name); managed &&
 		(nodeParam == "" || nodeParam == schema.ClusterManagerNode) {
+		if _, ok := clusterResourceAllowed(w, r, clusterResourceNetwork, schema.ClusterManagerNode, name, record.Owner); !ok {
+			return
+		}
 		ResponseJson(w, clusterNetworkView(record))
 		return
 	}
@@ -57,7 +60,15 @@ func (Cluster) Network(w http.ResponseWriter, r *http.Request) {
 		writeDetailError(w, err)
 		return
 	}
-	ResponseJson(w, schema.ClusterNetwork{Node: node.Name, Network: item})
+	fallback := ""
+	if node.Name == schema.LocalNodeName {
+		fallback = item.Owner
+	}
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceNetwork, node.Name, name, fallback); !ok {
+		return
+	}
+	item.Owner = clusterResourceOwner(clusterResourceNetwork, node.Name, name, fallback)
+	ResponseJson(w, schema.ClusterNetwork{Node: node.Name, Owner: item.Owner, Network: item})
 }
 
 // Datastore returns one datastore plus its node.
@@ -81,7 +92,11 @@ func (Cluster) Datastore(w http.ResponseWriter, r *http.Request) {
 		writeDetailError(w, err)
 		return
 	}
-	ResponseJson(w, schema.ClusterDataStore{Node: node.Name, DataStore: item})
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceDatastore, node.Name, name, ""); !ok {
+		return
+	}
+	item.Owner = clusterResourceOwner(clusterResourceDatastore, node.Name, name, "")
+	ResponseJson(w, schema.ClusterDataStore{Node: node.Name, Owner: item.Owner, DataStore: item})
 }
 
 // InstanceSnapshots returns one guest's snapshots.
@@ -187,6 +202,9 @@ func (Cluster) DatastoreVolumes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceDatastore, node.Name, name, ""); !ok {
+		return
+	}
 	directory := strings.TrimSpace(r.URL.Query().Get("directory"))
 	list := schema.Volumes{}
 	var err error
@@ -215,6 +233,9 @@ func (Cluster) DatastoreStats(w http.ResponseWriter, r *http.Request) {
 	name, _ := GetArg(r, "name")
 	node, ok := clusterTargetNode(w, r, "")
 	if !ok {
+		return
+	}
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceDatastore, node.Name, name, ""); !ok {
 		return
 	}
 	rangeValue := strings.TrimSpace(r.URL.Query().Get("range"))
@@ -250,6 +271,9 @@ func (Cluster) NetworkPorts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceNetwork, node.Name, name, ""); !ok {
+		return
+	}
 	list := schema.ListInterface{}
 	var err error
 	if node.Name == schema.LocalNodeName {
@@ -272,6 +296,9 @@ func (Cluster) NetworkLeases(w http.ResponseWriter, r *http.Request) {
 	name, _ := GetArg(r, "name")
 	node, ok := clusterTargetNode(w, r, "")
 	if !ok {
+		return
+	}
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceNetwork, node.Name, name, ""); !ok {
 		return
 	}
 	list := schema.ListDHCPLease{}
@@ -297,6 +324,9 @@ func (Cluster) NetworkStats(w http.ResponseWriter, r *http.Request) {
 	name, _ := GetArg(r, "name")
 	node, ok := clusterTargetNode(w, r, "")
 	if !ok {
+		return
+	}
+	if _, ok := clusterResourceAllowed(w, r, clusterResourceNetwork, node.Name, name, ""); !ok {
 		return
 	}
 	rangeValue := strings.TrimSpace(r.URL.Query().Get("range"))

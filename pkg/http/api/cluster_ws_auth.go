@@ -21,10 +21,10 @@ import (
 // tokens) may open any console; a guest account only a guest recorded as its
 // own in the manager-local ownership ledger.
 func ClusterConsoleAllowed(user schema.User, node, id string) bool {
-	if IsAdmin(user) {
+	if isManagerAdmin(user) {
 		return CanReadCluster(user)
 	}
-	if user.Token != "" || user.Name == "" {
+	if user.Name == "" || (user.Token != "" && len(user.Scopes) == 0) {
 		return false
 	}
 	return clusterGuestOwnedBy(user.Name, node, id)
@@ -36,10 +36,10 @@ func ClusterConsoleAllowed(user schema.User, node, id string) bool {
 // the guests owned by that account. Only a target belonging to an owned guest
 // is accepted; administrators may tunnel any target the node exposes.
 func ClusterSSHAllowed(user schema.User, node, target string) bool {
-	if IsAdmin(user) {
+	if isManagerAdmin(user) {
 		return CanReadCluster(user)
 	}
-	if user.Token != "" || user.Name == "" {
+	if user.Name == "" || (user.Token != "" && len(user.Scopes) == 0) {
 		return false
 	}
 	target = decodeWSTarget(target)
@@ -94,6 +94,9 @@ func clusterOwnedRecords(node, owner string) []service.ClusterOwnerRecord {
 	}
 	out := make([]service.ClusterOwnerRecord, 0, 4)
 	for _, record := range store.List() {
+		if record.Kind != "" && record.Kind != "instance" {
+			continue
+		}
 		if record.Node == node && record.Owner == owner {
 			out = append(out, record)
 		}

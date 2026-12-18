@@ -37,6 +37,7 @@ const nodeDegradedAfter = 90 * time.Second
 // deliberately not persisted.
 type clusterRecord struct {
 	URL         string              `json:"url"`
+	Owner       string              `json:"owner,omitempty"`
 	NodeID      string              `json:"nodeId,omitempty"`
 	AuthType    string              `json:"authType,omitempty"`
 	TokenID     string              `json:"tokenId,omitempty"`
@@ -164,6 +165,7 @@ func (c *Cluster) Load(dir string) error {
 		}
 		node := &schema.ClusterNode{
 			Name:      name,
+			Owner:     rec.Owner,
 			URL:       strings.TrimRight(rec.URL, "/"),
 			NodeID:    rec.NodeID,
 			AuthType:  authType,
@@ -280,6 +282,7 @@ func (c *Cluster) saveLocked() error {
 		}
 		records[name] = clusterRecord{
 			URL:         node.URL,
+			Owner:       node.Owner,
 			NodeID:      node.NodeID,
 			AuthType:    node.AuthType,
 			TokenID:     node.TokenID,
@@ -365,6 +368,9 @@ func (c *Cluster) Update(name string, patch schema.ClusterNode) error {
 		return fmt.Errorf("node %q not found", name)
 	}
 	candidate := *old
+	if strings.TrimSpace(patch.Owner) != "" {
+		candidate.Owner = strings.TrimSpace(patch.Owner)
+	}
 	candidate.Labels = old.Labels
 	candidate.Disabled = old.Disabled
 	candidate.NodeID = old.NodeID

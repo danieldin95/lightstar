@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/danieldin95/lightstar/pkg/schema"
@@ -106,6 +107,45 @@ func (c *Images) Get(name string) (schema.Image, bool) {
 		return schema.Image{}, false
 	}
 	return *image, true
+}
+
+// SetOwner updates the manager-visible owner metadata without changing the
+// image identity or its datastore file.
+func (c *Images) SetOwner(name, owner string) error {
+	c.Lock.Lock()
+	defer c.Lock.Unlock()
+	item, ok := c.Items[name]
+	if !ok || item == nil {
+		return os.ErrNotExist
+	}
+	old := item.Owner
+	item.Owner = strings.TrimSpace(owner)
+	if c.File == "" {
+		return nil
+	}
+	if err := savePrivateJSON(c.File, c.Items); err != nil {
+		item.Owner = old
+		return err
+	}
+	return nil
+}
+
+func (c *Images) SetPublic(name string, public bool) error {
+	c.Lock.Lock()
+	defer c.Lock.Unlock()
+	item, ok := c.Items[name]
+	if !ok || item == nil {
+		return os.ErrNotExist
+	}
+	old := item.Public
+	item.Public = public
+	if c.File != "" {
+		if err := savePrivateJSON(c.File, c.Items); err != nil {
+			item.Public = old
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *Images) List() []schema.Image {
@@ -209,6 +249,44 @@ func (t *Templates) Get(name string) (schema.Template, bool) {
 		return schema.Template{}, false
 	}
 	return *template, true
+}
+
+// SetOwner updates the owner metadata of one template.
+func (t *Templates) SetOwner(name, owner string) error {
+	t.Lock.Lock()
+	defer t.Lock.Unlock()
+	item, ok := t.Items[name]
+	if !ok || item == nil {
+		return os.ErrNotExist
+	}
+	old := item.Owner
+	item.Owner = strings.TrimSpace(owner)
+	if t.File == "" {
+		return nil
+	}
+	if err := savePrivateJSON(t.File, t.Items); err != nil {
+		item.Owner = old
+		return err
+	}
+	return nil
+}
+
+func (t *Templates) SetPublic(name string, public bool) error {
+	t.Lock.Lock()
+	defer t.Lock.Unlock()
+	item, ok := t.Items[name]
+	if !ok || item == nil {
+		return os.ErrNotExist
+	}
+	old := item.Public
+	item.Public = public
+	if t.File != "" {
+		if err := savePrivateJSON(t.File, t.Items); err != nil {
+			item.Public = old
+			return err
+		}
+	}
+	return nil
 }
 
 func (t *Templates) List() []schema.Template {

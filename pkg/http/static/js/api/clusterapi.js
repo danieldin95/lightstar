@@ -153,6 +153,13 @@ export class ClusterApi extends V1Api {
             {owner: String(owner || "").trim()}, done, fail);
     }
 
+    setResourceOwner(resource, id, node, owner, publicValue, done, fail) {
+        const query = node ? `?node=${segment(node)}` : "";
+        const body = {owner: String(owner || "").trim()};
+        if (typeof publicValue === "boolean") body.public = publicValue;
+        this.putJSON(`/cluster/${segment(resource)}/${segment(id)}/owner${query}`, body, done, fail);
+    }
+
     // Virtual networks across every reachable node.
     networks(done, fail) {
         this.getJSON("/cluster/networks", done, fail);

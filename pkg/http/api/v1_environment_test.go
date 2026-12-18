@@ -440,7 +440,9 @@ func TestEnvironmentSeparateAutoRepository(t *testing.T) {
 	if !ok || environment.Project.Auto == nil ||
 		environment.Project.Auto.Url != "git@github.com:acme/star-auto.git" ||
 		environment.Project.Auto.Ref != "auto-main" ||
-		environment.Project.Auto.Auth.SecretRef != "auto-key" {
+		environment.Project.Auto.Auth.SecretRef != "auto-key" ||
+		environment.Project.Path != "/home/ubuntu/repo" ||
+		environment.Project.Auto.Path != "/home/ubuntu/star-auto" {
 		t.Fatalf("environment record = %+v", environment)
 	}
 	if created == nil || created.CloudInit == nil {

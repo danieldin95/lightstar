@@ -1,8 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -56,7 +58,7 @@ func (DiagnosticsV1) Rerun(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "environment belongs to another user")
 		return
 	}
-	rerunBootstrap(w, dom, environment)
+	rerunBootstrap(w, dom, environment, rerunCatalogAuth(r))
 }
 
 // RerunEnvironment re-runs the project bootstrap of the guest behind an environment.
@@ -75,7 +77,29 @@ func (DiagnosticsV1) RerunEnvironment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer dom.Free()
-	rerunBootstrap(w, dom, environment)
+	rerunBootstrap(w, dom, environment, rerunCatalogAuth(r))
+}
+
+// rerunCatalogAuth reads the optional manager-supplied catalog snapshot from a
+// rerun request. A PolarStar-managed environment is created with the manager's
+// catalog auth; carrying it again on rerun prevents an empty node catalog from
+// deleting the guest's managed Codex configuration.
+func rerunCatalogAuth(r *http.Request) *schema.CatalogAuthExport {
+	if r == nil || r.Body == nil {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil || strings.TrimSpace(string(data)) == "" {
+		return nil
+	}
+	var body struct {
+		CatalogAuth *schema.CatalogAuthExport `json:"catalogAuth,omitempty"`
+	}
+	if json.Unmarshal(data, &body) != nil || body.CatalogAuth == nil ||
+		!body.CatalogAuth.HasCredentials() {
+		return nil
+	}
+	return body.CatalogAuth
 }
 
 // rerunPreflightTimeout bounds the repository access test of a rerun so an
@@ -144,13 +168,14 @@ func environmentForGuest(dom *compute.Domain) (schema.Environment, bool) {
 // agent. The server rebuilds the first-boot script from the environment spec,
 // so the rerun republishes the console transcript that the diagnostics verdict
 // and the bootstrap log are parsed from.
-func rerunBootstrap(w http.ResponseWriter, dom *compute.Domain, environment schema.Environment) {
+func rerunBootstrap(w http.ResponseWriter, dom *compute.Domain, environment schema.Environment,
+	catalogAuth *schema.CatalogAuthExport) {
 	if err := dom.GuestPing(); err != nil {
 		ErrorJson(w, http.StatusConflict, "guest_agent_unavailable",
 			"guest agent is not connected: "+err.Error())
 		return
 	}
-	cfg, err := environmentBootstrapConfig(environment)
+	cfg, err := environmentBootstrapConfig(environment, catalogAuth)
 	if err != nil {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_project", err.Error())
 		return
@@ -186,7 +211,8 @@ func rerunBootstrap(w http.ResponseWriter, dom *compute.Domain, environment sche
 // environmentBootstrapConfig rebuilds the bootstrap inputs of an environment so
 // a rerun uses what the first boot used: the template/image login user, the
 // project repository path and the stored deploy key.
-func environmentBootstrapConfig(environment schema.Environment) (bootstrap.Config, error) {
+func environmentBootstrapConfig(environment schema.Environment,
+	override ...*schema.CatalogAuthExport) (bootstrap.Config, error) {
 	repoURL := strings.TrimSpace(environment.Project.Url)
 	if repoURL == "" {
 		return bootstrap.Config{}, fmt.Errorf("environment has no project url")
@@ -232,7 +258,13 @@ func environmentBootstrapConfig(environment schema.Environment) (bootstrap.Confi
 			DeployKey: autoKey,
 		}
 	}
-	if service.SERVICE.CatalogAuths != nil {
+	var catalog *schema.CatalogAuthExport
+	if len(override) > 0 {
+		catalog = override[0]
+	}
+	if catalog != nil && catalog.HasCredentials() {
+		applyCatalogAuth(&cfg, *catalog)
+	} else if service.SERVICE.CatalogAuths != nil {
 		auth, err := service.SERVICE.CatalogAuths.Snapshot()
 		if err != nil {
 			return bootstrap.Config{}, fmt.Errorf("catalog auth: %v", err)

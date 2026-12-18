@@ -129,7 +129,7 @@ export class CodexAuthPanel {
                         <div class="d-flex justify-content-between align-items-start mb-1">
                             <h6 class="mb-0">
                                 ${I18N.i(item.label)}
-                                <span class="badge badge-success ml-1 d-none"
+                                <span class="badge badge-secondary ml-1 d-none"
                                       data-auth-in-use="${item.id}">${I18N.i("codex auth in use")}</span>
                             </h6>
                             <span class="small text-muted text-nowrap">
@@ -346,12 +346,12 @@ export class CodexAuthPanel {
             const text = I18N.i(configured ? "configured" : "not configured");
             this.q(`[data-auth-badge="${item.statusKey}"]`)
                 .text(text)
-                .toggleClass("badge-success", configured)
-                .toggleClass("badge-secondary", !configured);
+                .removeClass("badge-success")
+                .addClass("badge-secondary");
             this.q(`[data-auth-method-badge="${item.statusKey}"]`)
                 .text(text)
-                .toggleClass("badge-success", configured)
-                .toggleClass("badge-secondary", !configured);
+                .removeClass("badge-success")
+                .addClass("badge-secondary");
             this.q(`[data-auth-updated="${item.statusKey}"]`)
                 .text(entry.updatedAt ? formatTime(entry.updatedAt) : "—");
             this.q(`[data-auth-in-use="${item.id}"]`).toggleClass("d-none", active !== item.id);

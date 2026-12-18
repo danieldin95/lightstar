@@ -267,6 +267,7 @@ func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
 	if !clusterAccessAllowed(w, r) {
 		return
 	}
+	user, _ := GetUser(r)
 	req := clusterCatalogCopyRequest{}
 	if err := GetData(r, &req); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())
@@ -309,12 +310,20 @@ func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "node_not_found", "target node "+req.Target+" is not registered")
 		return
 	}
+	if !clusterNodeVisible(user, target) {
+		ErrorJson(w, http.StatusNotFound, "node_not_found", "target node not found")
+		return
+	}
 	plans := make([]catalogCopyPlan, 0, len(groups))
 	sources := make([]string, 0, len(groups))
 	for _, group := range groups {
 		source, ok := service.SERVICE.Cluster.Get(group.Source)
 		if !ok {
 			ErrorJson(w, http.StatusNotFound, "node_not_found", "source node "+group.Source+" is not registered")
+			return
+		}
+		if !clusterNodeVisible(user, source) {
+			ErrorJson(w, http.StatusNotFound, "node_not_found", "source node not found")
 			return
 		}
 		plans = append(plans, catalogCopyPlan{
@@ -349,7 +358,6 @@ func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	user, _ := GetUser(r)
 	created := task.CreatePrefix("ct-", "cluster.catalog.copy", user.Name)
 	task.Update(created.Id, func(item *task.Task) {
 		item.Target = strings.Join(sources, ", ") + " -> " + target.Name
@@ -381,6 +389,25 @@ type catalogCopyRun struct {
 	stage      string
 	datastores []schema.DataStore
 	labelled   bool
+}
+
+func (r *catalogCopyRun) owner() string {
+	if item, ok := task.Get(r.id); ok {
+		return item.User
+	}
+	return ""
+}
+
+func (r *catalogCopyRun) sourceResourceVisible(kind, node, id, fallback string) bool {
+	if service.SERVICE.Users == nil {
+		return false
+	}
+	actor, ok := service.SERVICE.Users.Get(r.owner())
+	if !ok {
+		return false
+	}
+	owner := clusterResourceOwner(kind, node, id, fallback)
+	return clusterResourceVisible(actor, owner)
 }
 
 func (r *catalogCopyRun) result(plan *catalogCopyPlan, format string, args ...interface{}) {
@@ -481,6 +508,15 @@ func (r *catalogCopyRun) copySecrets(plan *catalogCopyPlan, base, next int) {
 		existing[item.Name] = true
 	}
 	selected := filteredSecrets(sourceList.Items, plan.names)
+	if len(selected) > 0 {
+		owned := selected[:0]
+		for _, item := range selected {
+			if r.sourceResourceVisible(clusterResourceSecret, plan.node.Name, item.Name, item.Owner) {
+				owned = append(owned, item)
+			}
+		}
+		selected = owned
+	}
 	for index, item := range selected {
 		r.setProgress(base + (index*next-base)/maxInt(len(selected), 1))
 		if existing[item.Name] {
@@ -493,6 +529,7 @@ func (r *catalogCopyRun) copySecrets(plan *catalogCopyPlan, base, next int) {
 			r.result(plan, "secret/%s: failed: %s", item.Name, catalogCopyErrorText(err))
 			continue
 		}
+		setClusterResourceOwner(clusterResourceSecret, r.target.Name, item.Name, item.Name, r.owner(), r.owner())
 		r.created++
 		r.result(plan, "secret/%s: created", item.Name)
 	}
@@ -549,7 +586,8 @@ func (r *catalogCopyRun) copyImages(plan *catalogCopyPlan, base, next int) {
 	}
 	selected := make([]schema.Image, 0, len(sourceList.Items))
 	for _, item := range sourceList.Items {
-		if catalogCopySelected(plan.names, catalogCopyImages, item.Name) {
+		if catalogCopySelected(plan.names, catalogCopyImages, item.Name) &&
+			r.sourceResourceVisible(clusterResourceImage, plan.node.Name, item.Name, item.Owner) {
 			selected = append(selected, item)
 		}
 	}
@@ -563,6 +601,7 @@ func (r *catalogCopyRun) copyImages(plan *catalogCopyPlan, base, next int) {
 			r.result(plan, "image/%s: failed: %s", item.Name, catalogCopyErrorText(err))
 			continue
 		}
+		setClusterResourceOwner(clusterResourceImage, r.target.Name, item.Name, item.Name, r.owner(), r.owner())
 		r.created++
 		r.result(plan, "image/%s: created", item.Name)
 	}
@@ -681,7 +720,8 @@ func (r *catalogCopyRun) copyTemplates(plan *catalogCopyPlan, base, next int) {
 	}
 	selected := make([]schema.Template, 0, len(sourceList.Items))
 	for _, item := range sourceList.Items {
-		if catalogCopySelected(plan.names, catalogCopyTemplates, item.Name) {
+		if catalogCopySelected(plan.names, catalogCopyTemplates, item.Name) &&
+			r.sourceResourceVisible(clusterResourceTemplate, plan.node.Name, item.Name, item.Owner) {
 			selected = append(selected, item)
 		}
 	}
@@ -695,6 +735,7 @@ func (r *catalogCopyRun) copyTemplates(plan *catalogCopyPlan, base, next int) {
 			r.result(plan, "template/%s: failed: %s", item.Name, catalogCopyErrorText(err))
 			continue
 		}
+		setClusterResourceOwner(clusterResourceTemplate, r.target.Name, item.Name, item.Name, r.owner(), r.owner())
 		r.created++
 		r.result(plan, "template/%s: created", item.Name)
 	}

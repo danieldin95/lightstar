@@ -6,6 +6,7 @@ import {Toast} from "../lib/toast.js";
 import {Utils} from "../lib/utils.js";
 import {DiagnosticsWid} from "../widget/instance/diagnostics.js";
 import {ImageExportWid} from "../widget/instance/imageexport.js";
+import {SshInfoWid} from "../widget/instance/sshinfo.js";
 import {ClusterGuestFactsApi, ClusterBundleApi} from "../api/clusterapi.js";
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 
@@ -58,6 +59,21 @@ export class GuestDetail extends PolarStarPage {
             name: this.uuid,
             factsFactory: () => new ClusterGuestFactsApi(this.node),
             bundleFactory: () => new ClusterBundleApi(this.node),
+            sshFactory: (selector) => new SshInfoWid({
+                id: selector,
+                uuid: this.uuid,
+                embedded: true,
+                editable: false,
+                api: {
+                    get: (uuid, done, fail) => this.api.instanceSSH(uuid, this.node, (info) => {
+                        const next = Object.assign({}, info || {});
+                        if (next.webssh) {
+                            next.webssh = this.sshWebLink(next);
+                        }
+                        done(next);
+                    }, fail),
+                },
+            }),
         });
         this.refresh();
     }

@@ -252,6 +252,9 @@ const guestConsoleLog = [
     ...Array.from({length: 80}, (_, index) => `[    0.${String(index).padStart(6, '0')}] cloud-init: stage ${index}`),
     'login: <img src=x onerror="window.injected=true">',
 ].join('\n') + '\n';
+const guestAIReport = `结论：**AGREE**。runner 记录 \`rc=2\`。
+
+报告已写入 [.star/ai-report.md](/root/repo/.star/ai-report.md)。`;
 const server = createServer(async (req, res) => {
     const pathname = new URL(req.url, "http://localhost").pathname;
     if (pathname === '/api/v1/environment/preflight' && req.method === 'POST') {
@@ -468,6 +471,17 @@ const server = createServer(async (req, res) => {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({items: []}));
         return;
     }
+    if (pathname === '/api/v1/instance/uuid-1/ssh') {
+        res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            name: 'ci-1', uuid: 'uuid-1', state: 'running', ready: true,
+            ip: '10.0.0.12', user: 'ubuntu', port: 22, host: '10.0.0.12',
+            command: 'ssh ubuntu@10.0.0.12', directCommand: 'ssh ubuntu@10.0.0.12',
+            webssh: '/static/sshy/index.html?target=10.0.0.12%3A22&user=ubuntu',
+            knownHosts: '10.0.0.12 ssh-ed25519 AAAA-task\n',
+            portmaps: [], bindAddresses: ['127.0.0.1', '0.0.0.0'], defaultBind: '127.0.0.1',
+        }));
+        return;
+    }
     if (pathname === '/api/v1/instance/uuid-1/diagnostics') {
         res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             classifier: 'lightstar/env/1', instanceUuid: 'uuid-1', instanceName: 'ci-1',
@@ -504,6 +518,9 @@ const server = createServer(async (req, res) => {
                 {name: 'bootstrap', kind: 'bootstrap', url: '/api/v1/instance/uuid-1/logs/bootstrap',
                     sha256: 'b'.repeat(64), size: 512, firstSeen: '2026-12-09T06:00:00Z',
                     updatedAt: '2026-12-10T09:19:00Z'},
+                {name: 'ai-report', kind: 'ai-report', url: '/api/v1/instance/uuid-1/logs/ai-report',
+                    sha256: 'c'.repeat(64), size: 100, firstSeen: '2026-12-09T06:00:00Z',
+                    updatedAt: '2026-12-10T09:19:00Z'},
             ],
         }));
         return;
@@ -511,6 +528,10 @@ const server = createServer(async (req, res) => {
     if (pathname === '/api/v1/instance/uuid-1/logs/console' ||
         pathname === '/api/v1/instance/uuid-1/logs/bootstrap') {
         res.writeHead(200, {'Content-Type': 'text/plain; charset=utf-8'}).end(guestConsoleLog);
+        return;
+    }
+    if (pathname === '/api/v1/instance/uuid-1/logs/ai-report') {
+        res.writeHead(200, {'Content-Type': 'text/markdown; charset=utf-8'}).end(guestAIReport);
         return;
     }
     if (pathname === '/api/v1/instance/uuid-1/diff' ||
@@ -1493,6 +1514,11 @@ try {
         await click('#envDiagnosticsModal [data-pane=verdict] [data-bootstrap-rerun]');
         await evaluate("new Promise(resolve => setTimeout(resolve, 150))");
         assert.equal(bootstrapRerunRequests.length, 1, 'rerun bootstrap must submit once');
+        await click('#envDiagnosticsModal [data-diag-tab="ssh"]');
+        await waitFor("$('#envDiagnosticsModal [data-pane=ssh] [data-ssh-command]').val() === 'ssh ubuntu@10.0.0.12'");
+        await check('environment diagnostics dialog embeds SSH access', `
+            $('#envDiagnosticsModal [data-pane=ssh]').text().includes('ubuntu') &&
+            $('#envDiagnosticsModal [data-pane=ssh] [data-ssh-local]').attr('data-ssh-url') === 'ssh://ubuntu@10.0.0.12:22'`);
         await click('#envDiagnosticsModal [data-diag-close]');
         await waitFor("!$('#envDiagnosticsModal').hasClass('show') && !$('#envDiagnosticsModal').data('bs.modal')._isTransitioning");
         await click('[data-detail-close]');
@@ -1596,7 +1622,12 @@ try {
         await waitFor("$('#diagnosticsModal [data-pane=logs] [data-diag-log]').text().includes('Linux version')");
         await check('diagnostics dialog reserves height for the logs pane', `
             Math.abs($('#diagnosticsModal .modal-content')[0].getBoundingClientRect().height -
-                Math.min(window.innerHeight * 0.9, 860)) < 2`);
+                Math.min(window.innerHeight * 0.9, 780)) < 2 &&
+            getComputedStyle($('#diagnosticsModal [data-diag-log]')[0]).maxHeight === '384px' &&
+            (() => {
+                const body = $('#diagnosticsModal .modal-body')[0];
+                return body.scrollHeight <= body.clientHeight + 1;
+            })()`);
         await check('guest diagnostics dialog lists logs and renders the transcript as text', `
             $('#diagnosticsModal [data-pane=logs]').text().includes('console') &&
             $('#diagnosticsModal [data-pane=logs]').text().includes('bootstrap') &&
@@ -1620,6 +1651,17 @@ try {
                     node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
             })()`);
 
+        await click('#diagnosticsModal [data-log-view="ai-report"]');
+        await waitFor("$('#diagnosticsModal [data-diag-log]').find('strong').text() === 'AGREE'");
+        await check('guest diagnostics renders the AI report as Markdown', `
+            $('#diagnosticsModal [data-diag-log]').hasClass('diag-markdown') &&
+            $('#diagnosticsModal [data-diag-log] strong').text() === 'AGREE' &&
+            $('#diagnosticsModal [data-diag-log] code').first().text() === 'rc=2' &&
+            $('#diagnosticsModal [data-diag-log] .md-link-local').attr('title') === '/root/repo/.star/ai-report.md' &&
+            $('#diagnosticsModal [data-diag-log] a').length === 0 &&
+            !$('#diagnosticsModal [data-diag-log]').text().includes('**AGREE**') &&
+            $('#diagnosticsModal [data-pane=logs] a[download]').filter((_, el) =>
+                (el.getAttribute('href') || '').includes('/logs/ai-report')).length === 1`);
         await click('#diagnosticsModal [data-diag-tab="drift"]');
         await waitFor("$('#diagnosticsModal [data-pane=drift]').text().includes('memory')");
         await check('guest diagnostics dialog shows drift changes and checks', `
@@ -1650,6 +1692,16 @@ try {
         assert.deepEqual(bundleDeletes, ['bnd-ui-1']);
         await check('guest diagnostics dialog retires a bundle after confirmation', `
             $('#diagnosticsModal [data-pane=bundles]').text().includes('暂无证据包')`);
+        await click('#diagnosticsModal [data-diag-tab="ssh"]');
+        await waitFor("$('#diagnosticsModal [data-pane=ssh] [data-ssh-command]').val() === 'ssh ubuntu@10.0.0.12'");
+        await check('guest diagnostics dialog embeds SSH access', `
+            $('#diagnosticsModal [data-pane=ssh]').text().includes('ubuntu') &&
+            $('#diagnosticsModal [data-pane=ssh] [data-ssh-local]').prop('disabled') === false &&
+            $('#diagnosticsModal [data-pane=ssh] [data-ssh-local]').attr('data-ssh-url') === 'ssh://ubuntu@10.0.0.12:22' &&
+            $('#diagnosticsModal [data-pane=ssh] [data-ssh-web]').prop('disabled') === false &&
+            $('#diagnosticsModal [data-pane=ssh] [data-ssh-known-hosts]').val() === '10.0.0.12 ssh-ed25519 AAAA-task' &&
+            $('#diagnosticsModal [data-pane=ssh] [data-ssh-addr-host]').length === 1 &&
+            $('#diagnosticsModal [data-pane=ssh] [data-ssh-add]').length === 1`);
         await click('#diagnosticsModal [data-diag-close]');
         await waitFor("!$('#diagnosticsModal').hasClass('show') && !$('#diagnosticsModal').data('bs.modal')._isTransitioning");
 

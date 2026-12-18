@@ -14,6 +14,8 @@ const (
 // the manager assigns segment placement, underlay addresses and state.
 type EnvironmentNetwork struct {
 	Name     string               `json:"name"`
+	Owner    string               `json:"owner,omitempty"`
+	Public   bool                 `json:"public,omitempty"`
 	Provider string               `json:"provider"`
 	Prefix   string               `json:"prefix"`
 	MTU      int                  `json:"mtu"`
@@ -49,6 +51,8 @@ type TopologySegment struct {
 // static IP allocations handed to environment members.
 type ClusterNetworkRecord struct {
 	Name         string               `json:"name"`
+	Owner        string               `json:"owner,omitempty"`
+	Public       bool                 `json:"public,omitempty"`
 	ID           string               `json:"id"`
 	Provider     string               `json:"provider"`
 	DHCP         bool                 `json:"dhcp"`

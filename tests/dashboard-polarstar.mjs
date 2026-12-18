@@ -1419,6 +1419,16 @@ try {
             $('#guest-diagnostics-modal [data-diag-log]').text().includes('boot log line')`);
         await evaluate("window.__diagObserver.disconnect()");
     }
+    await click("#guest-diagnostics-modal [data-diag-tab=ssh]");
+    await waitFor("$('#guest-diagnostics-modal [data-pane=ssh] [data-ssh-command]').val() === " +
+        "'ssh root@192.168.122.10'");
+    await check("guest diagnostics embeds read-only SSH access", `
+        $('#guest-diagnostics-modal [data-pane=ssh]').text().includes('192.168.122.10') &&
+        $('#guest-diagnostics-modal [data-pane=ssh] [data-ssh-command]').val() === 'ssh root@192.168.122.10' &&
+        $('#guest-diagnostics-modal [data-pane=ssh] [data-ssh-local]').prop('disabled') === false &&
+        $('#guest-diagnostics-modal [data-pane=ssh] [data-ssh-local]').attr('data-ssh-url') === 'ssh://root@192.168.122.10:22' &&
+        $('#guest-diagnostics-modal [data-pane=ssh] [data-ssh-web]').prop('disabled') === true &&
+        $('#guest-diagnostics-modal [data-pane=ssh] [data-ssh-addr-host], #guest-diagnostics-modal [data-pane=ssh] [data-ssh-add]').length === 0`);
     await click("#guest-diagnostics-modal [data-diag-close]");
     await waitFor("!$('#guest-diagnostics-modal').hasClass('show')");
     await evaluate("window.setInterval = window.__origSetInterval");

@@ -217,5 +217,7 @@ func (InstanceV1) ExportImage(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, status, code, err.Error())
 		return
 	}
+	_ = service.SERVICE.Images.SetOwner(image.Name, user.Name)
+	image.Owner = user.Name
 	writeJSON(w, http.StatusCreated, image)
 }

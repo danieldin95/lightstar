@@ -10,6 +10,8 @@ type DataStore struct {
 	UUID       string `json:"uuid"`
 	Id         string `json:"id"`
 	Name       string `json:"name"`
+	Owner      string `json:"owner,omitempty"`
+	Public     bool   `json:"public,omitempty"`
 	Type       string `json:"type"`
 	Format     string `json:"format"`
 	State      string `json:"state"`

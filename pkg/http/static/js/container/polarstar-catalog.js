@@ -272,6 +272,19 @@ export class Catalog extends Container {
                     const row = $(e.currentTarget).closest("tr");
                     this.openRemove(String(row.attr("data-node") || ""), String(row.attr("data-name") || ""));
                 });
+        $(this.id("#catalog-body"))
+            .off("click.polarstar", "[data-action=owner]")
+            .on("click.polarstar", "[data-action=owner]", (e) => {
+                const row = $(e.currentTarget).closest("tr");
+                const node = String(row.attr("data-node") || "");
+                const name = String(row.attr("data-name") || "");
+                const item = (this.items || []).find((v) => v && String(v.node) === node && String(v.name) === name) || {};
+                const owner = window.prompt(I18N.i("owner"), item.owner || "");
+                if (owner === null) return;
+                const publicValue = window.confirm("Make this resource public?");
+                this.api.setResourceOwner(this.tab === "templates" ? "template" : this.tab === "images" ? "image" : "secret",
+                    name, node, owner, publicValue, () => this.load(), (err) => Alert.danger(this.api.tasks, ClusterApi.reason(err)));
+            });
             $(this.id("#catalog-remove-cancel")).off("click.polarstar").on("click.polarstar", () => this.closeRemove());
             $(this.id("#catalog-remove-submit")).off("click.polarstar").on("click.polarstar", () => this.submitRemove());
             $(this.id("#catalog-remove-modal"))
@@ -1350,6 +1363,9 @@ export class Catalog extends Container {
         }
         items.push(`<button type="button" class="dropdown-item" data-action="distribute">
             <i class="bi bi-arrow-left-right" aria-hidden="true"></i>${escapeHtml(I18N.i("distribute"))}
+        </button>`);
+        items.push(`<button type="button" class="dropdown-item" data-action="owner">
+            <i class="bi bi-person-badge" aria-hidden="true"></i>${escapeHtml(I18N.i("set owner"))}
         </button>`);
         items.push(`<button type="button" class="dropdown-item text-danger" data-action="delete">
             <i class="bi bi-trash" aria-hidden="true"></i>${escapeHtml(I18N.i("delete"))}
@@ -2468,27 +2484,27 @@ export class Catalog extends Container {
     baseColumns() {
         switch (this.tab) {
         case "images":
-            return ["node", "name", "arch", "datastore", "file", "format", "size"];
+            return ["node", "name", "owner", "arch", "datastore", "file", "format", "size"];
         case "secrets":
-            return ["node", "name", "type", "fingerprint", "created"];
+            return ["node", "name", "owner", "type", "fingerprint", "created"];
         case "tasks":
             return ["node", "id", "op", "target", "state", "progress", "created at"];
         default:
-            return ["node", "name", "image", "arch", "version", "cpu", "memory", "protected"];
+            return ["node", "name", "owner", "image", "arch", "version", "cpu", "memory", "protected"];
         }
     }
 
     row(item) {
         switch (this.tab) {
         case "images":
-            return [item.node, item.name, item.arch || "—", item.datastore, item.file, item.format, this.bytes(item.size)];
+            return [item.node, item.name, `${item.owner || "—"}${item.public ? " · public" : ""}`, item.arch || "—", item.datastore, item.file, item.format, this.bytes(item.size)];
         case "secrets":
-            return [item.node, item.name, item.type, item.fingerprint, this.timestamp(item.createdAt)];
+            return [item.node, item.name, `${item.owner || "—"}${item.public ? " · public" : ""}`, item.type, item.fingerprint, this.timestamp(item.createdAt)];
         case "tasks":
             return [item.node, item.id, item.op, item.target, item.state,
                 `${Number(item.progress) || 0}%`, this.timestamp(item.createdAt)];
         default:
-            return [item.node, item.name, item.image, item.arch || "—", item.version,
+            return [item.node, item.name, `${item.owner || "—"}${item.public ? " · public" : ""}`, item.image, item.arch || "—", item.version,
                 item.defaultCpu == null ? "—" : item.defaultCpu,
                 item.defaultMem == null ? "—" : `${item.defaultMem} MiB`,
                 item.protected ? I18N.i("yes") : I18N.i("no")];

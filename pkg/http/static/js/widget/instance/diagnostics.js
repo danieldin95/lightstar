@@ -5,6 +5,7 @@ import {hideModal} from "../../lib/modal.js";
 import {BundleApi, EnvironmentFactsApi, GuestFactsApi} from "../../api/automationapi.js";
 import {formatTime} from "../../lib/time.js";
 import {ansiToHtml} from "../../lib/ansilog.js";
+import {markdownToHtml} from "../../lib/markdown.js";
 
 const LOG_DOWNLOAD_BYTES = 4 * 1024 * 1024;
 // The logs tab follows a running bootstrap/project; reload the log index and
@@ -52,6 +53,11 @@ export class DiagnosticsWid extends Widget {
         // and bundles through its node proxy instead of the local /api/v1.
         this.factsFactory = typeof props.factsFactory === "function" ? props.factsFactory : null;
         this.bundleFactory = typeof props.bundleFactory === "function" ? props.bundleFactory : null;
+        // Optional SSH access pane; hosts pass a factory that returns an
+        // SshInfoWid-compatible widget ({refresh(), destroy()}).
+        this.sshFactory = typeof props.sshFactory === "function" ? props.sshFactory : null;
+        this.sshWidget = null;
+        this.sshKey = "";
         this.active = false;
         this.tab = "verdict";
         this.logs = [];
@@ -122,6 +128,7 @@ export class DiagnosticsWid extends Widget {
                     <button type="button" class="diag-tab" data-diag-tab="logs" role="tab">${I18N.i("logs")}</button>
                     <button type="button" class="diag-tab" data-diag-tab="drift" role="tab">${I18N.i("drift")}</button>
                     <button type="button" class="diag-tab" data-diag-tab="bundles" role="tab">${I18N.i("evidence bundles")}</button>
+                    ${this.sshFactory ? `<button type="button" class="diag-tab" data-diag-tab="ssh" role="tab">${I18N.i("ssh access")}</button>` : ""}
                 </div>
                 <div data-pane="verdict" role="tabpanel">
                     <div class="diag-loading">${I18N.i("loading")}…</div>
@@ -135,6 +142,9 @@ export class DiagnosticsWid extends Widget {
                 <div data-pane="bundles" class="d-none" role="tabpanel">
                     <div class="diag-loading">${I18N.i("loading")}…</div>
                 </div>
+                ${this.sshFactory ? `<div data-pane="ssh" class="d-none" role="tabpanel">
+                    <div class="diag-loading">${I18N.i("loading")}…</div>
+                </div>` : ""}
             </div>
             <div class="modal-footer">
                 <span class="small text-muted mr-auto" data-diag-status aria-live="polite"></span>
@@ -207,7 +217,16 @@ export class DiagnosticsWid extends Widget {
         this.stopDeleteTimer();
     }
 
+    destroySSH() {
+        if (this.sshWidget && typeof this.sshWidget.destroy === "function") {
+            this.sshWidget.destroy();
+        }
+        this.sshWidget = null;
+        this.sshKey = "";
+    }
+
     reset() {
+        this.destroySSH();
         this.logs = [];
         this.logIndexSignature = "";
         this.bundles = [];
@@ -222,6 +241,9 @@ export class DiagnosticsWid extends Widget {
         this.pane("logs").html(`<div class="diag-loading">${I18N.i("loading")}…</div>`);
         this.pane("drift").html(`<div class="diag-loading">${I18N.i("loading")}…</div>`);
         this.pane("bundles").html(`<div class="diag-loading">${I18N.i("loading")}…</div>`);
+        if (this.sshFactory) {
+            this.pane("ssh").html(`<div class="diag-loading">${I18N.i("loading")}…</div>`);
+        }
         this.status("");
         this.showTab("verdict");
     }
@@ -239,6 +261,28 @@ export class DiagnosticsWid extends Widget {
         if (this.tab === "logs" && this.logScrollPending) {
             this.scrollLog();
         }
+        if (this.tab === "ssh") {
+            this.ensureSSH(true);
+        }
+    }
+
+    ensureSSH(refresh) {
+        if (!this.sshFactory) {
+            return;
+        }
+        const key = `${this.environment}\u0000${this.uuid}`;
+        if (!this.sshWidget || this.sshKey !== key) {
+            this.destroySSH();
+            this.sshKey = key;
+            const selector = `${this.id} [data-pane="ssh"]`;
+            this.sshWidget = this.sshFactory(selector, {
+                uuid: this.uuid, name: this.name, environment: this.environment,
+            });
+            refresh = true;
+        }
+        if (refresh && this.sshWidget && typeof this.sshWidget.refresh === "function") {
+            this.sshWidget.refresh();
+        }
     }
 
     status(text) {
@@ -253,6 +297,9 @@ export class DiagnosticsWid extends Widget {
         this.loadLogs(silent);
         this.loadDrift();
         this.loadBundles();
+        if (this.tab === "ssh") {
+            this.ensureSSH(true);
+        }
     }
 
     // ------------------------------------------------------------- verdict ---
@@ -531,7 +578,7 @@ export class DiagnosticsWid extends Widget {
         pane.html(`
             <div data-logs-notes>${notesHTML}</div>
             <div data-logs-table>${table}</div>
-            <pre class="bootstrap-log diag-log mb-0" data-diag-log></pre>`);
+            <div class="bootstrap-log diag-log mb-0" data-diag-log></div>`);
         // The transcript node was just replaced; force the next viewLog to
         // render even when the selected log's text has not changed.
         this.selectedLogText = "";
@@ -557,7 +604,7 @@ export class DiagnosticsWid extends Widget {
             // The placeholder replaces the transcript, so a reply with the same
             // text must still be rendered.
             this.selectedLogText = "";
-            out.text(`${I18N.i("loading")}…`);
+            out.removeClass("diag-markdown").text(`${I18N.i("loading")}…`);
         }
         this.guestFacts().log(this.uuid, name, LOG_DOWNLOAD_BYTES, (text) => {
             if (!this.active || this.selectedLog !== name) {
@@ -568,12 +615,17 @@ export class DiagnosticsWid extends Widget {
             if (this.selectedLogText !== next) {
                 this.selectedLogText = next;
                 if (raw) {
-                    // Transcripts are serial console output; run the terminal
-                    // escape sequences through the renderer instead of showing
-                    // them as raw text.
-                    out.html(ansiToHtml(raw));
+                    if (name === "ai-report") {
+                        // The AI review is Markdown, not a terminal transcript.
+                        out.addClass("diag-markdown").html(markdownToHtml(raw));
+                    } else {
+                        // Transcripts are serial console output; run the terminal
+                        // escape sequences through the renderer instead of showing
+                        // them as raw text.
+                        out.removeClass("diag-markdown").html(ansiToHtml(raw));
+                    }
                 } else {
-                    out.text(next);
+                    out.removeClass("diag-markdown").text(next);
                 }
                 if (!silent || atBottom) {
                     this.scrollLog();

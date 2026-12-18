@@ -7,13 +7,28 @@ import {SshInfoApi, PortMapApi} from "../../api/automationapi.js";
 const escapeHtml = (value) => $("<div>").text(value == null ? "" : String(value)).html();
 const shellQuote = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'";
 
-// SSH access modal for one guest: readiness, ssh command, WebSSH terminal and
-// userspace port mappings.
+// SSH access widget for one guest: readiness, ssh command, WebSSH terminal,
+// local ssh launcher and (on a node) userspace port mappings. It can run as a
+// modal or embedded in another dialog such as Diagnostics.
 export class SshInfoWid extends Widget {
     constructor(props) {
         super(props);
         this.uuid = props.uuid;
         this.info = null;
+        this.api = props.api || new SshInfoApi();
+        this.portmapApi = props.portmapApi || new PortMapApi();
+        // Host-provided read-only sources (PolarStar) hide the node-local
+        // address and port-map editors.
+        this.editable = props.editable !== false;
+        this.embedded = props.embedded === true;
+        this.alive = true;
+        this.seq = 0;
+
+        if (this.embedded) {
+            this.view = $(this.id);
+            this.view.html(`<div data-body></div>`);
+            return;
+        }
 
         const modal = $(this.id);
         this.view = $(this.template());
@@ -29,13 +44,29 @@ export class SshInfoWid extends Widget {
             .on("click.ssh", "[data-ssh-cancel]", () => hideModal(modal));
     }
 
+    destroy() {
+        this.alive = false;
+        this.seq += 1;
+    }
+
     refresh() {
+        const seq = ++this.seq;
+        if (!this.uuid) {
+            this.body().html(`<div class="text-muted">${I18N.i("no guest for environment")}</div>`);
+            return;
+        }
         this.body().html(`<div class="text-muted">${I18N.i("loading")}...</div>`);
-        new SshInfoApi().get(this.uuid, (info) => {
-            this.info = info;
-            this.renderInfo(info);
+        this.api.get(this.uuid, (info) => {
+            if (!this.alive || seq !== this.seq) {
+                return;
+            }
+            this.info = info || {};
+            this.renderInfo(this.info);
         }, (e, reason) => {
-            this.body().html(`<div class="alert alert-danger">${reason || I18N.i("load ssh info failed")}</div>`);
+            if (!this.alive || seq !== this.seq) {
+                return;
+            }
+            this.body().html(`<div class="alert alert-danger mb-0">${escapeHtml(reason || I18N.i("load ssh info failed"))}</div>`);
         });
     }
 
@@ -47,20 +78,22 @@ export class SshInfoWid extends Widget {
         const ready = info.ready
             ? `<span class="badge badge-success">${I18N.i("ssh ready")}</span>`
             : `<span class="badge badge-secondary">${I18N.i("ssh not ready")}</span>`;
-        const ipLine = info.ip
-            ? `<span class="ml-3">${I18N.i("ip")}: <code>${info.ip}</code></span>`
+        const address = info.ip || info.host || "";
+        const ipLine = address
+            ? `<span class="ml-3">${I18N.i(info.ip ? "ip" : "host")}: <code>${escapeHtml(address)}</code></span>`
             : `<span class="ml-3 text-muted">${I18N.i("guest has no ip")}</span>`;
-        const command = info.command || info.directCommand || "";
+        const command = info.command || info.directCommand || this.sshCommand(info);
+        const localURL = this.sshURL(info);
         let mappingRows = "";
         const mappings = info.portmaps || [];
         for (const item of mappings) {
             mappingRows += `
             <tr>
-                <td><code>${item.host || "127.0.0.1"}:${item.hostPort}</code></td>
-                <td>${item.guestPort}</td>
-                <td><code>${item.url || ""}</code></td>
+                <td><code>${escapeHtml(item.host || "127.0.0.1")}:${escapeHtml(item.hostPort)}</code></td>
+                <td>${escapeHtml(item.guestPort)}</td>
+                <td><code>${escapeHtml(item.url || "")}</code></td>
                 <td class="text-right">
-                    <button type="button" class="btn btn-outline-danger btn-sm" data-remove="${item.id}"
+                    <button type="button" class="btn btn-outline-danger btn-sm" data-remove="${escapeHtml(item.id)}"
                             title="${I18N.i("delete")}"><i class="bi bi-trash" aria-hidden="true"></i></button>
                 </td>
             </tr>`;
@@ -73,76 +106,54 @@ export class SshInfoWid extends Widget {
         const knownHostsBlock = knownHosts === "" ? "" : `
             <div class="form-group mb-2">
                 <label class="col-form-label-sm">known_hosts</label>
-                <textarea id="sshKnownHosts" class="form-control form-control-sm" rows="3"
+                <textarea data-ssh-known-hosts class="form-control form-control-sm" rows="3"
                           readonly>${escapeHtml(knownHosts)}</textarea>
                 <div class="mt-1 d-flex flex-wrap">
-                    <button id="sshKnownHostsCopy" type="button" class="btn btn-outline-info btn-sm mr-2">
+                    <button data-ssh-known-copy type="button" class="btn btn-outline-info btn-sm mr-2">
                         <i class="bi bi-clipboard" aria-hidden="true"></i>${I18N.i("copy")}
                     </button>
-                    ${fixCommand === "" ? "" : `<button id="sshHostKeyFix" type="button"
+                    ${fixCommand === "" ? "" : `<button data-ssh-hostkey-fix type="button"
                             class="btn btn-outline-warning btn-sm">
                         <i class="bi bi-shield-exclamation" aria-hidden="true"></i>${I18N.i("copy host key fix")}
                     </button>`}
                 </div>
-                ${fixCommand === "" ? "" : `<pre id="sshHostKeyFixCommand"
+                ${fixCommand === "" ? "" : `<pre data-ssh-hostkey-fix-command
                         class="mt-2 mb-0 small text-muted">${escapeHtml(fixCommand)}</pre>`}
                 <small class="form-text text-muted">${I18N.i("known hosts hint")}</small>
             </div>`;
         const bindOptions = this.bindOptions(info);
-        this.body().html(`
-            <div class="card-body-hdl mb-2">
-                <span class="font-weight-bold">${info.name}</span>
-                <span class="ml-2">${ready}</span>
-                <span class="ml-2 text-muted">${info.state || ""}</span>
-                ${ipLine}
-                <span class="ml-3">${I18N.i("initial user")}: <b>${info.user || "ubuntu"}</b></span>
-            </div>
-            <div class="form-group mb-2">
-                <label class="col-form-label-sm">${I18N.i("ssh command")}</label>
-                <div class="input-group input-group-sm">
-                    <input id="sshCommand" type="text" class="form-control" readonly value="${command}">
-                    <div class="input-group-append">
-                        <button id="sshCopy" type="button" class="btn btn-outline-info">
-                            <i class="bi bi-clipboard" aria-hidden="true"></i>${I18N.i("copy")}
-                        </button>
-                        <button id="sshOpen" type="button" class="btn btn-outline-dark" ${info.webssh ? "" : "disabled"}>
-                            <i class="bi bi-terminal" aria-hidden="true"></i>${I18N.i("open webssh")}
-                        </button>
-                    </div>
-                </div>
-                ${info.configSnippet ? `<pre class="mt-2 mb-0 small text-muted">${info.configSnippet}</pre>` : ""}
-            </div>
-            ${knownHostsBlock}
+        const addressBlock = this.editable ? `
             <div class="form-group mb-2">
                 <label class="col-form-label-sm">
                     ${I18N.i("ssh address")}
                     ${info.manual ? `<span class="badge badge-info">${I18N.i("manual")}</span>` : ""}
                 </label>
                 <div class="input-group input-group-sm">
-                    <input id="sshAddrHost" type="text" class="form-control" placeholder="192.168.1.10"
-                           value="${(info.address && info.address.host) || info.ip || ""}">
-                    <input id="sshAddrPort" type="number" min="1" max="65535" class="form-control"
-                           style="max-width:96px" value="${(info.address && info.address.port) || info.port || 22}">
-                    <input id="sshAddrUser" type="text" class="form-control" style="max-width:130px"
-                           placeholder="${I18N.i("user")}" value="${(info.address && info.address.user) || info.user || ""}">
+                    <input data-ssh-addr-host type="text" class="form-control" placeholder="192.168.1.10"
+                           value="${escapeHtml((info.address && info.address.host) || info.ip || "")}">
+                    <input data-ssh-addr-port type="number" min="1" max="65535" class="form-control"
+                           style="max-width:96px" value="${escapeHtml((info.address && info.address.port) || info.port || 22)}">
+                    <input data-ssh-addr-user type="text" class="form-control" style="max-width:130px"
+                           placeholder="${I18N.i("user")}" value="${escapeHtml((info.address && info.address.user) || info.user || "")}">
                     <div class="input-group-append">
-                        <button id="sshAddrSave" type="button" class="btn btn-outline-info">${I18N.i("set address")}</button>
-                        ${info.manual ? `<button id="sshAddrClear" type="button" class="btn btn-outline-danger">${I18N.i("clear address")}</button>` : ""}
+                        <button data-ssh-addr-save type="button" class="btn btn-outline-info">${I18N.i("set address")}</button>
+                        ${info.manual ? `<button data-ssh-addr-clear type="button" class="btn btn-outline-danger">${I18N.i("clear address")}</button>` : ""}
                     </div>
                 </div>
                 <small class="form-text text-muted">${I18N.i("ssh address hint")}</small>
-            </div>
+            </div>` : "";
+        const portMapBlock = this.editable ? `
             <div class="form-group mb-1">
                 <label class="col-form-label-sm">${I18N.i("port mappings")}</label>
                 <div class="input-group input-group-sm mb-2">
-                    <select id="sshBind" class="form-control" style="max-width:230px"
+                    <select data-ssh-bind class="form-control" style="max-width:230px"
                             aria-label="${I18N.i("bind address")}">
                         ${bindOptions}
                     </select>
-                    <input id="sshGuestPort" type="number" min="1" max="65535" class="form-control"
+                    <input data-ssh-guest-port type="number" min="1" max="65535" class="form-control"
                            value="22" placeholder="${I18N.i("guest port")}">
                     <div class="input-group-append">
-                        <button id="sshAdd" type="button" class="btn btn-outline-info">
+                        <button data-ssh-add type="button" class="btn btn-outline-info">
                             <i class="bi bi-plus-lg" aria-hidden="true"></i>${I18N.i("add port mapping")}
                         </button>
                     </div>
@@ -159,28 +170,104 @@ export class SshInfoWid extends Widget {
                         <tbody data-mappings>${mappingRows}</tbody>
                     </table>
                 </div>
-            </div>`);
-        this.view.find("#sshCopy").off("click").on("click", () => this.copy());
-        this.view.find("#sshKnownHostsCopy").off("click").on("click", () => this.copyText(knownHosts));
-        this.view.find("#sshHostKeyFix").off("click").on("click", () => this.copyText(fixCommand));
-        this.view.find("#sshOpen").off("click").on("click", () => this.openTerminal());
-        this.view.find("#sshAddrSave").off("click").on("click", () => this.setAddress());
-        this.view.find("#sshAddrClear").off("click").on("click", () => this.clearAddress());
-        this.view.find("#sshAdd").off("click").on("click", () => this.addMapping());
+            </div>` : "";
+        this.body().html(`
+            <div class="card-body-hdl mb-2">
+                <span class="font-weight-bold">${escapeHtml(info.name || "")}</span>
+                <span class="ml-2">${ready}</span>
+                <span class="ml-2 text-muted">${escapeHtml(info.state || "")}</span>
+                ${ipLine}
+                <span class="ml-3">${I18N.i("initial user")}: <b>${escapeHtml(info.user || "ubuntu")}</b></span>
+            </div>
+            <div class="form-group mb-2">
+                <label class="col-form-label-sm">${I18N.i("ssh command")}</label>
+                <div class="input-group input-group-sm">
+                    <input data-ssh-command type="text" class="form-control" readonly value="${escapeHtml(command)}">
+                    <div class="input-group-append">
+                        <button data-ssh-copy type="button" class="btn btn-outline-info">
+                            <i class="bi bi-clipboard" aria-hidden="true"></i>${I18N.i("copy")}
+                        </button>
+                        <button data-ssh-local type="button" class="btn btn-outline-dark"
+                                data-ssh-url="${escapeHtml(localURL)}" ${localURL === "" ? "disabled" : ""}>
+                            <i class="bi bi-terminal" aria-hidden="true"></i>${I18N.i("open local ssh")}
+                        </button>
+                        <button data-ssh-web type="button" class="btn btn-outline-dark" ${info.webssh ? "" : "disabled"}>
+                            <i class="bi bi-window-stack" aria-hidden="true"></i>${I18N.i("open webssh")}
+                        </button>
+                    </div>
+                </div>
+                ${info.configSnippet ? `<pre class="mt-2 mb-0 small text-muted">${escapeHtml(info.configSnippet)}</pre>` : ""}
+            </div>
+            ${knownHostsBlock}
+            ${addressBlock}
+            ${portMapBlock}`);
+        this.view.find("[data-ssh-copy]").off("click").on("click", () => this.copy());
+        this.view.find("[data-ssh-known-copy]").off("click").on("click", () => this.copyText(knownHosts));
+        this.view.find("[data-ssh-hostkey-fix]").off("click").on("click", () => this.copyText(fixCommand));
+        this.view.find("[data-ssh-web]").off("click").on("click", () => this.openTerminal());
+        this.view.find("[data-ssh-local]").off("click").on("click", () => this.openLocalSSH(localURL));
+        this.view.find("[data-ssh-addr-save]").off("click").on("click", () => this.setAddress());
+        this.view.find("[data-ssh-addr-clear]").off("click").on("click", () => this.clearAddress());
+        this.view.find("[data-ssh-add]").off("click").on("click", () => this.addMapping());
         this.view.find("[data-remove]").off("click").on("click", (e) => {
             this.removeMapping($(e.currentTarget).attr("data-remove"));
         });
     }
 
+    sshTarget(info) {
+        info = info || {};
+        return {
+            host: String(info.host || info.ip || "").trim(),
+            port: Number(info.port) > 0 ? Number(info.port) : 22,
+            user: String(info.user || "").trim(),
+        };
+    }
+
+    // sshCommand is the fallback for a bundle that carries only coordinates.
+    sshCommand(info) {
+        const target = this.sshTarget(info);
+        if (!target.host) {
+            return "";
+        }
+        const host = target.host.includes(":") ? `[${target.host}]` : target.host;
+        const user = target.user ? `${target.user}@` : "";
+        const port = target.port === 22 ? "" : `-p ${target.port} `;
+        return `ssh ${port}${user}${host}`;
+    }
+
+    // sshURL builds the ssh:// URL handed to the local ssh client.
+    sshURL(info) {
+        const target = this.sshTarget(info);
+        if (!target.host) {
+            return "";
+        }
+        const host = target.host.includes(":")
+            ? `[${target.host.replace(/^\[|\]$/g, "")}]` : target.host;
+        const user = target.user ? `${encodeURIComponent(target.user)}@` : "";
+        return `ssh://${user}${host}:${target.port}`;
+    }
+
+    openLocalSSH(url) {
+        if (!url) {
+            return;
+        }
+        const link = document.createElement("a");
+        link.href = url;
+        link.rel = "noopener";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    }
+
     setAddress() {
-        const host = (this.view.find("#sshAddrHost").val() || "").trim();
-        const port = parseInt(this.view.find("#sshAddrPort").val(), 10) || 22;
-        const user = (this.view.find("#sshAddrUser").val() || "").trim();
+        const host = (this.view.find("[data-ssh-addr-host]").val() || "").trim();
+        const port = parseInt(this.view.find("[data-ssh-addr-port]").val(), 10) || 22;
+        const user = (this.view.find("[data-ssh-addr-user]").val() || "").trim();
         if (!host) {
             Toast.show("warning", I18N.i("invalid host"));
             return;
         }
-        new SshInfoApi().setAddress(this.uuid, {host: host, port: port, user: user}, (info) => {
+        this.api.setAddress(this.uuid, {host: host, port: port, user: user}, (info) => {
             this.info = info;
             this.renderInfo(info);
             Toast.show("success", I18N.i("ssh address saved"));
@@ -188,7 +275,7 @@ export class SshInfoWid extends Widget {
     }
 
     clearAddress() {
-        new SshInfoApi().clearAddress(this.uuid, (info) => {
+        this.api.clearAddress(this.uuid, (info) => {
             this.info = info;
             this.renderInfo(info);
             Toast.show("success", I18N.i("ssh address cleared"));
@@ -196,7 +283,7 @@ export class SshInfoWid extends Widget {
     }
 
     copy() {
-        const input = this.view.find("#sshCommand")[0];
+        const input = this.view.find("[data-ssh-command]")[0];
         if (!input) {
             return;
         }
@@ -281,20 +368,20 @@ export class SshInfoWid extends Widget {
     }
 
     addMapping() {
-        const port = parseInt(this.view.find("#sshGuestPort").val(), 10);
+        const port = parseInt(this.view.find("[data-ssh-guest-port]").val(), 10);
         if (!port || port < 1 || port > 65535) {
             Toast.show("warning", I18N.i("invalid guest port"));
             return;
         }
-        const bind = (this.view.find("#sshBind").val() || "").trim();
-        new PortMapApi().add(this.uuid, {guestPort: port, protocol: "tcp", bind: bind}, () => {
+        const bind = (this.view.find("[data-ssh-bind]").val() || "").trim();
+        this.portmapApi.add(this.uuid, {guestPort: port, protocol: "tcp", bind: bind}, () => {
             Toast.show("success", I18N.i("port mapping created"));
             this.refresh();
         }, (e, reason) => Toast.show("warning", reason));
     }
 
     removeMapping(id) {
-        new PortMapApi().remove(this.uuid, id, () => {
+        this.portmapApi.remove(this.uuid, id, () => {
             Toast.show("success", I18N.i("port mapping removed"));
             this.refresh();
         }, (e, reason) => Toast.show("warning", reason));

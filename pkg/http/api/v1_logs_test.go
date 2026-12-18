@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -114,5 +115,64 @@ func TestV1LogsWithoutConsole(t *testing.T) {
 	router.ServeHTTP(w, basicRequest("GET", "http://lightstar/api/v1/instance/uuid-1/logs/console", "admin", password, ""))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("console download without capture = %d", w.Code)
+	}
+}
+
+func TestV1LogsAIReport(t *testing.T) {
+	password := automationFixture(t)
+	withConsoleLog(t, consoleTranscript("clone", "done", 0, "cloning acme/app"))
+	stubConsoleMeta(t, 123, "digest-console")
+	report := "# AI report\n\nAGREE\n"
+	oldRead := readGuestAIReport
+	t.Cleanup(func() { readGuestAIReport = oldRead })
+	readGuestAIReport = func(*compute.Domain) (string, error) { return report, nil }
+	router := v1Router()
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("GET", "http://lightstar/api/v1/instance/uuid-1/logs", "admin", password, ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("logs = %d: %s", w.Code, w.Body.String())
+	}
+	var payload logListView
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	var ref *logRef
+	for i := range payload.Items {
+		if payload.Items[i].Name == "ai-report" {
+			ref = &payload.Items[i]
+		}
+	}
+	if ref == nil || ref.Kind != "ai-report" ||
+		ref.URL != "/api/v1/instance/uuid-uuid-1/logs/ai-report" ||
+		ref.Size != int64(len(report)) || ref.SHA256 == "" {
+		t.Fatalf("ai-report ref = %+v (items %+v)", ref, payload.Items)
+	}
+
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("GET", "http://lightstar/api/v1/instance/uuid-1/logs/ai-report", "admin", password, ""))
+	if w.Code != http.StatusOK || w.Body.String() != report {
+		t.Fatalf("ai-report download = %d: %s", w.Code, w.Body.String())
+	}
+	sum := sha256.Sum256([]byte(report))
+	if got := w.Header().Get("X-LightStar-SHA256"); got != hex.EncodeToString(sum[:]) {
+		t.Fatalf("ai-report digest = %q", got)
+	}
+	if w.Header().Get("Content-Type") != "text/markdown; charset=utf-8" ||
+		w.Header().Get("Content-Disposition") != `attachment; filename="ai-report.md"` {
+		t.Fatalf("ai-report headers = %v", w.Header())
+	}
+
+	readGuestAIReport = func(*compute.Domain) (string, error) { return "", errAIReportMissing }
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("GET", "http://lightstar/api/v1/instance/uuid-1/logs/ai-report", "admin", password, ""))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("missing ai-report = %d: %s", w.Code, w.Body.String())
+	}
+	readGuestAIReport = func(*compute.Domain) (string, error) { return "", errors.New("guest-exec is disabled") }
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, basicRequest("GET", "http://lightstar/api/v1/instance/uuid-1/logs/ai-report", "admin", password, ""))
+	if w.Code != http.StatusConflict {
+		t.Fatalf("unavailable ai-report = %d: %s", w.Code, w.Body.String())
 	}
 }

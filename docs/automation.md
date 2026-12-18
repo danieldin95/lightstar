@@ -206,15 +206,17 @@ API Key/服务器地址/模型/思考模式留空时使用后端的默认值；�
 
 文件权限均为 0600。bootstrap 只安装默认提供方的文件；切换提供方或清除认证时清理本功能
 写入的旧 `auth.json`（`.lightstar-auth.managed` 标记）、`config.toml` 和 `models.json`，
-用户自行创建且无标记的文件不受影响。节点本地环境读取节点 catalog；PolarStar 托管环境
+用户自行创建且无标记的文件不受影响。生成的 `config.toml` 同时写入
+`[projects."<项目检出路径>"]` 与 `trust_level = "trusted"`，使 Codex 信任项目仓库目录。节点本地环境读取节点 catalog；PolarStar 托管环境
 读取管理面 catalog，并在创建节点环境时把三个提供方的凭据/设置与默认项一起随请求下发，
 管理面未配置时回退到节点 catalog。
 
 默认 postCreate 在 `case` 阶段结束、`post` 收尾执行后，会用 `codex exec` 复核引导和
 测试日志，并把 Markdown 报告写到项目仓库的 `.star/ai-report.md`。默认认证为 Codex（API Key/auth.json）、DeepSeek 或 codex-lb 时，Codex 自动使用对应配置的模型和思考模式。Codex 以最高权限
-运行（`--dangerously-bypass-approvals-and-sandbox`），但 prompt 限定它只分析、核对和
-验证测试结论，不得修改源码、测试、日志或产物；报告给出 `AGREE`/`DISAGREE`/
-`UNCONFIRMED` 并引用证据。分析只在测试结束后启动，失败只告警，不改变 `RESULT` 和
+运行（`--dangerously-bypass-approvals-and-sandbox`），但 prompt 限定它只验证测试结论和
+分析失败原因，不得修改源码、测试、日志或产物；报告给出 `AGREE`/`DISAGREE`/
+`UNCONFIRMED` 并引用证据，测试失败时必须先列出具体的失败 case/测试名称清单，再逐个
+case 说明直接原因、根因判断和排查/修复建议。分析只在测试结束后启动，失败只告警，不改变 `RESULT` 和
 退出码；`prepare`/`build` 失败时不会分析。`LIGHTSTAR_ANALYZE=0` 可关闭，超时由
 `LIGHTSTAR_TIMEOUT_AI` 控制（默认 1800 秒），完整输出在 `$HOME/star-ai.log`。
 

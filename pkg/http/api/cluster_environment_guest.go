@@ -126,7 +126,7 @@ func scopedGuestTarget(w http.ResponseWriter, r *http.Request, user schema.User,
 		return target.node, target, true
 	}
 	node, ok := clusterTargetNode(w, r, nodeName)
-	if !ok || (r.Method == http.MethodGet && !clusterGuestReadable(w, r, node, id)) {
+	if !ok || !clusterGuestReadable(w, r, node, id) {
 		return schema.ClusterNode{}, nil, false
 	}
 	return node, nil, true

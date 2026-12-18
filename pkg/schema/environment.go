@@ -6,6 +6,8 @@ package schema
 type Secret struct {
 	Id          string `json:"id"`
 	Name        string `json:"name"`
+	Owner       string `json:"owner,omitempty"`
+	Public      bool   `json:"public,omitempty"`
 	Type        string `json:"type"` // ssh_deploy_key | ssh_public_key
 	PublicKey   string `json:"publicKey"`
 	Fingerprint string `json:"fingerprint"`
@@ -72,6 +74,7 @@ type Environment struct {
 	// uses it instead of re-deriving it from a template that may have changed.
 	LoginUser    string `json:"loginUser,omitempty"`
 	Owner        string `json:"owner,omitempty"`
+	Public       bool   `json:"public,omitempty"`
 	Instance     string `json:"instance,omitempty"`     // guest UUID
 	InstanceName string `json:"instanceName,omitempty"` // guest name
 	CreatedAt    string `json:"createdAt,omitempty"`

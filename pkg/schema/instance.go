@@ -102,6 +102,7 @@ type Instance struct {
 	// Automation metadata stored in instances.json, not in the domain XML.
 	Labels    map[string]string `json:"labels,omitempty"`
 	Owner     string            `json:"owner,omitempty"`
+	Public    bool              `json:"public,omitempty"`
 	CreatedAt string            `json:"createdAt,omitempty"`
 	// Lifecycle is LifecycleEphemeral (default) or LifecyclePersistent; see
 	// NormalizeLifecycle. It is not part of the domain XML.

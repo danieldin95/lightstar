@@ -407,7 +407,7 @@ show the git project, deploy key, SSH keys, post-create commands, resources,
 owner and a link to the guest, plus **View bootstrap log**, **Diagnostics** and
 **Clone environment** for the clone and
 post-create transcript captured inside the guest and **Diagnostics** for the
-environment verdict, logs, drift and evidence bundles; deploy keys show type,
+environment verdict, logs, drift, evidence bundles and SSH access; deploy keys show type,
 fingerprint and public
 key with copy/download; tasks show progress, failure reason and created
 instances. Selecting a row
@@ -473,7 +473,8 @@ and retains the last successful data on a request failure, with an inline
 error and a refresh button for retrying. Polling stops after leaving the page
 and pauses while the browser tab is hidden.
 
-The guest detail page has an **SSH access** button. It shows readiness, the
+The guest detail page has an **SSH access** button, and the same SSH access is
+also available as a **Diagnostics** tab. It shows readiness, the
 suggested login user, the `ssh` command and `~/.ssh/config` snippet, the
 guest's current `known_hosts` entries (host mode is `[host]:port` when the
 endpoint port is not 22), an **Open WebSSH** link (shyy runs a full SSH client
@@ -500,7 +501,7 @@ and guests created before console capture was enabled answer
 `409 console_log_unavailable`. Only the guest owner or an administrator can read
 it.
 
-The **Diagnostics** action opens the environment-facts dialog with four tabs:
+The **Diagnostics** action opens the environment-facts dialog with five tabs:
 
 - **Verdict**: the environment-side `errorClass`, stage, exit code, `envSide`
   and `suggestedAction`, plus evidence references and the capture time. A guest
@@ -521,13 +522,25 @@ The **Diagnostics** action opens the environment-facts dialog with four tabs:
   While the Logs tab is open, its index and the selected transcript refresh
   every 10 seconds so a running bootstrap stays visible. The desktop dialog
   reserves a taller frame for the Logs tab, and the transcript textarea has no
-  extra bottom margin.
+  extra bottom margin. When the project checkout contains `.star/ai-report.md`
+  (the AI review written by the default postCreate runner), the index also
+  lists `ai-report` so it can be viewed and downloaded as `ai-report.md`. The
+  viewer renders it as Markdown (headings, lists, tables, code blocks, emphasis
+  and links); raw HTML is escaped, only http(s)/mailto links are clickable, and
+  links to guest-local paths are shown as text with a tooltip. It is read
+  through the guest agent's `guest-exec`; the entry is unavailable when
+  `guest-exec` is disabled.
 - **Drift**: the structured difference between the persistent and live domain,
   including disks, NICs and channels, plus checks for the guest agent, console
   log and cloud-init seed.
 - **Evidence bundles**: capture a bundle (snapshot + redacted XML + logs +
   diagnostics + readiness facts), expand it to download entries with their
   SHA-256, and delete it with a two-click confirmation.
+- **SSH access**: the same readiness, `ssh` command, `known_hosts`, **Open local
+  SSH** and **Open WebSSH** controls are embedded in the diagnostics dialog. On
+  the node Dashboard it also keeps the SSH address and user-space port-mapping
+  editors; in the PolarStar manager it is read-only and hides those node-local
+  editors.
 
 The guest detail page also offers **Export Image** (requires `instance:rw` and
 `image:rw`). The dialog asks for the image name, datastore, file, disk device

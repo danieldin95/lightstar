@@ -2,9 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -105,5 +107,66 @@ func TestClusterEnvironmentCreatePassesCatalogAuth(t *testing.T) {
 		received.CatalogAuth.CodexLBModel != "gpt-6.2-sol" ||
 		received.CatalogAuth.CodexLBReasoningEffort != "max" {
 		t.Fatalf("catalog auth = %+v", received.CatalogAuth)
+	}
+}
+
+func TestProxyRerunCatalogAuthInjectsManagerCredentials(t *testing.T) {
+	catalogAuthAPIFixture(t)
+	if err := service.SERVICE.CatalogAuths.SetDeepSeekConfig("sk-rerun-deepseek", service.CatalogAuthOptions{
+		BaseURL: "https://ds.example/v1", Model: "deepseek-v4-pro", ReasoningEffort: "max",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	oldEnvs := service.SERVICE.ClusterEnvs
+	store := &service.ClusterEnvironments{}
+	if err := store.Load(filepath.Join(t.TempDir(), "environments.json")); err != nil {
+		t.Fatal(err)
+	}
+	service.SERVICE.ClusterEnvs = store
+	t.Cleanup(func() { service.SERVICE.ClusterEnvs = oldEnvs })
+	if err := store.Add(schema.ClusterEnvironmentRecord{
+		Name: "app", Owner: "admin", State: "ready",
+		Members: []schema.ClusterEnvironmentMember{{
+			Name: "app", Node: "node-a", Instance: "uuid-1",
+			InstanceName: "app-1", State: "ready",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	target := "/api/v1/instance/uuid-1/bootstrap/rerun"
+	req := httptest.NewRequest(http.MethodPost,
+		"http://lightstar/api/v1/nodes/node-a/proxy"+target, strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	injectProxyRerunCatalogAuth(req, "node-a", target)
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		CatalogAuth *schema.CatalogAuthExport `json:"catalogAuth"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.CatalogAuth == nil ||
+		payload.CatalogAuth.Active != schema.AuthProviderDeepSeek ||
+		payload.CatalogAuth.DeepSeekAPIKey != "sk-rerun-deepseek" ||
+		payload.CatalogAuth.DeepSeekModel != "deepseek-v4-pro" {
+		t.Fatalf("rerun proxy catalog auth = %+v (body %s)", payload.CatalogAuth, body)
+	}
+
+	// A guest outside the manager's environment records keeps the node catalog.
+	other := httptest.NewRequest(http.MethodPost,
+		"http://lightstar/api/v1/nodes/node-a/proxy/api/v1/instance/uuid-2/bootstrap/rerun",
+		strings.NewReader("{}"))
+	otherTarget := "/api/v1/instance/uuid-2/bootstrap/rerun"
+	injectProxyRerunCatalogAuth(other, "node-a", otherTarget)
+	otherBody, err := io.ReadAll(other.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(otherBody) != "{}" {
+		t.Fatalf("node-local rerun body changed: %s", otherBody)
 	}
 }
