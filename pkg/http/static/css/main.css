@@ -5932,3 +5932,88 @@ select {
 .codex-auth-panel [data-auth-card] {
     border-color: #4a4a4a !important;
 }
+
+/* Shared owner/visibility dialog: the resource summary and the two visibility
+   cards make the current scope obvious at a glance. */
+.owner-resource-card {
+    display: flex;
+    flex-direction: column;
+    gap: .2rem;
+    margin-bottom: 1rem;
+    padding: .65rem .75rem;
+    border: 1px solid var(--card-border, #2e2e2e);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, .02);
+}
+
+.owner-resource-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.owner-resource-context {
+    color: #9a9a9a;
+    font-size: .8rem;
+    overflow-wrap: anywhere;
+}
+
+.owner-visibility-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .75rem;
+}
+
+.owner-visibility-option {
+    display: flex;
+    align-items: flex-start;
+    gap: .55rem;
+    margin: 0;
+    padding: .7rem .75rem;
+    border: 1px solid var(--card-border, #2e2e2e);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: border-color .15s ease, background-color .15s ease;
+}
+
+.owner-visibility-option:hover {
+    border-color: #5a5a5a;
+}
+
+.owner-visibility-option.is-checked {
+    border-color: var(--accent, #38bdf8);
+    background: rgba(56, 189, 248, .08);
+}
+
+.owner-visibility-option input {
+    margin-top: .2rem;
+}
+
+.owner-visibility-body {
+    display: flex;
+    flex-direction: column;
+    gap: .2rem;
+    min-width: 0;
+}
+
+.owner-visibility-title {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    font-weight: 600;
+}
+
+.owner-visibility-title i {
+    color: var(--accent, #38bdf8);
+}
+
+.owner-visibility-hint {
+    color: #9a9a9a;
+    font-size: .78rem;
+    line-height: 1.35;
+}
+
+@media (max-width: 575.98px) {
+    .owner-visibility-options {
+        grid-template-columns: 1fr;
+    }
+}

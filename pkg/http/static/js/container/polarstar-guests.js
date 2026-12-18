@@ -6,6 +6,7 @@ import {I18N} from "../lib/i18n.js";
 import {Permission} from "../lib/permission.js";
 import {formatClock} from "../lib/time.js";
 import {hideModal} from "../lib/modal.js";
+import {OwnerDialog} from "../widget/common/ownerdialog.js";
 
 // Semantic colours reused from the node dashboard (.st-* in main.css). Cluster
 // states map onto the closest status class so every PolarStar table scans the
@@ -133,7 +134,6 @@ export class PolarStarPage extends Container {
                 this.startBatch(String($(e.currentTarget).attr("data-batch-action") || ""));
             });
         $(this.id("#batch-clear")).off("click.polarstar").on("click.polarstar", () => this.clearSelection());
-        this.bindOwnerModal();
 
         this.refresh();
     }
@@ -145,63 +145,16 @@ export class PolarStarPage extends Container {
 
     // ---- guest owner -----------------------------------------------------
 
-    // The owner dialog is shared by the guest table and the guest detail page.
-    // Ownership lives in the node's instances.json metadata, not in libvirt.
-    ownerModal() {
-        return `
-        <div id="owner-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
-            <div class="modal-dialog modal-dialog-centered" role="document">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <h5 class="modal-title">{{'set owner' | i}}</h5>
-                        <button type="button" class="close" data-dismiss="modal"
-                                aria-label="{{'cancel' | i}}"><span aria-hidden="true">&times;</span></button>
-                    </div>
-                    <div class="modal-body">
-                        <p class="mb-2">
-                            <span class="font-weight-bold" id="owner-guest-name"></span>
-                            <span class="text-muted small" id="owner-guest-node"></span>
-                        </p>
-                        <div class="form-group mb-0">
-                            <label for="owner-input">{{'owner' | i}}</label>
-                            <input id="owner-input" type="text" class="form-control form-control-sm"
-                                   autocomplete="off" list="owner-users" placeholder="{{'owner' | i}}">
-                            <datalist id="owner-users"></datalist>
-                            <small class="form-text text-muted">{{'owner hint' | i}}</small>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-outline-dark btn-sm"
-                                data-dismiss="modal">{{'cancel' | i}}</button>
-                        <button id="owner-save" type="button" class="btn btn-outline-info btn-sm">
-                            {{'save' | i}}
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>`;
-    }
-
-    bindOwnerModal() {
-        $(this.id("#owner-save")).off("click.polarstar").on("click.polarstar", () => this.submitOwner());
-        $(this.id("#owner-input")).off("keydown.polarstar").on("keydown.polarstar", (e) => {
-            if (e.key === "Enter") {
-                e.preventDefault();
-                this.submitOwner();
-            }
-        });
-    }
-
     // Owner values are PolarStar usernames, not node accounts. The manager user
-    // list is admin-only and the owner dialog is writer-only, so this call is
-    // never made for a read-only guest session.
+    // list is admin-only, so only administrators request it for the create
+    // dialog's owner suggestions.
     loadOwnerUsers() {
-        if (this.ownerUsers) {
+        if (this.ownerUsers || !Permission.has("admin")) {
             return;
         }
         this.ownerUsers = true;
         $.ajax({url: "/api/user", dataType: "json", cache: false}).done((resp) => {
-            const list = $(this.id("#owner-users")).empty();
+            const list = $(this.id("#create-guest-owner-users")).empty();
             for (const item of (resp && Array.isArray(resp.items) ? resp.items : [])) {
                 if (item && item.name) {
                     list.append(new Option(String(item.name), String(item.name)));
@@ -213,35 +166,18 @@ export class PolarStarPage extends Container {
     }
 
     openOwnerModal(target, done) {
-        this.ownerTarget = target;
-        this.ownerDone = done;
-        const modal = $(this.id("#owner-modal"));
-        $(this.id("#owner-guest-name")).text(target.name || target.uuid || "");
-        $(this.id("#owner-guest-node")).text(target.node ? ` · ${target.node}` : "");
-        $(this.id("#owner-input")).val(target.owner && target.owner !== "—" ? target.owner : "");
-        this.loadOwnerUsers();
-        $(this.id("#owner-save")).prop("disabled", false);
-        modal.modal("show");
-    }
-
-    submitOwner() {
-        const target = this.ownerTarget;
-        if (!target || !target.node || !target.uuid) {
-            return;
-        }
-        const owner = String($(this.id("#owner-input")).val() || "").trim();
-        $(this.id("#owner-save")).prop("disabled", true);
-        this.api.setInstanceOwner(target.uuid, target.node, owner, () => {
-            $(this.id("#owner-modal")).modal("hide");
-            Alert.success(this.api.tasks, I18N.i("owner updated"));
-            if (typeof this.ownerDone === "function") {
-                this.ownerDone();
-            } else {
-                this.refresh();
-            }
-        }, (err) => {
-            $(this.id("#owner-save")).prop("disabled", false);
-            Alert.danger(this.api.tasks, ClusterApi.reason(err));
+        OwnerDialog.open(Object.assign({kind: "guest"}, target), {
+            onSubmit: (owner, publicValue, success, fail) =>
+                this.api.setInstanceOwner(target.uuid, target.node, owner, publicValue, success, fail),
+            onSuccess: () => {
+                Alert.success(this.api.tasks, I18N.i("owner updated"));
+                if (typeof done === "function") {
+                    done();
+                } else {
+                    this.refresh();
+                }
+            },
+            onError: (err) => Alert.danger(this.api.tasks, ClusterApi.reason(err)),
         });
     }
 
@@ -897,7 +833,6 @@ export class PolarStarPage extends Container {
         </div>
         <div id="confirm-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
         ${this.modals()}
-        ${this.ownerModal()}
         </div>`, {
             title: this.props.title,
             description: this.props.description,
@@ -993,7 +928,8 @@ export class Guests extends PolarStarPage {
                             <label for="create-guest-owner">{{'owner' | i}}</label>
                             <input id="create-guest-owner" name="owner" type="text"
                                    class="form-control form-control-sm" autocomplete="off"
-                                   list="owner-users" placeholder="{{'owner' | i}}">
+                                   list="create-guest-owner-users" placeholder="{{'owner' | i}}">
+                            <datalist id="create-guest-owner-users"></datalist>
                             <small class="form-text text-muted">{{'owner hint' | i}}</small>
                         </div>
                         <div class="form-row">
@@ -1213,6 +1149,7 @@ export class Guests extends PolarStarPage {
                 vcpu: Number(item.maxCpu) || 0,
                 memory: Number(item.maxMem) || 0,
                 owner: owner || "—",
+                public: item.public === true,
                 title,
                 canStart: state === "shutoff",
                 canShutdown: state === "running",
@@ -1235,7 +1172,7 @@ export class Guests extends PolarStarPage {
             {{each items v}}
             <tr class="js-row" data-search="{{v.search}}" data-uuid="{{v.uuid}}"
                 data-node="{{v.node}}" data-name="{{v.name}}" data-owner="{{v.owner}}"
-                data-state="{{v.state}}">
+                data-public="{{v.public}}" data-state="{{v.state}}">
                 ${this.writer ? `<td class="cell-select"><input class="js-select" type="checkbox"
                         aria-label="{{'select row' | i}}"></td>` : ""}
                 <td class="cell-node-name text-nowrap">
@@ -1249,7 +1186,7 @@ export class Guests extends PolarStarPage {
                 <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>
                 <td class="cell-num">{{v.vcpu}}</td>
                 <td class="text-nowrap">{{if v.memory}}{{v.memory | prettyKiB}}{{else}}—{{/if}}</td>
-                <td>{{v.owner}}</td>
+                <td>{{v.owner}}{{if v.public}} <span class="badge badge-success">public</span>{{/if}}</td>
                 ${this.writer ? `<td class="text-nowrap">
                     <div class="table-row-actions">
                         <button type="button" class="btn btn-outline-dark btn-sm table-row-more"
@@ -1356,6 +1293,7 @@ export class Guests extends PolarStarPage {
                 uuid: item.uuid,
                 name: item.name,
                 owner: String(row.attr("data-owner") || ""),
+                public: String(row.attr("data-public") || "") === "true",
             });
             break;
         case "destroy":

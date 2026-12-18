@@ -673,10 +673,10 @@ const server = createServer(async (req, res) => {
         return;
     case "/api/v1/cluster/secrets":
         reply(res, {items: [
-            {node: "node-a", name: "ci-key", type: "ssh_deploy_key",
+            {node: "node-a", name: "ci-key", type: "ssh_deploy_key", owner: "admin", public: false,
                 fingerprint: "SHA256:abc", createdAt: "2026-12-13T10:00:00+08:00",
                 publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA ci-key"},
-            {node: "node-a", name: "login-key", type: "ssh_public_key",
+            {node: "node-a", name: "login-key", type: "ssh_public_key", owner: "admin", public: true,
                 fingerprint: "SHA256:login", createdAt: "2026-12-13T10:05:00+08:00",
                 publicKey: "ssh-ed25519 AAAALOGIN login@test"},
         ]});
@@ -1322,19 +1322,26 @@ try {
     // clicked: Bootstrap 4 ignores hide() during the show transition.
     await waitFor("$('#owner-modal').hasClass('show') && $('#owner-users option').length === 2 && " +
         "!$('#owner-modal').data('bs.modal')._isTransitioning");
-    await check("the owner dialog offers the manager accounts", `
+    await check("the owner dialog offers the manager accounts and visibility", `
         $('#owner-guest-name').text() === 'db-1' &&
         $('#owner-guest-node').text().includes('node-a') &&
         $('#owner-input').val() === 'admin' &&
-        $('#owner-users option').map((i, el) => el.value).get().join(',') === 'admin,bob'`);
-    await evaluate("$('#owner-input').val('bob')");
+        $('#owner-users option').map((i, el) => el.value).get().join(',') === 'admin,bob' &&
+        $('#owner-visibility-private').prop('checked') === true &&
+        $('#owner-visibility-public').prop('checked') === false &&
+        $('.owner-visibility-option.is-checked').length === 1`);
+    await evaluate("$('#owner-input').val('bob'); " +
+        "$('#owner-visibility-public').prop('checked', true).trigger('change')");
+    await check("the owner dialog highlights the selected visibility", `
+        $('.owner-visibility-option.is-checked').length === 1 &&
+        $('.owner-visibility-option.is-checked input').val() === 'public'`);
     await click("#owner-save");
     {
         const tally = await waitRequests((items) => items.some((item) => item.method === "PUT" &&
             item.path === "/api/v1/cluster/instances/g-1/owner?node=node-a"), "guest owner");
         const put = tally.find((item) => item.method === "PUT" &&
             item.path === "/api/v1/cluster/instances/g-1/owner?node=node-a");
-        assert.deepEqual(JSON.parse(put.body), {owner: "bob"});
+        assert.deepEqual(JSON.parse(put.body), {owner: "bob", public: true});
     }
     await waitFor("$('#owner-modal').hasClass('show') === false");
     await waitFor(`${toastText}.includes('Owner updated')`);
@@ -2759,6 +2766,27 @@ try {
             .then((r) => r.text())`);
         assert.ok(String(key).includes("ssh-ed25519"), "public-key route must stream the key: " + key);
     }
+    await click("#catalog-body tr:first-child [data-action=owner]");
+    await waitFor("$('#owner-modal').hasClass('show') && " +
+        "!$('#owner-modal').data('bs.modal')._isTransitioning");
+    await check("catalog owner dialog shows the resource, owner and visibility", `
+        $('#owner-guest-name').text() === 'ci-key' &&
+        $('#owner-guest-node').text().includes('node-a') &&
+        $('#owner-input').val() === 'admin' &&
+        $('#owner-visibility-private').prop('checked') === true &&
+        $('#owner-visibility-public').prop('checked') === false`);
+    await evaluate("$('#owner-visibility-public').prop('checked', true).trigger('change')");
+    await click("#owner-save");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+            item.path === "/api/v1/cluster/secret/ci-key/owner?node=node-a"), "catalog secret owner");
+        const put = tally.find((item) => item.method === "PUT" &&
+            item.path === "/api/v1/cluster/secret/ci-key/owner?node=node-a");
+        assert.deepEqual(JSON.parse(put.body), {owner: "admin", public: true});
+    }
+    await waitFor("$('#owner-modal').hasClass('show') === false");
+    await click("#catalog-body tr:first-child .table-row-more");
+    await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
     {
         const secretsBefore = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
             "GET", "/api/v1/cluster/secrets");

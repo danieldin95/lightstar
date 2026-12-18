@@ -1,6 +1,7 @@
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 import {I18N} from "../lib/i18n.js";
 import {Alert} from "../lib/alert.js";
+import {OwnerDialog} from "../widget/common/ownerdialog.js";
 
 // Storage pools aggregated across nodes. The overview reports capacity and
 // allocation; the only write routed from here is bulk removal, which the
@@ -149,10 +150,17 @@ export class DataStores extends PolarStarPage {
         const node = String(row.attr("data-node") || "");
         const name = String(row.attr("data-name") || "");
         const item = (this.items || []).find((entry) => entry.node === node && entry.name === name) || {};
-        const owner = window.prompt(I18N.i("owner"), item.owner === "—" ? "" : item.owner);
-        if (owner === null) return;
-        const publicValue = window.confirm("Make this resource public?");
-        this.api.setResourceOwner("datastore", name, node, owner, publicValue,
-            () => this.refresh(), (err) => Alert.danger(this.api.tasks, this.reason(err)));
+        OwnerDialog.open({
+            name: name,
+            node: node,
+            owner: item.owner === "—" ? "" : item.owner,
+            public: item.public === true,
+            kind: "datastore",
+        }, {
+            onSubmit: (owner, publicValue, done, fail) =>
+                this.api.setResourceOwner("datastore", name, node, owner, publicValue, done, fail),
+            onSuccess: () => this.refresh(),
+            onError: (err) => Alert.danger(this.api.tasks, this.reason(err)),
+        });
     }
 }

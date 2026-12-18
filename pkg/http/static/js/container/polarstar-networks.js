@@ -2,6 +2,7 @@ import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 import {I18N} from "../lib/i18n.js";
 import {Alert} from "../lib/alert.js";
 import {Permission} from "../lib/permission.js";
+import {OwnerDialog} from "../widget/common/ownerdialog.js";
 
 // Virtual networks aggregated across nodes. Start/stop and remove are routed by
 // the manager to the owning node; a network is node-scoped, so the row carries
@@ -651,14 +652,20 @@ export class Networks extends PolarStarPage {
             return;
         }
         switch (action) {
-        case "owner": {
-            const owner = window.prompt(I18N.i("owner"), item.owner === "—" ? "" : item.owner);
-            if (owner === null) break;
-            const publicValue = window.confirm("Make this resource public?");
-            this.api.setResourceOwner("network", item.name, item.node, owner, publicValue,
-                () => this.refresh(), (err) => Alert.danger(this.api.tasks, this.reason(err)));
+        case "owner":
+            OwnerDialog.open({
+                name: item.name,
+                node: item.node,
+                owner: item.owner === "—" ? "" : item.owner,
+                public: item.public === true,
+                kind: "network",
+            }, {
+                onSubmit: (owner, publicValue, done, fail) =>
+                    this.api.setResourceOwner("network", item.name, item.node, owner, publicValue, done, fail),
+                onSuccess: () => this.refresh(),
+                onError: (err) => Alert.danger(this.api.tasks, this.reason(err)),
+            });
             break;
-        }
         case "edit":
             this.openEdit(item);
             break;

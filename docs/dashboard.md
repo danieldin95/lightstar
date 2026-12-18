@@ -765,10 +765,15 @@ then runs sequentially per node and reports the `succeeded/failed` counts with
 the first error. Selection covers the current page only and is cleared by
 filtering, paging, refreshing and after a batch.
 
-**Set owner** edits the owner recorded in the guest's node-side automation
-metadata. Ownership drives what a guest-role account can see (see
-[Read-only access](#read-only-access)); clearing it makes the guest
-administrator-only.
+**Set owner** opens the shared owner & visibility dialog used by guests,
+catalog resources, networks and datastores. The owner is stored in PolarStar's
+ownership ledger (an empty owner falls back to `admin`); only administrators
+can reassign it, while owner-scoped tokens keep the owner field read-only and
+can still change visibility for resources they manage. **Private** resources
+are visible to the owner and administrators; **Public** resources are readable
+by any signed-in account but remain writable only by the owner or an
+administrator. Ownership drives what a guest-role account can see (see
+[Read-only access](#read-only-access)).
 
 The guest detail page (`#/guests/<node>/<uuid>`) shows the newest sampled CPU
 and memory usage next to the vCPU and memory configuration, disk and interface

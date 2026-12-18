@@ -7,6 +7,7 @@ import {Permission} from "../lib/permission.js";
 import {hideModal} from "../lib/modal.js";
 import {formatTime} from "../lib/time.js";
 import {CodexAuthPanel} from "../widget/common/codexauthpanel.js";
+import {OwnerDialog} from "../widget/common/ownerdialog.js";
 
 const TABS = [
     {id: "templates", icon: "bi-file-earmark-code", label: "guest templates"},
@@ -213,6 +214,11 @@ export class Catalog extends Container {
             .on("click.polarstar", "[data-detail-action=delete]", (e) => {
                 e.preventDefault();
                 this.onDetailAction("delete");
+            })
+            .off("click.polarstar", "[data-detail-action=owner]")
+            .on("click.polarstar", "[data-detail-action=owner]", (e) => {
+                e.preventDefault();
+                this.onDetailAction("owner");
             });
         if (this.writer) {
             // The per-tab Add button is re-rendered on every load, so the click
@@ -275,15 +281,13 @@ export class Catalog extends Container {
         $(this.id("#catalog-body"))
             .off("click.polarstar", "[data-action=owner]")
             .on("click.polarstar", "[data-action=owner]", (e) => {
+                e.preventDefault();
                 const row = $(e.currentTarget).closest("tr");
                 const node = String(row.attr("data-node") || "");
                 const name = String(row.attr("data-name") || "");
-                const item = (this.items || []).find((v) => v && String(v.node) === node && String(v.name) === name) || {};
-                const owner = window.prompt(I18N.i("owner"), item.owner || "");
-                if (owner === null) return;
-                const publicValue = window.confirm("Make this resource public?");
-                this.api.setResourceOwner(this.tab === "templates" ? "template" : this.tab === "images" ? "image" : "secret",
-                    name, node, owner, publicValue, () => this.load(), (err) => Alert.danger(this.api.tasks, ClusterApi.reason(err)));
+                const resource = this.tab === "templates" ? "template" :
+                    this.tab === "images" ? "image" : "secret";
+                this.openOwner(node, name, resource);
             });
             $(this.id("#catalog-remove-cancel")).off("click.polarstar").on("click.polarstar", () => this.closeRemove());
             $(this.id("#catalog-remove-submit")).off("click.polarstar").on("click.polarstar", () => this.submitRemove());
@@ -1567,6 +1571,8 @@ export class Catalog extends Container {
             return [
                 ["node", item.node],
                 ["name", item.name],
+                ["owner", item.owner || "—"],
+                ["visibility", item.public ? I18N.i("public") : I18N.i("private")],
                 ["datastore", item.datastore],
                 ["file", item.file],
                 ["format", item.format],
@@ -1581,6 +1587,8 @@ export class Catalog extends Container {
             return [
                 ["node", item.node],
                 ["name", item.name],
+                ["owner", item.owner || "—"],
+                ["visibility", item.public ? I18N.i("public") : I18N.i("private")],
                 ["type", item.type],
                 ["fingerprint", item.fingerprint],
                 ["created at", this.timestamp(item.createdAt)],
@@ -1590,6 +1598,8 @@ export class Catalog extends Container {
             return [
                 ["node", item.node],
                 ["name", item.name],
+                ["owner", item.owner || "—"],
+                ["visibility", item.public ? I18N.i("public") : I18N.i("private")],
                 ["version", item.version],
                 ["image", item.image],
                 ["arch", item.arch || "—"],
@@ -1694,6 +1704,8 @@ export class Catalog extends Container {
                 download="${escapeAttr(item.name + ".pub")}">
                 <i class="bi bi-key" aria-hidden="true"></i>${escapeHtml(I18N.i("download public key"))}</a>`);
         }
+        actions.push(`<button type="button" class="btn btn-outline-dark btn-sm" data-detail-action="owner">
+            <i class="bi bi-person-badge" aria-hidden="true"></i>${escapeHtml(I18N.i("set owner"))}</button>`);
         actions.push(`<button type="button" class="btn btn-outline-info btn-sm" data-detail-action="distribute">
             <i class="bi bi-arrow-left-right" aria-hidden="true"></i>${escapeHtml(I18N.i("distribute"))}</button>`);
         actions.push(`<button type="button" class="btn btn-outline-danger btn-sm" data-detail-action="delete">
@@ -1703,14 +1715,38 @@ export class Catalog extends Container {
 
     // Distribute and delete both act on the row whose detail is open: close the
     // read-only dialog first so the action dialog is the only modal on screen.
+    openOwner(node, name, resource) {
+        const item = (this.items || []).find((entry) =>
+            entry && String(entry.node) === String(node) && String(entry.name) === String(name)) || {};
+        OwnerDialog.open({
+            name: name,
+            node: node,
+            owner: item.owner || "",
+            public: item.public === true,
+            kind: resource,
+        }, {
+            onSubmit: (owner, publicValue, done, fail) =>
+                this.api.setResourceOwner(resource, name, node, owner, publicValue, done, fail),
+            onSuccess: () => this.load(),
+            onError: (err) => Alert.danger(this.api.tasks, ClusterApi.reason(err)),
+        });
+    }
+
     onDetailAction(action) {
         const item = this.detailItem;
-        if (!this.writer || !item || (action !== "delete" && action !== "distribute")) {
+        if (!this.writer || !item ||
+            (action !== "delete" && action !== "distribute" && action !== "owner")) {
             return;
         }
         const node = String(item.node || "");
         const name = String(item.name || "");
+        const resource = this.tab === "templates" ? "template" :
+            this.tab === "images" ? "image" : "secret";
         this.closeDetail();
+        if (action === "owner") {
+            this.openOwner(node, name, resource);
+            return;
+        }
         if (action === "distribute") {
             this.openDistribute(node, name);
             return;

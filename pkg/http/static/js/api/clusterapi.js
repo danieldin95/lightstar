@@ -144,13 +144,12 @@ export class ClusterApi extends V1Api {
             body, done, fail);
     }
 
-    // Updates the owner recorded in the guest's node-side automation metadata.
-    // The owner is what guest-scoped access control uses; an empty value clears
-    // it. The manager performs the node lifecycle checks and forwards to the
-    // node's PUT /api/v1/instance/{id}/owner.
-    setInstanceOwner(uuid, node, owner, done, fail) {
-        this.putJSON(`/cluster/instances/${segment(uuid)}/owner?node=${segment(node)}`,
-            {owner: String(owner || "").trim()}, done, fail);
+    // Updates the manager-side owner and public visibility of one guest. An
+    // empty owner clears the assignment (legacy records normalize to admin).
+    setInstanceOwner(uuid, node, owner, publicValue, done, fail) {
+        const body = {owner: String(owner || "").trim()};
+        if (typeof publicValue === "boolean") body.public = publicValue;
+        this.putJSON(`/cluster/instances/${segment(uuid)}/owner?node=${segment(node)}`, body, done, fail);
     }
 
     setResourceOwner(resource, id, node, owner, publicValue, done, fail) {

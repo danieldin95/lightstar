@@ -53,7 +53,6 @@ export class GuestDetail extends PolarStarPage {
     loading() {
         this.title(I18N.i("guest details"));
         $(this.id("#refresh")).off("click").on("click", () => this.refresh());
-        this.bindOwnerModal();
         this.diagnosticsWid = new DiagnosticsWid({
             id: this.id("#guest-diagnostics-modal"),
             uuid: this.uuid,
@@ -116,7 +115,6 @@ export class GuestDetail extends PolarStarPage {
              aria-hidden="true"></div>
         <div id="guest-ssh-modal" class="modal fade detail-modal" tabindex="-1" role="dialog"
              aria-hidden="true"></div>
-        ${this.ownerModal()}
         </div>`, {uuid: this.uuid, backPage: this.environmentOnly ? "environments" : "guests"});
     }
 
@@ -215,6 +213,7 @@ export class GuestDetail extends PolarStarPage {
             stateLabel: stateLabel(state),
             titleText: inst.title || "—",
             ownerText: inst.owner || "—",
+            visibilityText: inst.public ? I18N.i("public") : I18N.i("private"),
             cpuModeText: inst.cpuMode || "—",
             createdAtText: inst.createdAt || "—",
             labelsText: labels || "—",
@@ -555,6 +554,10 @@ export class GuestDetail extends PolarStarPage {
                             <div class="res-fact">
                                 <dt>{{'owner' | i}}</dt>
                                 <dd>{{ownerText}}</dd>
+                            </div>
+                            <div class="res-fact">
+                                <dt>{{'visibility' | i}}</dt>
+                                <dd>{{visibilityText}}</dd>
                             </div>
                             <div class="res-fact">
                                 <dt>{{'created at' | i}}</dt>
@@ -962,6 +965,7 @@ export class GuestDetail extends PolarStarPage {
                 uuid: this.uuid,
                 name: inst.name || this.uuid,
                 owner: inst.owner || "",
+                public: inst.public === true,
             });
             return;
         }
