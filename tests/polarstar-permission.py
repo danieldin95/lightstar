@@ -373,7 +373,9 @@ class Suite:
         # token does not carry; the proxy must not be an admin bypass.
         for kind in ("user", "audit"):
             self.check(A, "admin proxy to node legacy %s is denied for the service token" % kind, "GET",
-                       "/api/v1/nodes/%s/proxy/api/%s" % (self.node, kind), "admin", 403)
+                       "/api/v1/nodes/%s/proxy/api/%s" % (self.node, kind), "admin", 502,
+                       predicate=lambda r: ((r.json or {}).get("error", {}).get("code") == "node_auth",
+                                            "code=%s" % (r.json or {}).get("error", {}).get("code")))
 
     # -- guest area --------------------------------------------------------
     def area_guest(self):

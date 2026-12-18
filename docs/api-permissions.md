@@ -352,7 +352,7 @@ token 且有 env:rw                      -> 本账号托管环境及成员客户
 其他                                    -> 403
 ```
 
-注意：guest 会话的只读放行**不**包含通用代理 —— 代理会用节点 service token 触达节点 API，因此 `Cluster.Proxy` 对 guest 会话一律 403（含 GET）。节点 service token 在 legacy `/api/*` 上保留 instance/network/datastore/hyper/bridge/iso/upload 等映射权限，但 `/api/user*`、`/api/audit*` 需 admin scope，代理到这些路径会 403。
+注意：guest 会话的只读放行**不**包含通用代理 —— 代理会用节点 service token 触达节点 API，因此 `Cluster.Proxy` 对 guest 会话一律 403（含 GET）。节点 service token 在 legacy `/api/*` 上保留 instance/network/datastore/hyper/bridge/iso/upload 等映射权限，但 `/api/user*`、`/api/audit*` 需 admin scope；代理到这些路径时节点返回 403，manager 收口为 502 `node_auth`。
 
 同时设置：
 
@@ -642,7 +642,7 @@ manager 的聚合读还会在成功响应中带：
 
 - token 身份在 legacy `/api/*` 走 `pkg/http/legacy_token.go` 的统一 scope 映射（admin scope 全权；节点资源按 `instance:*`/`node:instances:*`、`node:networks:*`、`node:datastores:*`、`image/template/node:datastores`、`node:facts:r` 等映射；`/api/user*`、`/api/audit*` admin-only；`/api/me` 任意 token；未映射路径 admin-only）；
 - manager `/api/user*` 对 token 要求 admin owner 角色 + `admin` scope（管理用户/签发 token 仍需两者）；`/api/audit*` 保留管理员角色 + 集群读取例外；manager legacy 写操作要求 admin scope；
-- 节点 service token 仍可经映射代理 instance/network/datastore/hyper/bridge/iso/upload/proxy-tcp 等 legacy 路径，但代理到节点 `/api/user*`、`/api/audit*` 返回 403；
+- 节点 service token 仍可经映射代理 instance/network/datastore/hyper/bridge/iso/upload/proxy-tcp 等 legacy 路径，但代理到节点 `/api/user*`、`/api/audit*` 时节点返回 403，manager 收口为 502 `node_auth`；
 - 节点 admin 会话、节点 guest 的 permission.json、manager guest 只读视图不受影响。
 
 残留：admin scope 仍是 break-glass 全权；manager 审计对 admin-owned `cluster:r` 的只读例外保留（管理员角色 + cluster 读取）；manager 审计/管理员接口若需更细粒度可再拆 scope。节点服务 token 的权限面仍较大（§10.4），代理身份仍无端到端断言（§10.3）。

@@ -85,8 +85,9 @@ func managerLegacyTokenAllowed(user schema.User, r *http.Request) bool {
 // This map keeps the manager's generic proxy working: the manager swaps to the
 // node service token (node:* plus template/image/secret), so proxied legacy
 // instance, network, datastore, hyper, bridge and iso/upload calls still pass.
-// Proxying a node /api/user* or /api/audit* path now fails with 403 because the
-// node service token has no admin scope.
+// Proxying a node /api/user* or /api/audit* path now fails: the node returns
+// 403 because the node service token has no admin scope, and the manager folds
+// that 403 into 502 node_auth for the caller.
 func nodeLegacyTokenAllowed(user schema.User, r *http.Request) bool {
 	// Admin scope is the break-glass capability on the node legacy surface. It
 	// opens every legacy path; the user handlers still separately require the
