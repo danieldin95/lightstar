@@ -32,7 +32,7 @@ func writeGuestDetailError(w http.ResponseWriter, target *environmentGuest, err 
 
 // Network returns one network plus its node.
 func (Cluster) Network(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeNetworkRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -101,7 +101,7 @@ func (Cluster) Datastore(w http.ResponseWriter, r *http.Request) {
 
 // InstanceSnapshots returns one guest's snapshots.
 func (Cluster) InstanceSnapshots(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW, service.ScopeGuestRW)
 	if !ok {
 		return
 	}
@@ -126,7 +126,7 @@ func (Cluster) InstanceSnapshots(w http.ResponseWriter, r *http.Request) {
 
 // InstanceUsage returns the newest usage sample of one guest.
 func (Cluster) InstanceUsage(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW, service.ScopeGuestRW)
 	if !ok {
 		return
 	}
@@ -162,7 +162,7 @@ func (Cluster) InstanceUsage(w http.ResponseWriter, r *http.Request) {
 // InstanceSSH returns the SSH access bundle of one guest, including the
 // node-local target that the manager's WebSSH proxy tunnels to.
 func (Cluster) InstanceSSH(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW, service.ScopeGuestRW)
 	if !ok {
 		return
 	}
@@ -263,7 +263,7 @@ func (Cluster) DatastoreStats(w http.ResponseWriter, r *http.Request) {
 
 // NetworkPorts lists the guest interfaces attached to one network.
 func (Cluster) NetworkPorts(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeNetworkRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -290,7 +290,7 @@ func (Cluster) NetworkPorts(w http.ResponseWriter, r *http.Request) {
 
 // NetworkLeases lists the DHCP leases of one network.
 func (Cluster) NetworkLeases(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeNetworkRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -318,7 +318,7 @@ func (Cluster) NetworkLeases(w http.ResponseWriter, r *http.Request) {
 // NetworkStats returns port/lease counts and the bridge traffic trend for the
 // requested range (?range=1h|6h|24h, default 1h).
 func (Cluster) NetworkStats(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeNetworkRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")

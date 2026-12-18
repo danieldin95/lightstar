@@ -7,6 +7,7 @@ import {Toast} from "../lib/toast.js";
 import {Utils} from "../lib/utils.js";
 import {openMetricZoom} from "../widget/common/metriczoom.js";
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
+import {Permission} from "../lib/permission.js";
 
 // One virtual network on one node. The manager forwards the node's federation
 // reads; the page groups them by tab so the list stays dense and the detail
@@ -29,6 +30,7 @@ export class NetworkDetail extends PolarStarPage {
             count: "cluster networks count",
             filter: "filter cluster networks",
         }));
+        this.writer = Permission.canWriteNetworks();
         this.node = String(props.node || "");
         this.name = String(props.name || "");
         this.api = new ClusterApi({silent: true});

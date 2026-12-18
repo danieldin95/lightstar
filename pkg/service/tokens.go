@@ -48,7 +48,13 @@ const (
 	ScopeClusterR  = "cluster:r"
 	ScopeClusterRW = "cluster:rw"
 	ScopeCatalogR  = "catalog:r"
+	ScopeCatalogRW = "catalog:rw"
 	ScopeEnvRW     = "env:rw"
+	// Manager resource scopes mirror the admin resource permissions for a
+	// token owner, while object-level checks limit it to owned (or public)
+	// resources. The guest scope covers PolarStar guests (instances).
+	ScopeGuestRW   = "guest:rw"
+	ScopeNetworkRW = "network:rw"
 )
 
 // TokenPlainPrefix marks API tokens so a leaked value is easy to recognise.
@@ -78,7 +84,10 @@ var tokenScopes = map[string]struct{}{
 	ScopeClusterR:         {},
 	ScopeClusterRW:        {},
 	ScopeCatalogR:         {},
+	ScopeCatalogRW:        {},
 	ScopeEnvRW:            {},
+	ScopeGuestRW:          {},
+	ScopeNetworkRW:        {},
 }
 
 // Token permission groups are coarse presets. A token always stores the
@@ -102,6 +111,10 @@ const (
 	GroupClusterRead   = "cluster-read"
 	GroupClusterWrite  = "cluster-write"
 	GroupEnvAutomation = "env-automation"
+	// GroupOwnerAdmin grants admin-equivalent resource scopes (catalog,
+	// images, guests and networks) while the manager's ownership checks keep
+	// it limited to resources owned by the token owner (plus public reads).
+	GroupOwnerAdmin = "owner-admin"
 )
 
 // Deprecated: the original identifiers are still accepted as aliases so API
@@ -117,7 +130,7 @@ const (
 // groups reported by the API.
 var scopeGroupOrder = []string{
 	GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService,
-	GroupClusterRead, GroupClusterWrite, GroupEnvAutomation,
+	GroupClusterRead, GroupClusterWrite, GroupEnvAutomation, GroupOwnerAdmin,
 }
 
 var scopeGroups = map[string][]string{
@@ -148,6 +161,7 @@ var scopeGroups = map[string][]string{
 	GroupClusterRead:   {ScopeClusterR},
 	GroupClusterWrite:  {ScopeClusterR, ScopeClusterRW},
 	GroupEnvAutomation: {ScopeCatalogR, ScopeEnvRW},
+	GroupOwnerAdmin:    {ScopeCatalogRW, ScopeImageRW, ScopeGuestRW, ScopeNetworkRW},
 }
 
 // legacyScopeGroupAliases maps the pre-rename identifiers to the canonical
@@ -360,12 +374,16 @@ func ValidateTokenScopesForRole(scopes []string, manager bool) error {
 		if scope == ScopeAdmin {
 			continue
 		}
-		managerScope := scope == ScopeClusterR || scope == ScopeClusterRW ||
-			scope == ScopeCatalogR || scope == ScopeEnvRW
+		// Image scopes are shared: the node manages images, and the manager's
+		// owner-scoped resource tokens use image:rw for image operations.
+		shared := scope == ScopeImageR || scope == ScopeImageRW
+		managerScope := shared || scope == ScopeClusterR || scope == ScopeClusterRW ||
+			scope == ScopeCatalogR || scope == ScopeCatalogRW || scope == ScopeEnvRW ||
+			scope == ScopeGuestRW || scope == ScopeNetworkRW
 		if manager && !managerScope {
 			return fmt.Errorf("scope %q is node-only; create that token on a LightStar node", scope)
 		}
-		if !manager && managerScope {
+		if !manager && managerScope && !shared {
 			return fmt.Errorf("scope %q is manager-only; create that token on PolarStar", scope)
 		}
 	}

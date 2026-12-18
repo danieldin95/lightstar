@@ -1,6 +1,7 @@
 import {PolarStarPage, stateClass, stateLabel} from "./polarstar-guests.js";
 import {I18N} from "../lib/i18n.js";
 import {Alert} from "../lib/alert.js";
+import {Permission} from "../lib/permission.js";
 
 // Virtual networks aggregated across nodes. Start/stop and remove are routed by
 // the manager to the owning node; a network is node-scoped, so the row carries
@@ -22,6 +23,7 @@ export class Networks extends PolarStarPage {
             failed: "failed to load cluster networks",
             count: "cluster networks count",
         }, props || {}));
+        this.writer = Permission.canWriteNetworks();
         this.render();
         this.loading();
     }

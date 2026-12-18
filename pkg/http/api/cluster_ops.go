@@ -391,7 +391,7 @@ func localCreateInstance(conf *schema.Instance, owner string) (schema.Instance, 
 // confirm the guest exists, never written, so the action works with every node
 // version. An empty owner clears the assignment.
 func (Cluster) SetInstanceOwner(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeGuestRW); !ok {
 		return
 	}
 	id, _ := GetArg(r, "id")
@@ -458,9 +458,6 @@ func (Cluster) SetInstanceOwner(w http.ResponseWriter, r *http.Request) {
 // resources use ?node=, while manager-owned resources use PolarStar as their
 // ledger node. The owner check is applied before any subsequent operation.
 func (Cluster) SetResourceOwner(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
-		return
-	}
 	resource, _ := GetArg(r, "resource")
 	id, _ := GetArg(r, "id")
 	resource = strings.TrimSuffix(strings.TrimSpace(resource), "s")
@@ -473,6 +470,9 @@ func (Cluster) SetResourceOwner(w http.ResponseWriter, r *http.Request) {
 	case "network", "datastore", "template", "image", "secret", "node":
 	default:
 		ErrorJson(w, http.StatusNotFound, "not_found", "resource not found")
+		return
+	}
+	if _, ok := authorizeCluster(w, r, resourceWriteScopesForKind(kind)...); !ok {
 		return
 	}
 	body := struct {
@@ -521,17 +521,18 @@ func (Cluster) SetResourceOwner(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if kind == clusterResourceNetwork {
-		public := clusterResourcePublic(kind, node, id, false)
-		if body.Public != nil {
-			public = *body.Public
-		}
-		if record, ok := clusterNetworkStore().Get(id); !ok || node != schema.ClusterManagerNode {
-			ErrorJson(w, http.StatusNotFound, "not_found", "network not found")
-			return
-		} else if !isManagerAdmin(user) && clusterResourceOwner(kind, node, id, record.Owner) != user.Name {
-			ErrorJson(w, http.StatusNotFound, "not_found", "resource not found")
-			return
-		} else {
+		nodeParam := strings.TrimSpace(r.URL.Query().Get("node"))
+		if record, ok := clusterNetworkStore().Get(id); ok &&
+			(nodeParam == "" || nodeParam == schema.ClusterManagerNode) {
+			node = schema.ClusterManagerNode
+			public := clusterResourcePublic(kind, node, id, false)
+			if body.Public != nil {
+				public = *body.Public
+			}
+			if !isManagerAdmin(user) && clusterResourceOwner(kind, node, id, record.Owner) != user.Name {
+				ErrorJson(w, http.StatusNotFound, "not_found", "resource not found")
+				return
+			}
 			_ = clusterNetworkStore().Update(id, func(item *schema.ClusterNetworkRecord) { item.Owner, item.Public = owner, public })
 			setClusterResourceOwnerVisibility(kind, node, id, record.Name, owner, public, user.Name)
 			ResponseJson(w, clusterNetworkView(func() schema.ClusterNetworkRecord { updated, _ := clusterNetworkStore().Get(id); return updated }()))

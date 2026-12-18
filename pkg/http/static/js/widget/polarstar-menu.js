@@ -105,9 +105,11 @@ function countText(value) {
 export function refreshPolarStarStats() {
     const seq = ++statsSeq;
     const api = new ClusterApi({silent: true});
-    if (Permission.canReadCluster()) {
+    if (Permission.canReadCluster() || Permission.canReadResources()) {
         refreshClusterStats(api, seq);
-        refreshAdminStats(seq);
+        if (Permission.has("admin") && Role.isAdmin()) {
+            refreshAdminStats(seq);
+        }
     }
     if (Permission.canReadEnvironments()) {
         refreshEnvironmentStats(api, seq);

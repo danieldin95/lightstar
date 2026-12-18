@@ -13,7 +13,7 @@ func TestManagerAutomationToken(t *testing.T) {
 	password := v1Fixture(t)
 	cluster := clusterApiFixture(t)
 	owners := clusterOwnersFixture(t)
-	if err := owners.SetResource(clusterResourceTemplate, "node-a", "ubuntu", "ubuntu", "bob", "test"); err != nil {
+	if err := owners.SetResourceVisibility(clusterResourceTemplate, "node-a", "ubuntu", "ubuntu", "admin", true, "test"); err != nil {
 		t.Fatal(err)
 	}
 	store, server, _, _ := clusterEnvironmentFixture(t)

@@ -279,7 +279,7 @@ func assertStrings(t *testing.T, label string, got, want []string) {
 // The permission groups are fixed presets over the existing fine scopes; the
 // helpers describe them in canonical order and return copies.
 func TestScopeGroupDefinitions(t *testing.T) {
-	want := []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService, GroupClusterRead, GroupClusterWrite, GroupEnvAutomation}
+	want := []string{GroupInstanceRead, GroupInstanceWrite, GroupCatalogRead, GroupCatalogWrite, GroupNodeService, GroupClusterRead, GroupClusterWrite, GroupEnvAutomation, GroupOwnerAdmin}
 	names := ScopeGroupNames()
 	assertStrings(t, "ScopeGroupNames", names, want)
 	// The caller must not be able to mutate the canonical order.
@@ -300,6 +300,7 @@ func TestScopeGroupDefinitions(t *testing.T) {
 		GroupClusterRead:   {ScopeClusterR},
 		GroupClusterWrite:  {ScopeClusterR, ScopeClusterRW},
 		GroupEnvAutomation: {"catalog:r", "env:rw"},
+		GroupOwnerAdmin:    {ScopeCatalogRW, ScopeImageRW, ScopeGuestRW, ScopeNetworkRW},
 	}
 	for _, group := range want {
 		if !IsScopeGroup(group) {
@@ -354,6 +355,8 @@ func TestScopeGroupDefinitions(t *testing.T) {
 		{"canonical order", []string{ScopeInstanceRW, ScopeInstanceR}, []string{GroupInstanceRead, GroupInstanceWrite}},
 		{"incomplete catalog-read", []string{ScopeTemplateR, ScopeImageR}, nil},
 		{"env-automation", []string{ScopeEnvRW, ScopeCatalogR}, []string{"env-automation"}},
+		{"owner-admin", []string{ScopeNetworkRW, ScopeGuestRW, ScopeImageRW, ScopeCatalogRW}, []string{GroupOwnerAdmin}},
+		{"incomplete owner-admin", []string{ScopeCatalogRW, ScopeImageRW, ScopeGuestRW}, nil},
 		{"env only", []string{ScopeEnvRW}, nil},
 		{"catalog only", []string{ScopeCatalogR}, nil},
 		{"no match", []string{ScopeImageR}, nil},
@@ -457,6 +460,15 @@ func TestNormalizeScopesForRole(t *testing.T) {
 		{"manager cluster read", []string{"cluster-read"}, true, []string{ScopeClusterR}, false},
 		{"manager cluster write", []string{"cluster-write"}, true, []string{ScopeClusterR, ScopeClusterRW}, false},
 		{"manager automation", []string{"env-automation", "catalog:r", "env:rw"}, true, []string{ScopeCatalogR, ScopeEnvRW}, false},
+		{"manager owner-admin", []string{GroupOwnerAdmin}, true, []string{ScopeCatalogRW, ScopeImageRW, ScopeGuestRW, ScopeNetworkRW}, false},
+		{"manager catalog rw", []string{ScopeCatalogRW}, true, []string{ScopeCatalogRW}, false},
+		{"manager guest rw", []string{ScopeGuestRW}, true, []string{ScopeGuestRW}, false},
+		{"manager network rw", []string{ScopeNetworkRW}, true, []string{ScopeNetworkRW}, false},
+		{"manager image rw shared", []string{ScopeImageRW}, true, []string{ScopeImageRW}, false},
+		{"node owner-admin rejected", []string{GroupOwnerAdmin}, false, nil, true},
+		{"node catalog rw rejected", []string{ScopeCatalogRW}, false, nil, true},
+		{"node guest rw rejected", []string{ScopeGuestRW}, false, nil, true},
+		{"node network rw rejected", []string{ScopeNetworkRW}, false, nil, true},
 		{"manager node catalog group rejected", []string{"catalog-read"}, true, nil, true},
 		{"manager empty defaults cluster:r", nil, true, []string{ScopeClusterR}, false},
 		{"manager node scope rejected", []string{"instance-write"}, true, nil, true},

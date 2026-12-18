@@ -46,12 +46,22 @@ function canOpenPage(page) {
     if (page === "catalog") {
         return Permission.canReadCatalog();
     }
+    if (page === "guests") {
+        return Permission.canReadGuests();
+    }
+    if (page === "networks") {
+        return Permission.canReadNetworks();
+    }
+    if (page === "datastores") {
+        return Permission.canReadDatastores();
+    }
     const adminOnly = page === "users" || page === "audit";
-    return Permission.canReadCluster() && (!adminOnly || Role.isAdmin());
+    return (Permission.canReadCluster() || Permission.canReadResources()) &&
+        (!adminOnly || Role.isAdmin());
 }
 
 function defaultPage() {
-    if (Permission.canReadCluster()) {
+    if (Permission.canReadCluster() || Permission.canReadResources()) {
         return "dashboard";
     }
     return Permission.canReadEnvironments() ? "environments" : "catalog";
@@ -120,7 +130,7 @@ function resolveRoute(route) {
 // cluster:r token). The pages themselves hide every write entry; this only adds
 // the visible read-only marker and the CSS fallback for the selection column.
 function applyReadOnlyShell() {
-    const readOnly = !Permission.canWriteEnvironments();
+    const readOnly = !Permission.canWriteAnyResource();
     document.documentElement.classList.toggle("polarstar-readonly", readOnly);
     if (!readOnly) {
         return;

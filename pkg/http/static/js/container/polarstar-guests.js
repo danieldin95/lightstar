@@ -65,7 +65,7 @@ export class PolarStarPage extends Container {
         // action menus; a read-only session (guest password login or a
         // cluster:r token) renders the same data views without any write
         // entry. The server enforces the same rule.
-        this.writer = Permission.canWriteCluster();
+        this.writer = Permission.canWriteGuests();
         this.current = "#index";
         this.api = new ClusterApi({silent: true});
         this.items = [];

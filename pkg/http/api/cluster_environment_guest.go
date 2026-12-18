@@ -12,7 +12,11 @@ import (
 // Called after authorizeCluster(..., ScopeEnvRW). A token that also carries
 // cluster:r still needs a membership check for every write.
 func needsEnvironmentGuest(user schema.User, method string) bool {
-	return user.Token != "" && !HasScope(user, service.ScopeClusterRW) &&
+	if user.Token == "" || !HasScope(user, service.ScopeEnvRW) ||
+		HasScope(user, service.ScopeGuestRW) {
+		return false
+	}
+	return !HasScope(user, service.ScopeClusterRW) &&
 		(method != http.MethodGet || !CanReadCluster(user))
 }
 

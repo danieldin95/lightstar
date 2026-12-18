@@ -3217,6 +3217,11 @@ try {
         $('#tokenGroup-cluster-read').length === 1 && $('#tokenGroup-cluster-write').length === 1 &&
         $('#tokenGroup-env-automation').closest('label').text().includes('Environment automation') &&
         $('#tokenGroup-env-automation').closest('label').find('small').text() === 'catalog:r, env:rw'`);
+    await check("manager token dialog offers the owner-admin preset", `
+        $('#tokenGroup-owner-admin').length === 1 &&
+        $('#tokenGroup-owner-admin').closest('label').text().includes('Owner resources') &&
+        $('#tokenGroup-owner-admin').closest('label').find('small').text() ===
+            'catalog:rw, image:rw, guest:rw, network:rw'`);
     await check("manager token dialog hides node-only presets", `
         $('#tokenGroup-instance-read, #tokenGroup-node-service, #tokenGroup-catalog-read').length === 0`);
     await evaluate("$('#tokenName').val('runner'); $('#tokenGroup-env-automation').click()");

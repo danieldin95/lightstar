@@ -41,11 +41,12 @@ func (CatalogAuth) Router(router *mux.Router) {
 // scope family, and admin covers both.
 var catalogAuthReadScopes = []string{
 	service.ScopeSecretR, service.ScopeSecretRW,
-	service.ScopeCatalogR, service.ScopeClusterR, service.ScopeClusterRW,
+	service.ScopeCatalogR, service.ScopeCatalogRW,
+	service.ScopeClusterR, service.ScopeClusterRW,
 }
 
 var catalogAuthWriteScopes = []string{
-	service.ScopeSecretRW, service.ScopeClusterRW,
+	service.ScopeSecretRW, service.ScopeCatalogRW, service.ScopeClusterRW,
 }
 
 func requireCatalogAuthRead(w http.ResponseWriter, r *http.Request) bool {

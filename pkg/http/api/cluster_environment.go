@@ -845,7 +845,14 @@ func (Cluster) CloneClusterEnvironment(w http.ResponseWriter, r *http.Request) {
 
 func clusterTaskVisible(user schema.User, item task.Task) bool {
 	if !CanReadCluster(user) {
-		return item.User == user.Name && strings.HasPrefix(item.Op, "cluster.environment.")
+		if item.User != user.Name {
+			return false
+		}
+		if HasAnyScope(user, service.ScopeCatalogRW, service.ScopeImageRW,
+			service.ScopeGuestRW, service.ScopeNetworkRW) {
+			return true
+		}
+		return strings.HasPrefix(item.Op, "cluster.environment.")
 	}
 	return isManagerAdmin(user) || item.User == user.Name
 }
@@ -853,7 +860,8 @@ func clusterTaskVisible(user schema.User, item task.Task) bool {
 // ClusterTasks lists ct- tasks only; node tasks use a different prefix and
 // live on the nodes.
 func (Cluster) ClusterTasks(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW, service.ScopeCatalogRW,
+		service.ScopeImageRW, service.ScopeGuestRW, service.ScopeNetworkRW)
 	if !ok {
 		return
 	}
@@ -875,7 +883,8 @@ func (Cluster) ClusterTasks(w http.ResponseWriter, r *http.Request) {
 
 // ClusterTask returns one ct- task.
 func (Cluster) ClusterTask(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW, service.ScopeCatalogRW,
+		service.ScopeImageRW, service.ScopeGuestRW, service.ScopeNetworkRW)
 	if !ok {
 		return
 	}
@@ -900,7 +909,8 @@ func (Cluster) ClusterTask(w http.ResponseWriter, r *http.Request) {
 // registry. Running tasks are refused; removing the record never cancels the
 // underlying operation and leaves its resources untouched.
 func (Cluster) DeleteClusterTask(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeCatalogRW,
+		service.ScopeImageRW, service.ScopeGuestRW, service.ScopeNetworkRW); !ok {
 		return
 	}
 	id, _ := GetArg(r, "id")

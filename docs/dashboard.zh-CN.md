@@ -200,9 +200,11 @@ scope，因此 v1 接口执行与 Bearer 请求完全相同的 scope 校验；�
 | `catalog-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
 | `node-service` | `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r`、`template:r/rw`、`image:r/rw`、`secret:r/rw` | 节点服务 |
 
-`cluster-read`、`cluster-write` 和 `env-automation` 仅在
-[PolarStar 管理面](#用户与访问令牌)签发。节点不接受这些权限组及其 scope。
-PolarStar 同样拒绝节点专用的权限组和 scope。
+`cluster-read`、`cluster-write`、`env-automation` 和 `owner-admin` 仅在
+[PolarStar 管理面](#用户与访问令牌)签发。`owner-admin` 展开为
+`catalog:rw`、`image:rw`、`guest:rw`、`network:rw`，对齐管理员的资源权限，
+但管理面按 owner 限制为令牌所属账号自己的资源（公开资源只读）。节点不接受
+这些权限组及其 scope。PolarStar 同样拒绝节点专用的权限组和 scope。
 
 创建对话框为每个权限组提供一个复选框（默认 `instance-write`）；令牌列表和详情对话框
 用徽章显示权限组，同时保留令牌保存的 scope 明细。API
@@ -822,6 +824,10 @@ ID、状态、结果和客户端地址。
 | `cluster-read` | `cluster:r` |
 | `cluster-write` | `cluster:r`、`cluster:rw` |
 | `env-automation` | `catalog:r`、`env:rw` |
+| `owner-admin` | `catalog:rw`、`image:rw`、`guest:rw`、`network:rw` |
+
+`owner-admin` 拥有与管理面管理员相同的目录、镜像、客户机和网络操作权限，
+但只能操作 owner 为令牌所属账号的资源（公开资源只读；节点管理、用户、审计和令牌不在范围内）。
 
 自动化任务只需勾选 **环境自动化**。用此令牌登录后，默认打开 **环境**，还可访问
 **目录**。令牌可以读取模板、镜像和密钥公开信息，管理所属账号的托管环境并查询相关任务。

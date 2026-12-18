@@ -131,8 +131,10 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 | 节点存储联邦 | `node:datastores:r` / `node:datastores:rw` | 节点存储联邦读/写、删除 |
 | 节点目录联邦 | `node:catalog:r` | 节点模板/镜像/环境名称读取 |
 | 集群 | `cluster:r` / `cluster:rw` | manager 读/写 |
-| 集群目录 | `catalog:r` | 读取聚合模板、镜像和密钥公开信息，以及管理面 catalog 的 Agent 认证状态（`GET /api/v1/catalog/auth`）；写入需 `cluster:rw` |
+| 集群目录 | `catalog:r` / `catalog:rw` | 读取聚合模板、镜像和密钥公开信息；`catalog:rw` 可管理 owner 为自己的模板、密钥和 Codex 认证 |
 | 集群环境 | `env:rw` | 管理本账号的托管环境和成员客户机，读取环境任务与引导日志 |
+| 管理面客户机 | `guest:rw` | 管理 owner 为自己的客户机（公开客户机只读） |
+| 管理面网络 | `network:rw` | 管理 owner 为自己的网络（公开网络只读） |
 | 全权 | `admin` | 所有 v1 端点 |
 
 ### 3.2 权限组
@@ -147,13 +149,14 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 | `cluster-read` | `cluster:r` | manager |
 | `cluster-write` | `cluster:r` + `cluster:rw` | manager |
 | `env-automation` | `catalog:r` + `env:rw` | PolarStar 环境自动化 |
+| `owner-admin` | `catalog:rw` + `image:rw` + `guest:rw` + `network:rw` | PolarStar owner 自管理资源 |
 
 ### 3.3 令牌签发与使用范围
 
 `NormalizeScopesForRole` 在创建 token 时做两层限制：
 
-- PolarStar 接受 `cluster:r`、`cluster:rw`、`catalog:r`、`env:rw` 和 `admin`。节点专用 scope 返回 422。
-- 节点接受节点侧 scope 和 `admin`。管理面专用 scope 返回 422。两个签发入口 `/api/v1/token` 和 `/api/user/{name}/token` 都检查角色。
+- PolarStar 接受 `cluster:r`、`cluster:rw`、`catalog:r`、`catalog:rw`、`env:rw`、`guest:rw`、`network:rw`、共享的 `image:r`/`image:rw` 和 `admin`。节点专用 scope 返回 422。
+- 节点接受节点侧 scope、共享的 `image:r`/`image:rw` 和 `admin`。管理面专用 scope 返回 422。两个签发入口 `/api/v1/token` 和 `/api/user/{name}/token` 都检查角色。
 - manager token 省略 scope 时默认 `cluster:r`；
 - 节点 token 省略 scope 时默认 `instance:rw`。
 

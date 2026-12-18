@@ -236,9 +236,13 @@ CLI; the dialog and badges show the capability name:
 | `catalog-write` | `template:rw`, `image:rw`, `secret:rw` | Catalog & deploy keys · read/write |
 | `node-service` | `node:identity:r`, `node:facts:r`, `node:instances:r/rw`, `node:networks:r/rw`, `node:datastores:r/rw`, `node:catalog:r`, `template:r/rw`, `image:r/rw`, `secret:r/rw` | Node service |
 
-Issue `cluster-read`, `cluster-write` and `env-automation` on the
-[PolarStar Dashboard](#users-and-access-tokens). The node API rejects these
-presets and their scopes. PolarStar rejects node presets and scopes.
+Issue `cluster-read`, `cluster-write`, `env-automation` and `owner-admin` on the
+[PolarStar Dashboard](#users-and-access-tokens). `owner-admin` expands to
+`catalog:rw`, `image:rw`, `guest:rw` and `network:rw`: it aligns with the
+administrator resource permissions, but the manager's ownership checks limit it
+to resources owned by the token owner (public resources stay read-only). The
+node API rejects these manager presets and their scopes. PolarStar rejects node
+presets and scopes.
 
 The create dialog offers one checkbox per group and defaults to
 `instance-write`; the token list and detail dialog show the groups as badges
@@ -1053,6 +1057,12 @@ but only the manager presets are offered:
 | `cluster-read` | `cluster:r` |
 | `cluster-write` | `cluster:r`, `cluster:rw` |
 | `env-automation` | `catalog:r`, `env:rw` |
+| `owner-admin` | `catalog:rw`, `image:rw`, `guest:rw`, `network:rw` |
+
+`owner-admin` gives the same catalog, image, guest and network actions as an
+administrator, but only for resources whose owner is the token owner (public
+resources remain read-only; node management, users, audit and tokens stay out
+of scope).
 
 Select only **Environment automation** for a runner. Its dashboard opens
 **Environments** and also offers **Catalog**. It can read templates, images

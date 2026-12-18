@@ -562,7 +562,7 @@ func clusterEnvironmentAttachment(record schema.ClusterEnvironmentRecord, taskID
 // UpdateNetwork edits the member nodes (and optional extra remotes) of a
 // manager-owned VXLAN network.
 func (Cluster) UpdateNetwork(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeNetworkRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")

@@ -156,8 +156,31 @@ func proxyOwnerGuard(w http.ResponseWriter, r *http.Request, node string, target
 		ErrorJson(w, http.StatusForbidden, "forbidden", "resource ownership is required")
 		return ref, schema.User{}, false
 	}
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
+	hasClusterAccess := (read && CanReadCluster(user)) || (!read && HasScope(user, service.ScopeClusterRW))
+	if !hasClusterAccess {
+		var allowedScopes []string
+		if read {
+			allowedScopes = resourceScopesForKind(ref.kind)
+		} else {
+			allowedScopes = resourceWriteScopesForKind(ref.kind)
+		}
+		if len(allowedScopes) == 0 || !HasAnyScope(user, allowedScopes...) {
+			ErrorJson(w, http.StatusForbidden, "forbidden",
+				"the token scope does not allow this "+ref.kind+" operation")
+			return ref, schema.User{}, false
+		}
+		if !read && ref.createdKind != "" {
+			createdScopes := resourceWriteScopesForKind(ref.createdKind)
+			if len(createdScopes) == 0 || !HasAnyScope(user, createdScopes...) {
+				ErrorJson(w, http.StatusForbidden, "forbidden",
+					"the token scope does not allow creating "+ref.createdKind+" resources")
+				return ref, schema.User{}, false
+			}
+		}
+	}
 	if strings.HasSuffix(strings.TrimSuffix(target, "/"), "/owner") {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "only administrators can change resource ownership")
+		ErrorJson(w, http.StatusForbidden, "forbidden", "token identities cannot change resource ownership through the node proxy")
 		return ref, schema.User{}, false
 	}
 	if ref.kind == "environment" {
@@ -216,14 +239,12 @@ func proxyOwnerRequestAllowed(r *http.Request, user schema.User) bool {
 }
 
 func (Cluster) Proxy(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
-		return
-	}
+	prepareClusterRequest(w, r)
 	// The pass-through reaches the node with its service token, which is
 	// administrator-equivalent on the node's legacy /api/* paths. A read-only
 	// password guest must not inherit that authority, so reject it before the
 	// node lookup and keep the proxy limited to an administrator session or an
-	// API token (whose resource ownership is checked below).
+	// API token (whose resource scopes and ownership are checked below).
 	if user, ok := GetUser(r); !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return

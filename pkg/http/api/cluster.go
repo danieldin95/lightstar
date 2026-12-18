@@ -48,8 +48,58 @@ const (
 	clusterWriteTimeout = 30 * time.Second
 )
 
+// isManagerAdmin reports whether this request bypasses resource ownership.
+// A token must carry the admin scope explicitly; an administrator-owned token
+// with resource scopes is still limited to the token owner's resources.
 func isManagerAdmin(user schema.User) bool {
-	return IsAdmin(user) || (user.Token != "" && HasScope(user, service.ScopeAdmin))
+	if user.Token != "" {
+		return HasScope(user, service.ScopeAdmin)
+	}
+	return IsAdmin(user)
+}
+
+// hasManagerResourceScope reports whether a manager token carries one of the
+// owner-scoped resource permissions.
+func hasManagerResourceScope(user schema.User) bool {
+	return user.Token != "" && HasAnyScope(user,
+		service.ScopeCatalogRW, service.ScopeImageRW,
+		service.ScopeGuestRW, service.ScopeNetworkRW)
+}
+
+func resourceScopesForKind(kind string) []string {
+	switch kind {
+	case clusterResourceInstance:
+		return []string{service.ScopeGuestRW}
+	case "environment":
+		return []string{service.ScopeEnvRW}
+	case clusterResourceNetwork:
+		return []string{service.ScopeNetworkRW}
+	case clusterResourceTemplate, clusterResourceSecret:
+		return []string{service.ScopeCatalogR, service.ScopeCatalogRW}
+	case clusterResourceImage:
+		return []string{service.ScopeImageR, service.ScopeImageRW}
+	case clusterResourceNode:
+		return []string{service.ScopeClusterR, service.ScopeClusterRW}
+	}
+	return nil
+}
+
+func resourceWriteScopesForKind(kind string) []string {
+	switch kind {
+	case clusterResourceInstance:
+		return []string{service.ScopeGuestRW}
+	case "environment":
+		return []string{service.ScopeEnvRW}
+	case clusterResourceNetwork:
+		return []string{service.ScopeNetworkRW}
+	case clusterResourceTemplate, clusterResourceSecret:
+		return []string{service.ScopeCatalogRW}
+	case clusterResourceImage:
+		return []string{service.ScopeImageRW}
+	case clusterResourceNode:
+		return []string{service.ScopeClusterRW}
+	}
+	return nil
 }
 
 // clusterHTTP caches the client/transport so connections are reused across
@@ -269,14 +319,16 @@ func CanReadCluster(user schema.User) bool {
 }
 
 func clusterAccessAllowed(w http.ResponseWriter, r *http.Request) bool {
-	_, ok := authorizeCluster(w, r, "")
+	_, ok := authorizeCluster(w, r)
 	return ok
 }
 
-// authorizeCluster lets a typed handler opt into one additional resource
-// scope. The node registry, proxy and other cluster operations stay closed
-// to resource-only tokens. Handlers enforce any object-level restrictions.
-func authorizeCluster(w http.ResponseWriter, r *http.Request, resourceScope string) (schema.User, bool) {
+// authorizeCluster lets a typed handler opt into the resource scopes that may
+// use it. The node registry and other cluster-wide writes stay closed to
+// resource-only tokens. Handlers enforce object-level ownership restrictions.
+// Read-only cluster views are available to resource-scoped tokens so the
+// owner-admin pages can list nodes, datastores and tasks they may act on.
+func prepareClusterRequest(w http.ResponseWriter, r *http.Request) {
 	// Every cluster response is user-scoped and must never be cached by an
 	// intermediary. The request id is echoed to the caller and recorded by the
 	// server audit middleware, which is what lets manager and node records be
@@ -288,7 +340,10 @@ func authorizeCluster(w http.ResponseWriter, r *http.Request, resourceScope stri
 	r.Header.Set("X-LightStar-Request-Id", requestID)
 	w.Header().Set("X-LightStar-Request-Id", requestID)
 	w.Header().Set("Cache-Control", "no-store")
+}
 
+func authorizeCluster(w http.ResponseWriter, r *http.Request, resourceScopes ...string) (schema.User, bool) {
+	prepareClusterRequest(w, r)
 	user, ok := GetUser(r)
 	if !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
@@ -303,11 +358,14 @@ func authorizeCluster(w http.ResponseWriter, r *http.Request, resourceScope stri
 		if read {
 			required = service.ScopeClusterR + " or " + required
 		}
-		if resourceScope != "" {
-			if HasScope(user, resourceScope) {
-				return user, true
-			}
-			required = resourceScope + " or " + required
+		if len(resourceScopes) > 0 && HasAnyScope(user, resourceScopes...) {
+			return user, true
+		}
+		if len(resourceScopes) == 0 && read && hasManagerResourceScope(user) {
+			return user, true
+		}
+		if len(resourceScopes) > 0 {
+			required = strings.Join(resourceScopes, " or ") + " or " + required
 		}
 		ErrorJson(w, http.StatusForbidden, "forbidden", required+" scope required")
 		return schema.User{}, false
@@ -442,6 +500,12 @@ func clearClusterResourceOwner(kind, node, id string) {
 }
 
 func clusterNodeVisible(user schema.User, node schema.ClusterNode) bool {
+	// Node metadata is shared placement context for owner-scoped resource
+	// managers (catalog/image/guest/network); node mutation still requires a
+	// cluster scope and the node owner checks.
+	if hasManagerResourceScope(user) {
+		return true
+	}
 	node.Owner = clusterResourceOwner(clusterResourceNode, node.Name, node.Name, node.Owner)
 	node.Public = clusterResourcePublic(clusterResourceNode, node.Name, node.Name, node.Public)
 	return clusterResourceVisibleWithPublic(user, node.Owner, node.Public)
@@ -517,7 +581,7 @@ func filterClusterOwnedGuests(items []schema.ClusterInstance, user schema.User) 
 	}
 	out := make([]schema.ClusterInstance, 0, len(items))
 	for _, item := range items {
-		if clusterOwnerVisible(user, item.Owner) {
+		if clusterResourceVisibleWithPublic(user, item.Owner, item.Public) {
 			out = append(out, item)
 		}
 	}
@@ -540,7 +604,7 @@ func clusterGuestReadable(w http.ResponseWriter, r *http.Request, node schema.Cl
 		writeInstanceLookupError(w, err)
 		return false
 	}
-	if !clusterOwnerVisible(user, instance.Owner) {
+	if !clusterResourceVisibleWithPublic(user, instance.Owner, instance.Public) {
 		ErrorJson(w, http.StatusNotFound, "instance_not_found", "instance not found")
 		return false
 	}
@@ -878,7 +942,7 @@ func factsAgeMs(collectedAt string) int64 {
 }
 
 func (Cluster) Instances(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeGuestRW); !ok {
 		return
 	}
 	q := parseClusterQuery(r)
@@ -1766,7 +1830,7 @@ func writeClusterOpError(w http.ResponseWriter, err error) {
 // that node; without one it resolves the UUID across the cluster, as the
 // design requires (a duplicate UUID is ambiguous and rejected).
 func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW, service.ScopeGuestRW)
 	if !ok {
 		return
 	}
@@ -1787,7 +1851,7 @@ func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
 			writeInstanceLookupError(w, err)
 			return
 		}
-		if !clusterOwnerVisible(user, instance.Owner) {
+		if !clusterResourceVisibleWithPublic(user, instance.Owner, instance.Public) {
 			ErrorJson(w, http.StatusNotFound, "instance_not_found", "instance not found")
 			return
 		}
@@ -1849,7 +1913,7 @@ func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
 	if !(isManagerAdmin(user) || (user.Token != "" && len(user.Scopes) == 0)) {
 		owned := make([]hit, 0, len(hits))
 		for _, item := range hits {
-			if clusterOwnerVisible(user, item.instance.Owner) {
+			if clusterResourceVisibleWithPublic(user, item.instance.Owner, item.instance.Public) {
 				owned = append(owned, item)
 			}
 		}
@@ -1872,7 +1936,7 @@ func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
 // InstanceByName resolves a node-scoped guest name. Names are not globally
 // unique, so ?node= is mandatory.
 func (Cluster) InstanceByName(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW, service.ScopeGuestRW)
 	if !ok {
 		return
 	}
@@ -1897,7 +1961,7 @@ func (Cluster) InstanceByName(w http.ResponseWriter, r *http.Request) {
 		writeInstanceLookupError(w, err)
 		return
 	}
-	if !clusterOwnerVisible(user, instance.Owner) {
+	if !clusterResourceVisibleWithPublic(user, instance.Owner, instance.Public) {
 		ErrorJson(w, http.StatusNotFound, "instance_not_found", "instance not found")
 		return
 	}
@@ -1954,7 +2018,7 @@ func writeInstanceLookupError(w http.ResponseWriter, err error) {
 
 // InstanceAction runs a power action on the guest's owning node.
 func (Cluster) InstanceAction(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW, service.ScopeGuestRW)
 	if !ok {
 		return
 	}
@@ -2008,7 +2072,7 @@ func (Cluster) InstanceAction(w http.ResponseWriter, r *http.Request) {
 
 // DeleteInstance removes an inactive guest from its owning node.
 func (Cluster) DeleteInstance(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	user, ok := authorizeCluster(w, r, service.ScopeEnvRW, service.ScopeGuestRW)
 	if !ok {
 		return
 	}
@@ -2061,7 +2125,7 @@ func (Cluster) DeleteInstance(w http.ResponseWriter, r *http.Request) {
 
 // Networks aggregates virtual networks across nodes.
 func (Cluster) Networks(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeNetworkRW); !ok {
 		return
 	}
 	q := parseClusterQuery(r)
@@ -2148,7 +2212,7 @@ func (Cluster) Networks(w http.ResponseWriter, r *http.Request) {
 
 // NetworkAction starts, stops or removes one network on its owning node.
 func (Cluster) NetworkAction(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeNetworkRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -2211,7 +2275,7 @@ func (Cluster) NetworkAction(w http.ResponseWriter, r *http.Request) {
 
 // DeleteNetwork removes a virtual network from its owning node.
 func (Cluster) DeleteNetwork(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeNetworkRW); !ok {
 		return
 	}
 	name, _ := GetArg(r, "name")
@@ -2641,7 +2705,7 @@ func writeClusterEnvironments(w http.ResponseWriter, q clusterQuery, items []sch
 
 // Templates aggregates the template catalog across nodes.
 func (Cluster) Templates(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizeCluster(w, r, service.ScopeCatalogR); !ok {
+	if _, ok := authorizeCluster(w, r, service.ScopeCatalogR, service.ScopeCatalogRW); !ok {
 		return
 	}
 	q := parseClusterQuery(r)
@@ -2707,7 +2771,8 @@ func (Cluster) Templates(w http.ResponseWriter, r *http.Request) {
 
 // Images aggregates the image catalog across nodes.
 func (Cluster) Images(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizeCluster(w, r, service.ScopeCatalogR); !ok {
+	if _, ok := authorizeCluster(w, r, service.ScopeCatalogR, service.ScopeCatalogRW,
+		service.ScopeImageR, service.ScopeImageRW); !ok {
 		return
 	}
 	q := parseClusterQuery(r)
@@ -2775,7 +2840,7 @@ func (Cluster) Images(w http.ResponseWriter, r *http.Request) {
 // public metadata the node API already returns; creating or deleting a key
 // still targets the owning node.
 func (Cluster) Secrets(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizeCluster(w, r, service.ScopeCatalogR); !ok {
+	if _, ok := authorizeCluster(w, r, service.ScopeCatalogR, service.ScopeCatalogRW); !ok {
 		return
 	}
 	q := parseClusterQuery(r)
@@ -2905,7 +2970,7 @@ func (Cluster) NodeTasks(w http.ResponseWriter, r *http.Request) {
 
 // CreateInstance creates a guest on the selected node.
 func (Cluster) CreateInstance(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeGuestRW); !ok {
 		return
 	}
 	body := schema.ClusterInstanceCreate{}
@@ -2955,7 +3020,7 @@ func (Cluster) CreateInstance(w http.ResponseWriter, r *http.Request) {
 
 // CreateNetwork creates a virtual network on the selected node.
 func (Cluster) CreateNetwork(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeNetworkRW); !ok {
 		return
 	}
 	body := schema.ClusterNetworkCreate{}

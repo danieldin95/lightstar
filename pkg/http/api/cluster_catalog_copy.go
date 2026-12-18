@@ -264,7 +264,7 @@ type catalogCopyPlan struct {
 // request never creates a task; the copy itself runs as a ct- cluster task and
 // the response carries its id for polling.
 func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
-	if !clusterAccessAllowed(w, r) {
+	if _, ok := authorizeCluster(w, r, service.ScopeCatalogRW); !ok {
 		return
 	}
 	user, _ := GetUser(r)
@@ -363,7 +363,7 @@ func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
 		item.Target = strings.Join(sources, ", ") + " -> " + target.Name
 		item.Stage = "pending"
 	})
-	go runClusterCatalogCopy(created.Id, target, plans, req.Datastore)
+	go runClusterCatalogCopy(created.Id, target, plans, req.Datastore, user)
 	w.WriteHeader(http.StatusAccepted)
 	resp := clusterCatalogCopyResponse{
 		TaskID: created.Id, Sources: sources, Target: target.Name, State: task.StatePending,
@@ -389,9 +389,13 @@ type catalogCopyRun struct {
 	stage      string
 	datastores []schema.DataStore
 	labelled   bool
+	actor      schema.User
 }
 
 func (r *catalogCopyRun) owner() string {
+	if r.actor.Name != "" {
+		return r.actor.Name
+	}
 	if item, ok := task.Get(r.id); ok {
 		return item.User
 	}
@@ -399,11 +403,13 @@ func (r *catalogCopyRun) owner() string {
 }
 
 func (r *catalogCopyRun) sourceResourceVisible(kind, node, id, fallback string) bool {
-	if service.SERVICE.Users == nil {
-		return false
+	actor := r.actor
+	if actor.Name == "" {
+		if item, ok := task.Get(r.id); ok {
+			actor = schema.User{Name: item.User}
+		}
 	}
-	actor, ok := service.SERVICE.Users.Get(r.owner())
-	if !ok {
+	if actor.Name == "" {
 		return false
 	}
 	owner := clusterResourceOwner(kind, node, id, fallback)
@@ -438,9 +444,9 @@ func (r *catalogCopyRun) setProgress(percent int) {
 	task.Update(r.id, func(item *task.Task) { item.Progress = percent })
 }
 
-func runClusterCatalogCopy(id string, target schema.ClusterNode, plans []catalogCopyPlan, datastore string) {
+func runClusterCatalogCopy(id string, target schema.ClusterNode, plans []catalogCopyPlan, datastore string, actor schema.User) {
 	run := &catalogCopyRun{
-		id: id, target: target, plans: plans, datastore: datastore, labelled: len(plans) > 1,
+		id: id, target: target, plans: plans, datastore: datastore, labelled: len(plans) > 1, actor: actor,
 	}
 	task.Update(id, func(item *task.Task) {
 		item.State = task.StateRunning

@@ -153,13 +153,19 @@ func BearerToken(req *http.Request) (string, bool) {
 
 // HasScope reports whether the authenticated identity may use a v1 scope.
 // Non-token identities (session or Basic) keep their existing role-based
-// permissions, so they are not scope limited here.
+// permissions, so they are not scope limited here. A write scope also covers
+// its read counterpart (for example image:rw grants image:r).
 func HasScope(user schema.User, scope string) bool {
 	if user.Token == "" {
 		return true
 	}
+	readCounterpart := ""
+	if strings.HasSuffix(scope, ":r") {
+		readCounterpart = strings.TrimSuffix(scope, ":r") + ":rw"
+	}
 	for _, granted := range user.Scopes {
-		if granted == service.ScopeAdmin || granted == scope {
+		if granted == service.ScopeAdmin || granted == scope ||
+			(readCounterpart != "" && granted == readCounterpart) {
 			return true
 		}
 	}

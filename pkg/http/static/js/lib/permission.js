@@ -4,7 +4,7 @@ import {I18N} from "./i18n.js";
 // fine-grained scopes and the API reports both scopes and the derived groups.
 // The mapping below must stay in sync with pkg/service/tokens.go.
 const NODE_GROUPS = ["instance-read", "instance-write", "catalog-read", "catalog-write", "node-service"];
-const MANAGER_GROUPS = ["cluster-read", "cluster-write", "env-automation"];
+const MANAGER_GROUPS = ["cluster-read", "cluster-write", "env-automation", "owner-admin"];
 
 const GROUP_SCOPE_MAP = {
     "instance-read": ["instance:r"],
@@ -20,6 +20,7 @@ const GROUP_SCOPE_MAP = {
     "cluster-read": ["cluster:r"],
     "cluster-write": ["cluster:r", "cluster:rw"],
     "env-automation": ["catalog:r", "env:rw"],
+    "owner-admin": ["catalog:rw", "image:rw", "guest:rw", "network:rw"],
 };
 
 // The pre-rename identifiers are still accepted by the API and may appear in
@@ -41,6 +42,7 @@ const GROUP_SHORT_LABELS = {
     "cluster-read": "cluster:r",
     "cluster-write": "cluster:rw",
     "env-automation": "catalog:r + env:rw",
+    "owner-admin": "owner:rw",
 };
 
 function canonicalGroup(name) {
@@ -186,8 +188,45 @@ export class Permission {
         return this.has("cluster:rw");
     }
 
+    // Owner-scoped resource tokens get the same page-level actions as a
+    // cluster writer on their resource, while the API enforces object ownership.
+    static canReadGuests() {
+        return this.canReadCluster() || this.has("guest:rw");
+    }
+
+    static canWriteGuests() {
+        return this.canWriteCluster() || this.has("guest:rw");
+    }
+
+    static canReadNetworks() {
+        return this.canReadCluster() || this.has("network:rw");
+    }
+
+    static canWriteNetworks() {
+        return this.canWriteCluster() || this.has("network:rw");
+    }
+
     static canReadCatalog() {
-        return this.canReadCluster() || this.has("catalog:r");
+        return this.canReadCluster() || this.has("catalog:r") ||
+            this.has("catalog:rw") || this.has("image:rw");
+    }
+
+    static canWriteCatalog() {
+        return this.canWriteCluster() || this.has("catalog:rw") || this.has("image:rw");
+    }
+
+    static canReadResources() {
+        return this.hasAny("catalog:rw", "image:rw", "guest:rw", "network:rw");
+    }
+
+    static canReadDatastores() {
+        return this.canReadCluster() || this.canReadResources();
+    }
+
+    static canWriteAnyResource() {
+        return this.canWriteCluster() || this.canWriteEnvironments() ||
+            this.has("catalog:rw") || this.has("image:rw") ||
+            this.has("guest:rw") || this.has("network:rw");
     }
 
     // Catalog-backed Codex credentials (Codex auth.json plus the DeepSeek and
@@ -202,7 +241,7 @@ export class Permission {
     }
 
     static canWriteCodexAuth() {
-        return isManagerShell() ? this.has("cluster:rw") : this.has("secret:rw");
+        return isManagerShell() ? (this.has("cluster:rw") || this.has("catalog:rw")) : this.has("secret:rw");
     }
 
     static canWriteEnvironments(owner) {
@@ -222,7 +261,11 @@ export class Permission {
             return this.isAdmin();
         }
         const scopes = this.scopes();
-        return scopes.indexOf("admin") >= 0 || scopes.indexOf(String(scope)) >= 0;
+        const value = String(scope);
+        if (scopes.indexOf("admin") >= 0 || scopes.indexOf(value) >= 0) {
+            return true;
+        }
+        return value.endsWith(":r") && scopes.indexOf(value.slice(0, -2) + ":rw") >= 0;
     }
 
     static hasAny(...scopes) {

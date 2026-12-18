@@ -39,6 +39,7 @@ export class GuestDetail extends PolarStarPage {
         }));
         this.node = String(props.node || "");
         this.uuid = String(props.uuid || "");
+        this.writer = Permission.canWriteGuests();
         this.environmentOnly = !Permission.canReadCluster() && Permission.has("env:rw");
         this.instance = null;
         // Bridge/name -> network name for this node. The instance interface

@@ -107,12 +107,12 @@ export class Catalog extends Container {
     constructor(props) {
         super(props);
         this.current = "#index";
-        // Catalog distribute is a cluster write: only a cluster:rw identity
-        // gets the row action and its dialog; a guest never renders either.
-        this.writer = Permission.canWriteCluster();
+        // Catalog writes require a cluster write or an owner-scoped catalog /
+        // image scope; the API limits owner-scoped tokens to their resources.
+        this.writer = Permission.canWriteCatalog();
         this.api = new ClusterApi({silent: true});
         this.tabs = TABS.filter((tab) =>
-            (tab.id !== "tasks" || Permission.canReadEnvironments()) &&
+            (tab.id !== "tasks" || Permission.canReadEnvironments() || Permission.canReadResources()) &&
             (tab.id !== "auth" || Permission.canReadCodexAuth()));
         this.tab = this.queryTab();
         this.authPanel = null;

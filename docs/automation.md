@@ -397,6 +397,11 @@ API/CLI 稳定，Dashboard 用实际能力名称展示：
 | `catalog-write` | `template:rw`、`image:rw`、`secret:rw` | 目录与部署密钥 · 读写 |
 | `node-service` | `node:identity:r`、`node:facts:r`、`node:instances:r/rw`、`node:networks:r/rw`、`node:datastores:r/rw`、`node:catalog:r` | 节点服务 · 集群管理面 |
 
+PolarStar 管理面另有 `cluster-read`（`cluster:r`）、`cluster-write`（`cluster:r` + `cluster:rw`）、
+`env-automation`（`catalog:r` + `env:rw`）与 `owner-admin`（`catalog:rw` + `image:rw` +
+`guest:rw` + `network:rw`）。`owner-admin` 对齐管理员的资源操作，但只能管理 owner
+为令牌所属账号的资源，公开资源只读。
+
 权限组可以和细粒度 scope 混用、会自动去重，顺序按组的定义展开；未知名称仍然报错。
 旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受，
 解析到同样的预设。例如 CI 需要读写客户机并读取镜像/模板/部署密钥时：
