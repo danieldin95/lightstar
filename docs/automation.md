@@ -207,7 +207,12 @@ API Key/服务器地址/模型/思考模式留空时使用后端的默认值；�
 文件权限均为 0600。bootstrap 只安装默认提供方的文件；切换提供方或清除认证时清理本功能
 写入的旧 `auth.json`（`.lightstar-auth.managed` 标记）、`config.toml` 和 `models.json`，
 用户自行创建且无标记的文件不受影响。生成的 `config.toml` 同时写入
-`[projects."<项目检出路径>"]` 与 `trust_level = "trusted"`，使 Codex 信任项目仓库目录。节点本地环境读取节点 catalog；PolarStar 托管环境
+`[projects."<项目检出路径>"]` 与 `trust_level = "trusted"`，使 Codex 信任项目仓库目录。
+Dashboard 的 **Codex 认证** 卡片可按提供方 **下载配置**：把该提供方当前已保存设置对应的
+`~/.codex` 文件打成 `lightstar-codex-auth-<provider>.zip`（内容取自 bootstrap 对已保存设置
+的渲染结果；config.toml 不含随项目路径生成的 `[projects...]` 信任项，auth.json 为保存的
+原文），解压到本机 `~/.codex` 即可直接使用；
+下载需要写权限，默认认证方式不影响可下载的提供方。节点本地环境读取节点 catalog；PolarStar 托管环境
 读取管理面 catalog，并在创建节点环境时把三个提供方的凭据/设置与默认项一起随请求下发，
 管理面未配置时回退到节点 catalog。
 

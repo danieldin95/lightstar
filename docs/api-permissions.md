@@ -123,7 +123,7 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 | 实例 | `instance:r` / `instance:rw` | 节点实例只读/读写 |
 | 目录 | `template:r` / `template:rw` | 模板只读/读写 |
 | 镜像 | `image:r` / `image:rw` | 镜像只读/读写、上传/下载 |
-| 部署密钥与 Agent 认证 | `secret:r` / `secret:rw` | deploy key 与 catalog 的 Codex/DeepSeek/codex-lb 认证只读/读写（`/api/v1/catalog/auth*`） |
+| 部署密钥与 Agent 认证 | `secret:r` / `secret:rw` | deploy key 与 catalog 的 Codex/DeepSeek/codex-lb 认证只读/读写（`/api/v1/catalog/auth*`）；配置下载（明文）和 `/export` 需要写权限 |
 | 节点身份 | `node:identity:r` | 节点身份读取 |
 | 节点事实 | `node:facts:r` | 节点 facts 读取 |
 | 节点实例联邦 | `node:instances:r` / `node:instances:rw` | 节点实例联邦读/写 |

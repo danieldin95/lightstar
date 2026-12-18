@@ -163,6 +163,13 @@ const copyRunningItems = [
 const copyDoneItems = copyRunningItems.concat([
     "template/tpl: failed: image ubuntu not present on target",
 ]);
+// Tests that assert the per-provider busy state hold an auth write/test request
+// open with this many milliseconds before the mock answers it. Reset to 0 after
+// the busy state has been observed.
+let authHoldMs = 0;
+// Minimal zip payload (an empty archive end-of-central-directory record); the
+// download assertions check the request path/headers, not the archive content.
+const emptyZip = Buffer.from([0x50, 0x4b, 0x05, 0x06, ...Array(18).fill(0)]);
 const mime = {".js": "text/javascript", ".css": "text/css", ".json": "application/json",
     ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".html": "text/html"};
 
@@ -180,6 +187,11 @@ const server = createServer(async (req, res) => {
     const guestShell = pathname === "/guest" || pathname.startsWith("/guest/");
     if (pathname === "/__requests") {
         reply(res, requests);
+        return;
+    }
+    if (pathname === "/__auth-hold") {
+        authHoldMs = Number(url.searchParams.get("ms")) || 0;
+        reply(res, {holdMs: authHoldMs});
         return;
     }
     if (pathname.startsWith("/static/")) {
@@ -212,13 +224,45 @@ const server = createServer(async (req, res) => {
         return;
     }
     if (pathname.startsWith("/api/v1/catalog/auth")) {
+        const keyFor = (provider) => provider === "codex" ? "codex"
+            : provider === "deepseek" ? "deepseek"
+                : provider === "codex-lb" ? "codexLb" : "";
+        // The download is a zip attachment for the stored config of one
+        // provider. Like the API it requires write access (a read-only guest
+        // gets 403) and a configured provider (otherwise 404).
+        const download = pathname.match(/^\/api\/v1\/catalog\/auth\/([^/]+)\/download$/);
+        if (req.method === "GET" && download) {
+            const provider = decodeURIComponent(download[1]);
+            if (role !== "admin") {
+                reply(res, {error: {code: "forbidden",
+                    message: "catalog write access required"}}, 403);
+                return;
+            }
+            const key = keyFor(provider);
+            if (!key) {
+                reply(res, {error: {code: "not_found", message: "unknown credential"}}, 404);
+                return;
+            }
+            if (!catalogAuthStatus[key].configured) {
+                reply(res, {error: {code: "auth_not_configured",
+                    message: `${provider} is not configured`}}, 404);
+                return;
+            }
+            res.writeHead(200, {
+                "Content-Type": "application/zip",
+                "Content-Disposition": `attachment; filename="lightstar-codex-auth-${provider}.zip"`,
+                "Cache-Control": "no-store",
+            });
+            res.end(emptyZip);
+            return;
+        }
         if (req.method === "GET") {
             reply(res, catalogAuthStatus);
             return;
         }
-        const keyFor = (provider) => provider === "codex" ? "codex"
-            : provider === "deepseek" ? "deepseek"
-                : provider === "codex-lb" ? "codexLb" : "";
+        if (authHoldMs > 0) {
+            await new Promise((done) => setTimeout(done, authHoldMs));
+        }
         if (req.method === "PUT" && pathname === "/api/v1/catalog/auth/active") {
             const payload = JSON.parse(body || "{}");
             const key = keyFor(payload.provider);
@@ -827,6 +871,10 @@ try {
     const {targetId} = await send("Target.createTarget", {url: "about:blank"});
     const {sessionId} = await send("Target.attachToTarget", {targetId, flatten: true});
     await send("Runtime.enable", {}, sessionId);
+    // Config downloads open a real zip attachment; keep the files inside the
+    // throwaway profile instead of the user's Downloads folder.
+    await send("Page.setDownloadBehavior", {behavior: "allow",
+        downloadPath: resolve(profile, "downloads")}, sessionId);
     const evaluate = async (expression) => {
         const result = await send("Runtime.evaluate", {
             expression, awaitPromise: true, returnByValue: true}, sessionId);
@@ -2281,6 +2329,29 @@ try {
         $('#catalog-auth-panel [data-auth-test]:visible').length === 3 &&
         $('#catalog-auth-panel [data-auth-card]').toArray().every((el) =>
             getComputedStyle(el).borderTopColor === 'rgb(74, 74, 74)')`);
+    // Every writer card carries the download action, but until a provider is
+    // stored it stays disabled and clicking it must not reach the server.
+    await check("unconfigured providers show a disabled Download config action", `
+        $('#catalog-auth-panel [data-auth-download]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download].disabled').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download][aria-disabled=true]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download][tabindex="-1"]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download]').toArray().every((el) => {
+            const id = $(el).attr('data-auth-download');
+            return $(el).attr('href') === '/api/v1/catalog/auth/' + id + '/download' &&
+                $(el).attr('download') === 'lightstar-codex-auth-' + id + '.zip' &&
+                $(el).text().includes('Download config') &&
+                $(el).attr('title').includes('~/.codex') &&
+                $(el).find('i.bi-download').length === 1 &&
+                $(el).closest('[data-auth-card]').attr('data-auth-card') === id;
+        })`);
+    await check("clicking an unconfigured card's disabled download is refused", `
+        (async () => {
+            document.querySelector('#catalog-auth-panel [data-auth-download="codex"]').click();
+            await new Promise((done) => setTimeout(done, 150));
+            const list = await fetch('/__requests').then((r) => r.json());
+            return list.every((item) => !item.path.endsWith('/download'));
+        })()`);
     await evaluate("$('#catalog-auth-panel [data-auth-key=codex]').val('sk-codex-dashboard'); " +
         "$('#catalog-auth-panel [data-auth-base-url=codex]').val('https://api.example/v1'); " +
         "$('#catalog-auth-panel [data-auth-model=codex]').val('gpt-6.2-sol'); " +
@@ -2303,6 +2374,15 @@ try {
         $('#catalog-auth-panel [data-auth-key=codex]').val() === '' &&
         $('#catalog-auth-panel').text().indexOf('sk-codex-dashboard') < 0 &&
         !$('#catalog-auth-panel [data-auth-test="codex"]').hasClass('d-none')`);
+    await check("only the configured provider offers an enabled Download config action", `
+        $('#catalog-auth-panel [data-auth-download="codex"]').hasClass('disabled') === false &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').attr('aria-disabled') === undefined &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').attr('tabindex') === undefined &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').attr('href') === '/api/v1/catalog/auth/codex/download' &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').attr('download') === 'lightstar-codex-auth-codex.zip' &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').hasClass('disabled') === true &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('aria-disabled') === 'true' &&
+        $('#catalog-auth-panel [data-auth-download="codex-lb"]').hasClass('disabled') === true`);
     await click("#catalog-auth-panel [data-auth-test=\"codex\"]");
     await waitRequests((items) => items.some((item) => item.method === "POST" &&
         item.path === "/api/v1/catalog/auth/codex/test" &&
@@ -2318,7 +2398,23 @@ try {
         "$('#catalog-auth-panel [data-auth-base-url=deepseek]').val('https://ds.example/v1'); " +
         "$('#catalog-auth-panel [data-auth-model=deepseek]').val('deepseek-v4-pro'); " +
         "$('#catalog-auth-panel [data-auth-reasoning=deepseek]').val('max')");
+    // Hold the save open long enough to observe the per-provider busy state:
+    // the downloading provider's action is disabled, the other card's is not.
+    await evaluate("fetch('/__auth-hold?ms=600')");
     await click("#catalog-auth-panel [data-auth-save=\"deepseek\"]");
+    await check("the saving provider's Download config is disabled while the save is in flight", `
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').hasClass('disabled') &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('aria-disabled') === 'true' &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('tabindex') === '-1' &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').hasClass('disabled') === false &&
+        $('#catalog-auth-panel [data-auth-save="deepseek"]').prop('disabled') === true`);
+    await check("clicking the download while its provider is saving is refused", `
+        (async () => {
+            document.querySelector('#catalog-auth-panel [data-auth-download="deepseek"]').click();
+            await new Promise((done) => setTimeout(done, 80));
+            const list = await fetch('/__requests').then((r) => r.json());
+            return list.every((item) => !item.path.endsWith('/download'));
+        })()`);
     await waitRequests((items) => items.some((item) => item.method === "PUT" &&
         item.path === "/api/v1/catalog/auth/deepseek" &&
         item.body.includes('"apiKey":"sk-ds-dashboard"') &&
@@ -2328,31 +2424,91 @@ try {
     await waitFor("$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' && " +
         "$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Configured' && " +
         "$('#catalog-auth-panel [data-auth-active=codex]').prop('checked') === true");
+    await evaluate("fetch('/__auth-hold?ms=0')");
     await check("saving DeepSeek keeps the Codex credential and the existing default", `
         $('#catalog-auth-panel [data-auth-badge=codexLb]').text() === 'Not configured' &&
         $('#catalog-auth-panel [data-auth-key=deepseek]').val() === '' &&
         $('#catalog-auth-panel [data-auth-base-url=deepseek]').val() === 'https://ds.example/v1' &&
         $('#catalog-auth-panel [data-auth-in-use=deepseek]').hasClass('d-none')`);
 
+    // The download is the provider's stored config, not the form and not the
+    // active provider: dirty the form, download DeepSeek while Codex is still
+    // the default, and verify the one GET leaves the page and the form alone.
+    const authPutsBeforeDownload = (await evaluate(
+        "fetch('/__requests').then((r) => r.json())")).filter((item) =>
+        item.method === "PUT" && item.path.startsWith("/api/v1/catalog/auth")).length;
+    const authHashBeforeDownload = await evaluate("location.hash");
+    await evaluate("$('#catalog-auth-panel [data-auth-key=codex]').val('sk-dirty-download'); " +
+        "$('#catalog-auth-panel [data-auth-base-url=deepseek]').val('https://dirty.example/v1'); " +
+        "$('#catalog-auth-panel [data-auth-model=deepseek]').val('dirty-model')");
+    await click('#catalog-auth-panel [data-auth-download="deepseek"]');
+    {
+        const list = await waitRequests((items) => items.some((item) =>
+            item.method === "GET" && item.path === "/api/v1/catalog/auth/deepseek/download"),
+            "DeepSeek config download");
+        const downloads = list.filter((item) => item.path.endsWith("/download"));
+        assert.equal(downloads.length, 1, "exactly one download request");
+        assert.equal(downloads[0].role, "admin");
+        assert.equal(downloads[0].body, "");
+        assert.equal(list.filter((item) => item.method === "PUT" &&
+            item.path.startsWith("/api/v1/catalog/auth")).length, authPutsBeforeDownload,
+            "the download must not save form values");
+        await new Promise((done) => setTimeout(done, 100));
+        assert.equal(await evaluate("location.hash"), authHashBeforeDownload,
+            "the download must not navigate the page");
+        assert.equal(await evaluate(
+            "$('#catalog-auth-panel [data-auth-key=codex]').val()"), "sk-dirty-download");
+        assert.equal(await evaluate(
+            "$('#catalog-auth-panel [data-auth-base-url=deepseek]').val()"), "https://dirty.example/v1");
+        assert.equal(await evaluate(
+            "$('#catalog-auth-panel [data-auth-model=deepseek]').val()"), "dirty-model");
+        assert.equal(await evaluate(
+            "$('#catalog-auth-panel [data-auth-badge=deepseek]').text()"), "Configured");
+    }
+    console.log("PASS downloading a non-default provider fetches its stored config without saving the form");
+    // Restore the form to the stored DeepSeek settings for the backend test.
+    await evaluate("$('#catalog-auth-panel [data-auth-key=codex]').val(''); " +
+        "$('#catalog-auth-panel [data-auth-base-url=deepseek]').val('https://ds.example/v1'); " +
+        "$('#catalog-auth-panel [data-auth-model=deepseek]').val('deepseek-v4-pro')");
+
+    // Switching the default is an active-provider operation: every download
+    // waits until it finishes, even for providers that are already stored.
+    await evaluate("fetch('/__auth-hold?ms=600')");
     await click("#codex-auth-active-deepseek");
+    await check("switching the default disables every Download config while it is in flight", `
+        $('#catalog-auth-panel [data-auth-download].disabled').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download][aria-disabled=true]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-active]:disabled').length === 3`);
     await waitRequests((items) => items.some((item) => item.method === "PUT" &&
         item.path === "/api/v1/catalog/auth/active" &&
         item.body.includes('"provider":"deepseek"')), "DeepSeek default switch");
     await waitFor("$('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true && " +
         "!$('#catalog-auth-panel [data-auth-in-use=deepseek]').hasClass('d-none') && " +
         "$('#catalog-auth-panel [data-auth-in-use=codex]').hasClass('d-none')");
+    await evaluate("fetch('/__auth-hold?ms=0')");
     await check("selecting DeepSeek as default keeps every provider configured", `
         $('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Configured' &&
         $('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' &&
-        $('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true`);
+        $('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').hasClass('disabled') === false &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').hasClass('disabled') === false &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('href') === '/api/v1/catalog/auth/deepseek/download' &&
+        $('#catalog-auth-panel [data-auth-download="codex-lb"]').hasClass('disabled') === true`);
 
+    await evaluate("fetch('/__auth-hold?ms=600')");
     await click("#catalog-auth-panel [data-auth-test=\"deepseek\"]");
     await waitRequests((items) => items.some((item) => item.method === "POST" &&
         item.path === "/api/v1/catalog/auth/deepseek/test" &&
         item.body.includes('"model":"deepseek-v4-pro"') &&
         item.body.includes('"reasoningEffort":"max"')), "DeepSeek backend test");
+    await check("a provider under a backend test keeps its Download config disabled", `
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').hasClass('disabled') &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('aria-disabled') === 'true' &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').hasClass('disabled') === false &&
+        $('#catalog-auth-panel [data-auth-test="deepseek"]').prop('disabled') === true`);
     await waitFor("$('#catalog-auth-panel [data-auth-test-result=deepseek]').hasClass('alert-success') && " +
         "$('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('deepseek-v4-pro')");
+    await evaluate("fetch('/__auth-hold?ms=0')");
     await check("testing DeepSeek reports its selected model and think mode", `
         $('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('max') &&
         $('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('https://ds.example/v1')`);
@@ -2404,7 +2560,13 @@ try {
     await check("all three providers can be configured while DeepSeek remains the default", `
         $('#catalog-auth-panel [data-auth-key=codex-lb]').val() === '' &&
         !$('#catalog-auth-panel [data-auth-in-use=deepseek]').hasClass('d-none') &&
-        $('#catalog-auth-panel [data-auth-in-use=codex-lb]').hasClass('d-none')`);
+        $('#catalog-auth-panel [data-auth-in-use=codex-lb]').hasClass('d-none') &&
+        $('#catalog-auth-panel [data-auth-download].disabled').length === 0 &&
+        ['codex', 'deepseek', 'codex-lb'].every((id) =>
+            $('#catalog-auth-panel [data-auth-download="' + id + '"]').attr('href') ===
+                '/api/v1/catalog/auth/' + id + '/download' &&
+            $('#catalog-auth-panel [data-auth-download="' + id + '"]').attr('download') ===
+                'lightstar-codex-auth-' + id + '.zip')`);
     await click("#catalog-auth-panel [data-auth-test=\"codex-lb\"]");
     await waitRequests((items) => items.some((item) => item.method === "POST" &&
         item.path === "/api/v1/catalog/auth/codex-lb/test" &&
@@ -2439,19 +2601,35 @@ try {
         $('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' &&
         $('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true &&
         $('#catalog-auth-panel [data-auth-test=codex]').hasClass('d-none')`);
+    await check("auth.json mode still offers the Codex config download", `
+        $('#catalog-auth-panel [data-auth-download="codex"]').hasClass('disabled') === false &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').attr('aria-disabled') === undefined &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').attr('href') === '/api/v1/catalog/auth/codex/download' &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').attr('download') === 'lightstar-codex-auth-codex.zip'`);
 
     await click("#catalog-auth-panel [data-auth-clear=\"deepseek\"]");
     await waitFor("$('#codex-auth-confirm').hasClass('show')");
+    // Hold the DELETE open to observe the busy state of the clear.
+    await evaluate("fetch('/__auth-hold?ms=600')");
     await click("#codex-auth-confirm [name=finish-btn]");
     await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
         item.path === "/api/v1/catalog/auth/deepseek"), "DeepSeek auth clear");
+    await check("a provider being cleared keeps its Download config disabled", `
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').hasClass('disabled') &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('aria-disabled') === 'true' &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').hasClass('disabled') === false`);
     await waitFor("$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Not configured' && " +
         "$('#catalog-auth-panel [data-auth-active=codex]').prop('checked') === true && " +
         "!$('#catalog-auth-panel [data-auth-in-use=codex]').hasClass('d-none')");
+    await evaluate("fetch('/__auth-hold?ms=0')");
     await check("clearing the active provider falls back to another configured provider", `
         $('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Configured' &&
         $('#catalog-auth-panel [data-auth-badge=codexLb]').text() === 'Configured' &&
-        $('#catalog-auth-panel [data-auth-clear=deepseek]').prop('disabled') === true`);
+        $('#catalog-auth-panel [data-auth-clear=deepseek]').prop('disabled') === true &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').hasClass('disabled') &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('aria-disabled') === 'true' &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').hasClass('disabled') === false &&
+        $('#catalog-auth-panel [data-auth-download="codex-lb"]').hasClass('disabled') === false`);
     await click("#catalog-auth-panel [data-auth-clear=\"codex\"]");
     await waitFor("$('#codex-auth-confirm').hasClass('show')");
     await click("#codex-auth-confirm [name=finish-btn]");
@@ -2471,7 +2649,9 @@ try {
         $('#catalog-auth-panel [data-auth-active]:disabled').length === 3 &&
         $('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Not configured' &&
         $('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Not configured' &&
-        $('#catalog-auth-panel [data-auth-clear]:disabled').length === 3`);
+        $('#catalog-auth-panel [data-auth-clear]:disabled').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download].disabled').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download][aria-disabled=true]').length === 3`);
     console.log("PASS Catalog configures all Codex auth providers, default, models and think modes");
     await evaluate("$('#catalog-tabs .devices-tab[data-tab=secrets]').click()");
     await waitFor("!$('#catalog-table').hasClass('d-none') && " +
@@ -3600,11 +3780,26 @@ try {
     await waitFor("$('#catalog-body').text().includes('ubuntu-24.04')");
     await check("automation catalog has no write actions", `
         $('#catalog-body [data-action], #catalog-batch-bar, #catalog-add-template-modal').length === 0`);
+    // The runner token can read the Codex auth settings (catalog:r) but not
+    // write them: the tab is a summary with no writer actions or download.
+    await click("#catalog-tabs [data-tab=auth]");
+    await waitFor("!$('#catalog-auth-panel').hasClass('d-none') && " +
+        "$('#catalog-auth-panel [data-auth-card]').length === 3 && " +
+        "$('#catalog-auth-panel [data-auth-summary=codex]').text().includes('Codex auth mode')");
+    await check("read-only token Codex auth tab is a summary with no download action", `
+        $('#catalog-auth-panel [data-auth-card]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-save]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-clear]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-test]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-key]').length === 0 &&
+        $('#catalog-auth-panel a[href*="/download"]').length === 0 &&
+        $('#catalog-auth-panel').text().includes('Read-only identity cannot change credentials')`);
     await click("#catalog-tabs [data-tab=tasks]");
     await waitFor("$('#catalog-body').text().includes('cluster.environment.create')");
     const runnerRequests = requests.slice(requests.findLastIndex((item) => item.path === "/runner"));
     assert.deepEqual(runnerRequests.filter((item) => item.path.startsWith("/api/") &&
-        !/^\/api\/v1\/cluster\/(environments|templates|images|secrets|tasks)(\?|$)/.test(item.path)), []);
+        !/^\/api\/v1\/(?:cluster\/(environments|templates|images|secrets|tasks)|catalog\/auth)(\?|$)/.test(item.path)), []);
     console.log("PASS automation login avoids unrelated manager and node APIs");
 
     const memberStart = requests.length;
@@ -3805,6 +4000,14 @@ try {
     await click("#catalog-detail-close");
     await waitFor("$('#catalog-detail-modal').hasClass('show') === false");
     console.log("PASS guest catalog remains a read-only aggregate with detail");
+
+    // Codex auth stays writer-only: a guest gets no auth tab at all, so no
+    // config download control can appear anywhere in the guest shell.
+    await check("guest catalog has no Codex auth tab or download controls", `
+        $('#catalog-tabs [data-tab=auth]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-download]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-card]').length === 0 &&
+        $('#catalog-body [data-auth-download]').length === 0`);
 
     // A hand-typed #/users is not a valid page for a guest shell: the router
     // falls back to the default dashboard instead of instantiating the users

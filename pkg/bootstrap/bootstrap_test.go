@@ -1614,6 +1614,125 @@ func TestCodexLBConfig(t *testing.T) {
 	}
 }
 
+func TestCodexAuthFiles(t *testing.T) {
+	repoPath := "/home/dev/repo"
+	codexAuth := `{"auth_mode":"chatgpt","tokens":{"access_token":"sk-codex-test"}}`
+	cases := []struct {
+		name       string
+		cfg        Config
+		wantAuth   string
+		wantConfig string
+		wantModels string
+	}{
+		{
+			name: "codex api key",
+			cfg: Config{
+				ActiveAuth:           schema.AuthProviderCodex,
+				CodexAPIKey:          "sk-codex-api",
+				CodexAuthMode:        schema.CodexAuthModeAPIKey,
+				CodexBaseURL:         "https://api.example/v1",
+				CodexModel:           "gpt-6.2-sol",
+				CodexReasoningEffort: "xhigh",
+				RepoPath:             repoPath,
+				CodexAuth:            "inactive raw auth must be ignored",
+				DeepSeekKey:          "sk-deepseek-inactive",
+				CodexLBToken:         "sk-clb-inactive",
+			},
+			wantAuth:   codexAPIKeyAuthJSON("sk-codex-api"),
+			wantConfig: codexAPIKeyConfig("https://api.example/v1", "gpt-6.2-sol", "xhigh"),
+		},
+		{
+			name: "codex auth json",
+			cfg: Config{
+				ActiveAuth:           schema.AuthProviderCodex,
+				CodexAuth:            codexAuth,
+				CodexAuthMode:        schema.CodexAuthModeAuthJSON,
+				CodexModel:           "gpt-6.1-sol",
+				CodexReasoningEffort: "low",
+				RepoPath:             repoPath,
+				CodexAPIKey:          "sk-codex-api-inactive",
+				DeepSeekKey:          "sk-deepseek-inactive",
+				CodexLBToken:         "sk-clb-inactive",
+			},
+			wantAuth:   codexAuth,
+			wantConfig: codexAuthJSONConfig("gpt-6.1-sol", "low"),
+		},
+		{
+			name: "deepseek",
+			cfg: Config{
+				ActiveAuth:              schema.AuthProviderDeepSeek,
+				DeepSeekKey:             "sk-deepseek-test",
+				DeepSeekBaseURL:         "https://ds.example/v1",
+				DeepSeekModel:           "deepseek-v4-pro",
+				DeepSeekReasoningEffort: "max",
+				RepoPath:                repoPath,
+				CodexAPIKey:             "sk-codex-api-inactive",
+				CodexAuth:               "inactive raw auth must be ignored",
+				CodexLBToken:            "sk-clb-inactive",
+			},
+			wantConfig: codexDeepSeekConfig("sk-deepseek-test", "https://ds.example/v1", "deepseek-v4-pro", "max"),
+			wantModels: codexDeepSeekModels,
+		},
+		{
+			name: "codex lb defaults",
+			cfg: Config{
+				ActiveAuth:   schema.AuthProviderCodexLB,
+				CodexLBToken: "sk-clb-test",
+				RepoPath:     repoPath,
+				CodexAPIKey:  "sk-codex-api-inactive",
+				CodexAuth:    "inactive raw auth must be ignored",
+				DeepSeekKey:  "sk-deepseek-inactive",
+			},
+			wantConfig: codexLBConfig("sk-clb-test",
+				schema.DefaultCodexLBBaseURL, schema.DefaultCodexLBModel, schema.DefaultReasoningEffort),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files, err := CodexAuthFiles(tc.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{}
+			if tc.wantAuth != "" {
+				want["auth.json"] = tc.wantAuth
+			}
+			if tc.wantConfig != "" {
+				want["config.toml"] = tc.wantConfig
+			}
+			if tc.wantModels != "" {
+				want["models.json"] = tc.wantModels
+			}
+			if len(files) != len(want) {
+				t.Fatalf("CodexAuthFiles returned %d files, want %d", len(files), len(want))
+			}
+			for name, content := range want {
+				got, ok := files[name]
+				if !ok {
+					t.Fatalf("CodexAuthFiles missing %s", name)
+				}
+				if got != content {
+					t.Fatalf("%s content mismatch:\ngot:\n%s\nwant:\n%s", name, got, content)
+				}
+			}
+			if config := files["config.toml"]; config != "" {
+				if !strings.Contains(config, codexConfigMarker) {
+					t.Fatalf("config.toml missing the managed marker:\n%s", config)
+				}
+				for _, unwanted := range []string{"[projects.", "trust_level", repoPath} {
+					if strings.Contains(config, unwanted) {
+						t.Fatalf("config.toml carries the project trust entry %q:\n%s", unwanted, config)
+					}
+				}
+			}
+		})
+	}
+	// A provider without a stored credential cannot render a bundle.
+	if _, err := CodexAuthFiles(Config{ActiveAuth: schema.AuthProviderDeepSeek}); err == nil {
+		t.Fatal("CodexAuthFiles accepted a provider without a credential")
+	}
+}
+
 func TestCodexManagedCleanup(t *testing.T) {
 	cases := []struct {
 		name        string

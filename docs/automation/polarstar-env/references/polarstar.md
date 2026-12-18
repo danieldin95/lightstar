@@ -61,7 +61,7 @@ SDK 类名为 `LightStar`。实例化时传入 PolarStar 根地址、管理面 t
 | --- | --- |
 | 当前账号和权限 | `token_self()`，对应 `GET /api/v1/token/self` |
 | 目录 | `GET /api/v1/cluster/templates`、`/api/v1/cluster/images`、`/api/v1/cluster/secrets` |
-| Agent 认证 | 管理面 `GET /api/v1/catalog/auth`，`PUT|DELETE /api/v1/catalog/auth/codex`、`/deepseek`、`/codex-lb`；集群环境创建时随请求下发到节点并写入客户机 home |
+| Agent 认证 | 管理面 `GET /api/v1/catalog/auth`，`PUT|DELETE /api/v1/catalog/auth/codex`、`/deepseek`、`/codex-lb`，`GET /api/v1/catalog/auth/{codex,deepseek,codex-lb}/download`（明文配置包，需写权限）；集群环境创建时随请求下发到节点并写入客户机 home |
 | 新建 | `cluster_environment_create(spec)`，对应 `POST /api/v1/cluster/environments`，返回 202 和 `taskId` |
 | 查看建机 | `GET /api/v1/cluster/tasks/{ct-id}`，检查 `state`、`errorCode`、`error` |
 | 复用配置 | `POST /api/v1/cluster/environments/{source}/clone`，请求体 `{"name":"ci-run-42"}`，返回新任务 |

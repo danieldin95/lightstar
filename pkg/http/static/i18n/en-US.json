@@ -1170,6 +1170,8 @@
   "at least one node is required": "At least one node is required",
   "codex auth": "Codex Auth",
   "codex auth note": "All three methods can be configured. The provider selected as the default above is the one bootstrap uses. Credentials are stored in the PolarStar manager catalog and are write-only; rerun the bootstrap or recreate environments to apply changes.",
+  "codex auth download": "Download config",
+  "codex auth download hint": "Download the currently stored config for this provider as a zip rooted at ~/.codex (auth.json, config.toml, models.json and similar files bootstrap would write); extract it to ~/.codex. The provider does not need to be the default.",
   "codex login": "Codex login",
   "codex login hint": "Use an OpenAI API key (written as ~/.codex/auth.json in API-key mode), or upload/paste an auth.json document. The selected model and think mode are written to ~/.codex/config.toml.",
   "codex auth file": "Load auth.json file",

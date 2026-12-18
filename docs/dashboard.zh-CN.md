@@ -733,13 +733,21 @@ VXLAN 网络不在环境向导中配置：先在 **网络 → 新建网络** 创
 | 实例模板 | 节点、名称、镜像、架构、版本、vCPU、内存、保护状态 |
 | 镜像库 | 节点、名称、架构、数据存储、文件、格式、大小 |
 | 部署密钥 | 节点、名称、类型、指纹、创建时间 |
-| Codex 认证 | 三个可同时配置的提供方（Codex API Key/auth.json、DeepSeek、codex-lb）、默认认证单选、各提供方的服务器地址/模型/思考模式、只写表单和测试后端按钮 |
+| Codex 认证 | 三个可同时配置的提供方（Codex API Key/auth.json、DeepSeek、codex-lb）、默认认证单选、各提供方的服务器地址/模型/思考模式、只写表单、测试后端和下载配置按钮 |
 | 任务中心 | 节点、ID、操作、目标、状态、进度、创建时间；点击 ID 打开完整任务详情（阶段、时间戳、错误与错误码、条目列表、进度条） |
 
 **Codex 认证** 管理面加密 catalog 中的认证，引导前同步到客户机 `~/.codex`。三个提供方
 可以同时配置；顶部 **默认认证方式** 单选决定 bootstrap 使用哪一个，只有已配置的提供方
-可选，点选后会立即保存默认。每个提供方都有独立的保存、清除（前弹确认）和 **测试后端**
-按钮。Codex 可在 OpenAI API Key 模式（生成 `~/.codex/auth.json`，`auth_mode=apikey`）
+可选，点选后会立即保存默认。每个提供方都有独立的保存、清除（前弹确认）、**测试后端**
+和 **下载配置** 按钮。**下载配置** 只在提供方已配置时可用，下载该提供方当前已保存设置的
+`~/.codex` 文件包 `lightstar-codex-auth-<provider>.zip`：根目录包含 bootstrap 会写入的
+`auth.json`、`config.toml`、`models.json` 中该提供方生效的文件（Codex 为 `auth.json` +
+`config.toml`，DeepSeek 为 `config.toml` + `models.json`，codex-lb 为 `config.toml`），
+内容取自 bootstrap 对同一已保存设置的渲染结果，config.toml 不含项目信任项、auth.json
+为保存的原文；解压到本机 `~/.codex` 即可使用。
+下载的是已保存配置，不使用表单中尚未保存的修改，也不受默认认证方式影响。由于下载包含
+凭据明文，只对有写权限的会话显示（只读会话只能查看状态和有效设置摘要）。
+Codex 可在 OpenAI API Key 模式（生成 `~/.codex/auth.json`，`auth_mode=apikey`）
 和 auth.json 模式（上传或粘贴原文）之间切换。三个提供方都提供服务器地址（Codex 仅
 API Key 模式使用）、可输入自定义模型名的模型输入框和思考模式下拉框，默认值会预填；
 保存的模型和思考模式写入 `~/.codex/config.toml`。
@@ -752,8 +760,7 @@ API Key 模式使用）、可输入自定义模型名的模型输入框和思考
 只写输入；状态显示配置/更新时间、有效服务器地址、模型、思考模式以及 Codex 的
 `authMode`。**测试后端** 按钮使用当前表单值（凭据留空用已保存 key，地址留空用保存值/
 默认地址）发送最小流式 Responses API 请求，显示提供方/模型/思考模式/地址/耗时或后端
-HTTP 错误，不保存也不修改 catalog；Codex auth.json 模式不显示该按钮。只读身份只能
-查看状态和有效设置摘要。等价 CLI 为
+HTTP 错误，不保存也不修改 catalog；Codex auth.json 模式不显示该按钮。等价 CLI 为
 `starctl catalog auth show|set-codex|set-deepseek|set-codex-lb|use|clear`（见 [CLI](cli.md)）。
 
 具备 `cluster:rw` 的写权限会话（管理员或写令牌）还会看到选择列、全选和批量操作栏：

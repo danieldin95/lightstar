@@ -258,10 +258,17 @@ export class CodexAuthPanel {
                         data-auth-clear="${item.id}" disabled>
                     <i class="bi bi-trash" aria-hidden="true"></i>${I18N.i("clear")}
                 </button>
-                <button type="button" class="btn btn-outline-info btn-sm d-none"
+                <button type="button" class="btn btn-outline-info btn-sm mr-2 d-none"
                         data-auth-test="${item.id}">
                     <i class="bi bi-speedometer2" aria-hidden="true"></i>${I18N.i("test backend")}
                 </button>
+                <a class="btn btn-outline-secondary btn-sm mr-2 disabled"
+                   data-auth-download="${item.id}" download="lightstar-codex-auth-${item.id}.zip"
+                   href="${this.api.downloadURL(item.id)}"
+                   title="${I18N.i("codex auth download hint")}"
+                   aria-disabled="true" tabindex="-1">
+                    <i class="bi bi-download" aria-hidden="true"></i>${I18N.i("codex auth download")}
+                </a>
             </div>
             <div data-auth-test-result="${item.id}" class="alert d-none mt-2 mb-0 py-2"
                  role="status"></div>`;
@@ -289,6 +296,15 @@ export class CodexAuthPanel {
         root.on("click.codexauth", "[data-auth-test]", (event) => {
             event.preventDefault();
             this.test(String($(event.currentTarget).attr("data-auth-test") || ""));
+        });
+        // The download is a plain GET anchor so the browser handles the zip
+        // attachment and the page (and its form state) stays put. A disabled
+        // anchor keeps its href for styling, so the click is refused here.
+        root.on("click.codexauth", "[data-auth-download]", (event) => {
+            const id = String($(event.currentTarget).attr("data-auth-download") || "");
+            if (!this.writer || this.busy[id] || this.activeBusy || !this.isConfigured(id)) {
+                event.preventDefault();
+            }
         });
         root.on("change.codexauth", "[data-auth-file]", (event) => this.readFile(event.currentTarget));
     }
@@ -415,6 +431,13 @@ export class CodexAuthPanel {
             this.q(`[data-auth-test="${item.id}"]`)
                 .toggleClass("d-none", !testable)
                 .prop("disabled", busy || !testable);
+            // Downloading is only meaningful for a stored provider and follows
+            // the same per-provider busy flag as save/clear/test/active.
+            const downloadDisabled = busy || !configured;
+            this.q(`[data-auth-download="${item.id}"]`)
+                .toggleClass("disabled", downloadDisabled)
+                .attr("aria-disabled", downloadDisabled ? "true" : null)
+                .attr("tabindex", downloadDisabled ? "-1" : null);
         }
         this.syncActiveRadios(String(this.status.active || ""));
     }

@@ -929,15 +929,26 @@ search box filters the current resource tab and a refresh button reloads it.
 | Guest Templates | node, name, image, architecture, version, vCPU, memory, protected |
 | Image Library | node, name, architecture, datastore, file, format, size |
 | Deploy Keys | node, name, type, fingerprint, created |
-| Codex Auth | three independently configurable providers (Codex API Key/auth.json, DeepSeek, codex-lb), a Default authentication radio, per-provider server URL/model/think mode, write-only controls, and a Test backend action |
+| Codex Auth | three independently configurable providers (Codex API Key/auth.json, DeepSeek, codex-lb), a Default authentication radio, per-provider server URL/model/think mode, write-only controls, a Test backend action and a Download config action |
 | Task Center | node, ID, operation, target, state, progress, created; click the ID for the full task detail (stage, timestamps, error/errorCode, item list, progress bar) |
 
 **Codex Auth** manages the manager's encrypted catalog credentials that are
 synced into guest `~/.codex` before bootstrap. All three providers can be
 configured at once. The **Default authentication** radio chooses the one
 bootstrap uses; only configured providers are selectable and clicking one saves
-the default immediately. Each provider has its own Save, Clear and Test backend
-actions and confirmation before Clear. Codex switches between an OpenAI API key
+the default immediately. Each provider has its own Save, Clear, Test backend and
+Download config actions and confirmation before Clear. **Download config** is
+enabled only when the provider is configured and downloads the provider's
+currently saved `~/.codex` bundle as `lightstar-codex-auth-<provider>.zip`. The
+zip holds the files bootstrap would write for that provider at the archive root
+(Codex: `auth.json` + `config.toml`; DeepSeek: `config.toml` + `models.json`;
+codex-lb: `config.toml`), rendered from the same bootstrap settings as the
+guest install (without project trust entries; `auth.json` is the stored
+document); extract it into `~/.codex` on the local machine.
+The download uses the saved configuration, not unsaved form edits, and does not
+depend on which provider is the default. Because it contains plaintext
+credentials, the action is shown only to sessions with write permission; a
+read-only identity sees status and effective settings only. Codex switches between an OpenAI API key
 mode (written as `~/.codex/auth.json` with `auth_mode=apikey`) and an
 `auth.json` mode that accepts an uploaded or pasted document. All three
 providers expose a server URL (for Codex in API-key mode), a model field that
@@ -959,7 +970,7 @@ streaming Responses API request using the current form values (a blank
 credential uses the stored key and a blank URL uses the stored/default address),
 reports provider/model/think mode/URL/latency or the backend HTTP error, and
 does not save or change the catalog; it is hidden for Codex auth.json mode.
-A read-only identity sees only the status badges and effective settings. The node
+The node
 dashboard's Automation Center exposes the same API under `secret:r`/`secret:rw`
 on the node. The equivalent CLI is `starctl catalog auth
 show|set-codex|set-deepseek|set-codex-lb|use|clear` (see [CLI](cli.md)).

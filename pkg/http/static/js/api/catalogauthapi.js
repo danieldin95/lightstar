@@ -43,4 +43,10 @@ export class CatalogAuthApi extends V1Api {
         this.postJSON(`/catalog/auth/${encodeURIComponent(provider)}/test`,
             payload, done, fail);
     }
+
+    // The download is a plain GET returning a zip attachment, so an anchor can
+    // fetch it with the existing cookie auth and the browser keeps the page.
+    downloadURL(provider) {
+        return this.url(`/catalog/auth/${encodeURIComponent(provider)}/download`);
+    }
 }

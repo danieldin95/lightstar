@@ -211,7 +211,7 @@ Dashboard。
 | 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试（进程内缓存）与等待 SSH | `starctl guest ...`、`/api/v1/instance` |
 | SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发（默认监听 `0.0.0.0`，可用 `--bind` 收窄）与 WebSSH | `starctl guest ssh`、`starctl guest portmap`、`/api/v1/instance/{id}/ssh` |
 | 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `starctl environment ...`、`/api/v1/environment` |
-| Agent 认证 | 同时保存 Codex API Key/auth.json、DeepSeek 与 codex-lb 凭据；引导使用所选默认项及其模型/思考模式 | PolarStar **资源目录 → Codex 认证**、`starctl catalog auth ...`、`/api/v1/catalog/auth` |
+| Agent 认证 | 同时保存 Codex API Key/auth.json、DeepSeek 与 codex-lb 凭据；引导使用所选默认项及其模型/思考模式；可下载各提供方的 `~/.codex` 配置包 | PolarStar **资源目录 → Codex 认证**、`starctl catalog auth ...`、`/api/v1/catalog/auth` |
 | 集群网络 | 管理面 VXLAN 网络：按节点维护段，模板可选择网络，环境成员静态分配 IP | PolarStar **网络**、`/api/v1/cluster/networks` |
 | 环境诊断 | 环境侧 `errorClass`、阶段、退出码与 `suggestedAction`，不输出业务结论 | `starctl guest diagnostics`、`/api/v1/instance/{id}/diagnostics`、`/api/v1/environment/{name}/diagnostics` |
 | 日志索引 | 串口与引导日志的 sha256、大小、首次出现时间，供只读事实消费方同步 | `starctl guest logs` / `guest log`、`/api/v1/instance/{id}/logs` |

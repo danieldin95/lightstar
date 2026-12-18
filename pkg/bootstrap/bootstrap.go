@@ -419,6 +419,29 @@ func planCodexAuth(cfg Config) (codexAuthPlan, error) {
 	}
 }
 
+// CodexAuthFiles renders the ~/.codex files bootstrap installs for the active
+// provider, keyed by the file name in the guest's Codex home. It is the single
+// content source for the downloadable auth bundle: the project trust entry is
+// appended only by UserData/RerunCommand, so a download carries the catalog
+// settings without trusting a checkout on the user's machine.
+func CodexAuthFiles(cfg Config) (map[string]string, error) {
+	plan, err := planCodexAuth(cfg)
+	if err != nil {
+		return nil, err
+	}
+	files := map[string]string{}
+	if plan.auth != "" {
+		files["auth.json"] = plan.auth
+	}
+	if plan.config != "" {
+		files["config.toml"] = plan.config
+	}
+	if plan.models != "" {
+		files["models.json"] = plan.models
+	}
+	return files, nil
+}
+
 // codexTrustConfig appends the project trust entry for one checkout path. The
 // section is kept with the managed config so a rerun does not drop it.
 func codexTrustConfig(repoPath string) string {

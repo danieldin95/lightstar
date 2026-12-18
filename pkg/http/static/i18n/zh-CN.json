@@ -1170,6 +1170,8 @@
   "at least one node is required": "至少需要选择一个节点",
   "codex auth": "Codex 认证",
   "codex auth note": "三种认证方式可以同时配置；顶部选为默认使用的那一项才会被 bootstrap 使用。凭据保存在 PolarStar 管理面的 catalog 中，只写不可回显；修改后需要重新引导或重建环境才会同步到客户机。",
+  "codex auth download": "下载配置",
+  "codex auth download hint": "下载该提供方当前已保存配置的 zip（无需设为默认），压缩包根目录即 ~/.codex 的内容，包含 bootstrap 会写入的 auth.json、config.toml、models.json 等文件；解压到 ~/.codex 即可使用。",
   "codex login": "Codex 登录态",
   "codex login hint": "使用 OpenAI API Key（API Key 模式会写成 ~/.codex/auth.json），或上传/粘贴 auth.json 文档。所选模型和思考模式会写入 ~/.codex/config.toml。",
   "codex auth file": "读取 auth.json 文件",

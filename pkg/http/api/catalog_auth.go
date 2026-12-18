@@ -1,12 +1,16 @@
 package api
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/danieldin95/lightstar/pkg/bootstrap"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/gorilla/mux"
@@ -31,6 +35,11 @@ func (CatalogAuth) Router(router *mux.Router) {
 	router.HandleFunc("/api/v1/catalog/auth/codex/test", CatalogAuth{}.TestCodex).Methods("POST")
 	router.HandleFunc("/api/v1/catalog/auth/deepseek/test", CatalogAuth{}.TestDeepSeek).Methods("POST")
 	router.HandleFunc("/api/v1/catalog/auth/codex-lb/test", CatalogAuth{}.TestCodexLB).Methods("POST")
+	// Downloads expose the ~/.codex files bootstrap would install for one
+	// provider, so a user can configure Codex by hand or from a script.
+	router.HandleFunc("/api/v1/catalog/auth/codex/download", CatalogAuth{}.DownloadCodex).Methods("GET")
+	router.HandleFunc("/api/v1/catalog/auth/deepseek/download", CatalogAuth{}.DownloadDeepSeek).Methods("GET")
+	router.HandleFunc("/api/v1/catalog/auth/codex-lb/download", CatalogAuth{}.DownloadCodexLB).Methods("GET")
 	// Catalog sync reads the plaintext values from the owning node with the
 	// write scope because the payload is sensitive.
 	router.HandleFunc("/api/v1/catalog/auth/export", CatalogAuth{}.Export).Methods("GET")
@@ -273,4 +282,104 @@ func (CatalogAuth) Export(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	ResponseJson(w, auth)
+}
+
+// DownloadCodex returns the ~/.codex bundle bootstrap would install for the
+// stored Codex credential.
+func (CatalogAuth) DownloadCodex(w http.ResponseWriter, r *http.Request) {
+	catalogAuthDownload(w, r, schema.AuthProviderCodex)
+}
+
+// DownloadDeepSeek returns the ~/.codex bundle bootstrap would install for the
+// stored DeepSeek credential.
+func (CatalogAuth) DownloadDeepSeek(w http.ResponseWriter, r *http.Request) {
+	catalogAuthDownload(w, r, schema.AuthProviderDeepSeek)
+}
+
+// DownloadCodexLB returns the ~/.codex bundle bootstrap would install for the
+// stored codex-lb credential.
+func (CatalogAuth) DownloadCodexLB(w http.ResponseWriter, r *http.Request) {
+	catalogAuthDownload(w, r, schema.AuthProviderCodexLB)
+}
+
+// catalogAuthProviderConfigured reports whether the snapshot carries a usable
+// credential for one provider. A snapshot only fills CodexAPIKey or CodexAuth
+// depending on the stored Codex auth mode.
+func catalogAuthProviderConfigured(provider string, auth schema.CatalogAuthExport) bool {
+	switch provider {
+	case schema.AuthProviderCodex:
+		return strings.TrimSpace(auth.CodexAPIKey) != "" || strings.TrimSpace(auth.CodexAuth) != ""
+	case schema.AuthProviderDeepSeek:
+		return strings.TrimSpace(auth.DeepSeekAPIKey) != ""
+	case schema.AuthProviderCodexLB:
+		return strings.TrimSpace(auth.CodexLBToken) != ""
+	default:
+		return false
+	}
+}
+
+// catalogAuthDownload renders the files bootstrap writes under ~/.codex for
+// one provider as a zip. The stored active provider is ignored so the caller
+// can fetch any configured provider's bundle; the download only snapshots the
+// store and does not change the active selection or settings.
+func catalogAuthDownload(w http.ResponseWriter, r *http.Request, provider string) {
+	if !requireCatalogAuthWrite(w, r) {
+		return
+	}
+	store := catalogAuthStore(w)
+	if store == nil {
+		return
+	}
+	auth, err := store.Snapshot()
+	if err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "catalog_store", err.Error())
+		return
+	}
+	if !catalogAuthProviderConfigured(provider, auth) {
+		ErrorJson(w, http.StatusNotFound, "auth_not_configured", fmt.Sprintf("%s is not configured", provider))
+		return
+	}
+	cfg := bootstrap.Config{}
+	applyCatalogAuth(&cfg, auth)
+	cfg.ActiveAuth = provider
+	files, err := bootstrap.CodexAuthFiles(cfg)
+	if err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "codex_auth_files", err.Error())
+		return
+	}
+	var buf bytes.Buffer
+	archive := zip.NewWriter(&buf)
+	// A fixed entry order and fixed metadata keep the archive byte-for-byte
+	// deterministic; the files are private credentials, so the mode is 0600.
+	for _, name := range []string{"auth.json", "config.toml", "models.json"} {
+		content, ok := files[name]
+		if !ok {
+			continue
+		}
+		header := &zip.FileHeader{
+			Name:     name,
+			Method:   zip.Deflate,
+			Modified: time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC),
+		}
+		header.SetMode(0600)
+		entry, err := archive.CreateHeader(header)
+		if err != nil {
+			ErrorJson(w, http.StatusInternalServerError, "codex_auth_files", err.Error())
+			return
+		}
+		if _, err := entry.Write([]byte(content)); err != nil {
+			ErrorJson(w, http.StatusInternalServerError, "codex_auth_files", err.Error())
+			return
+		}
+	}
+	if err := archive.Close(); err != nil {
+		ErrorJson(w, http.StatusInternalServerError, "codex_auth_files", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition",
+		fmt.Sprintf("attachment; filename=%q", "lightstar-codex-auth-"+provider+".zip"))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
 }
