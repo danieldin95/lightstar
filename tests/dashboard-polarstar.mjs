@@ -1246,7 +1246,10 @@ try {
         $('#table-body tr[data-uuid=g-1] td').eq(3).text().trim() === 'aarch64' &&
         $('#table-body tr[data-uuid=g-2] td').eq(3).text().trim() === '—' &&
         $('#table-body tr[data-uuid=g-3] td').eq(3).text().trim() === 'x86_64' &&
-        $('#table-body tr[data-uuid=g-1] td').length === 9`);
+        $('#table-body tr[data-uuid=g-1] td').length === 10 &&
+        $('#table-body').closest('table').find('thead th').map((i, el) => $(el).text().trim()).get()
+            .includes('Visibility') &&
+        $('#table-body tr[data-uuid=g-1] td').eq(8).text().trim() === 'Private'`);
     await click("#create");
     await waitFor("$('#create-modal').hasClass('show') && " +
         "$('#create-guest-node option').length === 2 && " +
@@ -2748,7 +2751,11 @@ try {
         "$('#catalog-body').text().includes('ci-key')");
     await check("deploy key rows offer download and delete", `
         $('#catalog-head th').last().text() === 'Actions' &&
+        $('#catalog-head th').map((i, el) => $(el).text()).get().includes('Visibility') &&
         $('#catalog-body tr').first().find('.table-row-more').length === 1`);
+    await check("catalog list shows each resource visibility", `
+        $('#catalog-body tr').eq(0).text().includes('Private') &&
+        $('#catalog-body tr').eq(1).text().includes('Public')`);
     await click("#catalog-body tr:first-child .table-row-more");
     await waitFor("$('#catalog-body tr:first-child .table-row-menu').hasClass('show')");
     await check("deploy key menu offers distribute, download and delete", `
@@ -3653,7 +3660,8 @@ try {
     await check("guest guests page still renders the list", `
         $('#table-body .js-row').length === 3 &&
         $('#table-body').closest('table').find('thead th').eq(2).text().trim() === 'Architecture' &&
-        $('#table-body tr[data-uuid=g-1] td').length === 7 &&
+        $('#table-body tr[data-uuid=g-1] td').length === 8 &&
+        $('#table-body tr[data-uuid=g-1] td').eq(7).text().trim() === 'Private' &&
         $('#table-body tr[data-uuid=g-1] td').eq(2).text().trim() === 'aarch64' &&
         $('#table-body tr[data-uuid=g-3] td').eq(2).text().trim() === 'x86_64' &&
         $('#table-body').text().includes('db-1') &&

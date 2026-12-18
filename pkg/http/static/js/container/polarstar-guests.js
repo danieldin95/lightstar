@@ -1113,12 +1113,13 @@ export class Guests extends PolarStarPage {
                             <th>{{'vcpu' | i}}</th>
                             <th>{{'memory' | i}}</th>
                             <th>{{'owner' | i}}</th>
+                            <th>{{'visibility' | i}}</th>
                             ${this.writer ? `<th>{{'actions' | i}}</th>` : ""}`;
     }
 
     columnCount() {
-        // select + node, name, architecture, state, vcpu, memory, owner + actions
-        return this.writer ? 9 : 7;
+        // select + node, name, architecture, state, vcpu, memory, owner, visibility + actions
+        return this.writer ? 10 : 8;
     }
 
     fetch(done, fail) {
@@ -1150,13 +1151,16 @@ export class Guests extends PolarStarPage {
                 memory: Number(item.maxMem) || 0,
                 owner: owner || "—",
                 public: item.public === true,
+                visibilityText: I18N.i(item.public ? "public" : "private"),
+                visibilityClass: item.public ? "badge badge-success" : "badge badge-secondary",
                 title,
                 canStart: state === "shutoff",
                 canShutdown: state === "running",
                 canReset: state === "running",
                 canDestroy: state === "running" || state === "paused",
                 canDelete: state === "shutoff",
-                search: [node, name, item.arch, owner, title, state].join(" ").toLowerCase(),
+                search: [node, name, item.arch, owner, title, state,
+                    item.public ? "public" : "private"].join(" ").toLowerCase(),
             };
         });
     }
@@ -1186,7 +1190,8 @@ export class Guests extends PolarStarPage {
                 <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>
                 <td class="cell-num">{{v.vcpu}}</td>
                 <td class="text-nowrap">{{if v.memory}}{{v.memory | prettyKiB}}{{else}}—{{/if}}</td>
-                <td>{{v.owner}}{{if v.public}} <span class="badge badge-success">public</span>{{/if}}</td>
+                <td>{{v.owner}}</td>
+                <td><span class="{{v.visibilityClass}}">{{v.visibilityText}}</span></td>
                 ${this.writer ? `<td class="text-nowrap">
                     <div class="table-row-actions">
                         <button type="button" class="btn btn-outline-dark btn-sm table-row-more"

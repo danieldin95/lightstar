@@ -2520,27 +2520,28 @@ export class Catalog extends Container {
     baseColumns() {
         switch (this.tab) {
         case "images":
-            return ["node", "name", "owner", "arch", "datastore", "file", "format", "size"];
+            return ["node", "name", "owner", "visibility", "arch", "datastore", "file", "format", "size"];
         case "secrets":
-            return ["node", "name", "owner", "type", "fingerprint", "created"];
+            return ["node", "name", "owner", "visibility", "type", "fingerprint", "created"];
         case "tasks":
             return ["node", "id", "op", "target", "state", "progress", "created at"];
         default:
-            return ["node", "name", "owner", "image", "arch", "version", "cpu", "memory", "protected"];
+            return ["node", "name", "owner", "visibility", "image", "arch", "version", "cpu", "memory", "protected"];
         }
     }
 
     row(item) {
+        const visibility = I18N.i(item.public ? "public" : "private");
         switch (this.tab) {
         case "images":
-            return [item.node, item.name, `${item.owner || "—"}${item.public ? " · public" : ""}`, item.arch || "—", item.datastore, item.file, item.format, this.bytes(item.size)];
+            return [item.node, item.name, item.owner || "—", visibility, item.arch || "—", item.datastore, item.file, item.format, this.bytes(item.size)];
         case "secrets":
-            return [item.node, item.name, `${item.owner || "—"}${item.public ? " · public" : ""}`, item.type, item.fingerprint, this.timestamp(item.createdAt)];
+            return [item.node, item.name, item.owner || "—", visibility, item.type, item.fingerprint, this.timestamp(item.createdAt)];
         case "tasks":
             return [item.node, item.id, item.op, item.target, item.state,
                 `${Number(item.progress) || 0}%`, this.timestamp(item.createdAt)];
         default:
-            return [item.node, item.name, `${item.owner || "—"}${item.public ? " · public" : ""}`, item.image, item.arch || "—", item.version,
+            return [item.node, item.name, item.owner || "—", visibility, item.image, item.arch || "—", item.version,
                 item.defaultCpu == null ? "—" : item.defaultCpu,
                 item.defaultMem == null ? "—" : `${item.defaultMem} MiB`,
                 item.protected ? I18N.i("yes") : I18N.i("no")];

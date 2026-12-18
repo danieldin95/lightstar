@@ -492,6 +492,7 @@ export class Networks extends PolarStarPage {
                             <th>{{'node' | i}}</th>
                             <th>{{'name' | i}}</th>
 							<th>{{'owner' | i}}</th>
+                            <th>{{'visibility' | i}}</th>
                             <th>{{'state' | i}}</th>
                             <th>{{'mode' | i}}</th>
                             <th>{{'bridge' | i}}</th>
@@ -500,8 +501,8 @@ export class Networks extends PolarStarPage {
     }
 
     columnCount() {
-        // select + node, name, state, mode, bridge, address + actions
-        return this.writer ? 9 : 7;
+        // select + node, name, owner, visibility, state, mode, bridge, address + actions
+        return this.writer ? 10 : 8;
     }
 
     fetch(done, fail) {
@@ -533,6 +534,8 @@ export class Networks extends PolarStarPage {
                 name,
                 owner,
                 public: item.public === true,
+                visibilityText: I18N.i(item.public ? "public" : "private"),
+                visibilityClass: item.public ? "badge badge-success" : "badge badge-secondary",
                 detailHref: managed ? "" : `#/networks/${encodeURIComponent(node)}/${encodeURIComponent(name)}`,
                 state,
                 stateClass: stateClass(state),
@@ -551,7 +554,7 @@ export class Networks extends PolarStarPage {
                 active,
                 canStart: !managed && !active,
                 canStop: !managed && active,
-                    search: [node, name, owner, mode, type, bridge, address, state, item.provider || "",
+                    search: [node, name, owner, item.public ? "public" : "private", mode, type, bridge, address, state, item.provider || "",
                     item.vni || "", segmentNodes.join(" "), (item.remotes || []).join(" ")]
                     .join(" ").toLowerCase(),
             };
@@ -576,7 +579,8 @@ export class Networks extends PolarStarPage {
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                 </td>
                 <td>{{if v.detailHref}}<a href="{{v.detailHref}}">{{v.name}}</a>{{else}}{{v.name}}{{/if}}</td>
-				<td>{{v.owner}}{{if v.public}} <span class="badge badge-success">public</span>{{/if}}</td>
+				<td>{{v.owner}}</td>
+                <td><span class="{{v.visibilityClass}}">{{v.visibilityText}}</span></td>
                 <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>
                 <td title="{{v.modeTitle}}">{{v.mode}}</td>
                 <td>{{v.bridge}}</td>

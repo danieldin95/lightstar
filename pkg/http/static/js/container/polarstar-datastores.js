@@ -32,16 +32,18 @@ export class DataStores extends PolarStarPage {
                             <th>{{'node' | i}}</th>
                             <th>{{'name' | i}}</th>
 							<th>{{'owner' | i}}</th>
+                            <th>{{'visibility' | i}}</th>
                             <th>{{'type' | i}}</th>
                             <th>{{'state' | i}}</th>
                             <th>{{'capacity' | i}}</th>
                             <th>{{'available' | i}}</th>
-                            <th>{{'used percent' | i}}</th>`;
+                            <th>{{'used percent' | i}}</th>
+                            ${this.writer ? `<th>{{'actions' | i}}</th>` : ""}`;
     }
 
     columnCount() {
-        // select + node, name, type, state, capacity, available, used
-        return this.writer ? 9 : 8;
+        // select + node, name, owner, visibility, type, state, capacity, available, used + actions
+        return this.writer ? 11 : 9;
     }
 
     fetch(done, fail) {
@@ -76,6 +78,8 @@ export class DataStores extends PolarStarPage {
                 name,
                 owner,
                 public: item.public === true,
+                visibilityText: I18N.i(item.public ? "public" : "private"),
+                visibilityClass: item.public ? "badge badge-success" : "badge badge-secondary",
                 detailHref: `#/datastores/${encodeURIComponent(node)}/${encodeURIComponent(name)}`,
                 type: type || "—",
                 state,
@@ -87,7 +91,7 @@ export class DataStores extends PolarStarPage {
                 usedWidth: percent.toFixed(1),
                 usedTone: tone,
                 usedTitle: `${percent.toFixed(1)}%`,
-                search: [node, name, owner, type, state].join(" ").toLowerCase(),
+                search: [node, name, owner, item.public ? "public" : "private", type, state].join(" ").toLowerCase(),
             };
         });
     }
@@ -123,7 +127,8 @@ export class DataStores extends PolarStarPage {
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                 </td>
                 <td>{{if v.detailHref}}<a href="{{v.detailHref}}">{{v.name}}</a>{{else}}{{v.name}}{{/if}}</td>
-				<td>{{v.owner}}{{if v.public}} <span class="badge badge-success">public</span>{{/if}}</td>
+				<td>{{v.owner}}</td>
+                <td><span class="{{v.visibilityClass}}">{{v.visibilityText}}</span></td>
                 <td>{{v.type}}</td>
                 <td><span class="{{v.stateClass}}" data-state="{{v.state}}">{{v.stateLabel}}</span></td>
                 <td class="text-nowrap">{{if v.capacity}}{{v.capacity | prettyByte}}{{else}}—{{/if}}</td>

@@ -772,8 +772,10 @@ can reassign it, while owner-scoped tokens keep the owner field read-only and
 can still change visibility for resources they manage. **Private** resources
 are visible to the owner and administrators; **Public** resources are readable
 by any signed-in account but remain writable only by the owner or an
-administrator. Ownership drives what a guest-role account can see (see
-[Read-only access](#read-only-access)).
+administrator. Every resource list (guests, catalog templates/images/deploy
+keys, networks and datastores) includes a **Visibility** column showing the
+current Private/Public state. Ownership drives what a guest-role account can see
+(see [Read-only access](#read-only-access)).
 
 The guest detail page (`#/guests/<node>/<uuid>`) shows the newest sampled CPU
 and memory usage next to the vCPU and memory configuration, disk and interface
