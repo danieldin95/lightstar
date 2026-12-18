@@ -1514,3 +1514,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 验证：`pkg/http/api` 相关 catalog auth/rerun 测试通过。
 - 254 升级：`lightstar:2.1.0-polarstar-20261218-055043`（构建标识 `60158d0b-rerun-catalog-auth`，包含当前工作区全部修改）；两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`60158d0b-rerun-catalog-auth`，探测 `node-250/node-254 recovered`，运行中客户机列表未变化。
 - 备份与回滚：254 `/root/polarstar-deploy/20261218-055043/`（含 `ROLLBACK.txt`），保留旧镜像 `lightstar:2.1.0-polarstar-20261218-034923`。
+
+### 11.119 2026-12-18 提交本地全部修改并升级 254 到 `47ec3324`
+
+- 提交：`47ec3324`（`Scope cluster resources by owner and surface AI diagnostics`，已推送 `origin/master`）。内容：管理面资源归属/公开可见性扩展（节点、网络、数据存储、模板、镜像、密钥与环境）、按归属过滤集群代理和目录复制、集群 VXLAN 网络归属；Diagnostics 增加 AI 报告查看/下载与 Markdown 渲染及 SSH 页签；bootstrap rerun 携带管理面 catalog 认证、Codex 配置信任项目目录、post-create AI 复核要求逐 case 分析失败原因。同时保留无归属目录记录的自动化兼容行为、环境 `cluster:r` 只读语义、preflight 错误码和本地节点删除行为。
+- 验证：`GOCACHE=$PWD/.gocache go test -mod=vendor ./pkg/... ./cmd/...` 全部通过（含 `pkg/http`、`pkg/http/api`）；`tests/dashboard-tasks.mjs`、`tests/dashboard-polarstar.mjs` 与纯前端测试全部通过。
+- 254 升级：源码从 `git archive HEAD`（`47ec3324`）导出到 `/root/lightstar-build-20261218-080023/`，`Dockerfile.deploy` + `--build-arg COMMIT=47ec3324` 构建；镜像 `lightstar:2.1.0-polarstar-20261218-080023`（id `116f02fc9776`，同时打 `lightstar:2.1.0`）。节点 compose image 指向新 tag 后 `docker compose -p lightstar -f docker-compose.yml -f docker-compose.polarstar.yml up -d --no-deps --force-recreate --no-build --pull never lightstar polarstar`。
+- 验证结果：两容器 `healthy`，10010/10011 `/api/health` 返回 `2.1.0`/`47ec3324`，`/ui/login` 均 200；容器内 `/var/lightstar/static` 全部 352 个文件与工作区 sha256 一致；升级前后运行中客户机 `dpdk-es9.01`、`openlan-r2`、`openlan-r3`、`ovs-r12`、`ub24.2` 保持不变；管理面 `cluster probe node-250/node-254 recovered`，核心配置文件（auth/permission/catalog/cluster/owners/environments/secrets/images/templates/datastores）未变化。
+- 备份与回滚：254 `/root/polarstar-deploy/20261218-080023/`（含升级前 compose/env、lightstar-conf、polarstar-conf、容器与镜像记录、`running-guests-before.txt`、`ROLLBACK.txt`），并在 `/opt/lightstar/docker-compose.yml.bak-20261218-080023` 保留节点 compose；保留旧镜像 `lightstar:2.1.0-polarstar-20261218-055043`。回滚：恢复备份 compose，`docker tag lightstar:2.1.0-polarstar-20261218-055043 lightstar:2.1.0`，再 force-recreate 两容器。
