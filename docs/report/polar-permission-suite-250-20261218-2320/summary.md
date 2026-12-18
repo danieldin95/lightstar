@@ -64,9 +64,9 @@ POLARSTAR_RESULTS=docs/report/polar-permission-suite-250-20261218-2320/suite-res
 
 ## 清理与残留
 
-- 本次运行 `residual=[]`：manager 用户恢复 `admin`/`daniel`，token 恢复 `tt`/`cc`；node-250 无 `pp-*` 客户机/模板/密钥。
-- 已知环境残留（非本次产生，上一轮测试遗留）：node-250 `/opt/lightstar/conf/instances.json` 有不可见的已删临时客户机 metadata；
-  manager `session.json` 有失效的临时用户会话记录；均不影响 API 结果。
+- 本次运行 `residual=[]`：manager 用户恢复 `admin`/`daniel`，token 恢复 `tt`/`cc`；node-250 无 `pp-*` 客户机/模板/密钥/网络/环境。
+- 已知环境残留：node-250 旧构建的 federation DELETE 不删除 automation metadata，`/opt/lightstar/conf/instances.json` 现有 4 条本脚本/调试临时客户机的 metadata-only 记录（`pp-a271fc-guest`、`pp-360e87-guest`、`pp-68bfc6-guest`、`pp-6aaf02-guest`）和 1 条手动调试记录 `pp250-lead-list-guest`；均无 UUID、对实例列表不可见，且当前 HEAD 的 `Node.InstanceDelete` 同样不调用 `Meta.Del`；无 API 可清，需节点重启/升级或后续代码修复。
+  manager `session.json` 仍保留失效的临时用户会话记录（旧 cookie 访问返回 401）；均不影响 API 权限结果。
 - 运行结果中未保存任何 token 明文、密码或 catalog 凭据；`suite-results.json` 只含状态/断言摘要。
 - 防抖：聚合列表检查统一带 `fresh=true`，避免共享 manager 2s 读缓存导致“写入后立刻列表”偶发旧值（首次调试时出现一次，已修正）。
 
