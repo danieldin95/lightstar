@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/danieldin95/lightstar/pkg/libstar"
 	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/danieldin95/lightstar/pkg/task"
@@ -610,6 +611,16 @@ func runClusterEnvironmentCreate(taskID, name, owner string) {
 		}); err != nil {
 			fail("environment_store", err)
 			return
+		}
+		// The node keeps the automation metadata, but manager views and owner
+		// scoped APIs read the manager ledger. Record each created member so a
+		// non-admin environment owner can see and operate its own guest.
+		if created.Instance != "" {
+			if err := clusterOwnerStoreSet(member.Node, schema.Instance{
+				UUID: created.Instance, Name: created.InstanceName,
+			}, owner, owner); err != nil {
+				libstar.Warn("cluster environment owner %s/%s: %s", member.Node, created.Instance, err)
+			}
 		}
 		task.Update(taskID, func(item *task.Task) {
 			item.Progress = (index + 1) * 100 / len(record.Members)

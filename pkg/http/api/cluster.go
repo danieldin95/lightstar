@@ -550,8 +550,10 @@ func requestedOwner(user schema.User, requested string) (string, error) {
 	return owner, nil
 }
 
-// applyClusterOwner replaces the node-reported owner with the manager ledger,
-// so PolarStar views and guest filtering never depend on the node version.
+// applyClusterOwner overlays the manager ledger on the node-reported guest.
+// When the ledger has no record (for example a guest created by an older
+// environment task), the node automation metadata is the fallback; an empty
+// owner still normalizes to admin.
 func applyClusterOwner(node string, inst *schema.Instance) {
 	if inst == nil {
 		return
@@ -562,7 +564,7 @@ func applyClusterOwner(node string, inst *schema.Instance) {
 			return
 		}
 	}
-	inst.Owner = normalizeResourceOwner(clusterOwnerFor(node, inst.UUID))
+	inst.Owner = normalizeResourceOwner(inst.Owner)
 }
 
 // clusterOwnerStoreSet records one ownership assignment (or clears it when

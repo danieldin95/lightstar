@@ -144,11 +144,11 @@ export class GuestDetail extends PolarStarPage {
                 this.loadUsage();
                 this.loadSnapshots();
             });
-        }, (err) => {
+        }, (err, reason) => {
             if (!this.alive || seq !== this.seq) {
                 return;
             }
-            this.renderError(err);
+            this.renderError(err, reason);
         });
     }
 
@@ -188,14 +188,15 @@ export class GuestDetail extends PolarStarPage {
 
     // renderError keeps the header and back link; only the body becomes the
     // error card, so a missing guest or unreachable node still has an exit.
-    renderError(err) {
-        const reason = (err && (err.message || err.statusText)) || I18N.i("failed to load cluster guests");
+    renderError(err, reason) {
+        const text = String(reason || (err && (err.message || err.statusText)) ||
+            I18N.i("failed to load cluster guests"));
         $(this.id("#guest-body")).html(this.compile(`
             <div class="alert alert-danger mb-0" role="alert">
                 <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
                 {{'failed to load cluster guests' | i}}
                 <span class="text-muted small d-block mt-1">{{reason}}</span>
-            </div>`, {reason: String(reason)}));
+            </div>`, {reason: text}));
     }
 
     apply(inst) {

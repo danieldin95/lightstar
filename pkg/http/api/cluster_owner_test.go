@@ -64,6 +64,28 @@ func TestOwnerEmptyNormalizesToAdmin(t *testing.T) {
 	}
 }
 
+func TestClusterApplyOwnerFallsBackToNodeMetadata(t *testing.T) {
+	owners := clusterOwnersFixture(t)
+	inst := schema.Instance{UUID: "uuid-env", Name: "tt", Owner: "bob"}
+	applyClusterOwner("node-a", &inst)
+	if inst.Owner != "bob" {
+		t.Fatalf("node owner fallback = %q, want bob", inst.Owner)
+	}
+	empty := schema.Instance{UUID: "uuid-empty"}
+	applyClusterOwner("node-a", &empty)
+	if empty.Owner != schema.DefaultOwner {
+		t.Fatalf("empty node owner normalized to %q", empty.Owner)
+	}
+	if err := owners.SetResourceVisibility(clusterResourceInstance, "node-a", "uuid-env", "tt", "admin", true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	inst.Owner, inst.Public = "bob", false
+	applyClusterOwner("node-a", &inst)
+	if inst.Owner != "admin" || !inst.Public {
+		t.Fatalf("ledger override = %+v", inst)
+	}
+}
+
 func TestEnvironmentListMatchesLegacyEmptyOwnerAsAdmin(t *testing.T) {
 	old := service.SERVICE.Environments
 	service.SERVICE.Environments = &service.Environments{Items: map[string]*schema.Environment{

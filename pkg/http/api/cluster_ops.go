@@ -431,7 +431,7 @@ func (Cluster) SetInstanceOwner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !isManagerAdmin(user) {
-		currentOwner := clusterOwnerFor(node.Name, instance.UUID)
+		currentOwner := clusterResourceOwner(clusterResourceInstance, node.Name, instance.UUID, instance.Owner)
 		if currentOwner != user.Name || (owner != "" && owner != user.Name) {
 			ErrorJson(w, http.StatusNotFound, "instance_not_found", "instance not found")
 			return

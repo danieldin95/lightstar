@@ -73,6 +73,7 @@ func clusterEnvironmentFixture(t *testing.T) (*service.ClusterEnvironments, *htt
 func TestClusterEnvironmentLifecycle(t *testing.T) {
 	password := v1Fixture(t)
 	cluster := clusterApiFixture(t)
+	owners := clusterOwnersFixture(t)
 	store, nodeServer, created, deleted := clusterEnvironmentFixture(t)
 	router := federationRouter()
 	injectNode(t, cluster, schema.ClusterNode{
@@ -106,6 +107,10 @@ func TestClusterEnvironmentLifecycle(t *testing.T) {
 		if ok && record.State == "ready" {
 			if len(record.Members) != 1 || record.Members[0].Instance != "uuid-env-1" {
 				t.Fatalf("record = %+v", record)
+			}
+			if owned, found := owners.GetResource(clusterResourceInstance, "node-a", "uuid-env-1"); !found ||
+				owned.Owner != schema.DefaultOwner || owned.Public {
+				t.Fatalf("environment owner ledger = %+v, found=%v", owned, found)
 			}
 			break
 		}

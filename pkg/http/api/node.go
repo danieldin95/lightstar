@@ -158,6 +158,9 @@ func collectLocalInstances() schema.ListInstance {
 		return localInstancesCache.list
 	}
 	list := collectLocalInstancesUncached()
+	for i := range list.Items {
+		loadInstanceMeta(&list.Items[i])
+	}
 	localInstancesCache.list = list
 	localInstancesCache.at = time.Now()
 	localInstancesCache.ok = true
@@ -284,6 +287,7 @@ func (Node) Instance(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "instance_not_found", err.Error())
 		return
 	}
+	loadInstanceMeta(&instance)
 	ResponseJson(w, instance)
 }
 

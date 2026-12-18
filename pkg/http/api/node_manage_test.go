@@ -86,6 +86,30 @@ func TestNodeManageScopeAllowed(t *testing.T) {
 	}
 }
 
+func TestNodeInstanceIncludesAutomationMeta(t *testing.T) {
+	password := automationFixture(t)
+	router := federationRouter()
+	fakeV1Lookup(t, map[string]*compute.Domain{
+		"uuid-1": {Name: "tt", UUID: "uuid-1"},
+	})
+	if err := service.SERVICE.Meta.Set(service.InstanceMeta{
+		Name: "tt", Owner: "bob", Labels: map[string]string{EnvironmentLabel: "tt-worker"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w := serveAPI(router, basicRequest("GET", "http://lightstar/api/v1/node/instances/uuid-1", "admin", password, ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("get instance = %d %s", w.Code, w.Body.String())
+	}
+	var instance schema.Instance
+	if err := json.Unmarshal(w.Body.Bytes(), &instance); err != nil {
+		t.Fatalf("decode instance: %v", err)
+	}
+	if instance.Owner != "bob" || instance.Labels[EnvironmentLabel] != "tt-worker" {
+		t.Fatalf("instance metadata = %+v", instance)
+	}
+}
+
 func TestNodeInstanceEndpoints(t *testing.T) {
 	password := v1Fixture(t)
 	router := federationRouter()
