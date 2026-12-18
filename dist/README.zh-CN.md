@@ -59,5 +59,5 @@ sudo systemctl start lightstar
 sudo systemctl status lightstar
 ```
 
-Dashboard 参见仓库 [README](../README.zh-CN.md)，认证和命令示例参见
+Dashboard 参见仓库 [README](../README.md)，认证和命令示例参见
 [starctl CLI 指南](../docs/cli.md)。

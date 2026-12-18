@@ -860,7 +860,7 @@ ID、状态、结果和客户端地址。
   [多节点管理 MVP](multi-node-mvp.md)：PolarStar 控制面、节点登记、scope 与回滚。
 - [多节点自动化](automation-multi-node.md)：集群环境与拓扑编排。
 - [API 权限](api-permissions.md)：账号与令牌背后的 scope 矩阵。
-- [项目 README](../README.zh-CN.md)
+- [项目 README](../README.md)
 
 节点 Dashboard 本身没有集群页：旧的 `#/cluster` 书签会重定向到 `10011` 端口的
 PolarStar Dashboard。

@@ -62,5 +62,5 @@ sudo systemctl start lightstar
 sudo systemctl status lightstar
 ```
 
-See the repository [README](../README.md) for the Dashboard and the
+See the repository [README](../README.en.md) for the Dashboard and the
 [starctl CLI guide (中文)](../docs/cli.md) for authentication and command examples.

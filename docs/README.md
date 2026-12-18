@@ -2,9 +2,10 @@
 
 # LightStar 文档索引
 
-本页汇总仓库中由项目维护的文档，并列出各文档的简体中文版与英文版。提供中英文
-对照的文档会在顶部显示 English 与简体中文之间的语言切换链接；CLI 指南、产品
-路线图、架构说明、多节点管理设计和本索引本身仅有简体中文版本。
+本页汇总仓库中由项目维护的文档，并列出各文档的简体中文版与英文版。除根目录 README
+（由本索引导航）外，提供中英文对照的文档会在顶部显示 English 与简体中文之间的
+语言切换链接；CLI 指南、产品路线图、架构说明、多节点管理设计和本索引本身仅有
+简体中文版本。
 
 <!-- TOC -->
 ## 目录
@@ -19,7 +20,7 @@
 
 ```text
 lightstar/
-├── README.md / README.zh-CN.md        # 项目总览、快速开始与仓库结构
+├── README.md / README.en.md           # 项目总览（中文默认）与英文版本
 ├── docs/
 │   ├── README.md                      # 文档索引（本页）
 │   ├── architecture.md                # 当前实现的架构、模块与关键流程
@@ -65,7 +66,7 @@ AI 控制循环，读[AI 原生测试与交付架构](ai-native-test-delivery.md
 
 | 文档 | 简体中文 | English |
 | --- | --- | --- |
-| 项目总览 | [README.zh-CN.md](../README.zh-CN.md) | [README.md](../README.md) |
+| 项目总览 | [README.md](../README.md) | [README.en.md](../README.en.md) |
 | 架构说明 | [docs/architecture.md](architecture.md) | 无英文版本（仅有中文） |
 | Dashboard 指南（LightStar 节点 + PolarStar 管理面） | [docs/dashboard.zh-CN.md](dashboard.zh-CN.md) | [docs/dashboard.md](dashboard.md) |
 | starctl CLI 指南 | [docs/cli.md](cli.md) | 无英文版本（仅有中文） |
@@ -116,4 +117,4 @@ AI 控制循环，读[AI 原生测试与交付架构](ai-native-test-delivery.md
 - 命令、代码围栏、URL、路径、API 名称、镜像链接和表格保持原样，不翻译。
 - 正文使用简体中文技术表述，术语在各文档间保持一致。
 - 中文文档中的站内链接优先指向对应的中文文档；外部链接和图片链接保持不变。
-- 英文文档保留原文，仅增加语言切换链接，不替换或删除英文内容。
+- 英文文档保留原文，仅增加语言切换链接，不替换或删除英文内容；根目录英文 README 以 `README.en.md` 保存。

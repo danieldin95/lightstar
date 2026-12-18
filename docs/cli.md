@@ -876,4 +876,4 @@ starctl --url https://<manager>:10011 cluster instance by-name <name> --node nod
 | `node_read_only` / legacy 节点写操作失败 | `legacy_basic` 节点只读：manager 代理写返回 409 `node_read_only`，typed 写因节点无联邦面返回 `capability_missing`；升级节点后改用 service token 登记，或经节点 10010 本地操作 |
 | `insecure only applies to https node urls` | `--insecure` 只适用于 `https://` 节点 URL；HTTP 节点无需该参数 |
 
-安装与部署参见 [项目 README](../README.zh-CN.md)、[容器部署指南](../docker/README.zh-CN.md) 和 [原生安装指南](../dist/README.zh-CN.md)。
+安装与部署参见 [项目 README](../README.md)、[容器部署指南](../docker/README.zh-CN.md) 和 [原生安装指南](../dist/README.zh-CN.md)。

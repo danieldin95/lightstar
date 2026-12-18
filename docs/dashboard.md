@@ -1108,7 +1108,7 @@ Cluster API responses are `no-store`. For the full design see
   and topology orchestration.
 - [API permissions (中文)](api-permissions.md) — the scope matrix behind accounts
   and tokens.
-- [README](../README.md)
+- [README](../README.en.md)
 
 The node Dashboard has no cluster page of its own: an old `#/cluster` bookmark
 is redirected to the PolarStar Dashboard on port `10011`.
