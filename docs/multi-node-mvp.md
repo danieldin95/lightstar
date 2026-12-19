@@ -1810,3 +1810,27 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 实现：环境详情页与节点本地弹窗的 facts 改为响应式多列 `.res-fact` 卡片（3/2/1 列）；Overview 与 Project 字段都卡片化，Post-create 命令 `.res-fact-wide` 跨整行；与顶部指标卡同一视觉语言。
 - 验证：浏览器 `dashboard-polarstar.mjs` 377 PASS（grid 多列/卡片背景/弹窗 grid 断言）；无 API 变更，Go 19 ok 与 live 387 PASS / 0 FAIL / 1 SKIP 继续适用；`main.css`/`polarstar-environments.js` 容器内 sha256 一致；报告 `docs/report/polar-env-fact-cards-254-20261219-130935/`。
 - 部署/回滚：254/250 镜像 `20261219-130935`，`ROLLBACK.txt` 回 T27 `125846`；两机 healthy，health `10014da0`；tokens 保持 `cc`/`tt`。
+
+### 11.152 2026-12-19 Node detail 使用 env-style 详情页（T29）
+
+- 需求：「node detail 参考 env detail 实现」。
+- 提交：`25baea4f`（`Give node details the env-style detail page`）；镜像 `lightstar:2.1.0-polarstar-20261219-132251`（image id `9eee9832640e46ec1289fa8d8819b1b673f1f40849c981e832f46f00921d4330`）。
+- 实现：节点名称/详情动作链接 `#/cluster/<name>`；独立节点详情页含页头状态/刷新、4 张概览卡、多列 `.res-fact` 卡片、返回 Cluster；不再打开居中弹窗（catalog 仍保留居中弹窗）。
+- 验证：浏览器 `dashboard-polarstar.mjs` 377 PASS；无 API 变更，Go 19 ok 与 live T21 387 PASS / 0 FAIL / 1 SKIP 继续适用；报告 `docs/report/polar-node-detail-page-254-20261219-132251/`。
+- 部署/回滚：254/250 镜像 `20261219-132251`，`ROLLBACK.txt` 回 T28 `130935`；两机 healthy，health `25baea4f`。
+
+### 11.153 2026-12-19 Node detail 信息分组 section（T30）
+
+- 需求：「node detail 的信息需要 group 一下 section」。
+- 提交：`7b8320b2`（`Group node detail facts into sections`）；镜像 `lightstar:2.1.0-polarstar-20261219-133035`（image id `346361644350560941def23895e5d21ed8eb039124c0d5f9354cd506ed2a11f1`）。
+- 实现：Node detail facts 分 Registration / Runtime / Labels & capabilities / Storage 四节（Storage 宽卡）；新增 i18n 章节标题。
+- 验证：浏览器 `dashboard-polarstar.mjs` 377 PASS；无 API 变更，Go 19 ok 与 live T21 387 PASS / 0 FAIL / 1 SKIP 继续适用；报告 `docs/report/polar-node-detail-sections-254-20261219-133035/`。
+- 部署/回滚：254/250 镜像 `20261219-133035`，`ROLLBACK.txt` 回 T29 `132251`；两机 healthy，health `7b8320b2`。
+
+### 11.154 2026-12-19 VXLAN mesh 接口 IP 与利用率两位小数（T31）
+
+- 需求：客户机网卡行 vxlan mesh 地址未显示；「利用率精确到小数点 2 位」。
+- 提交：`e036e645`（`Show env VXLAN interface IP and round node utilization`）；镜像 `lightstar:2.1.0-polarstar-20261219-134207`（image id `113d28a44eadf167185f1b92e6b66bd57e774463c3408eb96d8a6456f0c4c2f1`）。
+- 实现：manager 根据 env member IP 账本补全空 `ipaddr` 的 VXLAN 接口（`vr-10001`/`networks[].Bridge()`）；覆盖实例查询 UUID/`?node=`/env token/by-name 路径。节点详情 CPU/内存利用率固定 2 位小数（`formatPercent`）。
+- 验证：浏览器 `dashboard-polarstar.mjs` 377 PASS；Go 全量 19 ok（新增 VXLAN IP 补全单测）；live 直查 k8s-dev master `/api/v1/cluster/instances/{uuid}?node=node-254` 返回 `vr-10001` `ipaddr=10.77.0.2`，临时 admin token 已吊销；live T21 全量套件本次未重跑；报告 `docs/report/polar-vxlan-ip-precision-254-20261219-134207/`。
+- 部署/回滚：254/250 镜像 `20261219-134207`，`ROLLBACK.txt` 回 T30 `133035`；两机 healthy，health `e036e645`；tokens `cc`/`k8s-ovn-verify`/`tt`。
