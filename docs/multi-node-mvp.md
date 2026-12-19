@@ -1753,3 +1753,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 实现：guest 详情内联主操作保留 Power on/Shutdown/Reset/Console/SSH access；More 下拉收纳 Set owner、Export image、Diagnostics、Force off、Delete。权限/状态不变：guest 密码会话仍看到全部动作（自己按状态启用、他人禁用但可在 More 中查看），environment-only 仅在 More 显示 Force off/Delete；新增 i18n `more actions` 与下拉样式。
 - 验证：提交树浏览器 `dashboard-polarstar.mjs` **366 PASS**（含 More 分组/打开/关闭与按钮计数断言）；无 API 变更，T17 live 385 PASS / 0 FAIL / 1 SKIP 继续适用；四份静态文件容器内 sha256 一致；报告 `docs/report/polar-guest-more-254-20261219-100812/`。
 - 部署/回滚：254/250 镜像 `20261219-100812`，`ROLLBACK.txt` 回 T19 `20261219-095002`；两机 healthy，health `cd2aa8e5`；tokens 保持 `cc`/`tt`/既有 `k8s-env-setup`。
+
+### 11.145 2026-12-19 环境详情显示全部成员实例并修复成员行布局（T21）
+
+- 需求：「这两处显示修复下」（两张截图）：环境详情弹窗 Instance 只显示第一个成员，而 Members 表列出全部实例；创建环境向导 Members 行的名称输入框被压扁、下拉和删除按钮换行。
+- 提交：`6c2da4e3`（`Show all environment member instances and fix member rows`）；镜像 `lightstar:2.1.0-polarstar-20261219-101240`（254 image id `sha256:648b8ed7ed37a9ad44e88d8dcae4e46cfd654ab6f53aeded8b51fa6770eecb75`，250 本地 id `40f853e48cde`），基于 T20 `cd2aa8e5`。
+- 实现：`normalizeEnvironment` 增加 `instances[]`（每成员 `{member, text, href, title, log}`；节点本地环境回退到记录级实例），列表 Instance 列、详情弹窗 Instance 事实、深链详情页 Instance 指标均列出全部成员实例；弹窗事实行与详情页指标为受管成员带上与 Members 表相同的 `data-member-log` bootstrap 日志按钮，搜索也覆盖全部成员实例名/UUID。Members 行改为整行可换行 flex（名称约 196px、下拉约 122px 同排 1440px；窄屏换行不溢出），移除半宽 `input-group`。
+- 验证：提交树干净浏览器 `dashboard-polarstar.mjs` **368 PASS / 0 FAIL**（新增成员实例列表/弹窗链接与日志按钮/刷新保留/成员行几何/克隆带两成员/详情页指标断言）；254/250 healthy，health 均 `2.1.0`/`6c2da4e3`；`polarstar-environments.js`、`modal.css` 在 254 两容器、250 容器与 HTTP 静态 sha256 一致；tokens/catalog/auth/environments 与备份一致，运行客户机未变化；报告 `docs/report/polar-env-instances-254-20261219-101240/`。
+- 部署/回滚：254/250 镜像 `20261219-101240`（`ROLLBACK.txt` 回 T20 `20261219-100812`）；250 版经 254→250 `docker save | gzip` 传入；未注入临时 token，tokens 保持 `cc`/`tt`/既有 `k8s-env-setup`，catalog v2 仅 admin。
