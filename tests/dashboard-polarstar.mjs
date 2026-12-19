@@ -88,10 +88,14 @@ const environments = [
         project: {url: "https://github.com/acme/repo", ref: "main", path: "/srv/app",
             auth: {type: "ssh_deploy_key", secretRef: "ci-key"}},
         instance: "g-1", instanceName: "db-1", createdAt: "2026-12-13T10:00:00+08:00",
+        networks: [{name: "k8s-net", provider: "vxlan-mesh", prefix: "10.77.0.0/24",
+            mtu: 1450, vni: 10001}],
         members: [{name: "env-1", node: "node-a", template: "ubuntu-24.04",
-            clone: "linked", state: "shutoff", instance: "g-1", instanceName: "db-1"},
+            clone: "linked", state: "shutoff", instance: "g-1", instanceName: "db-1",
+            networks: ["k8s-net"]},
         {name: "env-1-b", node: "node-a", template: "ubuntu-24.04",
-            clone: "linked", state: "running", instance: "g-4", instanceName: "db-2"}]},
+            clone: "linked", state: "running", instance: "g-4", instanceName: "db-2",
+            networks: ["k8s-net"]}]},
     {node: "node-b", name: "env-2", owner: "bob", template: "rocky-9",
         project: {url: "git@github.com:acme/repo.git"}, instance: "", instanceName: "",
         createdAt: "2026-12-13T11:00:00+08:00"},
@@ -782,6 +786,9 @@ const server = createServer(async (req, res) => {
     }
     case "/api/v1/cluster/environments/env-1":
         reply(res, environments[0]);
+        return;
+    case "/api/v1/cluster/environments/env-guest":
+        reply(res, guestOwnedEnvironment);
         return;
     case "/api/v1/cluster/environments/env-1/log":
         reply(res, {name: "env-1", bootstrap: {stage: "clone", state: "done", exitCode: 0},
@@ -2164,52 +2171,54 @@ try {
     // the member guest the manager placed.
     await evaluate("location.hash = '#/environments'");
     await waitFor("$('#table-body .js-row').length === 2 && $('#create').length === 1");
-    await check("environment names open the details dialog", `
+    await check("environment names link to the dedicated detail page", `
         $('#create').text().includes('Create environment') &&
-        $('#table-body .js-environment-detail').length === 2`);
+        $('#table-body .js-environment-detail').length === 2 &&
+        $('#table-body tr[data-name="env-1"] a.js-environment-detail').attr('href') === '#/environments/env-1' &&
+        $('#table-body tr[data-name="env-2"] button.js-environment-detail').length === 1`);
     await click('#table-body tr[data-name="env-1"] .js-environment-detail');
-    await waitFor("$('#environment-detail-modal').hasClass('show') && " +
-        "$('[data-environment-task-state]').text() === 'Completed (100%)'");
-    await check("managed environment details show overview-style facts and members in place", `
-        location.hash === '#/environments' &&
-        $('#environment-detail-title').text() === 'Environment details' &&
-        !$('#environment-detail-body').hasClass('detail-kv-only') &&
-        getComputedStyle(document.querySelector('#environment-detail-modal .modal-dialog')).width === '800px' &&
-        $('#environment-detail-body .res-overview .res-facts').length === 1 &&
-        getComputedStyle(document.querySelector('#environment-detail-body .res-facts')).display === 'flex' &&
-        getComputedStyle(document.querySelector('#environment-detail-body .res-facts')).flexDirection === 'column' &&
-        $('#environment-detail-body .res-fact').length >= 12 &&
-        $('#environment-detail-body').text().includes('/srv/app') &&
-        $('#environment-detail-body h3').first().text() === 'Instances' &&
-        $('#environment-detail-body table thead th').map((i, el) => $(el).text()).get().join('|') ===
-            'Name|Node|Template|Clone mode|State|Instance|Error' &&
-        $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
-        $('#environment-detail-body table a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
-        $('#environment-detail-body table [data-member-log="env-1"]').length === 1 &&
-        $('#environment-detail-body table [data-member-log="env-1-b"]').length === 1 &&
-        $('#environment-detail-body dl a[href^="#/guests/"]').length === 0 &&
-        $('#environment-detail-body dl [data-member-log]').length === 0 &&
-        $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
+    await waitFor("location.hash === '#/environments/env-1' && $('#env-title').text() === 'env-1' && " +
+        "$('#env-task-state').text() === 'Completed (100%)'");
+    await check("managed environment detail page shows overview-style facts and instances", `
+        document.title.includes('env-1 · node-a') &&
+        $('#env-node').text().trim() === 'node-a' &&
+        $('#env-subtitle').text() === 'alice' &&
+        !$('#env-body').hasClass('detail-kv-only') &&
+        $('#env-body .res-overview .res-facts').length >= 1 &&
+        getComputedStyle(document.querySelector('#env-body .res-facts')).display === 'flex' &&
+        getComputedStyle(document.querySelector('#env-body .res-facts')).flexDirection === 'column' &&
+        $('#env-body .res-fact').length >= 9 &&
+        $('#env-body').text().includes('/srv/app') &&
+        $('#env-body h3').map((i, el) => $(el).text()).get().includes('Instances') &&
+        $('#env-body table thead th').map((i, el) => $(el).text()).get().join('|') ===
+            'Name|Node|Template|Clone mode|State|Networks|Instance|Error' &&
+        $('#env-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
+        $('#env-body table a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
+        $('#env-body table [data-member-log="env-1"]').length === 1 &&
+        $('#env-body table [data-member-log="env-1-b"]').length === 1 &&
+        $('#env-body table').text().includes('k8s-net') &&
+        $('#env-body dl a[href^="#/guests/"]').length === 0 &&
+        $('#env-body dl [data-member-log]').length === 0 &&
+        $('#env-actions [data-action=delete]').length === 1 &&
+        $('#env-actions [data-action=clone]').length === 1`);
     {
         const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
             "GET", "/api/v1/cluster/environments/env-1");
-        await click('#environment-detail-modal [data-detail-action="refresh"]');
+        await click("#refresh");
         await waitRequests((items) => count(items, "GET", "/api/v1/cluster/environments/env-1") > before,
             "managed environment detail refresh");
-        await waitFor("$('#environment-detail-modal').hasClass('show') && " +
-            "$('#environment-detail-modal [data-detail-action=refresh]').prop('disabled') === false && " +
-            "$('#environment-detail-body').text().includes('/srv/app')");
+        await waitFor("$('#env-task-state').text() === 'Completed (100%)' && " +
+            "$('#env-body').text().includes('/srv/app')");
     }
-    await check("environment details refresh in place", `
-        $('#environment-detail-modal').hasClass('show') &&
-        $('#environment-detail-title').text() === 'Environment details' &&
-        $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
-        $('#environment-detail-body table a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
-        $('#environment-detail-body table [data-member-log="env-1-b"]').length === 1 &&
-        $('#environment-detail-body dl a[href^="#/guests/"]').length === 0 &&
-        $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
-    await click("#environment-detail-close");
-    await waitFor("$('#environment-detail-modal').length === 0");
+    await check("environment detail page refresh keeps the task and instances", `
+        location.hash === '#/environments/env-1' &&
+        $('#env-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
+        $('#env-body table a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
+        $('#env-body table [data-member-log="env-1-b"]').length === 1 &&
+        $('#env-body table').text().includes('k8s-net') &&
+        $('#env-actions [data-action=delete]').length === 1`);
+    await evaluate("location.hash = '#/environments'");
+    await waitFor("$('#table-body .js-row').length === 2");
     await evaluate("$('#filter').val('env-2').trigger('input')");
     await click("#table-body .js-environment-detail");
     await waitFor("$('#environment-detail-modal').hasClass('show')");
@@ -2421,6 +2430,22 @@ try {
                 row.scrollWidth <= row.clientWidth + 1 &&
                 host.scrollWidth <= host.clientWidth + 1;
         })()`);
+    await click("#create-env-add-network");
+    await check("environment network row defaults and add limit", `
+        $('#create-env-networks [data-env-network-row]').length === 1 &&
+        $('#create-env-networks input[name=networkName]').val() === 'lab' &&
+        $('#create-env-networks input[name=networkPrefix]').val() === '10.77.0.0/24' &&
+        $('#create-env-networks input[name=networkMtu]').val() === '1450' &&
+        $('#create-env-networks input[name=networkVni]').val() === '' &&
+        $('#create-env-add-network').prop('disabled') === true &&
+        $('#create-env-networks [data-remove-network]').attr('title') === 'Remove network'`);
+    await click("#create-env-networks [data-remove-network]");
+    await waitFor("$('#create-env-networks [data-env-network-row]').length === 0 && " +
+        "$('#create-env-add-network').prop('disabled') === false");
+    await click("#create-env-add-network");
+    await evaluate(`$('#create-env-networks input[name=networkName]').val('k8s-net');
+        $('#create-env-networks input[name=networkPrefix]').val('10.77.0.0/24');
+        $('#create-env-networks input[name=networkMtu]').val('1450')`);
     await click("#env-wizard-next");
     await waitFor("!$('#create-env-pane-repository').hasClass('d-none')");
     await evaluate("$('#create-env-project').val('https://github.com/acme/app.git')");
@@ -2442,6 +2467,9 @@ try {
             members: [
                 {name: "env-multi", template: "ubuntu-24.04", clone: "linked"},
                 {name: "vm2", template: "ubuntu-24.04", clone: "linked"},
+            ],
+            networks: [
+                {name: "k8s-net", provider: "vxlan-mesh", prefix: "10.77.0.0/24", mtu: 1450},
             ],
         });
     }
@@ -2491,20 +2519,21 @@ try {
         $('#env-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
         $('#env-body table a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
         $('#env-actions [data-action=delete]').length === 1`);
-    await evaluate("location.hash = '#/environments'");
-    await waitFor("$('#table-body .js-environment-detail').length === 2");
-    await click('#table-body tr[data-name="env-1"] .js-environment-detail');
-    await waitFor("$('#environment-detail-modal').hasClass('show')");
-    await check("managed environment details offer clone", `
-        $('#environment-detail-modal [data-detail-action=clone]').length === 1`);
-    await click("#environment-detail-modal [data-detail-action=clone]");
-    await waitFor("$('#create-modal').hasClass('show') && " +
+    await evaluate("location.hash = '#/environments/env-1'");
+    await waitFor("location.hash === '#/environments/env-1' && $('#env-title').text() === 'env-1' && " +
+        "$('#env-actions [data-action=clone]').length === 1");
+    await check("managed environment detail page offers clone", `
+        $('#env-actions [data-action=clone]').length === 1 &&
+        $('#environment-detail-modal').length === 0`);
+    await click("#env-actions [data-action=clone]");
+    await waitFor("location.hash === '#/environments' && $('#create-modal').hasClass('show') && " +
         "$('#create-env-name').val() === 'env-1-copy' && " +
         "$('#create-env-node').val() === 'node-a' && " +
         "$('#create-env-template').val() === 'ubuntu-24.04' && " +
         "$('#create-env-project').val() === 'https://github.com/acme/repo' && " +
         "$('#create-env-ref').val() === 'main' && " +
-        "$('#create-env-path').val() === '/srv/app'");
+        "$('#create-env-path').val() === '/srv/app' && " +
+        "$('#create-env-networks [data-env-network-row]').length === 1");
     await check("cloning opens the environment wizard pre-filled and editable", `
         $('#environment-detail-modal').length === 0 &&
         $('#create-modal').hasClass('show') &&
@@ -2516,7 +2545,24 @@ try {
         $('#create-env-ref').val() === 'main' &&
         $('#create-env-path').val() === '/srv/app' &&
         $('#create-env-secret').val() === 'ci-key' &&
+        $('#create-env-networks input[name=networkName]').val() === 'k8s-net' &&
+        $('#create-env-networks input[name=networkPrefix]').val() === '10.77.0.0/24' &&
+        $('#create-env-networks input[name=networkMtu]').val() === '1450' &&
+        $('#create-env-networks input[name=networkVni]').val() === '' &&
+        $('#create-env-add-network').prop('disabled') === true &&
         !$('#create-env-pane-basics').hasClass('d-none')`);
+    await click("#create-env-networks [data-remove-network]");
+    await waitFor("$('#create-env-networks [data-env-network-row]').length === 0 && " +
+        "$('#create-env-add-network').prop('disabled') === false");
+    await click("#create-env-add-network");
+    await evaluate(`$('#create-env-networks input[name=networkName]').val('k8s-copy-net');
+        $('#create-env-networks input[name=networkPrefix]').val('10.88.0.0/24');
+        $('#create-env-networks input[name=networkMtu]').val('1450')`);
+    await check("clone can remove and re-add the environment network", `
+        $('#create-env-networks [data-env-network-row]').length === 1 &&
+        $('#create-env-networks input[name=networkName]').val() === 'k8s-copy-net' &&
+        $('#create-env-networks input[name=networkVni]').val() === '' &&
+        $('#create-env-add-network').prop('disabled') === true`);
     await evaluate(`$('#create-env-name').val('env-1-copy2');
         $('#create-env-clone').val('full');
         $('#create-env-project').val('https://github.com/acme/repo2');
@@ -2543,6 +2589,9 @@ try {
                 {name: "env-1-copy2", template: "ubuntu-24.04", clone: "full"},
                 {name: "env-1-b", template: "ubuntu-24.04", clone: "linked", node: "node-a"},
             ],
+            networks: [
+                {name: "k8s-copy-net", provider: "vxlan-mesh", prefix: "10.88.0.0/24", mtu: 1450},
+            ],
         });
     }
     await waitFor("$('#create-modal').hasClass('show') === false");
@@ -2567,8 +2616,9 @@ try {
     await waitFor("$('#create-modal').hasClass('show') === false && " +
         "$('#table-body .js-environment-detail').length === 2");
     await click('#table-body tr[data-name="env-1"] .js-environment-detail');
-    await waitFor("$('#environment-detail-modal').hasClass('show')");
-    await click("#environment-detail-modal [data-detail-action=delete]");
+    await waitFor("location.hash === '#/environments/env-1' && " +
+        "$('#env-actions [data-action=delete]').length === 1");
+    await click("#env-actions [data-action=delete]");
     await waitFor("$('#confirm-modal').hasClass('show')");
     await check("the environment delete replaces details with a confirmation", `
         $('#confirm-modal').text().includes('Confirm delete environment') &&
@@ -4385,15 +4435,16 @@ try {
     await evaluate("location.hash = '#/environments'");
     await waitFor("$('#table-body a[href=\"#/guests/node-a/g-1\"]').length === 1");
     await click('#table-body tr[data-name="env-1"] .js-environment-detail');
-    await waitFor("$('#environment-detail-modal').hasClass('show')");
-    await click('#environment-detail-modal [data-member-log="env-1"]');
+    await waitFor("location.hash === '#/environments/env-1' && " +
+        "$('#env-body table [data-member-log=\"env-1\"]').length === 1");
+    await click('#env-body table [data-member-log="env-1"]');
     await waitFor("$('[data-log-output]').text().includes('clone finished')");
     await check("bootstrap log renders bright yellow on a dark background", `
         $('[data-log-output]').css('background-color') === 'rgb(13, 13, 13)' &&
         $('[data-log-output] span').css('color') === 'rgb(245, 245, 67)'`);
     await check("bootstrap log escapes guest markup", `
         $('[data-log-output]').text().includes('<b>output</b>') && $('[data-log-output] b').length === 0`);
-    await click('#environment-detail-modal table a[href="#/guests/node-a/g-1"]');
+    await click('#env-body table a[href="#/guests/node-a/g-1"]');
     await waitFor("$('#guest-actions [data-action=start]').length === 1");
     await check("automation token only offers member operations", `
         $('#guest-actions [data-action=delete], #guest-actions [data-action=ssh]').length === 2 &&
@@ -4668,26 +4719,23 @@ try {
     await waitFor("$('#create-modal').hasClass('show') === false");
     console.log("PASS guest creates its own environment from the manager wizard");
     await click('#table-body tr[data-name="env-1"] .js-environment-detail');
-    await waitFor("$('#environment-detail-modal').hasClass('show')");
-    await check("guest environment dialog shows members without delete for another owner", `
-        $('#environment-detail-modal [data-detail-action=delete]').length === 0 &&
-        $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').length === 1`);
-    await click('#environment-detail-body table a[href="#/guests/node-a/g-1"]');
-    await waitFor("$('#guest-title').text() === 'db-1' && $('.modal-backdrop').length === 0");
-    await evaluate("location.hash = '#/environments/env-1'");
-    await waitFor("$('#env-title').text() === 'env-1' && $('#env-body').text().includes('acme/repo')");
-    await check("guest environment detail hides delete for another owner but shows members", `
+    await waitFor("location.hash === '#/environments/env-1' && " +
+        "$('#env-body table a[href=\"#/guests/node-a/g-1\"]').length === 1");
+    await check("guest environment detail hides delete for another owner but shows instances", `
         $('#env-actions').length === 0 &&
         $('#env-body').text().includes('db-1') &&
-        $('#env-body').text().includes('ubuntu-24.04')`);
+        $('#env-body').text().includes('ubuntu-24.04') &&
+        $('#env-body table').text().includes('k8s-net')`);
+    await click('#env-body table a[href="#/guests/node-a/g-1"]');
+    await waitFor("$('#guest-title').text() === 'db-1' && $('.modal-backdrop').length === 0");
     await evaluate("location.hash = '#/environments'");
     await waitFor("$('#table-body .js-row').length === 3");
     await click('#table-body tr[data-name="env-guest"] .js-environment-detail');
-    await waitFor("$('#environment-detail-modal').hasClass('show') && " +
-        "$('#environment-detail-modal [data-detail-action=delete]').length === 1");
+    await waitFor("location.hash === '#/environments/env-guest' && " +
+        "$('#env-actions [data-action=delete]').length === 1");
     await check("guest can delete its own environment", `
-        $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
-    await click('#environment-detail-modal [data-detail-action=delete]');
+        $('#env-actions [data-action=delete]').length === 1`);
+    await click('#env-actions [data-action=delete]');
     await waitFor("$('#confirm-modal').hasClass('show')");
     {
         const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),

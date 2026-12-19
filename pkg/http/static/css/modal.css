@@ -178,6 +178,42 @@
     margin-left: auto;
 }
 
+/* Environment network rows: same wrapping flex layout as the instance rows,
+   with the name and prefix taking the readable width and MTU/VNI compact. */
+.environment-create-modal #create-env-networks .env-network-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+}
+
+.environment-create-modal #create-env-networks .env-network-row .form-control {
+    flex: 1 1 7rem;
+    width: auto;
+    min-width: 6rem;
+}
+
+.environment-create-modal #create-env-networks .env-network-row .env-network-name {
+    flex: 2 1 11rem;
+    min-width: 9rem;
+}
+
+.environment-create-modal #create-env-networks .env-network-row .env-network-prefix {
+    flex: 2 1 10rem;
+    min-width: 8rem;
+}
+
+.environment-create-modal #create-env-networks .env-network-row .env-network-mtu,
+.environment-create-modal #create-env-networks .env-network-row .env-network-vni {
+    flex: 0 1 6rem;
+    min-width: 5rem;
+}
+
+.environment-create-modal #create-env-networks .env-network-row .env-network-remove {
+    flex: 0 0 auto;
+    margin-left: auto;
+}
+
 .modal-body form {
     padding: .25rem 1rem;
 }

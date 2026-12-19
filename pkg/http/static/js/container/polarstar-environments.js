@@ -83,8 +83,10 @@ function environmentMember(member, canReadGuest) {
         image: member.image ? String(member.image) : "",
         clone: member.clone ? String(member.clone) : "",
         resources: member.resources && typeof member.resources === "object" ? {...member.resources} : null,
+        networksText: Array.isArray(member.networks) ? member.networks.map((net) => String(net)).join(", ") : "",
         instance,
         instanceName: member.instanceName ? String(member.instanceName) : "",
+        networks: Array.isArray(member.networks) ? member.networks.map((net) => String(net)) : [],
         instanceHref: instance && state !== "deleted" && canReadGuest
             ? `#/guests/${encodeURIComponent(node)}/${encodeURIComponent(instance)}`
             : "",
@@ -111,6 +113,8 @@ function normalizeEnvironment(item) {
     const first = members[0] || {};
     const node = uniqueValues(members.map((member) => member.node)).join(", ") || item.node || "";
     const name = item.name ? String(item.name) : "";
+    const detailHref = name ? `#/environments/${encodeURIComponent(name)}` : "";
+    const networks = Array.isArray(item.networks) ? item.networks : [];
     const owner = item.owner ? String(item.owner) : "";
     const template = item.template ? String(item.template) : (item.image ? String(item.image) : "");
     const project = item.project || {};
@@ -156,7 +160,9 @@ function normalizeEnvironment(item) {
     const error = item.error ? String(item.error) : (first.error || "");
     return {
         members,
-        network: (item.networks || [])[0] || null,
+        networks,
+        network: networks[0] || null,
+        detailHref,
         managed,
         writable: Permission.canWriteEnvironments(owner),
         name,
@@ -196,18 +202,24 @@ function normalizeEnvironment(item) {
         error,
         createdAt,
         createdText: createdAt ? formatShortTime(createdAt) : "—",
-        // Filter the list by any member's guest name/UUID, not only the
-        // primary record-level instance.
+        // Filter the list by any member's guest name/UUID and networks, not
+        // only the primary record-level instance.
         search: [node, name, owner, template, projectURL, projectRef, instanceName, instance, state, taskID,
-            ...instances.flatMap((entry) => [entry.text, entry.title])]
+            ...instances.flatMap((entry) => [entry.text, entry.title]),
+            ...networks.map((net) => net.name),
+            ...members.flatMap((member) => member.networks)]
             .join(" ").toLowerCase(),
     };
 }
 
 const ENVIRONMENT_MEMBERS_TEMPLATE = `
         <h3 class="h6 text-uppercase text-muted mt-4 mb-2">{{'environment instances' | i}}</h3>
-        {{if network}}
-        <p class="small mb-2">{{network.name}} · VXLAN {{network.vni}} · {{network.prefix}} · MTU {{network.mtu}}</p>
+        {{if networks.length}}
+        <div class="small mb-2">
+            {{each networks net}}
+            <div>{{net.name}} · VXLAN {{net.vni}} · {{net.prefix}} · MTU {{net.mtu}}</div>
+            {{/each}}
+        </div>
         {{/if}}
         <div class="card-body-tbl">
             <table class="table table-striped">
@@ -218,13 +230,14 @@ const ENVIRONMENT_MEMBERS_TEMPLATE = `
                     <th>{{'template' | i}}</th>
                     <th>{{'clone mode' | i}}</th>
                     <th>{{'state' | i}}</th>
+                    <th>{{'networks' | i}}</th>
                     <th>{{'instance' | i}}</th>
                     <th>{{'error' | i}}</th>
                 </tr>
                 </thead>
                 <tbody>
                 {{if members.length === 0}}
-                <tr><td colspan="7" class="text-center text-muted">{{'no environment instances' | i}}</td></tr>
+                <tr><td colspan="8" class="text-center text-muted">{{'no environment instances' | i}}</td></tr>
                 {{/if}}
                 {{each members member}}
                 <tr>
@@ -241,6 +254,7 @@ const ENVIRONMENT_MEMBERS_TEMPLATE = `
                         <span class="{{member.stateClass}}" data-state="{{member.state}}">{{member.stateLabel}}</span>
                         {{else}}—{{/if}}
                     </td>
+                    <td class="text-nowrap">{{member.networksText || '—'}}</td>
                     <td>
                         {{if member.instanceHref}}
                         <a href="{{member.instanceHref}}"
@@ -577,6 +591,12 @@ export class Environments extends EnvironmentPage {
             .off("click.polarstar", ".js-environment-detail")
             .on("click.polarstar", ".js-environment-detail", (e) => {
                 const trigger = $(e.currentTarget);
+                // Managed environments use the same dedicated detail page as
+                // guests and datastores; only node-local rows (no manager
+                // record endpoint) keep the lightweight dialog.
+                if (trigger.is("a")) {
+                    return;
+                }
                 const row = trigger.closest("tr");
                 const item = this.items.find((item) =>
                     item.node === row.attr("data-node") && item.name === row.attr("data-name"));
@@ -680,7 +700,11 @@ export class Environments extends EnvironmentPage {
                 </td>
                 <td>
                     {{if v.name}}
+                    {{if v.managed}}
+                    <a class="js-environment-detail" href="{{v.detailHref}}">{{v.name}}</a>
+                    {{else}}
                     <button type="button" class="btn btn-link btn-sm p-0 js-environment-detail">{{v.name}}</button>
+                    {{/if}}
                     {{/if}}
                 </td>
                 <td class="text-nowrap">
@@ -1032,6 +1056,17 @@ export class Environments extends EnvironmentPage {
                                         <div id="create-env-members" class="form-row"></div>
                                         <small id="create-env-instances-hint" class="form-text text-muted mb-0">{{'environment instances hint' | i}}</small>
                                     </div>
+                                    <div class="form-group mb-0 mt-3">
+                                        <div class="d-flex align-items-center justify-content-between mb-1">
+                                            <label id="create-env-networks-label" class="mb-0">{{'environment networks' | i}}</label>
+                                            <button id="create-env-add-network" type="button"
+                                                    class="btn btn-outline-info btn-sm">
+                                                <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'add environment network' | i}}
+                                            </button>
+                                        </div>
+                                        <div id="create-env-networks" class="form-row"></div>
+                                        <small id="create-env-networks-hint" class="form-text text-muted mb-0">{{'environment networks hint' | i}}</small>
+                                    </div>
                                 </div>
                             </section>
                         </div>
@@ -1208,6 +1243,12 @@ export class Environments extends EnvironmentPage {
             .on("click", "[data-remove-member]", (e) => {
                 $(e.currentTarget).closest("[data-env-member-row]").remove();
             });
+        modal.find("#create-env-add-network").off("click").on("click", () => this.addCreateNetwork());
+        modal.find("#create-env-networks").off("click", "[data-remove-network]")
+            .on("click", "[data-remove-network]", (e) => {
+                $(e.currentTarget).closest("[data-env-network-row]").remove();
+                this.updateCreateNetworkActions();
+            });
         if (Permission.canWriteCluster() || Permission.isManagerGuestSession()) {
             // Administrators and manager guest password sessions can run the
             // repository preflight through the manager proxy. Scoped env:rw
@@ -1319,6 +1360,69 @@ export class Environments extends EnvironmentPage {
             select.append(new Option(String(value), String(value)));
         }
         select.val(String(value));
+    }
+
+    // addCreateNetwork adds the optional private VXLAN row. The manager
+    // currently supports one environment network; the Add button disables
+    // while a row exists, and removing the row creates the environment without
+    // an environment network. Clones prefill name/prefix/MTU but leave VNI on
+    // auto so the copy gets a fresh allocation.
+    addCreateNetwork(network = null) {
+        const modal = this.formModal("#create-modal");
+        const rows = modal.find("#create-env-networks");
+        const row = $(`<div class="col-12 mb-2" data-env-network-row>
+                <div class="env-network-row">
+                    <input type="text" class="form-control form-control-sm env-network-name"
+                           name="networkName" autocomplete="off" placeholder="k8s-net"
+                           aria-label="${I18N.i("network name")}">
+                    <input type="text" class="form-control form-control-sm env-network-prefix"
+                           name="networkPrefix" autocomplete="off" placeholder="10.77.0.0/24"
+                           aria-label="${I18N.i("prefix")}">
+                    <input type="number" class="form-control form-control-sm env-network-mtu"
+                           name="networkMtu" value="1450" aria-label="${I18N.i("mtu")}">
+                    <input type="number" class="form-control form-control-sm env-network-vni"
+                           name="networkVni" placeholder="${I18N.i("auto allocate")}"
+                           aria-label="${I18N.i("vni")}">
+                    <button type="button" class="btn btn-outline-danger btn-sm env-network-remove"
+                            data-remove-network title="${I18N.i("remove environment network")}"
+                            aria-label="${I18N.i("remove environment network")}">
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>`);
+        row.find("input[name=networkName]").val(network && network.name ? String(network.name) : "lab");
+        row.find("input[name=networkPrefix]").val(network && network.prefix ? String(network.prefix) : "10.77.0.0/24");
+        row.find("input[name=networkMtu]").val(network && network.mtu ? String(network.mtu) : "1450");
+        rows.append(row);
+        this.updateCreateNetworkActions();
+        return row;
+    }
+
+    updateCreateNetworkActions() {
+        const modal = this.formModal("#create-modal");
+        const count = modal.find("#create-env-networks [data-env-network-row]").length;
+        modal.find("#create-env-add-network").prop("disabled", count > 0);
+    }
+
+    readCreateNetworks() {
+        const modal = this.formModal("#create-modal");
+        const networks = [];
+        modal.find("#create-env-networks [data-env-network-row]").each((i, el) => {
+            const row = $(el);
+            const name = String(row.find("input[name=networkName]").val() || "").trim();
+            const prefix = String(row.find("input[name=networkPrefix]").val() || "").trim();
+            const mtu = Number(row.find("input[name=networkMtu]").val()) || 0;
+            const vni = Number(row.find("input[name=networkVni]").val()) || 0;
+            if (name === "" && prefix === "" && mtu === 0 && vni === 0) {
+                return;
+            }
+            const network = {name: name, provider: "vxlan-mesh", prefix: prefix, mtu: mtu};
+            if (vni > 0) {
+                network.vni = vni;
+            }
+            networks.push(network);
+        });
+        return networks;
     }
 
     addCreateMember(member = null) {
@@ -1465,6 +1569,8 @@ export class Environments extends EnvironmentPage {
         }
         modal.find("[data-environment-error]").addClass("d-none").text("");
         modal.find("#create-env-members").empty();
+        modal.find("#create-env-networks").empty();
+        this.updateCreateNetworkActions();
         const postCollapse = modal.find("#create-env-post-collapse");
         if (typeof postCollapse.collapse === "function") {
             postCollapse.collapse("hide");
@@ -1519,6 +1625,10 @@ export class Environments extends EnvironmentPage {
         modal.find("[name=autoPath]").val(source.autoPath || "");
         modal.find("[name=autoDir]").val(source.autoDir || "");
         modal.find("[name=sshKeys]").val((source.sshKeys || []).join("\n"));
+        const sourceNetworks = Array.isArray(source.networks) ? source.networks : [];
+        if (sourceNetworks.length > 0) {
+            this.addCreateNetwork(sourceNetworks[0]);
+        }
         this.resetCreateBranches("projectRef", source.projectRef || "");
         this.resetCreateBranches("autoRef", source.autoRef || "");
     }
@@ -1944,6 +2054,10 @@ export class Environments extends EnvironmentPage {
         }
         if (this.cloneResources) {
             body.resources = {...this.cloneResources};
+        }
+        const networks = this.readCreateNetworks();
+        if (networks.length > 0) {
+            body.networks = networks;
         }
         const errorBox = modal.find("[data-environment-error]");
         errorBox.addClass("d-none").text("");

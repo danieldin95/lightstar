@@ -1223,5 +1223,10 @@
   "no environment instances": "暂无实例记录",
   "instance name": "实例名称",
   "instance name required": "请填写实例名称",
-  "duplicate instance name": "实例名称不能重复"
+  "duplicate instance name": "实例名称不能重复",
+  "environment networks": "环境网络",
+  "add environment network": "添加网络",
+  "remove environment network": "移除网络",
+  "environment networks hint": "可选的实例私有 VXLAN 网络；每个环境最多一个，删除该行则不创建网络。",
+  "auto allocate": "自动"
 }
