@@ -524,8 +524,11 @@ func clearClusterResourceOwner(kind, node, id string) {
 func clusterNodeVisible(user schema.User, node schema.ClusterNode) bool {
 	// Node metadata is shared placement context for owner-scoped resource
 	// managers (catalog/image/guest/network); node mutation still requires a
-	// cluster scope and the node owner checks.
-	if hasManagerResourceScope(user) {
+	// cluster scope and the node owner checks. Manager guest password sessions
+	// are owner-scoped self-service identities and may read node information
+	// (list/detail/facts) even for admin-private nodes; node writes and the
+	// node service-token metadata stay denied.
+	if hasManagerResourceScope(user) || isManagerGuestSession(user) {
 		return true
 	}
 	node.Owner = clusterResourceOwner(clusterResourceNode, node.Name, node.Name, node.Owner)

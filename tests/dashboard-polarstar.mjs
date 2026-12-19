@@ -4249,18 +4249,19 @@ try {
         "$('#catalog-auth-panel [data-auth-card]').length === 3 && " +
         "$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' && " +
         "$('#catalog-auth-panel [data-auth-summary=deepseek]').text().includes('https://guest.example/v1')");
-    await check("read-only guest token Codex auth tab is a summary with no download action", `
+    await check("read-only guest token Codex auth tab shows a disabled Test action without writes", `
         $('#catalog-auth-panel [data-auth-card]').length === 3 &&
         $('#catalog-auth-panel [data-auth-owner]').length === 0 &&
         $('#catalog-auth-panel [data-auth-download]').length === 0 &&
         $('#catalog-auth-panel [data-auth-save]').length === 0 &&
         $('#catalog-auth-panel [data-auth-clear]').length === 0 &&
-        $('#catalog-auth-panel [data-auth-test]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-test]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-test]:not(:disabled)').length === 0 &&
         $('#catalog-auth-panel [data-auth-key]').length === 0 &&
         $('#catalog-auth-panel a[href*="/download"]').length === 0 &&
         $('#catalog-auth-panel [data-auth-summary=deepseek]').text().includes('deepseek-v4-pro') &&
         $('#catalog-auth-panel').text().includes('Read-only identity cannot change credentials')`);
-    console.log("PASS read-only guest token Codex auth tab stays a summary");
+    console.log("PASS read-only guest token Codex auth tab stays a summary with a disabled Test action");
 
     // ---- guest shell: owner-scoped env/catalog management, read-only elsewhere
     // A guest account signs in to PolarStar: Users/audit stay hidden, the guest
@@ -4276,21 +4277,24 @@ try {
         $('#polarstar-readonly').length === 0 &&
         !document.documentElement.classList.contains('polarstar-readonly') &&
         $('#polarstar-tabs .polarstar-tab[data-tab=users]').length === 0`);
-    await check("guest guests page has no write entry", `
+    await check("guest guests page shows all VM actions without create or batch permission", `
         $('#create').length === 0 && $('#batch-bar').length === 0 &&
         $('#table-body .js-select').length === 0 &&
-        $('#table-body .table-row-more').length === 0`);
-    await check("guest guests page still renders the list", `
+        $('#table-body .table-row-more').length === 3 &&
+        $('#table-body [data-action]').length === 18 &&
+        $('#table-body [data-action]:not(:disabled)').length === 0`);
+    await check("guest guests page still renders the list and all action buttons", `
         $('#table-body .js-row').length === 3 &&
         $('#table-body').closest('table').find('thead th').eq(2).text().trim() === 'Architecture' &&
-        $('#table-body tr[data-uuid=g-1] td').length === 8 &&
+        $('#table-body').closest('table').find('thead th').last().text().trim() === 'Actions' &&
+        $('#table-body tr[data-uuid=g-1] td').length === 9 &&
         $('#table-body tr[data-uuid=g-1] td').eq(7).text().trim() === 'Private' &&
         $('#table-body tr[data-uuid=g-1] td').eq(2).text().trim() === 'aarch64' &&
         $('#table-body tr[data-uuid=g-3] td').eq(2).text().trim() === 'x86_64' &&
         $('#table-body').text().includes('db-1') &&
         $('#table-body a[href="#/guests/node-a/g-1"]').length === 1 &&
         $('#filter').length === 1 && $('#pager').length === 1`);
-    console.log("PASS guest guests page is read-only but fully readable");
+    console.log("PASS guest guests page shows disabled VM actions and full read-only data");
 
     await evaluate("location.hash = '#/cluster'");
     await waitFor("$('#node-body .js-node-row').length === 2 && $('#node-body').text().includes('4 / 8')");
@@ -4359,6 +4363,13 @@ try {
     await click("#env-wizard-next");
     await waitFor("!$('#create-env-pane-repository').hasClass('d-none')");
     await evaluate("$('#create-env-project').val('https://github.com/acme/guest-app.git')");
+    await check("guest environment wizard keeps the repository Test access button", `
+        $('#create-modal [data-test-project]').length === 1 &&
+        $('#create-modal [data-test-project]').text().includes('Test access')`);
+    await click("#create-modal [data-test-project]");
+    await waitRequests((items) => items.some((item) => item.method === "POST" &&
+        item.path === "/api/v1/nodes/node-a/proxy/api/v1/environment/preflight"), "guest environment preflight");
+    await waitFor("$('[data-project-preflight-result]').text().includes('reachable')");
     await click("#env-wizard-next");
     await waitFor("!$('#create-env-pane-automation').hasClass('d-none')");
     await click("#env-wizard-next");
@@ -4412,24 +4423,40 @@ try {
 
     await evaluate("location.hash = '#/guests/node-a/g-1'");
     await waitFor("$('#guest-title').text() === 'db-1' && $('#guest-body').text().includes('db-1.img')");
-    await check("guest guest detail hides power/console/SSH/delete", `
-        $('#guest-actions').length === 0 &&
-        $('#guest-body').text().includes('x86_64') &&
-        $('#guest-body').text().includes('192.168.122.10')`);
-    console.log("PASS guest guest detail is read-only but complete");
-
-    // A guest account owns one client: it gets that client's console and SSH
-    // buttons, but never the lifecycle/ownership actions.
-    await evaluate("location.hash = '#/guests/node-a/g-9'");
-    await waitFor("$('#guest-title').text() === 'owned-1'");
-    await check("guest owner gets console and SSH for its own guest", `
+    await check("guest guest detail shows all VM actions disabled for another owner", `
         $('#guest-actions').length === 1 &&
+        $('#guest-actions button').length === 10 &&
+        $('#guest-actions button:not(:disabled)').length === 0 &&
+        $('#guest-actions [data-action=start]').length === 1 &&
+        $('#guest-actions [data-action=shutdown]').length === 1 &&
+        $('#guest-actions [data-action=reset]').length === 1 &&
+        $('#guest-actions [data-action=owner]').length === 1 &&
+        $('#guest-actions [data-action=destroy]').length === 1 &&
+        $('#guest-actions [data-action=export]').length === 1 &&
+        $('#guest-actions [data-action=delete]').length === 1 &&
         $('#guest-actions [data-action=console]').length === 1 &&
         $('#guest-actions [data-action=ssh]').length === 1 &&
-        $('#guest-actions [data-action=start]').length === 0 &&
-        $('#guest-actions [data-action=delete]').length === 0 &&
-        $('#guest-actions [data-action=owner]').length === 0`);
-    console.log("PASS guest console/SSH access is scoped to owned guests");
+        $('#guest-actions [data-action=diagnostics]').length === 1 &&
+        $('#guest-body').text().includes('x86_64') &&
+        $('#guest-body').text().includes('192.168.122.10')`);
+    console.log("PASS guest guest detail shows all VM actions (disabled without permission)");
+
+    // A guest account owns one client: it gets that client's console and SSH
+    // enabled while every other VM action stays visible but disabled.
+    await evaluate("location.hash = '#/guests/node-a/g-9'");
+    await waitFor("$('#guest-title').text() === 'owned-1'");
+    await check("guest owner gets enabled console and SSH with the other actions disabled", `
+        $('#guest-actions').length === 1 &&
+        $('#guest-actions button').length === 10 &&
+        $('#guest-actions [data-action=console]').length === 1 &&
+        $('#guest-actions [data-action=ssh]').length === 1 &&
+        $('#guest-actions [data-action=console]').prop('disabled') === false &&
+        $('#guest-actions [data-action=ssh]').prop('disabled') === false &&
+        $('#guest-actions [data-action=start]').prop('disabled') === true &&
+        $('#guest-actions [data-action=delete]').prop('disabled') === true &&
+        $('#guest-actions [data-action=owner]').prop('disabled') === true &&
+        $('#guest-actions [data-action=diagnostics]').prop('disabled') === true`);
+    console.log("PASS guest owner console/SSH stays enabled while other actions are visible and disabled");
 
     await evaluate("location.hash = '#/catalog'");
     await waitFor("$('#catalog-body tr').length > 0 && $('#catalog-body').text().includes('ubuntu-24.04')");

@@ -19,6 +19,12 @@ func (Cluster) NodeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "node")
+	// A guest password session can see node placement/detail information but
+	// never the node's service-token metadata.
+	if user, ok := GetUser(r); ok && isManagerGuestSession(user) {
+		ErrorJson(w, http.StatusNotFound, "node_not_found", "node not found")
+		return
+	}
 	// A node the caller cannot see through /api/v1/nodes/{node} must not
 	// reveal its service token metadata here either.
 	if !clusterNodeAllowed(w, r, name) {

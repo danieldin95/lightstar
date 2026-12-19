@@ -378,9 +378,12 @@ func TestNodeTokenRequiresNodeVisibility(t *testing.T) {
 	const tokenPath = "/api/v1/nodes/node-a/token"
 	const nodePath = "/api/v1/nodes/node-a"
 
-	// A password guest cannot see the node, so neither the node nor its token
-	// metadata may be disclosed, and the node is never probed.
-	expectNodeNotFound(call(basicRequest(http.MethodGet, "http://lightstar"+nodePath, "bob", "bob-secret", ""), http.StatusNotFound))
+	// A manager guest password session can read node detail information (owner
+	// self-service needs placement context), but the node service-token
+	// metadata stays hidden and the node is never probed for it.
+	if w := call(basicRequest(http.MethodGet, "http://lightstar"+nodePath, "bob", "bob-secret", ""), http.StatusOK); w.Body.Len() == 0 {
+		t.Fatal("guest node detail is empty")
+	}
 	expectNodeNotFound(call(basicRequest(http.MethodGet, "http://lightstar"+tokenPath, "bob", "bob-secret", ""), http.StatusNotFound))
 	expectNoCapturedRequest(t, captured)
 

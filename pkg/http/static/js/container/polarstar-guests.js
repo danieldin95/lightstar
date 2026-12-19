@@ -67,6 +67,10 @@ export class PolarStarPage extends Container {
         // cluster:r token) renders the same data views without any write
         // entry. The server enforces the same rule.
         this.writer = Permission.canWriteGuests();
+        // A guest password session sees every VM action, disabled unless it
+        // actually carries the permission; other read-only identities keep
+        // their existing actionless table.
+        this.canViewActions = this.writer || Permission.isManagerGuestSession();
         this.current = "#index";
         this.api = new ClusterApi({silent: true});
         this.items = [];
@@ -1114,12 +1118,13 @@ export class Guests extends PolarStarPage {
                             <th>{{'memory' | i}}</th>
                             <th>{{'owner' | i}}</th>
                             <th>{{'visibility' | i}}</th>
-                            ${this.writer ? `<th>{{'actions' | i}}</th>` : ""}`;
+                            ${this.canViewActions ? `<th>{{'actions' | i}}</th>` : ""}`;
     }
 
     columnCount() {
-        // select + node, name, architecture, state, vcpu, memory, owner, visibility + actions
-        return this.writer ? 10 : 8;
+        // select (writer) + node, name, architecture, state, vcpu, memory,
+        // owner, visibility + actions (writer or guest password session)
+        return 8 + (this.writer ? 1 : 0) + (this.canViewActions ? 1 : 0);
     }
 
     fetch(done, fail) {
@@ -1192,7 +1197,7 @@ export class Guests extends PolarStarPage {
                 <td class="text-nowrap">{{if v.memory}}{{v.memory | prettyKiB}}{{else}}—{{/if}}</td>
                 <td>{{v.owner}}</td>
                 <td><span class="{{v.visibilityClass}}">{{v.visibilityText}}</span></td>
-                ${this.writer ? `<td class="text-nowrap">
+                ${this.canViewActions ? `<td class="text-nowrap">
                     <div class="table-row-actions">
                         <button type="button" class="btn btn-outline-dark btn-sm table-row-more"
                                 aria-haspopup="true" aria-expanded="false"
@@ -1201,27 +1206,28 @@ export class Guests extends PolarStarPage {
                         </button>
                         <div class="table-row-menu" hidden>
                             <button type="button" class="dropdown-item" data-action="start"
-                                    {{if !v.canStart}}disabled{{/if}}>
+                                    {{if !v.canStart}}disabled{{/if}} ${this.writer ? "" : "disabled"}>
                                 <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
                             </button>
                             <button type="button" class="dropdown-item" data-action="shutdown"
-                                    {{if !v.canShutdown}}disabled{{/if}}>
+                                    {{if !v.canShutdown}}disabled{{/if}} ${this.writer ? "" : "disabled"}>
                                 <i class="bi bi-stop-fill" aria-hidden="true"></i>{{'shutdown guest' | i}}
                             </button>
                             <button type="button" class="dropdown-item" data-action="reset"
-                                    {{if !v.canReset}}disabled{{/if}}>
+                                    {{if !v.canReset}}disabled{{/if}} ${this.writer ? "" : "disabled"}>
                                 <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'reset' | i}}
                             </button>
-                            <button type="button" class="dropdown-item" data-action="owner">
+                            <button type="button" class="dropdown-item" data-action="owner"
+                                    ${this.writer ? "" : "disabled"}>
                                 <i class="bi bi-person-badge" aria-hidden="true"></i>{{'set owner' | i}}
                             </button>
                             <div class="dropdown-divider"></div>
                             <button type="button" class="dropdown-item text-danger" data-action="destroy"
-                                    {{if !v.canDestroy}}disabled{{/if}}>
+                                    {{if !v.canDestroy}}disabled{{/if}} ${this.writer ? "" : "disabled"}>
                                 <i class="bi bi-x-octagon" aria-hidden="true"></i>{{'force off' | i}}
                             </button>
                             <button type="button" class="dropdown-item text-danger" data-action="delete"
-                                    {{if !v.canDelete}}disabled{{/if}}>
+                                    {{if !v.canDelete}}disabled{{/if}} ${this.writer ? "" : "disabled"}>
                                 <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
                             </button>
                         </div>

@@ -1150,12 +1150,17 @@ export class Environments extends EnvironmentPage {
             .on("click", "[data-remove-member]", (e) => {
                 $(e.currentTarget).closest("[data-env-member-row]").remove();
             });
-        if (Permission.canWriteCluster()) {
+        if (Permission.canWriteCluster() || Permission.isManagerGuestSession()) {
+            // Administrators and manager guest password sessions can run the
+            // repository preflight through the manager proxy. Scoped env:rw
+            // tokens keep the ref-input fallback to avoid changing their
+            // existing wizard contract (the backend still accepts their
+            // preflight if a caller invokes it directly).
             modal.find("[data-test-project]").off("click").on("click", () => this.testCreateRepository("project"));
             modal.find("[data-test-auto]").off("click").on("click", () => this.testCreateRepository("auto"));
         } else {
-            // Listing branches uses the node proxy. A runner can still
-            // specify a ref directly and creation performs the preflight.
+            // Listing branches uses the node proxy. Read-only viewers can
+            // still specify a ref directly and creation performs the preflight.
             modal.find("[data-test-project], [data-test-auto]").closest(".input-group-append").remove();
             modal.find("select[name=projectRef], select[name=autoRef]").each((_, select) => {
                 $(select).next("small").remove();

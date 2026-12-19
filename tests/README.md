@@ -42,7 +42,7 @@ default all):
 | Area | Coverage |
 | --- | --- |
 | `admin` | administrator session and admin-scope token: user/token/audit access, node visibility, node proxy and service-token metadata |
-| `guest` | password guest session: readable cluster views, own token, Codex auth, environment and catalog self-service, read-only node placement metadata, denied other writes/admin APIs/non-catalog proxy, owner/public resource visibility filtering |
+| `guest` | password guest session: readable cluster views, own token, Codex auth, environment and catalog self-service, read-only node list/detail/facts (service-token metadata hidden), denied other writes/admin APIs/non-catalog proxy, owner/public resource visibility filtering |
 | `groups` | token permission groups: `owner-admin`, `env-automation`, `cluster-read` expansion, plus `cluster-write` expansion for the admin-owned token; default scopes; rejection of node-only groups/scopes and of guest-owned `cluster-write`/`cluster:rw`/`admin` on both token-creation endpoints; each group's effective endpoint and proxy gates |
 | `owner` | owner/public rules for secrets, templates and a disposable guest; owner transfer and self-assignment restrictions; public read-only writes; read-only network/datastore ownership checks; proxy `?name=` collection checks |
 
@@ -81,7 +81,7 @@ by the Go tests); admin's own auth is unchanged after guest/cross-account
 attempts. Manager guest owner self-service (2026-12-19) is covered in the guest
 area for deploy-key create/public-key download/self owner-visibility/delete,
 environment create and catalog-copy authorization validation, read-only node
-placement metadata, and denial of another owner's secret/private key; Go tests
+placement metadata, and denial of another owner's secret/private key (node detail/facts are readable; node service-token metadata is not); Go tests
 cover guest environment create/clone/delete, template/image/secret create/delete,
 image data/public-key download, owner/visibility, actual catalog-copy ownership,
 private-key proxy denial and middleware allow-lists; `dashboard-polarstar.mjs`

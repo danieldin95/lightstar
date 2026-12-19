@@ -257,7 +257,14 @@ export class CodexAuthPanel {
                 <i class="bi bi-lock" aria-hidden="true"></i>
                 ${I18N.i("codex auth read only")}
             </p>
-            <p class="small text-muted mb-0 mt-1" data-auth-summary="${item.id}"></p>`;
+            <p class="small text-muted mb-0 mt-1" data-auth-summary="${item.id}"></p>
+            <div class="d-flex flex-wrap align-items-center mt-2">
+                <button type="button" class="btn btn-outline-info btn-sm mr-2"
+                        data-auth-test="${item.id}" disabled
+                        title="${I18N.i("codex auth read only")}">
+                    <i class="bi bi-speedometer2" aria-hidden="true"></i>${I18N.i("test backend")}
+                </button>
+            </div>`;
     }
 
     codexFieldsHTML(item) {
@@ -600,7 +607,7 @@ export class CodexAuthPanel {
             const testable = this.isTestable(item);
             this.q(`[data-auth-test="${item.id}"]`)
                 .toggleClass("d-none", !testable)
-                .prop("disabled", busy || !testable);
+                .prop("disabled", busy || !testable || !this.writer);
             // Downloading is only meaningful for a stored provider and follows
             // the same per-provider busy flag as save/clear/test/active.
             const downloadDisabled = busy || !configured;
@@ -671,7 +678,7 @@ export class CodexAuthPanel {
 
     test(id) {
         const item = this.provider(id);
-        if (!item || this.busy[id] || this.activeBusy || !this.isTestable(item)) {
+        if (!this.writer || !item || this.busy[id] || this.activeBusy || !this.isTestable(item)) {
             return;
         }
         const mode = item.kind === "codex" ? this.codexMode() : "";

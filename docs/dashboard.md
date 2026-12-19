@@ -985,7 +985,8 @@ credentials, Save/Clear/Test/Download are shown to an administrator session, an
 admin-role token with the `admin` scope, or (for their own record) a manager
 guest password session or a token carrying `env:rw` (`env-automation`) or
 `catalog:rw` (`owner-admin`); a read-only identity such as a `cluster:r` or
-`catalog:r` token sees status and effective settings only, and the API rejects
+`catalog:r` token sees status, effective settings and a disabled Test backend
+button only (no operation permission), and the API rejects
 write/test/export/download with 403. The node listener keeps guest password
 sessions out of Codex auth (administrators and scoped tokens only). Managing another account with `?user=<account>` requires the admin
 identity. Codex switches between an OpenAI API key
@@ -1162,9 +1163,10 @@ cannot write nodes, networks, datastores or guests, use node proxies outside
 catalog/preflight, delete task history, or manage users and other accounts'
 resources. Because it can write owned resources, it no longer shows the
 **Read only** chip; other pages remain read-only. Node-listener guest password
-sessions remain read-only. It can read node placement metadata (names, status,
-labels and capacity summaries) even for admin-private nodes so the environment
-wizard and catalog/distribute pickers work; node writes stay denied. Networks,
+sessions remain read-only. It can read node information (list, detail and
+facts; names, status, labels, capacity and fact summaries) even for
+admin-private nodes so the environment wizard, catalog pickers and cluster
+views work; node writes and node service-token metadata stay denied. Networks,
 datastores and catalog rows stay owner/public filtered. Administrator sessions and tokens with cluster-wide
 read access see all environments. **Audit** and **Users** require an
 administrator account. Tokens also need cluster-wide read access to open those
