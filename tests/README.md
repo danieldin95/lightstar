@@ -42,7 +42,7 @@ default all):
 | Area | Coverage |
 | --- | --- |
 | `admin` | administrator session and admin-scope token: user/token/audit access, node visibility, node proxy and service-token metadata |
-| `guest` | password guest session: readable cluster views, own token, Codex auth, environment and catalog self-service, own-guest VM operations (power action, owner/visibility, diagnostics proxy, denial on others), read-only node list/detail/facts (service-token metadata hidden), denied other writes/admin APIs/foreign proxy, owner/public resource visibility filtering |
+| `guest` | password guest session: readable cluster views, own token, Codex auth, environment and catalog self-service, own-guest VM operations (power action, owner/visibility, diagnostics proxy, denial on others), own audit trail (list/meta/export; `?user=` forced to self), read-only node list/detail/facts (service-token metadata hidden), denied other writes/admin APIs/foreign proxy, owner/public resource visibility filtering |
 | `groups` | token permission groups: `owner-admin`, `env-automation`, `cluster-read` expansion, plus `cluster-write` expansion for the admin-owned token; default scopes; rejection of node-only groups/scopes and of guest-owned `cluster-write`/`cluster:rw`/`admin` on both token-creation endpoints; each group's effective endpoint and proxy gates |
 | `owner` | owner/public rules for secrets, templates and a disposable guest; owner transfer and self-assignment restrictions; public read-only writes; password guest owner power action, visibility self-service and diagnostics; read-only network/datastore ownership checks; proxy `?name=` collection checks |
 
@@ -89,7 +89,8 @@ image data/public-key download, owner/visibility, actual catalog-copy ownership,
 own-guest action/delete/owner/export/diagnostics, private-key proxy denial and
 middleware allow-lists; `dashboard-polarstar.mjs` covers the guest
 environment/template create, owner-scoped catalog UI, own-guest enabled actions
-and disabled foreign actions. The node listener keeps guest password sessions out
+and disabled foreign actions, and the guest password audit tab/list/meta/export
+scope. Guest-owned tokens keep Audit hidden. The node listener keeps guest password sessions out
 of these manager surfaces. Backend
 probe calls, unknown-account 422 responses and legacy-catalog migration are
 covered by the Go tests and independent live verification (the suite has no
@@ -344,6 +345,7 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-polarstar
 | --- | --- |
 | Selection scope | The batch bar stays hidden until a row is selected; select-all covers the visible page and clears again; a partial selection marks the header indeterminate; filtering, paging, refreshing and a tab switch drop the selection |
 | Navigation rail | The admin and guest shells show the signed-in identity above version/logout: initial avatar, username, translated Administrator/Guest role and the full "Signed in as" tooltip |
+| Guest audit | A guest password shell shows the Audit tab and its own record-count badge, opens `#/audit`, sees only guest-owned rows, a user filter limited to the guest, and an own-scope export link; a guest token shell keeps Audit hidden |
 | Cluster nodes | The node table shows labels and capacity, a node-name/Details click opens the env-style Node details dialog (centered label/value block, metadata/labels/capabilities/facts, Refresh/Close), and the toolbar filter matches label terms (ANDed) and node names with an empty-state row; guest password sessions can open details and filter without seeing node actions |
 | Guests | Power on/shutdown/reset only target rows in the matching state; force off and delete ask first; the batch sends one action per selected guest and shows the result summary |
 | Guest create and owner | The create dialog lists only ready nodes, reloads that node's template list and its CPU/memory defaults, and posts the definition with the owner and memory converted to KiB; the owner dialog offers the manager accounts and PUTs the cluster owner |

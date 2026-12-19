@@ -2,7 +2,7 @@
 // dialogs, per-node request fan-out and the partial-failure summary for an
 // administrator, the manager-local audit trail (rail entry, live search
 // toolbar, rows-per-page pager, row action menu and the record dialog), then the
-// read-only guest shell (no Users/Audit tab, no write entry, data views still
+// read-only guest shell (no Users tab, no write entry, data views still
 // readable and no admin-only API calls). Uses a local mock manager API with the
 // repository's real page and jQuery/Bootstrap assets, so no LightStar service or
 // libvirt is required.
@@ -33,8 +33,9 @@ const meta = () => ({generatedAt: new Date().toISOString(), partial: false});
 // same file can be served to an administrator or to a read-only guest.
 function renderShell(role, scopes = "") {
     const admin = role === "admin";
-    // Admin-only blocks (Users/Audit) are dropped for a guest; the inverse
-    // guest self-service Access Tokens entry is dropped for an admin.
+    // Admin-only blocks (Users) are dropped for a guest; the inverse guest
+    // self-service Access Tokens entry is dropped for an admin. Audit is
+    // server-rendered for both and pruned by canOpenPage where needed.
     let html = shellText.replace(
         /\{\{\s*if ne \.User\.Type "admin"\s*\}\}([\s\S]*?)\{\{\s*end\s*\}\}/g,
         (_, block) => (admin ? "" : block));
@@ -171,9 +172,28 @@ const auditRecords = Array.from({length: 60}, (_, index) => {
     };
 });
 
+// Guest password sessions read only their own trail; the mock keeps a separate
+// dataset (with a different total and user) so a leak of admin rows is visible.
+const guestAuditActions = ["instance.action", "instance.delete", "environment.create"];
+const guestAuditNodes = ["node-a", "node-b"];
+const guestAuditRecords = Array.from({length: 12}, (_, index) => ({
+    user: "guest",
+    date: new Date(Date.UTC(2026, 11, 13, 11, 0, 0) - index * 60000).toISOString(),
+    method: index % 2 === 0 ? "POST" : "DELETE",
+    client: `10.0.0.${20 + index}`,
+    url: `/api/v1/cluster/instances/g-9${index % 2 === 0 ? "/action" : ""}`,
+    result: "success",
+    status: 200,
+    action: guestAuditActions[index % guestAuditActions.length],
+    target: index === 0 ? "owned-1" : `guest-vm-${index}`,
+    node: guestAuditNodes[index < 8 ? 0 : 1],
+    requestId: `guest-req-${String(index).padStart(3, "0")}`,
+}));
+
 // auditRows applies the manager audit filters the way the API does: the search
-// matches any field and every named filter narrows the trail.
-function auditRows(params) {
+// matches any field and every named filter narrows the trail. Guests are forced
+// to their own user in the handlers below.
+function auditRows(params, records = auditRecords) {
     const q = (params.get("q") || "").trim().toLowerCase();
     const user = params.get("user") || "";
     const action = params.get("action") || "";
@@ -182,7 +202,7 @@ function auditRows(params) {
     const statusClass = params.get("statusClass") || "";
     const from = Date.parse(params.get("from") || "");
     const to = Date.parse(params.get("to") || "");
-    return auditRecords.filter((row) => {
+    return records.filter((row) => {
         if (q && !JSON.stringify(row).toLowerCase().includes(q)) return false;
         if (user && row.user !== user) return false;
         if (action && row.action !== action) return false;
@@ -275,11 +295,10 @@ const server = createServer(async (req, res) => {
     await new Promise((done) => req.on("end", done));
     requests.push({method: req.method, path: pathname + url.search, body, role,
         contentType: req.headers["content-type"] || ""});
-    // Users and the audit trail stay administrator-only; a read-only guest
-    // must never probe them. Guests get a self-service /api/v1/token surface
-    // for their own account, handled below.
-    if (role === "guest" && (pathname === "/api/user" ||
-            pathname === "/api/audit" || pathname.startsWith("/api/audit/"))) {
+    // Users stay administrator-only; a guest must never probe /api/user.
+    // Audit is scoped for the guest password session below (own records only),
+    // and guests get a self-service /api/v1/token surface for their account.
+    if (role === "guest" && pathname === "/api/user") {
         reply(res, {error: {code: "forbidden", message: "administrator access required"}}, 403);
         return;
     }
@@ -645,7 +664,12 @@ const server = createServer(async (req, res) => {
     // The manager CSV export streams every filtered record; paging is not
     // forwarded, so the link only carries the filters.
     if (pathname === "/api/audit/export") {
-        const rows = auditRows(url.searchParams);
+        const params = new URLSearchParams(url.searchParams);
+        const guest = role === "guest";
+        if (guest) {
+            params.set("user", "guest");
+        }
+        const rows = auditRows(params, guest ? guestAuditRecords : auditRecords);
         const lines = [["Date", "User", "Action", "Method", "URL", "Target", "Node",
             "RequestId", "Status", "Result", "Client"].join(",")];
         for (const row of rows) {
@@ -934,13 +958,22 @@ const server = createServer(async (req, res) => {
         ]});
         return;
     case "/api/audit/meta":
-        reply(res, {users: ["admin", "alice", "bob"], actions: auditActions,
-            nodes: ["node-a", "node-b"]});
+        if (role === "guest") {
+            reply(res, {users: ["guest"], actions: guestAuditActions, nodes: guestAuditNodes});
+        } else {
+            reply(res, {users: ["admin", "alice", "bob"], actions: auditActions,
+                nodes: ["node-a", "node-b"]});
+        }
         return;
     case "/api/audit": {
-        const rows = auditRows(url.searchParams);
-        const limit = Number(url.searchParams.get("limit")) || 50;
-        const offset = Number(url.searchParams.get("offset")) || 0;
+        const params = new URLSearchParams(url.searchParams);
+        const guest = role === "guest";
+        if (guest) {
+            params.set("user", "guest");
+        }
+        const rows = auditRows(params, guest ? guestAuditRecords : auditRecords);
+        const limit = Number(params.get("limit")) || 50;
+        const offset = Number(params.get("offset")) || 0;
         const page = rows.slice(offset, offset + limit);
         reply(res, {items: page, metadata: {size: page.length, total: rows.length, offset}});
         return;
@@ -4419,6 +4452,9 @@ try {
         "$('#catalog-auth-panel [data-auth-card]').length === 3 && " +
         "$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' && " +
         "$('#catalog-auth-panel [data-auth-summary=deepseek]').text().includes('https://guest.example/v1')");
+    await check("guest token shell keeps Audit hidden", `
+        $('#polarstar-tabs .polarstar-tab[data-tab=audit]').length === 0 &&
+        $('[data-tab-count=audit]').length === 0`);
     await check("read-only guest token Codex auth tab shows a disabled Test action without writes", `
         $('#catalog-auth-panel [data-auth-card]').length === 3 &&
         $('#catalog-auth-panel [data-auth-owner]').length === 0 &&
@@ -4912,17 +4948,28 @@ try {
         $('#dashboard-body [data-action]').length === 0`);
     console.log("PASS guest #/users falls back to the read-only dashboard");
 
-    // The audit trail is manager-local and administrator-only: a guest shell
-    // has no Audit tab (its badge never probes /api/audit either) and a
-    // hand-typed #/audit falls back to the default dashboard.
-    await check("guest shell hides the Audit tab and badge", `
-        $('#polarstar-tabs .polarstar-tab[data-tab=audit]').length === 0 &&
-        $('[data-tab-count=audit]').length === 0`);
-    await evaluate("location.hash = '#/guests'");
-    await waitFor("$('#table-body .js-row').length === 3 && location.hash === '#/guests'");
+    // A manager guest password session reads only its own audit trail: the
+    // Audit tab appears, the badge counts its 12 records, and the page, meta
+    // facets and export are scoped to the guest user.
+    await check("guest shell shows the Audit tab and badge", `
+        $('#polarstar-tabs .polarstar-tab[data-tab=audit]').length === 1 &&
+        $('#polarstar-tabs .polarstar-tab[data-tab=audit]').text().includes('Audit') &&
+        $('[data-tab-count=audit]').length === 1`);
+    await waitFor("$('[data-tab-count=audit]').text() === '12'");
     await evaluate("location.hash = '#/audit'");
-    await waitFor("location.hash === '#/dashboard' && $('#dashboard-body .dash-kpi').length === 8");
-    console.log("PASS guest #/audit falls back to the read-only dashboard");
+    await waitFor("$('#audit-body tr.js-audit-row').length === 10 && location.hash === '#/audit'");
+    await waitFor("$('#audit-user option').length === 2 && $('#audit-user option').eq(1).text() === 'guest'");
+    await check("guest audit shows only its own records", `
+        document.title === 'Audit log - PolarStar' &&
+        $('#audit-body tr.js-audit-row').length === 10 &&
+        $('#audit-body tr.js-audit-row').first().find('.cell-audit-user').text() === 'guest' &&
+        $('#audit-body').text().includes('owned-1') &&
+        !$('#audit-body').text().includes('alice') &&
+        $('#audit-total').text() === '12 records' &&
+        $('#audit-user option').length === 2 &&
+        $('#audit-user option').eq(1).text() === 'guest' &&
+        $('#audit-export').attr('href').startsWith('/api/audit/export')`);
+    console.log("PASS guest audit shows only its own records");
 
     // ---- guest self-service access tokens --------------------------------
     await evaluate("location.hash = '#/tokens'");
@@ -5021,14 +5068,15 @@ try {
         const allowedProxy = /\/proxy\/api\/v1\/(?:template|image|secret|node\/images\/|environment\/preflight)/;
         const forbidden = audit.filter((item) => item.role === "guest" &&
             (item.path.startsWith("/api/user") ||
-                item.path.startsWith("/api/audit") ||
                 (item.path.includes("/proxy/") && !allowedProxy.test(item.path))));
         assert.equal(forbidden.length, 0,
             "guest shell must not call admin-only endpoints: " + JSON.stringify(forbidden));
         assert.ok(audit.some((item) => item.role === "guest" &&
             item.path.startsWith("/api/v1/cluster/instances")), "guest reads should still be issued");
+        assert.ok(audit.some((item) => item.role === "guest" &&
+            item.path.startsWith("/api/audit")), "guest password session should read its own audit");
     }
-    console.log("PASS guest shell never calls the admin-only user/audit APIs");
+    console.log("PASS guest shell never calls admin-only user APIs and reads only its own audit");
 
     assert.equal(browserErrors, 0, "browser exceptions");
     console.log("ALL POLARSTAR DASHBOARD CHECKS PASSED");

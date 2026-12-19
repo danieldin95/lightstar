@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/csv"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -12,12 +13,14 @@ import (
 	"github.com/gorilla/mux"
 )
 
-// Audit exposes the administrator audit trail built from operator history.
+// Audit exposes the audit trail built from operator history.
 //
 // The zero value is the node dashboard's audit API: guests may read the rail for
 // their own records and the meta/export views stay administrator-only. Manager
-// is set by the PolarStar listener, where the same routes are administrator-only,
-// read the manager's own trail and carry the targeted cluster node per record.
+// is set by the PolarStar listener, which reads its own trail and carries the
+// targeted cluster node per record. Administrators read everything; a manager
+// guest password session reads only its own records (including its scoped meta
+// and CSV export), while guest-owned tokens stay denied.
 type Audit struct {
 	Manager bool
 }
@@ -40,7 +43,8 @@ func (a Audit) begin(w http.ResponseWriter) {
 // auditUser authenticates an audit read. The node surface keeps its historical
 // plain errors and lets every signed-in account read (guests are narrowed to
 // their own records by Get). The manager surface uses the manager API error
-// envelope and requires an administrator.
+// envelope; administrators and manager guest password sessions may read, and
+// guest sessions are scoped to their own records by the callers.
 func (a Audit) auditUser(w http.ResponseWriter, r *http.Request) (schema.User, bool) {
 	user, ok := GetUser(r)
 	if !ok {
@@ -51,7 +55,7 @@ func (a Audit) auditUser(w http.ResponseWriter, r *http.Request) (schema.User, b
 		}
 		return schema.User{}, false
 	}
-	if a.Manager && !IsAdmin(user) {
+	if a.Manager && !IsAdmin(user) && !isManagerGuestSession(user) {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator access required")
 		return schema.User{}, false
 	}
@@ -154,10 +158,9 @@ func (a Audit) Get(w http.ResponseWriter, r *http.Request) {
 		a.filterError(w, err)
 		return
 	}
-	// On the node listener guests may read the audit rail for their own records
-	// only; the full filter set stays with administrators. The manager surface
-	// is already administrator-only.
-	if !a.Manager && !IsAdmin(user) {
+	// Non-administrators read only their own records: node guests and manager
+	// guest password sessions both get their selected user filter overwritten.
+	if !IsAdmin(user) {
 		filter.User = user.Name
 	}
 	items, total := service.SERVICE.History.Query(filter)
@@ -171,7 +174,19 @@ func (a Audit) Get(w http.ResponseWriter, r *http.Request) {
 func (a Audit) Meta(w http.ResponseWriter, r *http.Request) {
 	a.begin(w)
 	if a.Manager {
-		if _, ok := a.auditUser(w, r); !ok {
+		user, ok := a.auditUser(w, r)
+		if !ok {
+			return
+		}
+		if !IsAdmin(user) {
+			// Guest sessions only get facets derived from their own records;
+			// other accounts' names, actions and nodes must not leak.
+			users, actions, nodes := auditFacetsForUser(user.Name)
+			ResponseJson(w, struct {
+				Users   []string `json:"users"`
+				Actions []string `json:"actions"`
+				Nodes   []string `json:"nodes"`
+			}{Users: users, Actions: actions, Nodes: nodes})
 			return
 		}
 		users, actions, nodes := service.SERVICE.History.Facets()
@@ -192,6 +207,37 @@ func (a Audit) Meta(w http.ResponseWriter, r *http.Request) {
 		Users   []string `json:"users"`
 		Actions []string `json:"actions"`
 	}{Users: users, Actions: actions})
+}
+
+// auditFacetsForUser derives the user/action/node filter values from one
+// account's own records. Used by the manager's guest audit view so the meta
+// endpoint cannot enumerate other accounts or their resources.
+func auditFacetsForUser(user string) (users, actions, nodes []string) {
+	records, _ := service.SERVICE.History.Query(service.HistoryFilter{User: user, Limit: -1})
+	uniqueActions := make(map[string]struct{})
+	uniqueNodes := make(map[string]struct{})
+	for _, record := range records {
+		if record.Action != "" {
+			uniqueActions[record.Action] = struct{}{}
+		}
+		if record.Node != "" {
+			uniqueNodes[record.Node] = struct{}{}
+		}
+	}
+	actions = make([]string, 0, len(uniqueActions))
+	for key := range uniqueActions {
+		actions = append(actions, key)
+	}
+	nodes = make([]string, 0, len(uniqueNodes))
+	for key := range uniqueNodes {
+		nodes = append(nodes, key)
+	}
+	sort.Strings(actions)
+	sort.Strings(nodes)
+	if user != "" {
+		users = []string{user}
+	}
+	return users, actions, nodes
 }
 
 func csvSafe(value string) string {
@@ -235,17 +281,23 @@ func (a Audit) exportRows(records []schema.History) [][]string {
 
 func (a Audit) Export(w http.ResponseWriter, r *http.Request) {
 	a.begin(w)
-	if a.Manager {
-		if _, ok := a.auditUser(w, r); !ok {
-			return
-		}
-	} else if !userAdmin(w, r) {
+	user, ok := a.auditUser(w, r)
+	if !ok {
+		return
+	}
+	if !a.Manager && !IsAdmin(user) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 	filter, err := auditFilter(r)
 	if err != nil {
 		a.filterError(w, err)
 		return
+	}
+	if !IsAdmin(user) {
+		// Manager guest password sessions export only their own records; the
+		// node surface has already returned above for non-administrators.
+		filter.User = user.Name
 	}
 	filter.Limit = -1
 	filter.Offset = 0

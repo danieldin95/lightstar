@@ -1,5 +1,5 @@
 import {Container} from "./container.js";
-import {Role} from "../lib/role.js";
+import {Permission} from "../lib/permission.js";
 import {Location} from "../lib/location.js";
 import {I18N} from "../lib/i18n.js";
 import {AuditApi} from "../api/auditapi.js";
@@ -42,19 +42,21 @@ function shortResult(value) {
     return text.length > 96 ? text.slice(0, 96) + "…" : text;
 }
 
-// The audit trail is manager-local data behind /api/audit and /api/audit/meta,
-// which stay administrator-only, so the page is not part of a guest shell. It
-// lists the filtered records with server-side paging and opens one record in a
-// dialog (the full result and the request id do not fit the table).
+// The audit trail is manager-local data behind /api/audit, /api/audit/meta and
+// /api/audit/export. Administrators read the whole trail; a manager guest
+// password session reads and exports only its own records (the server forces
+// the user filter and scopes the meta facets). It lists the filtered records
+// with server-side paging and opens one record in a dialog (the full result and
+// the request id do not fit the table).
 export class Audit extends Container {
     // {
     //    parent: "#container",
     // }
     constructor(props) {
         super(props);
-        // The router already refuses #/audit for a guest shell; guard direct
-        // construction too and fall back to the cluster overview.
-        if (!Role.isAdmin()) {
+        // The router already refuses #/audit for identities without audit
+        // access; guard direct construction too and fall back to the overview.
+        if (!Permission.canReadAudit()) {
             Location.set("/cluster");
             return;
         }
@@ -250,9 +252,10 @@ export class Audit extends Container {
         }
     }
 
-    // The distinct user/action/node values come from the same administrator
-    // endpoint; without them the selects keep only the "Any" option and the
-    // filters still accept anything the user types.
+    // Distinct user/action/node values come from the same endpoint; a manager
+    // guest session only receives facets from its own records. Without them
+    // the selects keep only the "Any" option and the filters still accept
+    // anything the user types.
     loadMeta() {
         const seq = ++this.metaSeq;
         this.api.meta((resp) => {

@@ -147,11 +147,8 @@ func TestManagerAuditAccess(t *testing.T) {
 		export  bool
 	}{
 		{"list anonymous", "", "", 401, "unauthorized", false, false},
-		{"list guest", "bob", "bob-pw", 403, "forbidden", false, false},
 		{"meta anonymous", "", "", 401, "unauthorized", true, false},
-		{"meta guest", "bob", "bob-pw", 403, "forbidden", true, false},
 		{"export anonymous", "", "", 401, "unauthorized", false, true},
-		{"export guest", "bob", "bob-pw", 403, "forbidden", false, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -172,6 +169,66 @@ func TestManagerAuditAccess(t *testing.T) {
 				t.Fatalf("Cache-Control = %q, want no-store", got)
 			}
 		})
+	}
+}
+
+// A manager guest password session reads, filters, facets and exports only its
+// own audit records; an explicit ?user=other is overwritten with its username.
+func TestManagerAuditGuestScope(t *testing.T) {
+	auditManagerFixture(t)
+	service.SERVICE.History.Add(&schema.History{
+		User: "bob", Date: "2026-12-12T09:10:00+08:00", Method: "POST",
+		Url: "/api/v1/cluster/instances/g-1/action", Action: "instance.action",
+		Target: "db-1", Node: "node-b", RequestId: "req-bob-1",
+		Result: "success", Status: 200, Client: "10.0.0.2:5555",
+	})
+	service.SERVICE.History.Add(&schema.History{
+		User: "bob", Date: "2026-12-12T09:11:00+08:00", Method: "DELETE",
+		Url: "/api/v1/cluster/instances/g-2", Action: "instance.delete",
+		Target: "web-1", Node: "node-b", RequestId: "req-bob-2",
+		Result: "success", Status: 200, Client: "10.0.0.2:5555",
+	})
+
+	w := auditManagerDo(t, "/api/audit?user=admin", "bob", "bob-pw", false, false)
+	if w.Code != 200 {
+		t.Fatalf("guest list status = %d (%s)", w.Code, w.Body.String())
+	}
+	list := decodeAudit(t, w)
+	if list.Metadata.Total != 2 || len(list.Items) != 2 {
+		t.Fatalf("guest list = %+v", list)
+	}
+	for _, item := range list.Items {
+		if item.User != "bob" {
+			t.Fatalf("guest list leaked user %q", item.User)
+		}
+	}
+
+	w = auditManagerDo(t, "/api/audit/meta", "bob", "bob-pw", true, false)
+	if w.Code != 200 {
+		t.Fatalf("guest meta status = %d (%s)", w.Code, w.Body.String())
+	}
+	var meta struct {
+		Users   []string `json:"users"`
+		Actions []string `json:"actions"`
+		Nodes   []string `json:"nodes"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &meta); err != nil {
+		t.Fatal(err)
+	}
+	if len(meta.Users) != 1 || meta.Users[0] != "bob" ||
+		len(meta.Actions) != 2 || meta.Actions[0] != "instance.action" || meta.Actions[1] != "instance.delete" ||
+		len(meta.Nodes) != 1 || meta.Nodes[0] != "node-b" {
+		t.Fatalf("guest meta = %+v", meta)
+	}
+
+	w = auditManagerDo(t, "/api/audit/export?user=admin", "bob", "bob-pw", false, true)
+	if w.Code != 200 {
+		t.Fatalf("guest export status = %d (%s)", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if strings.Count(body, "\n") != 3 || strings.Contains(body, ",admin,") ||
+		!strings.Contains(body, ",bob,") || !strings.Contains(body, "node-b") {
+		t.Fatalf("guest CSV scope mismatch:\n%s", body)
 	}
 }
 

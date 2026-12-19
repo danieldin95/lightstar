@@ -444,11 +444,19 @@ class Suite:
             self.check(G, "guest session cannot %s" % desc, method, path, bob_sess, 403, body=body)
         self.check(G, "guest session cannot delete a node", "DELETE",
                    "/api/v1/nodes/%s" % self.node, bob_sess, 403)
-        for desc, path in [
-            ("users", "/api/user"),
-            ("audit", "/api/audit"),
-        ]:
-            self.check(G, "guest session cannot read %s" % desc, "GET", path, bob_sess, 403)
+        self.check(G, "guest session cannot read users", "GET", "/api/user", bob_sess, 403)
+        # A manager guest password session reads, facets and exports only its
+        # own audit trail; an explicit ?user=admin cannot widen the scope.
+        self.check(G, "guest session reads only its own audit", "GET",
+                   "/api/audit?limit=500&user=admin", bob_sess, 200,
+                   predicate=lambda r: (all((i.get("user") or "") == u_bob for i in r.items()),
+                                        "users=%s" % sorted({(i.get("user") or "") for i in r.items()})))
+        self.check(G, "guest session audit meta is scoped to itself", "GET", "/api/audit/meta", bob_sess, 200,
+                   predicate=lambda r: ((r.json or {}).get("users") == [u_bob],
+                                        "users=%s" % (r.json or {}).get("users")))
+        self.check(G, "guest session exports only its own audit", "GET",
+                   "/api/audit/export?user=admin", bob_sess, 200,
+                   predicate=lambda r: (",admin," not in r.text, "csv contains admin rows"))
 
         # Manager guest password sessions self-manage their own Codex auth.
         self.check(G, "guest session reads its own empty Codex auth", "GET",

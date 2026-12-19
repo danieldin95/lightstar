@@ -62,7 +62,10 @@ function canOpenPage(page) {
     if (page === "datastores") {
         return Permission.canReadDatastores();
     }
-    const adminOnly = page === "users" || page === "audit";
+    if (page === "audit") {
+        return Permission.canReadAudit();
+    }
+    const adminOnly = page === "users";
     return (Permission.canReadCluster() || Permission.canReadResources()) &&
         (!adminOnly || Role.isAdmin());
 }

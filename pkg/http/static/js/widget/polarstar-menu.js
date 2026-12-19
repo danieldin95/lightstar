@@ -117,6 +117,9 @@ export function refreshPolarStarStats() {
     if (Permission.canReadCatalog()) {
         refreshCatalogStats(api, seq);
     }
+    if (Permission.canReadAudit()) {
+        refreshAuditStats(seq);
+    }
 }
 
 function refreshClusterStats(api, seq) {
@@ -245,20 +248,22 @@ function refreshAdminStats(seq) {
         });
     }
 
-    // The audit trail is manager-local and administrator-only (/api/audit), so
-    // a guest shell must not probe it: the Audit tab is not rendered and the
-    // badge and its request are gated on the role too.
-    if (Role.isAdmin()) {
-        new AuditApi({silent: true}).list({}, {limit: 1, offset: 0}, (resp) => {
-            if (seq !== statsSeq) {
-                return;
-            }
-            const total = totalOf(resp);
-            setStat("audit", countText(total), `${total} ${I18N.i("audit records")}`);
-        }, () => {
-            if (seq === statsSeq) {
-                unavailable("audit");
-            }
-        });
-    }
+}
+
+// Administrators read the whole manager-local audit trail and a guest password
+// session reads only its own records; other token sessions must not probe
+// /api/audit (their Audit tab is removed at boot). This runs outside the
+// admin-scope stats branch because guests have no admin scope.
+function refreshAuditStats(seq) {
+    new AuditApi({silent: true}).list({}, {limit: 1, offset: 0}, (resp) => {
+        if (seq !== statsSeq) {
+            return;
+        }
+        const total = totalOf(resp);
+        setStat("audit", countText(total), `${total} ${I18N.i("audit records")}`);
+    }, () => {
+        if (seq === statsSeq) {
+            unavailable("audit");
+        }
+    });
 }

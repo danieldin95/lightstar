@@ -667,8 +667,10 @@ page.
 ### Navigation rail
 
 The left rail lists, in order, **Dashboard**, **Cluster**, **Guests**,
-**Networks**, **Datastores**, **Environments**, **Catalog** and — for
-administrators only — **Audit** and **Users**. The Dashboard carries no counter.
+**Networks**, **Datastores**, **Environments**, **Catalog**, **Audit** and —
+for administrators only — **Users**. **Audit** is available to administrators
+(every record) and to manager guest password sessions (only their own records);
+guest-owned tokens do not get the entry. The Dashboard carries no counter.
 Every other entry carries one counter that refreshes every 30 seconds, right
 after boot and again after a successful change: cluster shows ready nodes over
 the registered total (for example `3/4`), guests shows running over the
@@ -1096,12 +1098,14 @@ rows (up to 8) and the row's remove button to drop one.
 
 ### Audit page
 
-The **Audit** page (`#/audit`) is administrator-only, like **Users**, and the
-rail entry sits between Catalog and Users. A guest session — or a token owned
-by a guest account — does not see the entry and falls back to `#/dashboard` if it
-opens the hash (see [Read-only access](#read-only-access)). The page reads the
-manager's own audit trail: the writes the manager performs, including the
-records it attributes to the targeted cluster node, with one row per request.
+The **Audit** page (`#/audit`) sits between Catalog and Users. Administrators
+read the whole trail; a manager guest password session reads, filters, facets
+and exports only its own records (`user` is forced to its username, even if the
+URL asks for another account), while a guest-owned token does not see the entry
+and falls back to `#/dashboard` if it opens the hash (see
+[Read-only access](#read-only-access)). The page reads the manager's own audit
+trail: the writes the manager performs, including the records it attributes to
+the targeted cluster node, with one row per request.
 Every non-GET `/api` write is recorded: manager-local writes such as accounts,
 access tokens and the node registry, and writes routed to a node through
 `/api/v1/nodes/{node}/proxy/...`, which are audited as
@@ -1218,14 +1222,15 @@ guests it owns are enabled when the state allows, while other guests' actions
 stay visible but disabled. The environment create wizard keeps the repository **Test access**
 buttons for administrators and guest password sessions, and read-only Codex
 Auth summaries show a disabled **Test backend** button. Administrator sessions and tokens with cluster-wide
-read access see all environments. **Audit** and **Users** require an
-administrator account. Tokens also need cluster-wide read access to open those
-pages. An administrator's `cluster:r` token can still open both, while a token
-with only `env-automation` cannot open either page, the remote console or
-WebSSH. Guests signed in with a password can open the console and WebSSH for
-guests they own. A guest password session or guest-owned token can also open
-the self-service **Access Tokens** page; it manages only tokens owned by
-itself.
+read access see all environments. **Users** requires an administrator account.
+**Audit** is available to administrators (with cluster-wide read access when
+using a token) and to manager guest password sessions, which see only their own
+records; guest-owned tokens keep the existing denial. An administrator's
+`cluster:r` token can still open both pages, while a token with only
+`env-automation` cannot open either page, the remote console or WebSSH. Guests
+signed in with a password can open the console and WebSSH for guests they own.
+A guest password session or guest-owned token can also open the self-service
+**Access Tokens** page; it manages only tokens owned by itself.
 
 ### Manager API and refresh behaviour
 

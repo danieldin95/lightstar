@@ -226,6 +226,16 @@ export class Permission {
         return this.canReadCluster() || this.canReadResources();
     }
 
+    // Manager audit: administrators with cluster read (including admin-owned
+    // cluster tokens) read everything; a guest password session reads its own
+    // records. Guest-owned tokens keep their existing denial.
+    static canReadAudit() {
+        if (this.isManagerGuestSession()) {
+            return true;
+        }
+        return this.isAdmin() && this.canReadCluster();
+    }
+
     static canWriteAnyResource() {
         return this.canWriteCluster() || this.canWriteEnvironments() ||
             this.has("catalog:rw") || this.has("image:rw") ||

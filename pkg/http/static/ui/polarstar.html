@@ -724,16 +724,14 @@
                 <span class="polarstar-tab-label">Catalog</span>
                 <span class="polarstar-tab-count" data-tab-count="catalog" aria-label="">—</span>
             </a>
-            <!-- The audit trail is manager-local data behind /api/audit and
-                 /api/audit/meta, which stay administrator-only: a guest (or
-                 read-only cluster token) never sees the entry. -->
-            {{ if eq .User.Type "admin" }}
+            <!-- The audit trail is manager-local: administrators and manager
+                 guest password sessions may open it (guests see only their own
+                 records). Other tokens are removed at boot by canOpenPage. -->
             <a class="polarstar-tab" href="#/audit" data-tab="audit">
                 <i class="bi bi-shield-check" aria-hidden="true"></i>
                 <span class="polarstar-tab-label">Audit</span>
                 <span class="polarstar-tab-count" data-tab-count="audit" aria-label="">—</span>
             </a>
-            {{ end }}
             <!-- Users and every account's access tokens are manager-local and
                  administrator-only: a guest never sees the Users entry. Guests
                  get their own self-service Access Tokens page instead. -->
