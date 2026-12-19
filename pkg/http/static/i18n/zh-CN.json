@@ -1228,5 +1228,8 @@
   "add environment network": "添加网络",
   "remove environment network": "移除网络",
   "environment networks hint": "可选的实例私有 VXLAN 网络；每个环境最多一个，删除该行则不创建网络。",
-  "auto allocate": "自动"
+  "auto allocate": "自动",
+  "registration": "登记信息",
+  "runtime": "运行信息",
+  "labels and capabilities": "标签与能力"
 }

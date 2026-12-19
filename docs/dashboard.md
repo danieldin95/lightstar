@@ -732,10 +732,11 @@ shows a no-matching-entries row. Clicking a node name (or **Details** in the
 actions menu) opens the dedicated `#/cluster/<name>` node detail page for every
 signed-in viewer, including guest password sessions. The page mirrors the
 environment detail page: a header with the state badge and **Refresh**, an
-overview with four metric cards (state, instances, CPU and memory) and a
-multi-column grid of `.res-fact` cards for node ID, URL, owner, visibility, auth
-type, username, insecure, role, tenant, version, commit, last seen, labels,
-capabilities and datastore storage/capacity. The page grows with its content and
+overview with four metric cards (state, instances, CPU and memory), then
+multi-column `.res-fact` cards grouped under **Registration** (node ID, URL,
+owner, visibility, auth type, username, insecure, role, tenant), **Runtime**
+(version, commit, last seen), **Labels & capabilities**, and **Storage**
+(datastore storage/capacity). The page grows with its content and
 is not capped by the list tables' 340px card height. Catalog resource/task
 details keep the centered `detail-kv-only` dialog for their label/value facts
 (their instance tables, action bars and lists keep their normal full-width

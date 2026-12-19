@@ -1460,7 +1460,9 @@ try {
         document.title.includes('node-a') &&
         $('#node-detail-modal').length === 0 &&
         $('#node-detail-page').length === 1 &&
-        $('#node-page-body .res-overview').length === 1 &&
+        $('#node-page-body .res-overview').length === 5 &&
+        $('#node-page-body .res-facts').length === 4 &&
+        $('#node-page-body h3').map((i, el) => $(el).text()).get().join('|') === 'Registration|Runtime|Labels & capabilities|storage' &&
         $('#node-page-body .res-metrics .res-metric').length === 4 &&
         getComputedStyle(document.querySelector('#node-detail-page .card-body')).maxHeight === 'none' &&
         getComputedStyle(document.querySelector('#node-detail-page .res-facts')).display === 'grid' &&
@@ -1485,7 +1487,7 @@ try {
             "node detail refresh");
         await waitFor("location.hash === '#/cluster/node-a' && " +
             "$('#node-page-body').text().includes('site=lab') && " +
-            "$('#node-page-body .res-facts').length === 1");
+            "$('#node-page-body .res-facts').length === 4");
     }
     await evaluate("location.hash = '#/cluster'");
     await waitFor("$('#node-body .js-node-row').length === 2");
@@ -4629,7 +4631,10 @@ try {
     await check("guest can open the env-style node detail page with labels and facts", `
         $('#node-detail-page').length === 1 &&
         $('#node-detail-modal').length === 0 &&
-        $('#node-page-body .res-overview').length === 1 &&
+        $('#node-page-body .res-overview').length === 5 &&
+        $('#node-page-body .res-facts').length === 4 &&
+        $('#node-page-body h3').map((i, el) => $(el).text()).get().includes('Registration') &&
+        $('#node-page-body h3').map((i, el) => $(el).text()).get().includes('storage') &&
         getComputedStyle(document.querySelector('#node-detail-page .res-facts')).display === 'grid' &&
         $('#node-page-body .res-fact').length >= 15 &&
         $('#node-page-body').text().includes('node-a') &&

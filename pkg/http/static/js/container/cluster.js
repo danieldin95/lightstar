@@ -1790,6 +1790,9 @@ export class NodeDetail extends Container {
                     <span class="res-metric-sub">{{memSub}}</span>
                 </div>
             </div>
+        </div>
+        <h3 class="h6 text-uppercase text-muted mt-4 mb-2">{{'registration' | i}}</h3>
+        <div class="res-overview">
             <dl class="res-facts">
                 <div class="res-fact"><dt>{{'node id' | i}}</dt><dd>{{nodeId || '—'}}</dd></div>
                 <div class="res-fact">
@@ -1803,12 +1806,27 @@ export class NodeDetail extends Container {
                 <div class="res-fact"><dt>{{'insecure' | i}}</dt><dd>{{insecureText}}</dd></div>
                 <div class="res-fact"><dt>{{'role' | i}}</dt><dd>{{role || '—'}}</dd></div>
                 <div class="res-fact"><dt>{{'tenant' | i}}</dt><dd>{{tenant || '—'}}</dd></div>
+            </dl>
+        </div>
+        <h3 class="h6 text-uppercase text-muted mt-4 mb-2">{{'runtime' | i}}</h3>
+        <div class="res-overview">
+            <dl class="res-facts">
                 <div class="res-fact"><dt>{{'version' | i}}</dt><dd>{{version || '—'}}</dd></div>
                 <div class="res-fact"><dt>{{'commit' | i}}</dt><dd>{{versionDetail || '—'}}</dd></div>
                 <div class="res-fact"><dt>{{'last seen' | i}}</dt><dd>{{lastSeen || '—'}}</dd></div>
+            </dl>
+        </div>
+        <h3 class="h6 text-uppercase text-muted mt-4 mb-2">{{'labels and capabilities' | i}}</h3>
+        <div class="res-overview">
+            <dl class="res-facts">
                 <div class="res-fact"><dt>{{'labels' | i}}</dt><dd>{{labelsValue || '—'}}</dd></div>
                 <div class="res-fact"><dt>{{'capabilities' | i}}</dt><dd>{{capabilitiesValue || '—'}}</dd></div>
-                <div class="res-fact"><dt>{{'storage' | i}}</dt><dd>{{storageValue || '—'}}</dd></div>
+            </dl>
+        </div>
+        <h3 class="h6 text-uppercase text-muted mt-4 mb-2">{{'storage' | i}}</h3>
+        <div class="res-overview">
+            <dl class="res-facts">
+                <div class="res-fact res-fact-wide"><dt>{{'storage' | i}}</dt><dd>{{storageValue || '—'}}</dd></div>
             </dl>
         </div>`;
     }

@@ -1228,5 +1228,8 @@
   "add environment network": "Add network",
   "remove environment network": "Remove network",
   "environment networks hint": "Optional private VXLAN network shared by the instances. One network per environment; delete the row to create the environment without it.",
-  "auto allocate": "Auto"
+  "auto allocate": "Auto",
+  "registration": "Registration",
+  "runtime": "Runtime",
+  "labels and capabilities": "Labels & capabilities"
 }
