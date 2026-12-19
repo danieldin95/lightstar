@@ -538,6 +538,12 @@ class Suite:
         self.check(G, "guest session cannot assign its secret to admin", "PUT",
                    "/api/v1/cluster/secrets/%s/owner?node=%s" % (guest_secret, self.node),
                    bob_sess, 403, body={"owner": "admin", "public": False})
+        self.check(G, "guest session cannot read its own private key via the proxy", "GET",
+                   proxy + "/api/v1/secret/%s/private-key" % guest_secret, bob_sess, 403,
+                   sensitive=True)
+        self.check(G, "public secret private key is not readable by another guest", "GET",
+                   proxy + "/api/v1/secret/%s/private-key" % guest_secret, carol_sess, 403,
+                   sensitive=True)
         self.check(G, "guest session restores its secret private", "PUT",
                    "/api/v1/cluster/secrets/%s/owner?node=%s" % (guest_secret, self.node),
                    bob_sess, 200, body={"owner": u_bob, "public": False})
@@ -1164,8 +1170,9 @@ class Suite:
                    dz + bob_q, "admin_cr", 403, body={"apiKey": fake_key}, sensitive=True)
 
         # Password guest sessions self-manage their own Codex auth on the
-        # manager (the node listener keeps them denied), but can never target
-        # another account and never receive the admin's record as a fallback.
+        # manager; the node listener keeps them denied (Go tests). They can
+        # never target another account and never receive admin's record as a
+        # fallback.
         pw_key = "sk-pp-" + secrets.token_hex(8)
         self.check(P, "password guest session reads its own Codex auth status", "GET",
                    "/api/v1/catalog/auth", "bob_sess", 200, sensitive=True)
@@ -1250,6 +1257,10 @@ class Suite:
                    proxy + "/api/v1/secret/%s/public-key" % secret, "bob_oa", 200)
         self.check(O, "cluster-read bob reads own secret public key", "GET",
                    proxy + "/api/v1/secret/%s/public-key" % secret, "bob_cr", 200)
+        self.check(O, "owner-admin bob cannot read the secret private key through the proxy", "GET",
+                   proxy + "/api/v1/secret/%s/private-key" % secret, "bob_oa", 403, sensitive=True)
+        self.check(O, "cluster-read bob cannot read the secret private key through the proxy", "GET",
+                   proxy + "/api/v1/secret/%s/private-key" % secret, "bob_cr", 403, sensitive=True)
         self.check(O, "owner-admin carol cannot read bob's private secret", "GET",
                    proxy + "/api/v1/secret/%s/public-key" % secret, "carol_oa", 404)
         self.check(O, "admin-owned cluster-read cannot read bob's private secret", "GET",

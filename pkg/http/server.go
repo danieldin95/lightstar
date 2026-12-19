@@ -377,14 +377,6 @@ func managerGuestCatalogProxyPath(path string) bool {
 	return false
 }
 
-// managerGuestTokenSelfService reports whether a guest password session may
-// enter the PolarStar manager's token self-service endpoints. Only the two
-// write routes are opened here (GET is already allowed by clusterRead): POST
-// /api/v1/token and DELETE /api/v1/token/{id}. The handler still restricts the
-// session to tokens owned by the guest and to guest-allowed scopes; the node
-// listener and token identities are handled elsewhere. Keeping the allow list
-// this narrow means a future route under /api/v1/token/ cannot silently inherit
-// guest-password write access.
 // managerGuestCatalogAuthSelfService reports whether a guest password session
 // may enter the manager's Codex auth endpoints. catalogAuthOwner and the
 // handlers restrict it to its own record; the node listener and tokens keep
@@ -397,6 +389,14 @@ func managerGuestCatalogAuthSelfService(user schema.User, r *http.Request, clust
 	return path == "/api/v1/catalog/auth" || strings.HasPrefix(path, "/api/v1/catalog/auth/")
 }
 
+// managerGuestTokenSelfService reports whether a guest password session may
+// enter the PolarStar manager's token self-service endpoints. Only the two
+// write routes are opened here (GET is already allowed by clusterRead): POST
+// /api/v1/token and DELETE /api/v1/token/{id}. The handler still restricts the
+// session to tokens owned by the guest and to guest-allowed scopes; the node
+// listener and token identities are handled elsewhere. Keeping the allow list
+// this narrow means a future route under /api/v1/token/ cannot silently inherit
+// guest-password write access.
 func managerGuestTokenSelfService(user schema.User, r *http.Request, clusterOnly bool) bool {
 	if !clusterOnly || user.Token != "" || user.Type != "guest" {
 		return false

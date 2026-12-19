@@ -154,6 +154,16 @@ func proxyOwnerGuard(w http.ResponseWriter, r *http.Request, node string, target
 	if isManagerAdmin(user) {
 		return ref, user, true
 	}
+	// Private deploy-key material is never exposed through the generic node
+	// proxy, even for an owner: public-key download is the only secret read the
+	// catalog uses. Internal catalog copy reads the private key from the node
+	// directly with the service token, not through this proxy. This also blocks
+	// a read-only/public-secret bypass of the node handler's secret:rw scope.
+	if strings.HasSuffix(strings.TrimSuffix(target, "/"), "/private-key") {
+		ErrorJson(w, http.StatusForbidden, "forbidden",
+			"private deploy key material is not available through the node proxy")
+		return ref, schema.User{}, false
+	}
 	// Environment preflight is a read-only POST probe for the create wizard.
 	// Manager guest password sessions and tokens carrying env:rw (or
 	// cluster:rw) may use it; it does not create or modify a resource.

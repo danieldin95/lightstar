@@ -97,7 +97,7 @@ func TestManagerGuestPasswordEnvironmentSelfService(t *testing.T) {
 }
 
 func TestManagerGuestPasswordCatalogSelfService(t *testing.T) {
-	v1Fixture(t)
+	password := v1Fixture(t)
 	cluster := clusterApiFixture(t)
 	clusterOwnersFixture(t)
 	node, _ := fakeFederationNode(t, map[string]http.HandlerFunc{
@@ -116,6 +116,7 @@ func TestManagerGuestPasswordCatalogSelfService(t *testing.T) {
 		Status: schema.NodeStatus{State: schema.NodeStateReady},
 	})
 	router := federationRouter()
+	Token{Manager: true}.Router(router)
 	call := func(user, method, target, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := basicRequest(method, "http://lightstar"+target, user, "bob-secret", body)
@@ -180,6 +181,24 @@ func TestManagerGuestPasswordCatalogSelfService(t *testing.T) {
 	setClusterResourceOwner(clusterResourceSecret, "node-a", "admin-key", "admin-key", "admin", "admin")
 	if w := call("bob", "GET", proxy+"/api/v1/secret/admin-key/public-key", ""); w.Code != http.StatusNotFound {
 		t.Fatalf("guest admin public key = %d %s", w.Code, w.Body.String())
+	}
+	// Private key material is never exposed through the generic proxy, even
+	// for the secret's owner and even when the secret is public. A read-only
+	// public secret must not leak its private key to a guest or a catalog token.
+	if w := call("bob", "GET", proxy+"/api/v1/secret/guest-key/private-key", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("guest own private key = %d %s", w.Code, w.Body.String())
+	}
+	setClusterResourceOwnerVisibility(clusterResourceSecret, "node-a", "admin-pub", "admin-pub", "admin", true, "admin")
+	if w := call("bob", "GET", proxy+"/api/v1/secret/admin-pub/private-key", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("guest public admin private key = %d %s", w.Code, w.Body.String())
+	}
+	// The same private-material guard applies to tokens: a guest owner-admin
+	// token cannot read its own private key through the manager proxy either.
+	guestOwnerToken := createTokenAsAdmin(t, router, password,
+		`{"name":"guest-private-key","user":"bob","scopes":["catalog:rw"]}`).Token
+	if w := serveAPI(router, bearerTokenRequest("GET",
+		"http://lightstar"+proxy+"/api/v1/secret/guest-key/private-key", guestOwnerToken, "")); w.Code != http.StatusForbidden {
+		t.Fatalf("guest owner-admin token private key = %d %s", w.Code, w.Body.String())
 	}
 	if w := call("bob", "DELETE", proxy+"/api/v1/secret/guest-key", ""); w.Code != http.StatusOK {
 		t.Fatalf("guest deletes own secret = %d %s", w.Code, w.Body.String())
