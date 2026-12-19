@@ -1689,3 +1689,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 变更：Cluster 页新增 `#node-filter`（按名称或标签搜索节点；匹配名称/owner/role/tenant/URL/node ID/状态/版本/架构/`key=value` 标签，空格词 AND，空态行）；节点名称可点击打开 **节点详情** 对话框（`#node-detail-modal`），写权限菜单加 **详情**；详情展示登记元数据、标签、能力列表和 facts（CPU/内存/实例分配/存储容量），不显示 service-token 元数据。guest 密码会话可打开节点详情并搜索，节点写与操作菜单仍拒绝。中英文 i18n、Dashboard 文档与浏览器测试同步。
 - 验证：浏览器 `dashboard-polarstar.mjs` **363 PASS**、`dashboard-tasks.mjs` **207 PASS**；live 四区 **379 PASS / 0 FAIL / 1 SKIP**（`residual=[]`；SKIP 为 guest 可见节点时的 service-token 元数据检查）；Go 代码自 T10 未变（19 ok）。报告 `docs/report/polar-node-detail-254-20261219-082355/`。
 - 部署/回滚：254/250 镜像 `20261219-082355`，两机 healthy，health `1de9c43b`；`ROLLBACK.txt` 回 T10 `20261219-080930`；最终 tokens 仅 `tt`/`cc`，catalog v2 仅 admin，临时 token 已吊销；三份改动静态文件容器内 sha256 与工作区一致。
+
+### 11.137 2026-12-19 节点详情对齐环境详情样式（T12）
+
+- 需求：「node detail 对齐 env detail 的 style」。
+- 提交：`d4b38da5`（`Align node detail dialog with environment detail style`）+ `8a515e30`（文档）；镜像 `lightstar:2.1.0-polarstar-20261219-084130`（image id `7c7b985b8d9ddec1e4ffb3f096c05968b06d72de909dd04a12b75bae8c4c1ba7`）。
+- 变更：节点详情改为环境详情同款 modal：简单标题 `Node details`、单个 `dl.row.mb-0` + `dt.col-sm-4`/`dd.col-sm-8`、状态 `st-*` 徽标、**刷新**/**关闭** 页脚；Refresh 重新读取节点 registry 与 facts 并原地刷新。字段与服务端可见性不变，service-token 元数据仍隐藏。
+- 验证：浏览器 `dashboard-polarstar.mjs` **363 PASS**；live 四区 **379 PASS / 0 FAIL / 1 SKIP**（`residual=[]`）；`cluster.js` 容器内 sha256 一致；报告 `docs/report/polar-node-detail-style-254-20261219-084130/`。
+- 部署/回滚：254/250 镜像 `20261219-084130`，`ROLLBACK.txt` 回 T11 `20261219-082355`；两机 healthy，health `8a515e30`；tokens 仅 `tt`/`cc`，catalog v2 仅 admin，临时 token 已吊销。
