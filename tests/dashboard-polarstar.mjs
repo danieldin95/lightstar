@@ -1055,6 +1055,13 @@ try {
     await send("Page.navigate", {url}, sessionId);
     await waitFor("$('#table-body .js-row').length === 3");
 
+    await check("rail shows the signed-in administrator", `
+        $('#polarstar-user').length === 1 &&
+        $('#polarstar-user-name').text() === 'admin' &&
+        $('#polarstar-user-role').text() === 'Administrator' &&
+        $('#polarstar-user-avatar').text() === 'A' &&
+        ($('#polarstar-user').attr('title') || '').includes('Signed in as: admin')`);
+
     await check("bulk bar is hidden until a row is selected", `
         $('#batch-bar').hasClass('d-none') && $('#batch-count').text() === '0 selected'`);
 
@@ -4347,6 +4354,12 @@ try {
         $('#polarstar-tabs .polarstar-tab[data-tab=users]').length === 0 &&
         $('#polarstar-tabs .polarstar-tab[data-tab=tokens]').length === 1 &&
         $('#polarstar-tabs .polarstar-tab[data-tab=tokens]').text().trim().includes('Access Tokens')`);
+    await check("rail shows the signed-in guest", `
+        $('#polarstar-user').length === 1 &&
+        $('#polarstar-user-name').text() === 'guest' &&
+        $('#polarstar-user-role').text() === 'Guest' &&
+        $('#polarstar-user-avatar').text() === 'G' &&
+        ($('#polarstar-user').attr('title') || '').includes('Signed in as: guest')`);
     await check("guest shell exposes owner-scoped writes without the read-only chip", `
         $('#polarstar-readonly').length === 0 &&
         !document.documentElement.classList.contains('polarstar-readonly') &&

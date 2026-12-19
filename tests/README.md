@@ -343,6 +343,7 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-polarstar
 | PolarStar case | Expected result |
 | --- | --- |
 | Selection scope | The batch bar stays hidden until a row is selected; select-all covers the visible page and clears again; a partial selection marks the header indeterminate; filtering, paging, refreshing and a tab switch drop the selection |
+| Navigation rail | The admin and guest shells show the signed-in identity above version/logout: initial avatar, username, translated Administrator/Guest role and the full "Signed in as" tooltip |
 | Cluster nodes | The node table shows labels and capacity, a node-name/Details click opens the env-style Node details dialog (centered label/value block, metadata/labels/capabilities/facts, Refresh/Close), and the toolbar filter matches label terms (ANDed) and node names with an empty-state row; guest password sessions can open details and filter without seeing node actions |
 | Guests | Power on/shutdown/reset only target rows in the matching state; force off and delete ask first; the batch sends one action per selected guest and shows the result summary |
 | Guest create and owner | The create dialog lists only ready nodes, reloads that node's template list and its CPU/memory defaults, and posts the definition with the owner and memory converted to KiB; the owner dialog offers the manager accounts and PUTs the cluster owner |

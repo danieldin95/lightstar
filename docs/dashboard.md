@@ -679,7 +679,10 @@ and datastores, environments and users show their counts. Counts above 99 render
 tooltip. A failed load shows `—` instead of
 a fabricated count. The rail collapses to icons with a toggle that keeps its
 state in browser storage, and becomes a top bar on narrow screens. The footer
-shows the manager version and a log-out link.
+shows the signed-in identity — an initial avatar, the username and the
+Administrator/Guest role; the full "Signed in as" identity is in the tooltip,
+and the collapsed rail keeps the avatar — followed by the manager version and a
+log-out link.
 
 The aggregated list pages (Guests, Networks, Datastores, Environments) show an
 **updated** timestamp and warn when data is partial: a yellow banner lists each

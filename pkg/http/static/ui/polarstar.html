@@ -108,6 +108,57 @@
             background: rgba(56, 189, 248, .13);
             border-color: rgba(56, 189, 248, .35);
         }
+        /* Signed-in identity at the bottom of the rail, above the version and
+           logout row. The collapsed rail keeps only the avatar (title carries
+           the full "signed in as" identity). */
+        .polarstar-side-user {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            min-width: 0;
+            padding: 9px 8px 8px;
+            margin-top: 4px;
+            border-top: 1px solid rgba(127, 127, 127, .22);
+        }
+        .polarstar-user-avatar {
+            flex: 0 0 auto;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            background: rgba(127, 127, 127, .16);
+            color: inherit;
+            font-size: 12px;
+            font-weight: 700;
+            line-height: 1;
+        }
+        .polarstar-user.is-admin .polarstar-user-avatar {
+            background: rgba(56, 189, 248, .16);
+            color: #7dd3fc;
+        }
+        .polarstar-user.is-guest .polarstar-user-avatar {
+            background: rgba(251, 191, 36, .16);
+            color: #fbbf24;
+        }
+        .polarstar-user-text {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            line-height: 1.25;
+        }
+        .polarstar-user-name {
+            overflow: hidden;
+            font-size: 12.5px;
+            font-weight: 600;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .polarstar-user-role {
+            font-size: 10.5px;
+            opacity: .58;
+        }
         .polarstar-side-foot {
             display: flex;
             align-items: center;
@@ -175,6 +226,13 @@
                 width: 14px;
                 height: 14px;
                 border-radius: 4px;
+            }
+            .polarstar-side-user {
+                flex-basis: 100%;
+                margin-top: 0;
+                padding: 2px 8px;
+                border-top: none;
+                justify-content: flex-end;
             }
             .polarstar-side-foot {
                 flex-basis: 100%;
@@ -380,6 +438,13 @@
                 padding: 0 3px;
                 font-size: 9px;
                 line-height: 14px;
+            }
+            html.polarstar-collapsed .polarstar-side-user {
+                justify-content: center;
+                padding: 8px 0;
+            }
+            html.polarstar-collapsed .polarstar-user-text {
+                display: none;
             }
             html.polarstar-collapsed .polarstar-side-foot {
                 justify-content: center;
@@ -604,6 +669,13 @@
             </a>
             {{ end }}
         </nav>
+        <div class="polarstar-side-user" id="polarstar-user" role="status">
+            <span class="polarstar-user-avatar" id="polarstar-user-avatar" aria-hidden="true"></span>
+            <span class="polarstar-user-text">
+                <span class="polarstar-user-name" id="polarstar-user-name">{{.User.Name}}</span>
+                <span class="polarstar-user-role" id="polarstar-user-role">{{.User.Type}}</span>
+            </span>
+        </div>
         <div class="polarstar-side-foot">
             <span class="polarstar-foot-version">{{.Version.Version}}</span>
             <a class="polarstar-foot-logout" href="/ui/login">

@@ -133,6 +133,27 @@ function resolveRoute(route) {
     return null;
 }
 
+// renderSidebarUser fills the rail's signed-in identity block from the shell's
+// <hyper> element. The server renders the name/type as a fallback; this adds
+// the initial avatar, translated role label and the "signed in as" tooltip,
+// keeping the collapsed rail's avatar informative via its title.
+function renderSidebarUser() {
+    const block = $("#polarstar-user");
+    if (block.length === 0) {
+        return;
+    }
+    const name = String($("hyper").attr("user") || "").trim();
+    const admin = Role.isAdmin();
+    const role = admin ? I18N.i("administrator") : I18N.i("guest role");
+    const signedIn = I18N.i("signed in as");
+    block.toggleClass("is-admin", admin).toggleClass("is-guest", !admin);
+    block.attr("title", `${signedIn}: ${name || "—"} (${role})`);
+    block.attr("aria-label", `${signedIn}: ${name || "—"} (${role})`);
+    block.find(".polarstar-user-avatar").text(name ? name.slice(0, 1).toUpperCase() : "?");
+    block.find(".polarstar-user-name").text(name || "—");
+    block.find(".polarstar-user-role").text(role);
+}
+
 // applyReadOnlyShell marks the document and the rail when the signed-in
 // identity may read the cluster but not write it (a guest password session or a
 // cluster:r token). The pages themselves hide every write entry; this only adds
@@ -276,6 +297,7 @@ $(function () {
 
         restorePolarStarMenu();
         initPolarStarMenu();
+        renderSidebarUser();
         applyReadOnlyShell();
         bindRowActionMenus();
         new PolarStarRouter({parent: "#container"}).start();
