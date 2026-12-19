@@ -26,26 +26,26 @@ var catalogAuthTestClient = &http.Client{Timeout: catalogAuthTestTimeout}
 // TestCodex sends a minimal Responses API request to the configured Codex
 // API-key backend. It is not available for the auth.json mode without an API
 // key override.
-func (CatalogAuth) TestCodex(w http.ResponseWriter, r *http.Request) {
-	catalogAuthTestBackend(w, r, schema.AuthProviderCodex)
+func (t CatalogAuth) TestCodex(w http.ResponseWriter, r *http.Request) {
+	catalogAuthTestBackend(w, r, schema.AuthProviderCodex, t.Manager)
 }
 
 // TestDeepSeek sends a minimal Responses API request to the configured
 // DeepSeek backend. It uses the stored credential/URL unless the caller passes
 // overrides in the request body, and never changes the catalog.
-func (CatalogAuth) TestDeepSeek(w http.ResponseWriter, r *http.Request) {
-	catalogAuthTestBackend(w, r, schema.AuthProviderDeepSeek)
+func (t CatalogAuth) TestDeepSeek(w http.ResponseWriter, r *http.Request) {
+	catalogAuthTestBackend(w, r, schema.AuthProviderDeepSeek, t.Manager)
 }
 
 // TestCodexLB sends a minimal Responses API request to the configured codex-lb
 // backend, with the same stored/override and no-mutation semantics as
 // TestDeepSeek.
-func (CatalogAuth) TestCodexLB(w http.ResponseWriter, r *http.Request) {
-	catalogAuthTestBackend(w, r, schema.AuthProviderCodexLB)
+func (t CatalogAuth) TestCodexLB(w http.ResponseWriter, r *http.Request) {
+	catalogAuthTestBackend(w, r, schema.AuthProviderCodexLB, t.Manager)
 }
 
-func catalogAuthTestBackend(w http.ResponseWriter, r *http.Request, provider string) {
-	user, ok := requireCatalogAuthWrite(w, r)
+func catalogAuthTestBackend(w http.ResponseWriter, r *http.Request, provider string, manager bool) {
+	user, ok := requireCatalogAuthWrite(w, r, manager)
 	if !ok {
 		return
 	}

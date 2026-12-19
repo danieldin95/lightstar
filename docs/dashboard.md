@@ -965,7 +965,9 @@ owner without auth gets none (there is no fallback to admin or the node
 catalog). An administrator identity (admin session or admin-role token with the
 `admin` scope) sees a **Codex auth account** selector and can view, save, test,
 download or clear any account's auth; other identities manage their own record
-only. All three providers can be configured at once per account. The **Default
+only. On the manager a guest password session manages its own record (without an
+owner selector); the node listener keeps guest password sessions out of Codex
+auth. All three providers can be configured at once per account. The **Default
 authentication** radio chooses the one bootstrap uses for the selected account;
 only configured providers are selectable and clicking one saves the default
 immediately. Each provider has its own Save, Clear, Test backend and
@@ -979,12 +981,13 @@ guest install (without project trust entries; `auth.json` is the stored
 document); extract it into `~/.codex` on the local machine.
 The download uses the saved configuration, not unsaved form edits, and does not
 depend on which provider is the default. Because it contains plaintext
-credentials, Save/Clear/Test/Download are shown only to an administrator
-session, an admin-role token with the `admin` scope, or (for their own record) a
-token carrying `env:rw` (`env-automation`) or `catalog:rw` (`owner-admin`); a
-read-only identity such as a `cluster:r` or `catalog:r` token sees status and
-effective settings only, and the API rejects write/test/export/download with
-403. Managing another account with `?user=<account>` requires the admin
+credentials, Save/Clear/Test/Download are shown to an administrator session, an
+admin-role token with the `admin` scope, or (for their own record) a manager
+guest password session or a token carrying `env:rw` (`env-automation`) or
+`catalog:rw` (`owner-admin`); a read-only identity such as a `cluster:r` or
+`catalog:r` token sees status and effective settings only, and the API rejects
+write/test/export/download with 403. The node listener keeps guest password
+sessions out of Codex auth (administrators and scoped tokens only). Managing another account with `?user=<account>` requires the admin
 identity. Codex switches between an OpenAI API key
 mode (written as `~/.codex/auth.json` with `auth_mode=apikey`) and an
 `auth.json` mode that accepts an uploaded or pasted document. All three
@@ -1143,9 +1146,9 @@ A **Guest** password session or a token with only `cluster:r` can browse the
 cluster in read-only mode.
 The shell renders the same data views but hides every write entry — **Add
 node**, create dialogs, row action menus, batch bars, owner and lifecycle
-actions — with the role-gated Audit and Users pages and the guest self-service
-**Access Tokens** page (`#/tokens`) as the exceptions (see below), and shows a
-**Read only** chip in the rail footer. The manager API
+actions — with the role-gated Audit and Users pages, the guest self-service
+**Access Tokens** page (`#/tokens`) and the guest's own Codex auth management as
+the exceptions (see below), and shows a **Read only** chip in the rail footer. The manager API
 enforces the same rule: GET/HEAD are allowed and every mutation is rejected, so
 hiding the UI is not the only guard.
 
@@ -1160,7 +1163,9 @@ An administrator's `cluster:r` token can still open both, while a token with
 only `env-automation` cannot open either page, the remote console or WebSSH.
 Guests signed in with a password can open the console and WebSSH for guests
 they own. A guest password session or guest-owned token can also open the
-self-service **Access Tokens** page; it manages only tokens owned by itself.
+self-service **Access Tokens** page; it manages only tokens owned by itself. A
+manager guest password session can additionally open the **Codex Auth** tab to
+manage its own account's Codex/DeepSeek/codex-lb record.
 
 ### Manager API and refresh behaviour
 

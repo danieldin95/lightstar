@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -77,6 +78,14 @@ func withSession(router http.Handler, method, target string, cookie *http.Cookie
 // The guest now gets the dashboard and a read-only cluster surface.
 func TestClusterGuestReadOnlyDashboard(t *testing.T) {
 	router, cookie := clusterGuestFixture(t)
+	oldCatalog := service.SERVICE.CatalogAuths
+	store := &service.CatalogAuths{}
+	dir := t.TempDir()
+	if err := store.Load(filepath.Join(dir, "catalog.json"), filepath.Join(dir, "catalog.key")); err != nil {
+		t.Fatal(err)
+	}
+	service.SERVICE.CatalogAuths = store
+	t.Cleanup(func() { service.SERVICE.CatalogAuths = oldCatalog })
 
 	// The dashboard shell renders for the guest, with its role exposed for the
 	// frontend to hide write controls.
@@ -171,6 +180,80 @@ func TestClusterGuestReadOnlyDashboard(t *testing.T) {
 	}
 	if w = tokenReq(http.MethodDelete, "", "http://polarstar/api/v1/token/"+createdToken.Id); w.Code != http.StatusOK {
 		t.Fatalf("guest session revokes own token = %d %s", w.Code, w.Body.String())
+	}
+
+	// A guest password session also manages its own Codex auth on the manager;
+	// the middleware must let the write reach the handler, which keeps it to
+	// the guest's own record and still rejects other accounts.
+	catalogReq := func(method, target, body string, useSession bool) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if useSession {
+			req.AddCookie(cookie)
+		} else {
+			req.SetBasicAuth("admin", "login-secret")
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	if w = catalogReq(http.MethodPut, "http://polarstar/api/v1/catalog/auth/deepseek",
+		`{"apiKey":"sk-admin-catalog"}`, false); w.Code != http.StatusOK {
+		t.Fatalf("admin session sets admin Codex auth = %d %s", w.Code, w.Body.String())
+	}
+	var catalogStatus schema.CatalogAuthStatus
+	readGuestStatus := func(target string) (int, schema.CatalogAuthStatus) {
+		t.Helper()
+		w := catalogReq(http.MethodGet, target, "", true)
+		var status schema.CatalogAuthStatus
+		if w.Code == http.StatusOK {
+			if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
+				t.Fatalf("decode guest catalog status: %v", err)
+			}
+		}
+		return w.Code, status
+	}
+	code, catalogStatus := readGuestStatus("http://polarstar/api/v1/catalog/auth")
+	if code != http.StatusOK || catalogStatus.DeepSeek.Configured {
+		t.Fatalf("guest session own Codex auth = %d %+v (must not see admin auth)", code, catalogStatus)
+	}
+	if w = catalogReq(http.MethodPut, "http://polarstar/api/v1/catalog/auth/deepseek",
+		`{"apiKey":"sk-bob-catalog"}`, true); w.Code != http.StatusOK {
+		t.Fatalf("guest session sets own Codex auth = %d %s", w.Code, w.Body.String())
+	}
+	code, catalogStatus = readGuestStatus("http://polarstar/api/v1/catalog/auth")
+	if code != http.StatusOK || !catalogStatus.DeepSeek.Configured {
+		t.Fatalf("guest session own Codex auth after write = %d %+v", code, catalogStatus)
+	}
+	if code, _ = readGuestStatus("http://polarstar/api/v1/catalog/auth?user=admin"); code != http.StatusForbidden {
+		t.Fatalf("guest session reads admin Codex auth = %d, want 403", code)
+	}
+	if code, _ = readGuestStatus("http://polarstar/api/v1/catalog/auth?user=carol"); code != http.StatusForbidden {
+		t.Fatalf("guest session reads carol Codex auth = %d, want 403", code)
+	}
+	if w = catalogReq(http.MethodPut, "http://polarstar/api/v1/catalog/auth/deepseek?user=admin",
+		`{"apiKey":"sk-denied"}`, true); w.Code != http.StatusForbidden {
+		t.Fatalf("guest session writes admin Codex auth = %d %s", w.Code, w.Body.String())
+	}
+	adminView := catalogReq(http.MethodGet, "http://polarstar/api/v1/catalog/auth?user=bob", "", false)
+	if adminView.Code != http.StatusOK {
+		t.Fatalf("admin views bob Codex auth = %d %s", adminView.Code, adminView.Body.String())
+	}
+	if err := json.Unmarshal(adminView.Body.Bytes(), &catalogStatus); err != nil {
+		t.Fatal(err)
+	}
+	if !catalogStatus.DeepSeek.Configured {
+		t.Fatalf("admin view of bob Codex auth = %+v", catalogStatus)
+	}
+	if w = catalogReq(http.MethodDelete, "http://polarstar/api/v1/catalog/auth/deepseek", "", true); w.Code != http.StatusOK {
+		t.Fatalf("guest session clears own Codex auth = %d %s", w.Code, w.Body.String())
+	}
+	code, catalogStatus = readGuestStatus("http://polarstar/api/v1/catalog/auth")
+	if code != http.StatusOK || catalogStatus.DeepSeek.Configured {
+		t.Fatalf("guest session own Codex auth after clear = %d %+v", code, catalogStatus)
 	}
 
 	// The generic node proxy reaches node APIs with the node service token, so

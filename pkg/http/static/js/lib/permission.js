@@ -233,29 +233,35 @@ export class Permission {
     }
 
     // Catalog-backed Codex credentials (Codex auth.json plus the DeepSeek and
-    // codex-lb backend API keys). Auth is per account: a token can read its own
-    // status with the backend's read scopes (catalog:*, cluster:*, env:rw or
-    // admin); image:rw alone is not a read scope even though canReadCatalog()
-    // includes it for image listings. A password guest is still denied (the tab
-    // stays hidden). The node endpoint uses the secret:* scopes.
+    // codex-lb backend API keys). Auth is per account. On the manager any
+    // password session (administrator or guest) manages its own record; a
+    // token needs the backend's read scopes (catalog:*, cluster:*, env:rw or
+    // admin), and image:rw alone is not a read scope even though
+    // canReadCatalog() includes it for image listings. The node endpoint keeps
+    // its secret:* token scopes and does not expose the manager UI.
     static canReadCodexAuth() {
         if (isManagerShell()) {
             if (!this.isToken()) {
-                return this.isAdmin();
+                return true;
             }
             return this.hasAny("catalog:r", "catalog:rw", "cluster:r", "cluster:rw", "env:rw", "admin");
         }
         return this.hasAny("secret:r", "secret:rw");
     }
 
-    // Self-management: Environment automation (env:rw), Owner resources ·
-    // read/write (catalog:rw) or an admin identity may write its own auth. A
-    // token without one of those scopes (cluster:r / cluster:rw alone) stays
-    // read-only. The node endpoint uses secret:rw.
+    // Self-management: on the manager a password session (admin or guest) and
+    // a token with Environment automation (env:rw), Owner resources ·
+    // read/write (catalog:rw) or admin may write its own record. A token without
+    // one of those scopes (cluster:r / cluster:rw alone) stays read-only. The
+    // node endpoint uses secret:rw.
     static canWriteCodexAuth() {
-        return isManagerShell()
-            ? this.hasAny("env:rw", "catalog:rw", "admin")
-            : this.has("secret:rw");
+        if (isManagerShell()) {
+            if (!this.isToken()) {
+                return true;
+            }
+            return this.hasAny("env:rw", "catalog:rw", "admin");
+        }
+        return this.has("secret:rw");
     }
 
     // Managing another account's Codex auth (and listing users for the owner

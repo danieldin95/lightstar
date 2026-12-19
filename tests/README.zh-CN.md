@@ -373,8 +373,9 @@ manager 区域覆盖：新 guest 没有自己的 Codex 认证（不回退到 adm
 `catalog:rw` 的 guest token 可以保存/清除/导出/下载自己的记录，`cluster:r`/
 `catalog:r` token 只能读取自己的状态；guest token 不能通过 `?user=` 指向 admin 或其他
 账号；管理员会话或带 `admin` scope 的 token 可以用 `?user=<账号>` 管理 guest 的记录
-（含导出/下载），而 admin-owned 的 `cluster:r` token 不能指向其他账号；密码 guest
-会话仍返回 403；guest/跨账号尝试后 admin 自己的认证保持不变。后端探测、未知账号 422
+（含导出/下载），而 admin-owned 的 `cluster:r` token 不能指向其他账号；管理面的
+guest 密码会话也可管理自己的记录（节点 listener 的密码 guest 拒绝由 Go 测试覆盖）；
+guest/跨账号尝试后 admin 自己的认证保持不变。后端探测、未知账号 422
 与旧 catalog 迁移由 Go 测试和独立 live 验证覆盖（live 套件不含探测请求或 admin-owned
 `catalog:rw` token）。管理面 guest token 自助管理（2026-12-19）在 guest 与 groups
 区域覆盖：guest 密码会话只列出自己的 token、创建并吊销自己的 env-automation token；

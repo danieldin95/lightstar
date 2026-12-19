@@ -320,6 +320,18 @@ func tokenMetadataRead(user schema.User, r *http.Request) bool {
 // listener and token identities are handled elsewhere. Keeping the allow list
 // this narrow means a future route under /api/v1/token/ cannot silently inherit
 // guest-password write access.
+// managerGuestCatalogAuthSelfService reports whether a guest password session
+// may enter the manager's Codex auth endpoints. catalogAuthOwner and the
+// handlers restrict it to its own record; the node listener and tokens keep
+// the existing scope gates.
+func managerGuestCatalogAuthSelfService(user schema.User, r *http.Request, clusterOnly bool) bool {
+	if !clusterOnly || user.Token != "" || user.Type != "guest" {
+		return false
+	}
+	path := r.URL.Path
+	return path == "/api/v1/catalog/auth" || strings.HasPrefix(path, "/api/v1/catalog/auth/")
+}
+
 func managerGuestTokenSelfService(user schema.User, r *http.Request, clusterOnly bool) bool {
 	if !clusterOnly || user.Token != "" || user.Type != "guest" {
 		return false
@@ -404,13 +416,17 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 			// guest-allowed scopes and the subset rule; token identities already
 			// pass through tokenV1 and are checked by the same handler.
 			tokenSelf := managerGuestTokenSelfService(user, r, h.clusterOnly)
+			// A guest password session may manage its own Codex auth (and the
+			// token self-service above) on the manager; the handlers enforce
+			// own-account access and the admin/cluster:rw exclusion.
+			catalogAuthSelf := managerGuestCatalogAuthSelfService(user, r, h.clusterOnly)
 			// On the node listener a token identity on the legacy API was
 			// already authorized by nodeLegacyTokenAllowed above; its owner
 			// role must not grant a second, broader legacy path. The manager
 			// keeps its existing role/cluster-read allow list after the legacy
 			// token write gate.
 			if (user.Type == "admin" && !(legacyToken && !h.clusterOnly)) ||
-				legacyTokenOK || clusterRead || tokenV1 || tokenMeta || public || legacyGuest || tokenSelf {
+				legacyTokenOK || clusterRead || tokenV1 || tokenMeta || public || legacyGuest || tokenSelf || catalogAuthSelf {
 				api.UpdateCookie(w, r, user)
 				if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
 					// A write can change what any cached GET should return.

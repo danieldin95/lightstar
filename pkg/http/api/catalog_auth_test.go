@@ -770,12 +770,13 @@ func TestCatalogAuthAPIDownloadUnconfiguredProvider(t *testing.T) {
 // a request defaults to the caller's record and an administrator identity may
 // select another account with ?user=<name>. Guests with env:rw (Environment
 // automation) or catalog:rw (Owner resources) manage their own auth; read-only
-// tokens only read their own status; password guest sessions stay denied.
+// tokens only read their own status; a guest password session manages its own
+// record on the manager, while the node listener keeps it denied.
 func TestCatalogAuthAPIPerAccountCredentials(t *testing.T) {
 	password := v1Fixture(t)
 	catalogAuthAPIFixture(t)
 	router := tokenRoleRouter(true)
-	CatalogAuth{}.Router(router)
+	CatalogAuth{Manager: true}.Router(router)
 
 	adminWriter := createTokenAsAdmin(t, router, password,
 		`{"name":"catalog-admin","scopes":["catalog:rw","admin"]}`)
@@ -1003,12 +1004,48 @@ func TestCatalogAuthAPIPerAccountCredentials(t *testing.T) {
 		t.Fatalf("cross-account management changed admin auth:\nbefore: %+v\nafter:  %+v", adminBefore, adminFinal)
 	}
 
-	// A password guest session stays denied, and anonymous callers keep 401.
+	// A guest password session manages only its own record on the manager.
 	guestReq := basicRequest("GET", "http://lightstar/api/v1/catalog/auth", "bob", "bob-secret", "")
-	mustForbidden(serveAPI(router, guestReq), "password guest reads catalog auth")
+	guestStatus := decodeCatalogStatus(t, serveAPI(router, guestReq).Body.Bytes())
+	if !guestStatus.Codex.Configured || !guestStatus.DeepSeek.Configured {
+		t.Fatalf("bob password-session status = %+v", guestStatus)
+	}
+	guestAdmin := basicRequest("GET", "http://lightstar/api/v1/catalog/auth?user=admin", "bob", "bob-secret", "")
+	mustForbidden(serveAPI(router, guestAdmin), "password guest reads admin catalog auth")
 	guestPut := basicRequest("PUT", "http://lightstar/api/v1/catalog/auth/deepseek", "bob", "bob-secret",
-		`{"apiKey":"sk-denied"}`)
-	mustForbidden(serveAPI(router, guestPut), "password guest writes catalog auth")
+		`{"apiKey":"sk-bob-password"}`)
+	mustStatus(serveAPI(router, guestPut), http.StatusOK, "password guest writes own catalog auth")
+	guestStatus = decodeCatalogStatus(t, serveAPI(router, basicRequest("GET",
+		"http://lightstar/api/v1/catalog/auth", "bob", "bob-secret", "")).Body.Bytes())
+	if !guestStatus.DeepSeek.Configured {
+		t.Fatalf("bob password-session status after write = %+v", guestStatus)
+	}
+	mustForbidden(serveAPI(router, basicRequest("PUT", "http://lightstar/api/v1/catalog/auth/deepseek?user=admin",
+		"bob", "bob-secret", `{"apiKey":"sk-denied"}`)), "password guest writes admin catalog auth")
+	mustForbidden(serveAPI(router, basicRequest("GET", "http://lightstar/api/v1/catalog/auth?user=carol",
+		"bob", "bob-secret", "")), "password guest reads carol catalog auth")
+	guestExport := serveAPI(router, basicRequest("GET", "http://lightstar/api/v1/catalog/auth/export",
+		"bob", "bob-secret", ""))
+	mustStatus(guestExport, http.StatusOK, "password guest exports own catalog auth")
+	if !strings.Contains(guestExport.Body.String(), `"deepseekApiKey":"sk-bob-password"`) {
+		t.Fatalf("bob password-session export = %s", guestExport.Body.String())
+	}
+	mustStatus(serveAPI(router, basicRequest("GET", "http://lightstar/api/v1/catalog/auth/deepseek/download",
+		"bob", "bob-secret", "")), http.StatusOK, "password guest downloads own catalog auth")
+	guestAfter, err := service.SERVICE.CatalogAuths.SnapshotFor("carol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if guestAfter.HasCredentials() {
+		t.Fatalf("password guest wrote carol auth: %+v", guestAfter)
+	}
+	// The node listener keeps Codex auth management administrator/token-only.
+	nodeRouter := mux.NewRouter()
+	CatalogAuth{}.Router(nodeRouter)
+	mustForbidden(serveAPI(nodeRouter, basicRequest("GET", "http://lightstar/api/v1/catalog/auth",
+		"bob", "bob-secret", "")), "node guest password reads catalog auth")
+	mustForbidden(serveAPI(nodeRouter, basicRequest("PUT", "http://lightstar/api/v1/catalog/auth/deepseek",
+		"bob", "bob-secret", `{"apiKey":"sk-denied"}`)), "node guest password writes catalog auth")
 	for _, path := range []string{"/api/v1/catalog/auth", "/api/v1/catalog/auth/export", "/api/v1/catalog/auth/codex/download"} {
 		w := catalogAuthRequest(t, router, "", "GET", path, "")
 		mustStatus(w, http.StatusUnauthorized, "anonymous "+path)

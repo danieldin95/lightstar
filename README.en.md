@@ -263,7 +263,7 @@ delete everything again without touching the Dashboard.
 | Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries (process-local cache), wait for SSH | `starctl guest ...`, `/api/v1/instance` |
 | SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding (listens on `0.0.0.0` by default; narrow with `--bind`), WebSSH | `starctl guest ssh` / `starctl guest portmap`, `/api/v1/instance/{id}/ssh` |
 | Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `starctl environment ...`, `/api/v1/environment` |
-| Agent auth | Store Codex API-key/auth.json, DeepSeek and codex-lb credentials **per account**; environments use their owner's auth (no auth is injected and there is no fallback when unconfigured); the selected default, model and think mode are applied by bootstrap; administrators can switch accounts; download each provider's `~/.codex` config bundle for the selected account | PolarStar **Catalog → Codex Auth**, `starctl catalog auth ...`, `/api/v1/catalog/auth` |
+| Agent auth | Store Codex API-key/auth.json, DeepSeek and codex-lb credentials **per account**; environments use their owner's auth (no auth is injected and there is no fallback when unconfigured); the selected default, model and think mode are applied by bootstrap; administrators can switch accounts, and guest password sessions/guest tokens manage their own auth; download each provider's `~/.codex` config bundle for the selected account | PolarStar **Catalog → Codex Auth**, `starctl catalog auth ...`, `/api/v1/catalog/auth` |
 | Cluster networks | Manager-owned VXLAN networks with per-node segments, template selection and static IP allocation for environment members | PolarStar **Networks**, `/api/v1/cluster/networks` |
 | Environment diagnostics | Environment-side `errorClass`, stage, exit code and `suggestedAction`; never a business verdict | `starctl guest diagnostics`, `/api/v1/instance/{id}/diagnostics`, `/api/v1/environment/{name}/diagnostics` |
 | Log index | Console and bootstrap transcripts with sha256, size and first-seen, for read-only facts consumers | `starctl guest logs` / `guest log`, `/api/v1/instance/{id}/logs` |
@@ -278,7 +278,9 @@ fallback to admin or the node catalog). All three can be stored at once per
 account; the default selected in the Dashboard, together with its model and
 think mode, is what bootstrap writes into the guest's `~/.codex`. An
 administrator can switch accounts in Codex Auth to manage another account's
-auth; tokens with `env-automation`/`owner-admin` manage their own. See the
+auth; on the PolarStar manager a guest password session or a token with
+`env-automation`/`owner-admin` manages its own (the node listener keeps guest
+password sessions out of Codex auth). See the
 [Dashboard guide](docs/dashboard.md#catalog) and the [CLI guide](docs/cli.md)
 for the fields and `catalog auth` commands.
 

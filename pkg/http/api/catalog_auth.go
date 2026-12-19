@@ -22,30 +22,34 @@ import (
 // account has its own record; a request targets the caller's record by default
 // and an administrator may select another account with ?user=<name>. Values are
 // write-only; the read endpoints return only whether each credential is
-// configured and when it last changed.
-type CatalogAuth struct{}
+// configured and when it last changed. Manager marks the PolarStar listener,
+// where a guest password session may also manage its own account's record; the
+// node listener keeps Codex auth management to administrators and scoped tokens.
+type CatalogAuth struct {
+	Manager bool
+}
 
-func (CatalogAuth) Router(router *mux.Router) {
-	router.HandleFunc("/api/v1/catalog/auth", CatalogAuth{}.Status).Methods("GET")
-	router.HandleFunc("/api/v1/catalog/auth/active", CatalogAuth{}.SetActive).Methods("PUT")
-	router.HandleFunc("/api/v1/catalog/auth/codex", CatalogAuth{}.SetCodex).Methods("PUT")
-	router.HandleFunc("/api/v1/catalog/auth/codex", CatalogAuth{}.ClearCodex).Methods("DELETE")
-	router.HandleFunc("/api/v1/catalog/auth/deepseek", CatalogAuth{}.SetDeepSeek).Methods("PUT")
-	router.HandleFunc("/api/v1/catalog/auth/deepseek", CatalogAuth{}.ClearDeepSeek).Methods("DELETE")
-	router.HandleFunc("/api/v1/catalog/auth/codex-lb", CatalogAuth{}.SetCodexLB).Methods("PUT")
-	router.HandleFunc("/api/v1/catalog/auth/codex-lb", CatalogAuth{}.ClearCodexLB).Methods("DELETE")
-	router.HandleFunc("/api/v1/catalog/auth/codex/test", CatalogAuth{}.TestCodex).Methods("POST")
-	router.HandleFunc("/api/v1/catalog/auth/deepseek/test", CatalogAuth{}.TestDeepSeek).Methods("POST")
-	router.HandleFunc("/api/v1/catalog/auth/codex-lb/test", CatalogAuth{}.TestCodexLB).Methods("POST")
+func (t CatalogAuth) Router(router *mux.Router) {
+	router.HandleFunc("/api/v1/catalog/auth", t.Status).Methods("GET")
+	router.HandleFunc("/api/v1/catalog/auth/active", t.SetActive).Methods("PUT")
+	router.HandleFunc("/api/v1/catalog/auth/codex", t.SetCodex).Methods("PUT")
+	router.HandleFunc("/api/v1/catalog/auth/codex", t.ClearCodex).Methods("DELETE")
+	router.HandleFunc("/api/v1/catalog/auth/deepseek", t.SetDeepSeek).Methods("PUT")
+	router.HandleFunc("/api/v1/catalog/auth/deepseek", t.ClearDeepSeek).Methods("DELETE")
+	router.HandleFunc("/api/v1/catalog/auth/codex-lb", t.SetCodexLB).Methods("PUT")
+	router.HandleFunc("/api/v1/catalog/auth/codex-lb", t.ClearCodexLB).Methods("DELETE")
+	router.HandleFunc("/api/v1/catalog/auth/codex/test", t.TestCodex).Methods("POST")
+	router.HandleFunc("/api/v1/catalog/auth/deepseek/test", t.TestDeepSeek).Methods("POST")
+	router.HandleFunc("/api/v1/catalog/auth/codex-lb/test", t.TestCodexLB).Methods("POST")
 	// Downloads expose the ~/.codex files bootstrap would install for one
 	// provider, so a user can configure Codex by hand or from a script.
-	router.HandleFunc("/api/v1/catalog/auth/codex/download", CatalogAuth{}.DownloadCodex).Methods("GET")
-	router.HandleFunc("/api/v1/catalog/auth/deepseek/download", CatalogAuth{}.DownloadDeepSeek).Methods("GET")
-	router.HandleFunc("/api/v1/catalog/auth/codex-lb/download", CatalogAuth{}.DownloadCodexLB).Methods("GET")
+	router.HandleFunc("/api/v1/catalog/auth/codex/download", t.DownloadCodex).Methods("GET")
+	router.HandleFunc("/api/v1/catalog/auth/deepseek/download", t.DownloadDeepSeek).Methods("GET")
+	router.HandleFunc("/api/v1/catalog/auth/codex-lb/download", t.DownloadCodexLB).Methods("GET")
 	// Export returns the plaintext snapshot of one account for catalog sync and
 	// administrative inspection; the payload is sensitive, so it needs write
 	// permission on that account.
-	router.HandleFunc("/api/v1/catalog/auth/export", CatalogAuth{}.Export).Methods("GET")
+	router.HandleFunc("/api/v1/catalog/auth/export", t.Export).Methods("GET")
 }
 
 // catalogAuthReadScopes covers both a node (secret:*) and the PolarStar
@@ -66,11 +70,36 @@ var catalogAuthWriteScopes = []string{
 	service.ScopeSecretRW, service.ScopeCatalogRW, service.ScopeEnvRW,
 }
 
-func requireCatalogAuthRead(w http.ResponseWriter, r *http.Request) (schema.User, bool) {
+// catalogAuthGuestSession reports whether the caller is a guest password
+// session on the PolarStar manager. Such a session may manage only its own
+// Codex auth record; catalogAuthOwner still rejects any ?user= target other
+// than itself. The node listener keeps Codex auth management to administrators
+// and scoped tokens.
+func catalogAuthGuestSession(user schema.User, manager bool) bool {
+	return manager && user.Token == "" && user.Type == "guest"
+}
+
+func requireCatalogAuthRead(w http.ResponseWriter, r *http.Request, manager bool) (schema.User, bool) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return schema.User{}, false
+	}
+	if catalogAuthGuestSession(user, manager) {
+		return user, true
+	}
 	return requireScope(w, r, catalogAuthReadScopes...)
 }
 
-func requireCatalogAuthWrite(w http.ResponseWriter, r *http.Request) (schema.User, bool) {
+func requireCatalogAuthWrite(w http.ResponseWriter, r *http.Request, manager bool) (schema.User, bool) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return schema.User{}, false
+	}
+	if catalogAuthGuestSession(user, manager) {
+		return user, true
+	}
 	return requireScope(w, r, catalogAuthWriteScopes...)
 }
 
@@ -107,8 +136,8 @@ func catalogAuthStore(w http.ResponseWriter) *service.CatalogAuths {
 
 // Status returns the public metadata of the targeted account's agent
 // credentials.
-func (CatalogAuth) Status(w http.ResponseWriter, r *http.Request) {
-	user, ok := requireCatalogAuthRead(w, r)
+func (t CatalogAuth) Status(w http.ResponseWriter, r *http.Request) {
+	user, ok := requireCatalogAuthRead(w, r, t.Manager)
 	if !ok {
 		return
 	}
@@ -146,8 +175,8 @@ type catalogActiveAuthRequest struct {
 // SetCodex stores the raw ~/.codex/auth.json document or an API key for the
 // auth.json apikey mode, plus the requested model and think mode, for the
 // targeted account.
-func (CatalogAuth) SetCodex(w http.ResponseWriter, r *http.Request) {
-	user, ok := requireCatalogAuthWrite(w, r)
+func (t CatalogAuth) SetCodex(w http.ResponseWriter, r *http.Request) {
+	user, ok := requireCatalogAuthWrite(w, r, t.Manager)
 	if !ok {
 		return
 	}
@@ -193,8 +222,8 @@ func (CatalogAuth) SetCodex(w http.ResponseWriter, r *http.Request) {
 
 // SetActive selects the provider bootstrap uses for the targeted account. The
 // provider must already be configured; all three credentials stay stored.
-func (CatalogAuth) SetActive(w http.ResponseWriter, r *http.Request) {
-	user, ok := requireCatalogAuthWrite(w, r)
+func (t CatalogAuth) SetActive(w http.ResponseWriter, r *http.Request) {
+	user, ok := requireCatalogAuthWrite(w, r, t.Manager)
 	if !ok {
 		return
 	}
@@ -219,8 +248,8 @@ func (CatalogAuth) SetActive(w http.ResponseWriter, r *http.Request) {
 }
 
 // ClearCodex removes the targeted account's stored Codex auth document.
-func (CatalogAuth) ClearCodex(w http.ResponseWriter, r *http.Request) {
-	user, ok := requireCatalogAuthWrite(w, r)
+func (t CatalogAuth) ClearCodex(w http.ResponseWriter, r *http.Request) {
+	user, ok := requireCatalogAuthWrite(w, r, t.Manager)
 	if !ok {
 		return
 	}
@@ -241,8 +270,8 @@ func (CatalogAuth) ClearCodex(w http.ResponseWriter, r *http.Request) {
 
 // SetDeepSeek stores the DeepSeek API key used by the targeted account's
 // Codex DeepSeek backend.
-func (CatalogAuth) SetDeepSeek(w http.ResponseWriter, r *http.Request) {
-	user, ok := requireCatalogAuthWrite(w, r)
+func (t CatalogAuth) SetDeepSeek(w http.ResponseWriter, r *http.Request) {
+	user, ok := requireCatalogAuthWrite(w, r, t.Manager)
 	if !ok {
 		return
 	}
@@ -269,8 +298,8 @@ func (CatalogAuth) SetDeepSeek(w http.ResponseWriter, r *http.Request) {
 }
 
 // ClearDeepSeek removes the targeted account's stored DeepSeek API key.
-func (CatalogAuth) ClearDeepSeek(w http.ResponseWriter, r *http.Request) {
-	user, ok := requireCatalogAuthWrite(w, r)
+func (t CatalogAuth) ClearDeepSeek(w http.ResponseWriter, r *http.Request) {
+	user, ok := requireCatalogAuthWrite(w, r, t.Manager)
 	if !ok {
 		return
 	}
@@ -291,8 +320,8 @@ func (CatalogAuth) ClearDeepSeek(w http.ResponseWriter, r *http.Request) {
 
 // SetCodexLB stores the bearer token used by the targeted account's codex-lb
 // backend.
-func (CatalogAuth) SetCodexLB(w http.ResponseWriter, r *http.Request) {
-	user, ok := requireCatalogAuthWrite(w, r)
+func (t CatalogAuth) SetCodexLB(w http.ResponseWriter, r *http.Request) {
+	user, ok := requireCatalogAuthWrite(w, r, t.Manager)
 	if !ok {
 		return
 	}
@@ -319,8 +348,8 @@ func (CatalogAuth) SetCodexLB(w http.ResponseWriter, r *http.Request) {
 }
 
 // ClearCodexLB removes the targeted account's stored codex-lb bearer token.
-func (CatalogAuth) ClearCodexLB(w http.ResponseWriter, r *http.Request) {
-	user, ok := requireCatalogAuthWrite(w, r)
+func (t CatalogAuth) ClearCodexLB(w http.ResponseWriter, r *http.Request) {
+	user, ok := requireCatalogAuthWrite(w, r, t.Manager)
 	if !ok {
 		return
 	}
@@ -342,8 +371,8 @@ func (CatalogAuth) ClearCodexLB(w http.ResponseWriter, r *http.Request) {
 // Export returns one account's plaintext credentials for the manager's catalog
 // sync and administrative inspection. Selecting another account requires an
 // administrator identity (catalogAuthOwner).
-func (CatalogAuth) Export(w http.ResponseWriter, r *http.Request) {
-	user, ok := requireCatalogAuthWrite(w, r)
+func (t CatalogAuth) Export(w http.ResponseWriter, r *http.Request) {
+	user, ok := requireCatalogAuthWrite(w, r, t.Manager)
 	if !ok {
 		return
 	}
@@ -366,20 +395,20 @@ func (CatalogAuth) Export(w http.ResponseWriter, r *http.Request) {
 
 // DownloadCodex returns the ~/.codex bundle bootstrap would install for the
 // targeted account's stored Codex credential.
-func (CatalogAuth) DownloadCodex(w http.ResponseWriter, r *http.Request) {
-	catalogAuthDownload(w, r, schema.AuthProviderCodex)
+func (t CatalogAuth) DownloadCodex(w http.ResponseWriter, r *http.Request) {
+	catalogAuthDownload(w, r, schema.AuthProviderCodex, t.Manager)
 }
 
 // DownloadDeepSeek returns the ~/.codex bundle bootstrap would install for the
 // targeted account's stored DeepSeek credential.
-func (CatalogAuth) DownloadDeepSeek(w http.ResponseWriter, r *http.Request) {
-	catalogAuthDownload(w, r, schema.AuthProviderDeepSeek)
+func (t CatalogAuth) DownloadDeepSeek(w http.ResponseWriter, r *http.Request) {
+	catalogAuthDownload(w, r, schema.AuthProviderDeepSeek, t.Manager)
 }
 
 // DownloadCodexLB returns the ~/.codex bundle bootstrap would install for the
 // targeted account's stored codex-lb credential.
-func (CatalogAuth) DownloadCodexLB(w http.ResponseWriter, r *http.Request) {
-	catalogAuthDownload(w, r, schema.AuthProviderCodexLB)
+func (t CatalogAuth) DownloadCodexLB(w http.ResponseWriter, r *http.Request) {
+	catalogAuthDownload(w, r, schema.AuthProviderCodexLB, t.Manager)
 }
 
 // catalogAuthProviderConfigured reports whether the snapshot carries a usable
@@ -402,8 +431,8 @@ func catalogAuthProviderConfigured(provider string, auth schema.CatalogAuthExpor
 // one provider as a zip. The stored active provider is ignored so the caller
 // can fetch any configured provider's bundle; the download only snapshots the
 // store and does not change the active selection or settings.
-func catalogAuthDownload(w http.ResponseWriter, r *http.Request, provider string) {
-	user, ok := requireCatalogAuthWrite(w, r)
+func catalogAuthDownload(w http.ResponseWriter, r *http.Request, provider string, manager bool) {
+	user, ok := requireCatalogAuthWrite(w, r, manager)
 	if !ok {
 		return
 	}

@@ -212,7 +212,7 @@ Dashboard。
 | 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试（进程内缓存）与等待 SSH | `starctl guest ...`、`/api/v1/instance` |
 | SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发（默认监听 `0.0.0.0`，可用 `--bind` 收窄）与 WebSSH | `starctl guest ssh`、`starctl guest portmap`、`/api/v1/instance/{id}/ssh` |
 | 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `starctl environment ...`、`/api/v1/environment` |
-| Agent 认证 | **按账号**分别保存 Codex API Key/auth.json、DeepSeek 与 codex-lb 凭据；环境使用其 owner 的认证（未配置时不注入、不回退）；引导使用该账号所选默认项及其模型/思考模式；管理员可切换账号，可下载所选账号各提供方的 `~/.codex` 配置包 | PolarStar **资源目录 → Codex 认证**、`starctl catalog auth ...`、`/api/v1/catalog/auth` |
+| Agent 认证 | **按账号**分别保存 Codex API Key/auth.json、DeepSeek 与 codex-lb 凭据；环境使用其 owner 的认证（未配置时不注入、不回退）；引导使用该账号所选默认项及其模型/思考模式；管理员可切换账号，guest 密码会话/guest token 可管理自己的认证；可下载所选账号各提供方的 `~/.codex` 配置包 | PolarStar **资源目录 → Codex 认证**、`starctl catalog auth ...`、`/api/v1/catalog/auth` |
 | 集群网络 | 管理面 VXLAN 网络：按节点维护段，模板可选择网络，环境成员静态分配 IP | PolarStar **网络**、`/api/v1/cluster/networks` |
 | 环境诊断 | 环境侧 `errorClass`、阶段、退出码与 `suggestedAction`，不输出业务结论 | `starctl guest diagnostics`、`/api/v1/instance/{id}/diagnostics`、`/api/v1/environment/{name}/diagnostics` |
 | 日志索引 | 串口与引导日志的 sha256、大小、首次出现时间，供只读事实消费方同步 | `starctl guest logs` / `guest log`、`/api/v1/instance/{id}/logs` |
@@ -223,8 +223,9 @@ Dashboard。
 管理面 catalog 还**按账号**保存 Codex、DeepSeek 与 codex-lb 的 Agent 认证：管理员和每个
 来宾各有自己的记录，环境使用其 owner 的认证，未配置的 owner 不会获得认证（不回退到
 admin 或节点 catalog）。每个账号的三种认证可以同时保存；Dashboard 选择的默认项及其
-模型/思考模式由 bootstrap 写入客户机 `~/.codex`。管理员可在 Codex 认证页切换账号代管，
-拥有 `env-automation`/`owner-admin` 的来宾 token 可管理自己的认证。字段与
+模型/思考模式由 bootstrap 写入客户机 `~/.codex`。管理员可在 Codex 认证页切换账号代管；
+PolarStar 管理面上的 guest 密码会话和拥有 `env-automation`/`owner-admin` 的 guest token
+可管理自己的认证（节点 listener 仍只允许管理员/`secret` scope token 管理）。字段与
 `catalog auth` 命令见 [Dashboard 指南](docs/dashboard.zh-CN.md#资源目录) 和
 [CLI 指南](docs/cli.md)。
 

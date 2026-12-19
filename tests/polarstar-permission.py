@@ -5,7 +5,8 @@ Runs against a running PolarStar manager and exercises the permission model
 through the same HTTP API the dashboard and starctl use:
 
   admin       administrator session and admin-scope token surface
-  guest       password guest session: readable views, denied writes and admin APIs
+  guest       password guest session: readable views, own token and Codex auth
+              self-service, denied other writes and admin APIs
   groups      token permission groups: expansion, scope validation, per-account
               Codex auth rules and gates
   owner       resource ownership: owner/public visibility, transfer and write rules
@@ -58,12 +59,14 @@ Admin-owned tokens without the admin scope stay 403; the legacy
 /api/user/{name}/token* routes stay admin-only.
 
 The Codex/DeepSeek/codex-lb agent credentials are stored per owner account (no
-admin fallback): a fresh guest has an empty record; guest tokens with env:rw or
-catalog:rw may read/write/clear/export/download their own record, cluster:r and
-catalog:r tokens read own status only, admin identities (admin session, or
-admin-owned token with the admin scope) may target another owner with
-?user=<owner>, a guest may never target another account, and password guest
-sessions are refused with 403. The suite's cross-account checks only touch the
+admin fallback): a fresh guest has an empty record; on the PolarStar manager a
+guest password session and a guest token with env:rw or catalog:rw may
+read/write/clear/export/download their own record, cluster:r and catalog:r
+tokens read own status only, admin identities (admin session, or admin-owned
+token with the admin scope) may target another owner with ?user=<owner>, and a
+guest may never target another account. The node listener keeps Codex auth
+management to administrators and scoped tokens (guest password sessions are
+covered by the Go tests). The suite's cross-account checks only touch the
 temporary guest users' records and verify admin's own status is unchanged.
 The known-gap reporting machinery remains for future documented gaps
 (known_gap="..." marks a check as KNOWN-FAIL; POLARSTAR_STRICT=1 counts them).
@@ -437,9 +440,21 @@ class Suite:
         for desc, path in [
             ("users", "/api/user"),
             ("audit", "/api/audit"),
-            ("catalog auth status", "/api/v1/catalog/auth"),
         ]:
             self.check(G, "guest session cannot read %s" % desc, "GET", path, bob_sess, 403)
+
+        # Manager guest password sessions self-manage their own Codex auth.
+        self.check(G, "guest session reads its own empty Codex auth", "GET",
+                   "/api/v1/catalog/auth", bob_sess, 200,
+                   predicate=lambda r: (
+                       not any(((r.json or {}).get(k) or {}).get("configured")
+                               for k in ("codex", "deepseek", "codexLb")),
+                       "active=%s configured=%s" % (
+                           (r.json or {}).get("active"),
+                           {k: ((r.json or {}).get(k) or {}).get("configured")
+                            for k in ("codex", "deepseek", "codexLb")})))
+        self.check(G, "guest session cannot read the admin's Codex auth", "GET",
+                   "/api/v1/catalog/auth?user=admin", bob_sess, 403, sensitive=True)
 
         # Guest self-service tokens: a password guest may list/create/revoke
         # only tokens owned by its own account; it can never target another
@@ -1088,18 +1103,35 @@ class Suite:
         self.check(P, "admin-owned cluster-read cannot write bob's Codex auth via ?user=", "PUT",
                    dz + bob_q, "admin_cr", 403, body={"apiKey": fake_key}, sensitive=True)
 
-        # Password guest sessions are denied every Codex auth endpoint.
-        for desc, method, path, body in (
-                ("read its status", "GET", "/api/v1/catalog/auth", None),
-                ("read its status via ?user=", "GET", "/api/v1/catalog/auth" + bob_q, None),
-                ("write its deepseek key", "PUT", dz, {"apiKey": fake_key}),
-                ("clear its deepseek key", "DELETE", dz, None),
-                ("export its Codex auth", "GET", "/api/v1/catalog/auth/export", None),
-                ("download its Codex auth bundle", "GET", dz + "/download", None)):
-            self.check(P, "password guest session cannot %s" % desc, method, path, "bob_sess", 403,
-                       body=body, sensitive=True)
-        self.check(P, "carol password guest session cannot read her Codex auth status", "GET",
-                   "/api/v1/catalog/auth", "carol_sess", 403)
+        # Password guest sessions self-manage their own Codex auth on the
+        # manager (the node listener keeps them denied), but can never target
+        # another account and never receive the admin's record as a fallback.
+        pw_key = "sk-pp-" + secrets.token_hex(8)
+        self.check(P, "password guest session reads its own Codex auth status", "GET",
+                   "/api/v1/catalog/auth", "bob_sess", 200, sensitive=True)
+        self.check(P, "password guest session writes its own deepseek key", "PUT", dz,
+                   "bob_sess", 200,
+                   body={"apiKey": pw_key, "baseUrl": "https://guest-pw.example/v1"},
+                   sensitive=True)
+        self.check(P, "password guest session sees its own deepseek key configured", "GET",
+                   "/api/v1/catalog/auth", "bob_sess", 200,
+                   predicate=configured("deepseek", True), sensitive=True)
+        self.check(P, "password guest session exports its own snapshot", "GET",
+                   "/api/v1/catalog/auth/export", "bob_sess", 200,
+                   predicate=own_export(pw_key), sensitive=True)
+        self.check(P, "password guest session downloads its own deepseek bundle", "GET",
+                   dz + "/download", "bob_sess", 200,
+                   predicate=auth_zip("lightstar-codex-auth-deepseek.zip"), sensitive=True)
+        for target, target_q in (("admin", admin_q), ("carol", carol_q)):
+            self.check(P, "password guest session cannot read %s's Codex auth" % target, "GET",
+                       "/api/v1/catalog/auth" + target_q, "bob_sess", 403, sensitive=True)
+            self.check(P, "password guest session cannot write %s's Codex auth" % target, "PUT",
+                       dz + target_q, "bob_sess", 403, body={"apiKey": pw_key}, sensitive=True)
+        self.check(P, "password guest session clears its own deepseek key", "DELETE", dz,
+                   "bob_sess", 200, predicate=configured("deepseek", False))
+        self.check(P, "carol password guest session reads her own empty Codex auth", "GET",
+                   "/api/v1/catalog/auth", "carol_sess", 200,
+                   predicate=nothing_configured)
 
         # The denied guest attempts left carol's record empty and admin's own
         # record untouched.

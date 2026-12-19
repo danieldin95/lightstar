@@ -39,7 +39,7 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 3. `cluster:r`、`cluster:rw`、`catalog:r` 和 `env:rw` 只用于 manager，`node:*` 只用于节点联邦。
 4. **legacy `/api/*` 的 token 授权已统一（2026-12-18）**：token 不再继承 owner 的 admin 角色放行 legacy，而是按统一 scope 映射判定（见 §4.2/§4.7/§10.1）；manager `/api/user*` 对 token 要求 admin 角色 + `admin` scope；
 5. 当前跨节点代理还没有端到端身份断言，节点侧看到的是 service token，而不是真实操作者；
-6. manager 的 Codex/DeepSeek/codex-lb 认证**按账号隔离（2026-12-19）**：admin 和每个 guest 各有自己的三提供方记录；每个账号默认管理自己的记录，管理员身份可用 `?user=<账号>` 代管其他账号。guest 具有 `env:rw`（环境自动化）或 `catalog:rw`（所属资源 · 读写）即可保存/清除/测试/下载自己的认证；只读 scope 只能读取自己的状态；密码 guest 会话仍被拒绝。环境创建与重新引导使用环境 owner 自己的认证；owner 未配置时不注入、不回退到管理员或节点 catalog。旧单账号 `catalog.json` 加载为 admin 的记录；
+6. manager 的 Codex/DeepSeek/codex-lb 认证**按账号隔离（2026-12-19）**：admin 和每个 guest 各有自己的三提供方记录；每个账号默认管理自己的记录，管理员身份可用 `?user=<账号>` 代管其他账号。manager 上 guest 密码会话与具有 `env:rw`（环境自动化）或 `catalog:rw`（所属资源 · 读写）的 guest token 都可保存/清除/测试/下载自己的认证；只读 scope 只能读取自己的状态；节点 listener 的密码 guest 会话仍被拒绝。环境创建与重新引导使用环境 owner 自己的认证；owner 未配置时不注入、不回退到管理员或节点 catalog。旧单账号 `catalog.json` 加载为 admin 的记录；
 7. **PolarStar 管理面 guest-owned token 的权限上限（2026-12-19）**：管理面 guest 账号名下的 token 只能拥有 `env-automation`（`catalog:r`、`env:rw`）、`owner-admin`（`catalog:rw`、`image:rw`、`guest:rw`、`network:rw`）和 `cluster-read`（`cluster:r`）这三组及其细粒度子集；`cluster:rw` 与 `admin` scope 只允许 admin 账号名下的 token。两个签发入口对 guest owner 返回 422，已存在的违规 guest token 在认证时被拒绝，Dashboard 在所属账号为 guest 时隐藏 **Cluster · read/write** 组。节点 listener 上 guest 名下的节点侧 scope（`instance:*`、`template:*`、`secret:*`、`node:*`）不受这三组限制，但 guest token 两端都不得携带 `admin` scope。
 
 ## 1. 控制面边界
@@ -184,12 +184,12 @@ PolarStar 管理面的 `/api/v1/token` 允许 **guest 账号**（密码会话或
 manager 的 `/api/v1/catalog/auth*` 按账号保存 Codex/DeepSeek/codex-lb 认证（`catalog.json` 为 `{"version":2,"owners":{<账号>:<记录>}}`；旧单账号格式加载为 admin 的记录）。环境使用其 owner 账号的记录；每个账号有自己的默认提供方（`active`）：
 
 - **目标账号**：所有 endpoint 默认操作调用者自己的记录；`?user=<账号>` 选择其他账号，只有管理员身份（管理员会话，或 admin 角色 + `admin` scope 的 token）可用，且目标账号必须存在（否则 422 `unknown_user`）。guest 不能读取、写入、清除、导出或下载其他账号（含 admin）的认证。
-- **读取状态**（`GET /api/v1/catalog/auth`）：自己的记录允许 `catalog:r/rw`、`cluster:r/rw`、`secret:r/rw`、`env:rw` 或 admin scope；管理员会话通过。读取其他账号需要管理员身份。密码 guest 会话仍返回 403。
-- **写入/清除/默认切换/后端测试/`/export`/`/download`**：操作自己的记录需要 `env:rw`（环境自动化）、`catalog:rw`（所属资源 · 读写）、节点上的 `secret:rw`，或 admin scope/管理员会话；操作其他账号需要管理员身份。admin-owned 但缺写 scope 的 `cluster:r` token 只能读自己的状态；admin-owned `catalog:rw`/`env:rw` token 可以管理自己的记录但不能选择其他账号。
+- **读取状态**（`GET /api/v1/catalog/auth`）：自己的记录允许 `catalog:r/rw`、`cluster:r/rw`、`secret:r/rw`、`env:rw` 或 admin scope；管理员会话通过；manager 上的 guest 密码会话也可读取自己的记录（不能选择其他账号）。节点 listener 的密码 guest 会话仍返回 403。读取其他账号需要管理员身份。
+- **写入/清除/默认切换/后端测试/`/export`/`/download`**：manager 上的 guest 密码会话可操作自己的记录；guest token 操作自己的记录需要 `env:rw`（环境自动化）、`catalog:rw`（所属资源 · 读写）、节点上的 `secret:rw`，或 admin scope/管理员会话（节点上的密码 guest 仍不允许）；操作其他账号需要管理员身份。admin-owned 但缺写 scope 的 `cluster:r` token 只能读自己的状态；admin-owned `catalog:rw`/`env:rw` token 可以管理自己的记录但不能选择其他账号。
 - **环境注入**：PolarStar 创建集群环境与代理 rerun 时传递 owner 的快照（即使为空也显式传递，节点不回到自己的 catalog 或 admin 的记录）；owner 快照读取失败时创建/代理 rerun 直接失败（`catalog_auth`），不会继续转发或回退。节点本地环境创建与 rerun 读取节点 catalog 中 `environment.Owner` 的记录。owner 未配置时不会注入 Codex 认证（并清理本功能写入的托管文件）。删除账号会同时删除其认证记录。
-- **Dashboard**：管理员可在 Codex 认证页通过所属账号选择器查看/保存/清除/测试/下载任意账号的认证；拥有 `env:rw` 或 `catalog:rw` 的 guest token 管理自己的认证但没有该选择器；`cluster:r`/`catalog:r` 等只读 token 只显示自己的状态摘要；密码 guest 不显示该页签。节点 listener 默认操作调用者自己的账号，管理员身份同样可以用 `?user=` 指定其他账号（节点 UI 没有账号选择器）。
+- **Dashboard**：管理员可在 Codex 认证页通过所属账号选择器查看/保存/清除/测试/下载任意账号的认证；manager 上的 guest 密码会话和拥有 `env:rw` 或 `catalog:rw` 的 guest token 管理自己的认证但没有该选择器；`cluster:r`/`catalog:r` 等只读 token 只显示自己的状态摘要。节点 listener 默认操作调用者自己的账号，管理员身份同样可以用 `?user=` 指定其他账号（节点 UI 没有账号选择器），但密码 guest 会话在节点上仍无权管理 Codex 认证。
 - **升级与回滚**：旧单账号 `catalog.json` 加载为 admin 的记录。升级前依赖全局认证的 guest 属主环境，在 guest 配置自己的认证前不会获得 Codex 认证（可让 guest 配置认证或把环境改为 admin 属主）。v2 格式旧版二进制不可读，回滚旧镜像前必须同时恢复升级备份中的 `catalog.json`（会丢失升级后新增的按账号认证），否则旧版会在下次写入时覆盖按账号记录。
-- **后端探测**：`*/test` 允许请求任意绝对 http(s) 地址（含内网/回环），现在具备自身写权限的 guest token 也能探测自己的后端；该操作不保存配置，错误详情最多 500 字符。
+- **后端探测**：`*/test` 允许请求任意绝对 http(s) 地址（含内网/回环），manager 上的 guest 密码会话和具备自身写权限的 guest token 也能探测自己的后端；该操作不保存配置，错误详情最多 500 字符。
 
 ### 3.4 node-service 的当前范围
 
@@ -572,7 +572,7 @@ manager listener 注册的是 `Manager: true` 版本（读管理面自己的记�
 - 矩阵中的 `cluster:rw` 与 `admin` 行只适用于 **admin 账号名下** 的 token；guest 账号名下只能有 `cluster:r`、`catalog:r/rw`、`env:rw`、`image:r/rw`、`guest:rw`、`network:rw`（即 `cluster-read`、`env-automation`、`owner-admin` 及其子集）。guest-owned `cluster:rw`/`admin` token 签发返回 422，存量 token 认证失败；UI 新建 token 选择 guest 所属账号时隐藏 **Cluster · read/write**。
 - manager 的 cluster token 只能访问 manager API；
 - manager 的 `/api/user*` 允许管理员会话以及 **admin owner 角色 + admin scope** 的令牌；仅有资源权限或 admin-owned 但缺 `admin` scope 的令牌返回 403。`/api/v1/token` 对 guest 另有自助例外（§3.3.1）；节点 listener 不开放。`/api/audit*` 保留“管理员角色 + 集群读取”例外（admin-owned `cluster:r` token 可只读）。
-- manager guest 会话是**只读观察者**：可以登入 PolarStar 看统一视图，并能对自己的客户机使用 console/SSH（见下条）；不能写、不能管理用户或其他账号的 token、不能用节点通用代理，但可以在侧栏 **访问令牌** 页管理自己账号的 token（§3.3.1）；guest 和 environment 的列表/详情按 `owner == PolarStar 用户名` 过滤；节点、网络、存储、模板、镜像等资源按 `owner == 用户名` 或 public 过滤（因此默认 admin-owned 私有节点对 guest 不可见）。完整多租户隔离仍需后续的授权快照/身份断言。
+- manager guest 会话是**只读观察者**：可以登入 PolarStar 看统一视图，并能对自己的客户机使用 console/SSH（见下条）；不能写、不能管理用户或其他账号的 token、不能用节点通用代理，但可以在侧栏 **访问令牌** 页管理自己账号的 token（§3.3.1），并在 Codex 认证页管理自己的认证（§3.3.2）；guest 和 environment 的列表/详情按 `owner == PolarStar 用户名` 过滤；节点、网络、存储、模板、镜像等资源按 `owner == 用户名` 或 public 过滤（因此默认 admin-owned 私有节点对 guest 不可见）。完整多租户隔离仍需后续的授权快照/身份断言。
 - manager 审计 `/api/audit*` 要求管理员身份，使用令牌时还须具备集群读取权限（见 §5.7）。
 
 ## 7. 双层授权与代理模型

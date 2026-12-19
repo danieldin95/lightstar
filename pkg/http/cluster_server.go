@@ -37,7 +37,7 @@ func (h *Server) LoadClusterRouter() {
 	api.Cluster{}.Router(router)
 	// The manager's own catalog holds cluster-wide Codex/DeepSeek agent
 	// credentials; cluster environment creation forwards them to each node.
-	api.CatalogAuth{}.Router(router)
+	api.CatalogAuth{Manager: true}.Router(router)
 	// The manager owns its own user/token store; expose the same admin-facing
 	// user and token surfaces as the node dashboard so PolarStar can manage its
 	// own accounts and mint manager tokens on 10011.

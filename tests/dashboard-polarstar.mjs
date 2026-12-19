@@ -4417,13 +4417,50 @@ try {
     await waitFor("$('#catalog-detail-modal').hasClass('show') === false");
     console.log("PASS guest catalog remains a read-only aggregate with detail");
 
-    // Codex auth stays writer-only: a guest gets no auth tab at all, so no
-    // config download control can appear anywhere in the guest shell.
-    await check("guest catalog has no Codex auth tab or download controls", `
-        $('#catalog-tabs [data-tab=auth]').length === 0 &&
-        $('#catalog-auth-panel [data-auth-download]').length === 0 &&
-        $('#catalog-auth-panel [data-auth-card]').length === 0 &&
-        $('#catalog-body [data-auth-download]').length === 0`);
+    // A guest password session manages only its own Codex auth on the manager:
+    // the auth tab appears without an owner selector and the guest's saved
+    // DeepSeek record is visible.
+    await evaluate("$('#catalog-tabs [data-tab=auth]').click()");
+    await waitFor("!$('#catalog-auth-panel').hasClass('d-none') && " +
+        "$('#catalog-auth-panel [data-auth-card]').length === 3 && " +
+        "$('#catalog-auth-panel [data-auth-current-owner]').attr('data-auth-current-owner') === 'guest' && " +
+        "$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured'");
+    await check("guest password session manages its own Codex auth without an owner selector", `
+        $('#catalog-auth-panel [data-auth-card]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-owner]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-save]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-clear]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-test]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('href') ===
+            '/api/v1/catalog/auth/deepseek/download?user=guest' &&
+        $('#catalog-auth-panel [data-auth-base-url=deepseek]').val() === 'https://guest.example/v1' &&
+        $('#catalog-auth-panel').text().indexOf('Read-only identity cannot change credentials') < 0`);
+    await evaluate("$('#catalog-auth-panel [data-auth-key=deepseek]').val('sk-ds-guest-pw'); " +
+        "$('#catalog-auth-panel [data-auth-base-url=deepseek]').val('https://guest-pw.example/v1'); " +
+        "$('#catalog-auth-panel [data-auth-model=deepseek]').val('deepseek-v4-pro'); " +
+        "$('#catalog-auth-panel [data-auth-reasoning=deepseek]').val('max')");
+    await click("#catalog-auth-panel [data-auth-save=\"deepseek\"]");
+    await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+        item.path === "/api/v1/catalog/auth/deepseek?user=guest" &&
+        item.body.includes('"apiKey":"sk-ds-guest-pw"') &&
+        item.body.includes('"baseUrl":"https://guest-pw.example/v1"')), "guest password DeepSeek save");
+    await waitFor("$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true && " +
+        "$('#catalog-auth-panel [data-auth-key=deepseek]').val() === ''");
+    await click("#catalog-auth-panel [data-auth-test=\"deepseek\"]");
+    await waitRequests((items) => items.some((item) => item.method === "POST" &&
+        item.path === "/api/v1/catalog/auth/deepseek/test?user=guest"), "guest password DeepSeek test");
+    await waitFor("$('#catalog-auth-panel [data-auth-test-result=deepseek]').hasClass('alert-success') && " +
+        "$('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('deepseek-v4-pro')");
+    await click('#catalog-auth-panel [data-auth-download="deepseek"]');
+    await waitRequests((items) => items.some((item) => item.method === "GET" &&
+        item.path === "/api/v1/catalog/auth/deepseek/download?user=guest"), "guest password DeepSeek download");
+    await check("guest password session saves, tests and downloads its own Codex auth", `
+        $('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').hasClass('disabled') === false &&
+        $('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('deepseek-v4-pro')`);
+    console.log("PASS guest password session manages its own Codex auth");
 
     // A hand-typed #/users is not a valid page for a guest shell: the router
     // falls back to the default dashboard instead of instantiating the users
