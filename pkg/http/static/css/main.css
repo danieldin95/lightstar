@@ -1940,6 +1940,66 @@ select {
     color: #9fd0ff;
 }
 
+/* Environment details present label/value facts as multi-column cards in the
+   same visual language as the overview metric tiles (instead of a plain
+   definition list). Page and node-local dialog share this treatment. */
+#environment-detail .res-facts,
+#environment-detail-body .res-facts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .6rem;
+    margin: 0;
+}
+
+#environment-detail .res-facts .res-fact,
+#environment-detail-body .res-facts .res-fact {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: .15rem;
+    min-width: 0;
+    padding: .5rem .6rem;
+    border-radius: 8px;
+    background: rgba(156, 156, 156, .06);
+}
+
+#environment-detail .res-facts .res-fact.res-fact-wide,
+#environment-detail-body .res-facts .res-fact.res-fact-wide {
+    grid-column: 1 / -1;
+}
+
+#environment-detail .res-facts .res-fact dt,
+#environment-detail-body .res-facts .res-fact dt {
+    flex: none;
+    width: auto;
+    font-size: .66rem;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: #8a8a8a;
+}
+
+#environment-detail .res-facts .res-fact dd,
+#environment-detail-body .res-facts .res-fact dd {
+    font-size: .86rem;
+    font-weight: 500;
+    color: #f0f0f0;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 1200px) {
+    #environment-detail .res-facts,
+    #environment-detail-body .res-facts {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 767.98px) {
+    #environment-detail .res-facts,
+    #environment-detail-body .res-facts {
+        grid-template-columns: 1fr;
+    }
+}
+
 /* Below the desktop split the overview column is too narrow for two tiles. */
 @media (max-width: 992px) {
     .res-metrics {

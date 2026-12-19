@@ -740,8 +740,9 @@ pairs, the definition block is centered in the modal with labels right-aligned
 and values left-aligned; catalog resource/task details use the same centered
 `detail-kv-only` treatment for their label/value facts (their instance tables,
 action bars and lists keep their normal full-width layout). **Environment
-details** instead organizes its label/value facts as overview-style `.res-facts`
-rows, full width and aligned with the **Instances** table below. The node, catalog
+details** instead renders its label/value facts as a multi-column grid of
+`.res-fact` cards (the long post-create command spans the grid as
+`.res-fact-wide`), aligned with the **Instances** table below. The node, catalog
 and environment detail dialogs keep the same fixed width at the `modal-lg` cap
 (800px, shrinking to 94vw on narrow viewports), and the node/catalog label/value
 blocks have a fixed `min(720px, 100%)` width, so switching nodes, resource types

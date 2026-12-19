@@ -2187,8 +2187,9 @@ try {
         $('#env-body .res-overview .res-facts').length >= 1 &&
         getComputedStyle(document.querySelector('#environment-detail .card-body')).maxHeight === 'none' &&
         getComputedStyle(document.querySelector('#environment-detail .card-body')).overflow === 'visible' &&
-        getComputedStyle(document.querySelector('#env-body .res-facts')).display === 'flex' &&
-        getComputedStyle(document.querySelector('#env-body .res-facts')).flexDirection === 'column' &&
+        getComputedStyle(document.querySelector('#env-body .res-facts')).display === 'grid' &&
+        getComputedStyle(document.querySelector('#env-body .res-facts')).gridTemplateColumns.split(' ').length >= 2 &&
+        getComputedStyle(document.querySelector('#env-body .res-facts .res-fact')).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
         $('#env-body .res-fact').length >= 9 &&
         $('#env-body').text().includes('/srv/app') &&
         $('#env-body h3').map((i, el) => $(el).text()).get().includes('Instances') &&
@@ -2225,6 +2226,7 @@ try {
     await click("#table-body .js-environment-detail");
     await waitFor("$('#environment-detail-modal').hasClass('show')");
     await check("node-local environment details show the selected row without delete", `
+        getComputedStyle(document.querySelector('#environment-detail-body .res-facts')).display === 'grid' &&
         $('#environment-detail-body').text().includes('git@github.com:acme/repo.git') &&
         $('#environment-detail-body a').length === 0 &&
         $('#environment-detail-modal [data-detail-action=delete]').length === 0`);

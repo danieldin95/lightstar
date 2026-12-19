@@ -943,7 +943,7 @@ export class Environments extends EnvironmentPage {
                                 </div>
                                 {{/if}}
                                 {{if postCreate}}
-                                <div class="res-fact">
+                                <div class="res-fact res-fact-wide">
                                     <dt>{{'post create command' | i}}</dt>
                                     <dd><pre class="res-code small mb-0">{{postCreate}}</pre></dd>
                                 </div>
@@ -2309,13 +2309,13 @@ export class EnvironmentDetail extends EnvironmentPage {
                 <div class="res-fact"><dt>{{'git ref' | i}}</dt><dd>{{projectRef !== '' ? projectRef : '—'}}</dd></div>
                 <div class="res-fact"><dt>{{'guest path' | i}}</dt><dd>{{projectPath !== '' ? projectPath : '—'}}</dd></div>
                 <div class="res-fact"><dt>{{'deploy key' | i}}</dt><dd>{{secretRef !== '' ? secretRef : '—'}}</dd></div>
+                {{if postCreate}}
+                <div class="res-fact res-fact-wide">
+                    <dt>{{'post create command' | i}}</dt>
+                    <dd><pre class="res-code small mb-0">{{postCreate}}</pre></dd>
+                </div>
+                {{/if}}
             </dl>
-            {{if postCreate}}
-            <div class="mt-2">
-                <span class="res-metric-label">{{'post create command' | i}}</span>
-                <pre class="res-code small mt-1 mb-0">{{postCreate}}</pre>
-            </div>
-            {{/if}}
             {{if autoURL}}
             <h3 class="h6 text-uppercase text-muted mt-4 mb-2">{{'automation repository' | i}}</h3>
             <dl class="res-facts">
