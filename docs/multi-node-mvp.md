@@ -1745,3 +1745,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 实现：guest/network/datastore/environment 详情页标题行增加 `.page-head-node` 节点徽标（rack 图标 + 节点名），与标题同行；移除操作栏下方单独 `Node node-...` 行（environment facts 仍保留 Node 字段）；datastore 副标题只留类型，environment 副标题只留 owner；浏览器标签页标题继续带 `name · node`。
 - 验证：浏览器 `dashboard-polarstar.mjs` **365 PASS**（徽标文本、无额外 node 行、副标题、document.title）；无 API 变更，T17 live 385 PASS / 0 FAIL / 1 SKIP 继续适用；报告 `docs/report/polar-node-title-badge-254-20261219-095002/`。
 - 部署/回滚：254/250 镜像 `20261219-095002`，`ROLLBACK.txt` 回 T18 `20261219-094340`；两机 healthy，health `a5f28c4d`；tokens 保持 `cc`/`tt`/既有 `k8s-env-setup`。
+
+### 11.144 2026-12-19 Guest 低频操作归入 More 菜单（T20）
+
+- 需求：「polar 的 guest 的不常用的 action 需要归类放在一起，避免铺开太多」。
+- 提交：`cd2aa8e5`（`Group less-frequent guest VM actions behind More`）；镜像 `lightstar:2.1.0-polarstar-20261219-100812`（image id `a2b53d49f68c14dc24460680ffcf405725016d30640b03b50d4f669f7860141f`）。
+- 实现：guest 详情内联主操作保留 Power on/Shutdown/Reset/Console/SSH access；More 下拉收纳 Set owner、Export image、Diagnostics、Force off、Delete。权限/状态不变：guest 密码会话仍看到全部动作（自己按状态启用、他人禁用但可在 More 中查看），environment-only 仅在 More 显示 Force off/Delete；新增 i18n `more actions` 与下拉样式。
+- 验证：提交树浏览器 `dashboard-polarstar.mjs` **366 PASS**（含 More 分组/打开/关闭与按钮计数断言）；无 API 变更，T17 live 385 PASS / 0 FAIL / 1 SKIP 继续适用；四份静态文件容器内 sha256 一致；报告 `docs/report/polar-guest-more-254-20261219-100812/`。
+- 部署/回滚：254/250 镜像 `20261219-100812`，`ROLLBACK.txt` 回 T19 `20261219-095002`；两机 healthy，health `cd2aa8e5`；tokens 保持 `cc`/`tt`/既有 `k8s-env-setup`。
