@@ -1541,7 +1541,7 @@ export class Cluster extends Container {
                         <button type="button" class="close" data-dismiss="modal"
                                 aria-label="{{'close' | i}}"><span aria-hidden="true">&times;</span></button>
                     </div>
-                    <div class="modal-body" id="node-detail-body"></div>
+                    <div class="modal-body detail-kv-only" id="node-detail-body"></div>
                     <div class="modal-footer">
                         <button id="node-detail-refresh" type="button" class="btn btn-outline-dark btn-sm">
                             <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}

@@ -1374,6 +1374,11 @@ try {
         "$('#node-detail-body').text().includes('site=lab')");
     await check("node detail uses the env-detail layout with metadata, labels and facts", `
         $('#node-detail-title').text().trim() === 'Node details' &&
+        $('#node-detail-body').hasClass('detail-kv-only') &&
+        getComputedStyle(document.querySelector('#node-detail-body dl')).display === 'grid' &&
+        getComputedStyle(document.querySelector('#node-detail-body dl')).justifyContent === 'center' &&
+        getComputedStyle(document.querySelector('#node-detail-body dt')).textAlign === 'right' &&
+        getComputedStyle(document.querySelector('#node-detail-body dd')).textAlign === 'left' &&
         $('#node-detail-body > dl.row.mb-0').length === 1 &&
         $('#node-detail-body dt.col-sm-4').length >= 15 &&
         $('#node-detail-body dd.col-sm-8').length === $('#node-detail-body dt.col-sm-4').length &&
@@ -4361,6 +4366,7 @@ try {
         "$('#node-detail-body').text().includes('site=lab')");
     await check("guest can open env-style node detail with labels and facts", `
         $('#node-detail-title').text().trim() === 'Node details' &&
+        $('#node-detail-body').hasClass('detail-kv-only') &&
         $('#node-detail-body > dl.row.mb-0').length === 1 &&
         $('#node-detail-body').text().includes('node-a') &&
         $('#node-detail-body').text().includes('site=lab') &&

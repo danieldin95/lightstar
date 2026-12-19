@@ -262,6 +262,37 @@
             align-items: center;
             gap: 5px;
         }
+        /* Label/value-only detail dialogs (Node details, memberless Environment
+           details) center the whole definition block: labels right-aligned and
+           values left-aligned, instead of stretching a four/eight-column row
+           across the modal. */
+        .detail-kv-only dl.row {
+            display: grid;
+            grid-template-columns: max-content minmax(0, 1fr);
+            justify-content: center;
+            row-gap: .35rem;
+            column-gap: 1.25rem;
+            width: fit-content;
+            max-width: 100%;
+            margin-left: auto;
+            margin-right: auto;
+        }
+        .detail-kv-only dl.row > dt,
+        .detail-kv-only dl.row > dd {
+            width: auto;
+            max-width: none;
+            flex: none;
+            padding: 0;
+            margin: 0;
+        }
+        .detail-kv-only dl.row > dt {
+            text-align: right;
+            font-weight: 600;
+        }
+        .detail-kv-only dl.row > dd {
+            text-align: left;
+            overflow-wrap: anywhere;
+        }
         /* Read-only session marker: guests and cluster:r tokens browse the
            same views without any write entry. The chip is inserted by
            polarstar.js when Permission.canWriteCluster() is false. */

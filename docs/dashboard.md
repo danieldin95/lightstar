@@ -725,7 +725,11 @@ last seen), labels, capabilities, and the facts snapshot (architecture/model,
 cores/threads and utilisation, memory, instances/allocation and datastore
 capacity). The dialog uses the same detail-dialog style as **Environment
 details** (one `dt`/`dd` definition list, a state badge and a **Refresh** /
-**Close** footer). The service-token metadata is not part of this dialog.
+**Close** footer). Because the dialog is entirely label/value pairs, the
+definition block is centered in the modal with labels right-aligned and values
+left-aligned; memberless environment details use the same centered
+`detail-kv-only` treatment. The service-token metadata is not part of this
+dialog.
 
 | Column | Content |
 | --- | --- |
