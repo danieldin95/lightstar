@@ -1737,3 +1737,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 实现：导航底部（版本/退出登录上方）新增当前登录身份块：首字母头像（admin 蓝色/guest 琥珀色）、用户名、翻译后的 Administrator/Guest 角色；完整 “Signed in as” 身份放在悬停/aria-label；折叠导航保留头像。`polarstar.js` 从 `<hyper>` 填充，服务端 username/type 作为首屏回退。
 - 验证：浏览器 `dashboard-polarstar.mjs` **365 PASS**（admin/guest 身份块断言）；`polarstar.html`/`polarstar.js` 容器内 sha256 一致；无 API 变更，T17 live 385 PASS / 0 FAIL / 1 SKIP 继续适用；报告 `docs/report/polar-sidebar-user-254-20261219-094340/`。
 - 部署/回滚：254/250 镜像 `20261219-094340`，`ROLLBACK.txt` 回 T17 `20261219-092829`；两机 healthy，health `e4eafd20`；tokens 保持 `cc`/`tt`/既有 `k8s-env-setup`。
+
+### 11.143 2026-12-19 详情页 node 信息移到标题旁（T19）
+
+- 需求：截图显示 guest 详情 node 仍单独显示在操作栏下方，「显示的位置不对」。
+- 提交：`a5f28c4d`（`Move detail node info into the page title`）；镜像 `lightstar:2.1.0-polarstar-20261219-095002`（image id `513ea6870c786d9b6704b6e7217ee937b63a735824492c11fc2c3307469d5958`）。
+- 实现：guest/network/datastore/environment 详情页标题行增加 `.page-head-node` 节点徽标（rack 图标 + 节点名），与标题同行；移除操作栏下方单独 `Node node-...` 行（environment facts 仍保留 Node 字段）；datastore 副标题只留类型，environment 副标题只留 owner；浏览器标签页标题继续带 `name · node`。
+- 验证：浏览器 `dashboard-polarstar.mjs` **365 PASS**（徽标文本、无额外 node 行、副标题、document.title）；无 API 变更，T17 live 385 PASS / 0 FAIL / 1 SKIP 继续适用；报告 `docs/report/polar-node-title-badge-254-20261219-095002/`。
+- 部署/回滚：254/250 镜像 `20261219-095002`，`ROLLBACK.txt` 回 T18 `20261219-094340`；两机 healthy，health `a5f28c4d`；tokens 保持 `cc`/`tt`/既有 `k8s-env-setup`。
