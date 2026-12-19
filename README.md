@@ -211,7 +211,7 @@ Dashboard。
 | 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试（进程内缓存）与等待 SSH | `starctl guest ...`、`/api/v1/instance` |
 | SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发（默认监听 `0.0.0.0`，可用 `--bind` 收窄）与 WebSSH | `starctl guest ssh`、`starctl guest portmap`、`/api/v1/instance/{id}/ssh` |
 | 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `starctl environment ...`、`/api/v1/environment` |
-| Agent 认证 | 同时保存 Codex API Key/auth.json、DeepSeek 与 codex-lb 凭据；引导使用所选默认项及其模型/思考模式；可下载各提供方的 `~/.codex` 配置包 | PolarStar **资源目录 → Codex 认证**、`starctl catalog auth ...`、`/api/v1/catalog/auth` |
+| Agent 认证 | **按账号**分别保存 Codex API Key/auth.json、DeepSeek 与 codex-lb 凭据；环境使用其 owner 的认证（未配置时不注入、不回退）；引导使用该账号所选默认项及其模型/思考模式；管理员可切换账号，可下载所选账号各提供方的 `~/.codex` 配置包 | PolarStar **资源目录 → Codex 认证**、`starctl catalog auth ...`、`/api/v1/catalog/auth` |
 | 集群网络 | 管理面 VXLAN 网络：按节点维护段，模板可选择网络，环境成员静态分配 IP | PolarStar **网络**、`/api/v1/cluster/networks` |
 | 环境诊断 | 环境侧 `errorClass`、阶段、退出码与 `suggestedAction`，不输出业务结论 | `starctl guest diagnostics`、`/api/v1/instance/{id}/diagnostics`、`/api/v1/environment/{name}/diagnostics` |
 | 日志索引 | 串口与引导日志的 sha256、大小、首次出现时间，供只读事实消费方同步 | `starctl guest logs` / `guest log`、`/api/v1/instance/{id}/logs` |
@@ -219,8 +219,11 @@ Dashboard。
 | 配置漂移 | 持久化定义与运行态 domain 的结构化 diff（磁盘、网卡、通道、串口） | `starctl guest diff`、`/api/v1/instance/{id}/diff` |
 | 任务与事件 | 批量与异步创建的持久化后台任务，以及带可续传 id 的 SSE 事件流 | `starctl task ...`、`/api/v1/task`、`/api/v1/events` |
 
-管理面 catalog 还保存 Codex、DeepSeek 与 codex-lb 的 Agent 认证。三者可以同时保存；
-Dashboard 选择的默认项及其模型/思考模式由 bootstrap 写入客户机 `~/.codex`。字段与
+管理面 catalog 还**按账号**保存 Codex、DeepSeek 与 codex-lb 的 Agent 认证：管理员和每个
+来宾各有自己的记录，环境使用其 owner 的认证，未配置的 owner 不会获得认证（不回退到
+admin 或节点 catalog）。每个账号的三种认证可以同时保存；Dashboard 选择的默认项及其
+模型/思考模式由 bootstrap 写入客户机 `~/.codex`。管理员可在 Codex 认证页切换账号代管，
+拥有 `env-automation`/`owner-admin` 的来宾 token 可管理自己的认证。字段与
 `catalog auth` 命令见 [Dashboard 指南](docs/dashboard.zh-CN.md#资源目录) 和
 [CLI 指南](docs/cli.md)。
 
@@ -263,7 +266,7 @@ Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 
 最后三个预设仅在 PolarStar 管理面（`10011` 端口）提供。跑环境自动化时只勾选
 **环境自动化**，即可读取目录、管理令牌所属账号的托管环境并查看相关任务。
-该组不授予节点代理或集群级权限。PolarStar 管理面上 guest 所属账号的 token 只能拥有
+该组不授予节点代理或集群级权限，但可管理令牌所属账号自己的 Codex 认证。PolarStar 管理面上 guest 所属账号的 token 只能拥有
 **集群 · 只读**、**环境自动化**、**所属资源 · 读写** 三组及其细粒度子集；
 `cluster-write`（`cluster:rw`）与 `admin` scope 只允许 admin 账号名下的 token（guest
 签发返回 422，Dashboard 对 guest 隐藏 **集群 · 读写**）；节点 listener 的节点侧 scope

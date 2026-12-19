@@ -233,21 +233,32 @@ export class Permission {
     }
 
     // Catalog-backed Codex credentials (Codex auth.json plus the DeepSeek and
-    // codex-lb backend API keys). The manager endpoint stores cluster-global
-    // credentials, so writing them requires an administrator identity: the
-    // admin role AND the admin scope (a password admin session, or an
-    // admin-owned token carrying the admin scope). Guest-owned owner-admin /
-    // catalog:rw / cluster:rw token sessions only get the read-only status
-    // summary. The node endpoint uses the secret:* scopes.
+    // codex-lb backend API keys). Auth is per account: a token can read its own
+    // status with any catalog read scope or env:rw; a password guest is still
+    // denied (the tab stays hidden). The node endpoint uses the secret:* scopes.
     static canReadCodexAuth() {
         if (isManagerShell()) {
-            return this.isToken() ? this.canReadCatalog() : this.isAdmin();
+            return this.isToken() ? (this.canReadCatalog() || this.has("env:rw")) : this.isAdmin();
         }
         return this.hasAny("secret:r", "secret:rw");
     }
 
+    // Self-management: Environment automation (env:rw), Owner resources ·
+    // read/write (catalog:rw) or an admin identity may write its own auth. A
+    // token without one of those scopes (cluster:r / cluster:rw alone) stays
+    // read-only. The node endpoint uses secret:rw.
     static canWriteCodexAuth() {
-        return isManagerShell() ? (this.isAdmin() && this.has("admin")) : this.has("secret:rw");
+        return isManagerShell()
+            ? this.hasAny("env:rw", "catalog:rw", "admin")
+            : this.has("secret:rw");
+    }
+
+    // Managing another account's Codex auth (and listing users for the owner
+    // selector) needs an administrator identity: admin role AND admin scope,
+    // i.e. an admin password session or an admin-owned token carrying the
+    // admin scope. Guest tokens and resource-scoped admin tokens cannot.
+    static canManageOtherCodexAuth() {
+        return isManagerShell() && this.isAdmin() && this.has("admin");
     }
 
     static canWriteEnvironments(owner) {

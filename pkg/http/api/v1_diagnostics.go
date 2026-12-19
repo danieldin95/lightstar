@@ -81,9 +81,9 @@ func (DiagnosticsV1) RerunEnvironment(w http.ResponseWriter, r *http.Request) {
 }
 
 // rerunCatalogAuth reads the optional manager-supplied catalog snapshot from a
-// rerun request. A PolarStar-managed environment is created with the manager's
-// catalog auth; carrying it again on rerun prevents an empty node catalog from
-// deleting the guest's managed Codex configuration.
+// rerun request. A PolarStar-managed environment carries its owner's snapshot
+// on rerun (an empty snapshot is authoritative: the owner has no Codex auth,
+// so the node must not fall back to another account or its own catalog).
 func rerunCatalogAuth(r *http.Request) *schema.CatalogAuthExport {
 	if r == nil || r.Body == nil {
 		return nil
@@ -95,8 +95,7 @@ func rerunCatalogAuth(r *http.Request) *schema.CatalogAuthExport {
 	var body struct {
 		CatalogAuth *schema.CatalogAuthExport `json:"catalogAuth,omitempty"`
 	}
-	if json.Unmarshal(data, &body) != nil || body.CatalogAuth == nil ||
-		!body.CatalogAuth.HasCredentials() {
+	if json.Unmarshal(data, &body) != nil || body.CatalogAuth == nil {
 		return nil
 	}
 	return body.CatalogAuth
@@ -262,10 +261,12 @@ func environmentBootstrapConfig(environment schema.Environment,
 	if len(override) > 0 {
 		catalog = override[0]
 	}
-	if catalog != nil && catalog.HasCredentials() {
+	if catalog != nil {
+		// A supplied snapshot, including an empty one, is authoritative: the
+		// manager already resolved the owner's per-account auth.
 		applyCatalogAuth(&cfg, *catalog)
 	} else if service.SERVICE.CatalogAuths != nil {
-		auth, err := service.SERVICE.CatalogAuths.Snapshot()
+		auth, err := service.SERVICE.CatalogAuths.SnapshotFor(environment.Owner)
 		if err != nil {
 			return bootstrap.Config{}, fmt.Errorf("catalog auth: %v", err)
 		}

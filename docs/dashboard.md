@@ -240,10 +240,10 @@ Issue `cluster-read`, `cluster-write`, `env-automation` and `owner-admin` on the
 [PolarStar Dashboard](#users-and-access-tokens). `owner-admin` expands to
 `catalog:rw`, `image:rw`, `guest:rw` and `network:rw`: it aligns with the
 administrator resource permissions, but the manager's ownership checks limit it
-to resources owned by the token owner (public resources stay read-only). It
-does not grant the cluster-global Codex/DeepSeek/codex-lb credential
-write/test/export/download operations, which need an administrator session or
-an admin-role token with the `admin` scope. The node API rejects these manager
+to resources owned by the token owner (public resources stay read-only). It also
+lets the token manage its own account's Codex/DeepSeek/codex-lb auth (as does
+`env-automation`); managing another account's auth needs an administrator
+session or an admin-role token with the `admin` scope. The node API rejects these manager
 presets and their scopes. PolarStar rejects node presets and scopes.
 
 When the token owner is a **guest** account, the create dialog hides **Cluster ·
@@ -940,17 +940,23 @@ search box filters the current resource tab and a refresh button reloads it.
 | Guest Templates | node, name, image, architecture, version, vCPU, memory, protected |
 | Image Library | node, name, architecture, datastore, file, format, size |
 | Deploy Keys | node, name, type, fingerprint, created |
-| Codex Auth | three independently configurable providers (Codex API Key/auth.json, DeepSeek, codex-lb), a Default authentication radio, per-provider server URL/model/think mode, write-only controls, a Test backend action and a Download config action |
+| Codex Auth | per-account records for admin and guests; an admin **Codex auth account** selector (admin identity only); three independently configurable providers (Codex API Key/auth.json, DeepSeek, codex-lb), a Default authentication radio, per-provider server URL/model/think mode, write-only controls, a Test backend action and a Download config action |
 | Task Center | node, ID, operation, target, state, progress, created; click the ID for the full task detail (stage, timestamps, error/errorCode, item list, progress bar) |
 
-**Codex Auth** manages the manager's encrypted catalog credentials that are
-synced into guest `~/.codex` before bootstrap. All three providers can be
-configured at once. The **Default authentication** radio chooses the one
-bootstrap uses; only configured providers are selectable and clicking one saves
-the default immediately. Each provider has its own Save, Clear, Test backend and
+**Codex Auth** manages per-account encrypted catalog credentials that are
+synced into guest `~/.codex` before bootstrap. Each manager account (admin and
+every guest) has its own record; environments use their owner's auth and an
+owner without auth gets none (there is no fallback to admin or the node
+catalog). An administrator identity (admin session or admin-role token with the
+`admin` scope) sees a **Codex auth account** selector and can view, save, test,
+download or clear any account's auth; other identities manage their own record
+only. All three providers can be configured at once per account. The **Default
+authentication** radio chooses the one bootstrap uses for the selected account;
+only configured providers are selectable and clicking one saves the default
+immediately. Each provider has its own Save, Clear, Test backend and
 Download config actions and confirmation before Clear. **Download config** is
-enabled only when the provider is configured and downloads the provider's
-currently saved `~/.codex` bundle as `lightstar-codex-auth-<provider>.zip`. The
+enabled only when the provider is configured and downloads the selected
+account's currently saved `~/.codex` bundle as `lightstar-codex-auth-<provider>.zip`. The
 zip holds the files bootstrap would write for that provider at the archive root
 (Codex: `auth.json` + `config.toml`; DeepSeek: `config.toml` + `models.json`;
 codex-lb: `config.toml`), rendered from the same bootstrap settings as the
@@ -958,10 +964,13 @@ guest install (without project trust entries; `auth.json` is the stored
 document); extract it into `~/.codex` on the local machine.
 The download uses the saved configuration, not unsaved form edits, and does not
 depend on which provider is the default. Because it contains plaintext
-credentials, the action is shown only to an administrator session or an
-admin-role token with the `admin` scope; other identities (including
-`cluster:rw`/`catalog:rw` and `owner-admin` tokens) see status and effective
-settings only, and the API rejects write/test/export/download with 403. Codex switches between an OpenAI API key
+credentials, Save/Clear/Test/Download are shown only to an administrator
+session, an admin-role token with the `admin` scope, or (for their own record) a
+token carrying `env:rw` (`env-automation`) or `catalog:rw` (`owner-admin`); a
+read-only identity such as a `cluster:r` or `catalog:r` token sees status and
+effective settings only, and the API rejects write/test/export/download with
+403. Managing another account with `?user=<account>` requires the admin
+identity. Codex switches between an OpenAI API key
 mode (written as `~/.codex/auth.json` with `auth_mode=apikey`) and an
 `auth.json` mode that accepts an uploaded or pasted document. All three
 providers expose a server URL (for Codex in API-key mode), a model field that
@@ -983,10 +992,12 @@ streaming Responses API request using the current form values (a blank
 credential uses the stored key and a blank URL uses the stored/default address),
 reports provider/model/think mode/URL/latency or the backend HTTP error, and
 does not save or change the catalog; it is hidden for Codex auth.json mode.
-The node
-dashboard's Automation Center exposes the same API under `secret:r`/`secret:rw`
-on the node. The equivalent CLI is `starctl catalog auth
-show|set-codex|set-deepseek|set-codex-lb|use|clear` (see [CLI](cli.md)).
+The node listener exposes the same API under `secret:r`/`secret:rw` on the node
+for the caller's own node account (the owner selector is manager-only). The
+equivalent CLI is `starctl catalog auth
+show|set-codex|set-deepseek|set-codex-lb|use|clear` (see [CLI](cli.md)); it
+operates on the caller's own record, so an administrator uses the Dashboard
+account selector or `?user=<account>` to manage a guest's auth.
 
 A cluster writer (`cluster:rw` or an administrator) also gets a selection
 column, a per-page select-all and a batch bar:
@@ -1092,9 +1103,9 @@ but only the manager presets are offered:
 
 `owner-admin` gives the same catalog, image, guest and network actions as an
 administrator, but only for resources whose owner is the token owner (public
-resources remain read-only; node management, users, audit, tokens and the
-cluster-global Codex/DeepSeek/codex-lb credential write/export/download stay
-out of scope).
+resources remain read-only). It can manage its own account's
+Codex/DeepSeek/codex-lb auth (as can `env-automation`); node management, users,
+audit, tokens and other accounts' Codex auth stay out of scope.
 
 Select only **Environment automation** for a runner. Its dashboard opens
 **Environments** and also offers **Catalog**. It can read templates, images

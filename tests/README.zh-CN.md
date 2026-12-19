@@ -368,7 +368,13 @@ POLARSTAR_TEST_IMAGE=jammy \
 用例已编码 2026-12-18 的修复：admin owner 的 cluster-read token 不能走 legacy
 `/api/user` 或签发 token；节点被隐藏时其 service token 元数据不可读；代理集合
 GET（即使带 `?name=`）被拒绝；public 客户机对非 owner 只读；guest 所有的
-`catalog:rw` token 不能导出/写入管理面 catalog 凭据。用例同时覆盖 2026-12-19
+`catalog:rw` token 不能写入 owner 不是自己的资源。2026-12-19 的按账号 Codex 认证也在
+manager 区域覆盖：新 guest 没有自己的 Codex 认证（不回退到 admin）；持有 `env:rw`/
+`catalog:rw` 的 guest token 可以保存/清除/测试/导出/下载自己的记录，`cluster:r`/
+`catalog:r` token 只能读取自己的状态；guest token 不能通过 `?user=` 指向 admin 或其他
+账号；管理员会话或带 `admin` scope 的 token 可以用 `?user=<账号>` 管理 guest 的记录
+（含导出/下载），而没有 admin scope 的 admin-owned `catalog:rw` token 不行；密码 guest
+会话仍返回 403；guest/跨账号尝试后 admin 自己的认证保持不变。用例同时覆盖 2026-12-19
 的管理面 guest token 策略：管理面 guest 所属 token 只能使用 `env-automation`、
 `owner-admin`、`cluster-read` 三组或其细粒度子集；以 guest 为 owner 签发带
 `cluster-write` 组或 `cluster:rw`/`admin` scope 的 token，在 `POST /api/v1/token` 与

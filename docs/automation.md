@@ -173,9 +173,10 @@ starctl --url "$LS" --token "$TOKEN" environment wait app-env --timeout 300
 不单独安装 CLI，而是作为 Codex 的模型后端。自定义 `postCreate` 会取代默认 runner，
 因此不会自动执行这一步。
 
-引导脚本在 clone 与 postCreate 之前，会把 catalog 中当前默认（`active`）的 Agent 认证写入
-登录用户 home。Codex、DeepSeek、codex-lb 三个提供方可以同时保存凭据，但一次引导只安装
-默认提供方的文件。写出的内容可以是：
+引导脚本在 clone 与 postCreate 之前，会把 **环境 owner 账号** 在 catalog 中当前默认
+（`active`）的 Agent 认证写入登录用户 home。Codex、DeepSeek、codex-lb 三个提供方可以同时
+保存凭据，但一次引导只安装该账号默认提供方的文件；owner 未配置认证时不注入，也不会回退到
+admin 或其他账号或节点 catalog。写出的内容可以是：
 
 - **Codex API Key 模式**：写入 `~/.codex/auth.json`（`auth_mode = "apikey"`、`OPENAI_API_KEY`）
   和 `~/.codex/config.toml`（`model_provider = "codex-api"`、`requires_openai_auth = true`、
@@ -194,11 +195,12 @@ starctl --url "$LS" --token "$TOKEN" environment wait app-env --timeout 300
   默认 `http://codex.easystack.cn:2455/backend-api/codex`），`experimental_bearer_token`
   为 Token。
 
-默认认证方式（`active`）保存在 catalog 中：首次保存且无默认时自动选中该提供方；之后
-保存其他提供方保持默认不变。清除默认项时自动回退到另一个已配置提供方，全部清除后默认
-才为空。用 `starctl catalog auth set-codex|set-deepseek|set-codex-lb` 保存设置，
-`starctl catalog auth use <provider>` 切换默认，`show` 查看配置/更新时间/模型/思考模式
-/服务器地址，`clear` 清除指定项但保留其他项。`set-codex --auth-mode apikey` 使用 API Key，
+每个账号的默认认证方式（`active`）保存在 catalog 中：首次保存且无默认时自动选中该提供方；
+之后保存其他提供方保持默认不变。清除默认项时自动回退到该账号另一个已配置提供方，全部
+清除后默认才为空。用 `starctl catalog auth set-codex|set-deepseek|set-codex-lb` 保存设置
+（操作调用者自己的记录），`starctl catalog auth use <provider>` 切换默认，`show` 查看
+配置/更新时间/模型/思考模式/服务器地址，`clear` 清除指定项但保留其他项。管理员可在
+Dashboard 的 Codex 认证页选择所属账号代管其他账号，或通过 API 的 `?user=<账号>` 操作。`set-codex --auth-mode apikey` 使用 API Key，
 `--auth-mode authjson`（默认）读取 `--file` 或 `~/.codex/auth.json`；三个提供方都支持
 `--model` 和 `--reasoning-effort`，DeepSeek/codex-lb 还支持 `--base-url` 及环境变量。
 API Key/服务器地址/模型/思考模式留空时使用后端的默认值；对已配置提供方省略凭据但修改
@@ -212,9 +214,13 @@ Dashboard 的 **Codex 认证** 卡片可按提供方 **下载配置**：把该�
 `~/.codex` 文件打成 `lightstar-codex-auth-<provider>.zip`（内容取自 bootstrap 对已保存设置
 的渲染结果；config.toml 不含随项目路径生成的 `[projects...]` 信任项，auth.json 为保存的
 原文），解压到本机 `~/.codex` 即可直接使用；
-下载需要管理员权限（管理员会话或带 `admin` scope 的 admin 角色 token），默认认证方式不影响可下载的提供方。节点本地环境读取节点 catalog；PolarStar 托管环境
-读取管理面 catalog，并在创建节点环境时把三个提供方的凭据/设置与默认项一起随请求下发，
-管理面未配置时回退到节点 catalog。
+下载的是所选账号当前已保存的配置，需要该账号的写权限（自己的记录：`env:rw` 或
+`catalog:rw`，节点为 `secret:rw`，或 admin scope/管理员会话；其他账号：管理员身份），
+默认认证方式不影响可下载的提供方。环境使用 owner 自己的认证：节点本地环境创建与 rerun
+读取节点 catalog 中 `environment.Owner` 的记录；PolarStar 托管环境创建与 rerun 把 owner
+的凭据/设置与默认项随请求显式下发（即使为空也不回退到其他账号或节点 catalog）。切换
+提供方、清除认证或 owner 未配置时，会清理本功能写入的旧 `auth.json`、`config.toml` 和
+`models.json`。
 
 默认 postCreate 在 `case` 阶段结束、`post` 收尾执行后，会用 `codex exec` 复核引导和
 测试日志，并把 Markdown 报告写到项目仓库的 `.star/ai-report.md`。默认认证为 Codex（API Key/auth.json）、DeepSeek 或 codex-lb 时，Codex 自动使用对应配置的模型和思考模式。Codex 以最高权限
@@ -405,8 +411,9 @@ API/CLI 稳定，Dashboard 用实际能力名称展示：
 PolarStar 管理面另有 `cluster-read`（`cluster:r`）、`cluster-write`（`cluster:r` + `cluster:rw`）、
 `env-automation`（`catalog:r` + `env:rw`）与 `owner-admin`（`catalog:rw` + `image:rw` +
 `guest:rw` + `network:rw`）。`owner-admin` 对齐管理员的资源操作，但只能管理 owner
-为令牌所属账号的资源，公开资源只读；集群级 Codex/DeepSeek/codex-lb 凭据的修改/测试/
-导出/下载需要管理员会话或带 `admin` scope 的 admin 角色 token。PolarStar 管理面上
+为令牌所属账号的资源，公开资源只读；同时可管理**本人账号**的 Codex/DeepSeek/codex-lb
+认证（`env-automation` 同样可以管理本人账号的认证）；管理其他账号的认证需要管理员会话或
+带 `admin` scope 的 admin 角色 token。PolarStar 管理面上
 guest 所属账号的 token 只能使用 `cluster-read`、`env-automation`、`owner-admin` 三组及其
 细粒度子集；`cluster-write`（`cluster:rw`）与 `admin` scope 仅供 admin 账号名下的 token
 （guest 签发返回 422，存量违规 token 认证失败）。节点 listener 的节点侧 scope 不受这三组

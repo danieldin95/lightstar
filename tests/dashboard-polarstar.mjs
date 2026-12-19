@@ -76,9 +76,10 @@ const environments = [
         project: {url: "git@github.com:acme/repo.git"}, instance: "", instanceName: "",
         createdAt: "2026-12-13T11:00:00+08:00"},
 ];
-// Catalog-backed agent credentials. Secrets are write-only: status carries
-// configured/updatedAt plus effective settings, all three providers stay stored
-// and the active default selects the one used by bootstrap.
+// Catalog-backed agent credentials, stored per account. Secrets are write-only:
+// status carries configured/updatedAt plus effective settings, all three
+// providers stay stored and the active default selects the one used by
+// bootstrap for that owner. Unknown owners start unconfigured, like the API.
 const catalogAuthDefaults = {
     codex: {baseUrl: "https://api.openai.com/v1", model: "gpt-6.3-astra",
         reasoningEffort: "high", authMode: "apikey"},
@@ -89,12 +90,26 @@ const catalogAuthDefaults = {
 };
 const emptyCatalogAuthEntry = (key) => Object.assign(
     {configured: false, updatedAt: ""}, catalogAuthDefaults[key]);
-const catalogAuthStatus = {
-    active: "",
-    codex: emptyCatalogAuthEntry("codex"),
-    deepseek: emptyCatalogAuthEntry("deepseek"),
-    codexLb: emptyCatalogAuthEntry("codexLb"),
+function emptyCatalogAuthStatus() {
+    return {
+        active: "",
+        codex: emptyCatalogAuthEntry("codex"),
+        deepseek: emptyCatalogAuthEntry("deepseek"),
+        codexLb: emptyCatalogAuthEntry("codexLb"),
+    };
+}
+const catalogAuthOwners = {
+    admin: emptyCatalogAuthStatus(),
+    bob: emptyCatalogAuthStatus(),
+    guest: emptyCatalogAuthStatus(),
 };
+function catalogAuthFor(owner) {
+    const name = String(owner || "").trim();
+    if (!catalogAuthOwners[name]) {
+        catalogAuthOwners[name] = emptyCatalogAuthStatus();
+    }
+    return catalogAuthOwners[name];
+}
 
 // Manager audit trail: 60 records, 40 attributed to node-a and 20 to node-b, so
 // the server-side pager has pages and the node filter narrows the table. The
@@ -186,9 +201,12 @@ const server = createServer(async (req, res) => {
     const role = /(?:^|;\s*)polarstar-role=guest(?:;|$)/.test(req.headers.cookie || "") ? "guest" : "admin";
     const guestShell = pathname === "/guest" || pathname.startsWith("/guest/");
     // A guest-owned token session for the owner-admin preset: the guest role
-    // with catalog/image/guest/network write scopes but no admin scope. The
-    // Codex auth tab must stay a read-only summary for it.
+    // with catalog/image/guest/network write scopes but no admin scope. It can
+    // manage its own Codex auth (catalog:rw) but cannot switch accounts.
     const ownerAdminShell = pathname === "/owner-admin";
+    // A guest-owned read-only token session (cluster:r): the Codex auth tab
+    // stays a summary with no writer controls, download or owner selector.
+    const readerShell = pathname === "/reader";
     if (pathname === "/__requests") {
         reply(res, requests);
         return;
@@ -231,25 +249,31 @@ const server = createServer(async (req, res) => {
         const keyFor = (provider) => provider === "codex" ? "codex"
             : provider === "deepseek" ? "deepseek"
                 : provider === "codex-lb" ? "codexLb" : "";
+        // Auth is per account: ?user= selects the owner, defaulting to the
+        // caller. Only the mock's admin identity may manage another account; a
+        // guest token session is scoped to itself (owner "guest").
+        const caller = role === "admin" ? "admin" : "guest";
+        const requestedOwner = String(url.searchParams.get("user") || "").trim();
+        if (requestedOwner && requestedOwner !== caller && role !== "admin") {
+            reply(res, {error: {code: "forbidden",
+                message: "administrator access required for another account"}}, 403);
+            return;
+        }
+        const owner = requestedOwner || caller;
+        const status = catalogAuthFor(owner);
         // The download is a zip attachment for the stored config of one
-        // provider. Like the API it requires write access (a read-only guest
-        // gets 403) and a configured provider (otherwise 404).
+        // provider of the selected owner; an unconfigured provider is a 404.
         const download = pathname.match(/^\/api\/v1\/catalog\/auth\/([^/]+)\/download$/);
         if (req.method === "GET" && download) {
             const provider = decodeURIComponent(download[1]);
-            if (role !== "admin") {
-                reply(res, {error: {code: "forbidden",
-                    message: "catalog write access required"}}, 403);
-                return;
-            }
             const key = keyFor(provider);
             if (!key) {
                 reply(res, {error: {code: "not_found", message: "unknown credential"}}, 404);
                 return;
             }
-            if (!catalogAuthStatus[key].configured) {
+            if (!status[key].configured) {
                 reply(res, {error: {code: "auth_not_configured",
-                    message: `${provider} is not configured`}}, 404);
+                    message: `${provider} is not configured for ${owner}`}}, 404);
                 return;
             }
             res.writeHead(200, {
@@ -261,7 +285,7 @@ const server = createServer(async (req, res) => {
             return;
         }
         if (req.method === "GET") {
-            reply(res, catalogAuthStatus);
+            reply(res, status);
             return;
         }
         if (authHoldMs > 0) {
@@ -270,13 +294,13 @@ const server = createServer(async (req, res) => {
         if (req.method === "PUT" && pathname === "/api/v1/catalog/auth/active") {
             const payload = JSON.parse(body || "{}");
             const key = keyFor(payload.provider);
-            if (!key || !catalogAuthStatus[key].configured) {
+            if (!key || !status[key].configured) {
                 reply(res, {error: {code: "invalid_active_auth",
                     message: `${payload.provider} is not configured`}}, 422);
                 return;
             }
-            catalogAuthStatus.active = payload.provider;
-            reply(res, catalogAuthStatus);
+            status.active = payload.provider;
+            reply(res, status);
             return;
         }
         const parts = pathname.split("/").filter(Boolean);
@@ -289,7 +313,7 @@ const server = createServer(async (req, res) => {
         }
         if (isTest) {
             const payload = JSON.parse(body || "{}");
-            const entry = catalogAuthStatus[key] || {};
+            const entry = status[key] || {};
             if (provider === "deepseek" && String(payload.baseUrl || "").includes("fail")) {
                 reply(res, {error: {code: "backend_test_failed",
                     message: "deepseek backend returned HTTP 503: no accounts available"}}, 502);
@@ -316,7 +340,7 @@ const server = createServer(async (req, res) => {
         if (req.method === "PUT") {
             const payload = JSON.parse(body || "{}");
             const defaults = catalogAuthDefaults[key];
-            const current = catalogAuthStatus[key] || emptyCatalogAuthEntry(key);
+            const current = status[key] || emptyCatalogAuthEntry(key);
             const next = Object.assign({configured: true, updatedAt: new Date().toISOString()}, defaults);
             if (key === "codex") {
                 const mode = payload.authMode ||
@@ -332,21 +356,21 @@ const server = createServer(async (req, res) => {
                 next.model = payload.model || defaults.model;
                 next.reasoningEffort = payload.reasoningEffort || defaults.reasoningEffort;
             }
-            catalogAuthStatus[key] = next;
-            if (!catalogAuthStatus.active || !catalogAuthStatus[catalogAuthStatus.active].configured) {
-                catalogAuthStatus.active = provider;
+            status[key] = next;
+            if (!status.active || !status[status.active].configured) {
+                status.active = provider;
             }
         } else if (req.method === "DELETE") {
-            catalogAuthStatus[key] = emptyCatalogAuthEntry(key);
-            if (catalogAuthStatus.active === provider) {
+            status[key] = emptyCatalogAuthEntry(key);
+            if (status.active === provider) {
                 const fallback = ["codex", "deepseek", "codexLb"].find((name) =>
-                    catalogAuthStatus[name].configured);
-                catalogAuthStatus.active = fallback === "codex" ? "codex"
+                    status[name].configured);
+                status.active = fallback === "codex" ? "codex"
                     : fallback === "deepseek" ? "deepseek"
                         : fallback === "codexLb" ? "codex-lb" : "";
             }
         }
-        reply(res, catalogAuthStatus);
+        reply(res, status);
         return;
     }
     if (pathname === "/api/v1/cluster/catalog/copy" && req.method === "POST") {
@@ -820,13 +844,14 @@ const server = createServer(async (req, res) => {
         return;
     }
     const headers = {"Content-Type": "text/html; charset=utf-8"};
-    if (guestShell || ownerAdminShell) {
+    if (guestShell || ownerAdminShell || readerShell) {
         headers["Set-Cookie"] = "polarstar-role=guest; Path=/";
     }
     res.writeHead(200, headers);
-    res.end(renderShell(guestShell || ownerAdminShell ? "guest" : role,
+    res.end(renderShell(guestShell || ownerAdminShell || readerShell ? "guest" : role,
         pathname === "/runner" ? "catalog:r env:rw"
-            : ownerAdminShell ? "catalog:rw image:rw guest:rw network:rw" : ""));
+            : ownerAdminShell ? "catalog:rw image:rw guest:rw network:rw"
+                : readerShell ? "cluster:r" : ""));
 });
 
 const profile = await mkdtemp(resolve(tmpdir(), "polarstar-batch-"));
@@ -2314,11 +2339,22 @@ try {
         "$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Not configured' && " +
         "$('#catalog-auth-panel [data-auth-model=codex]').val() === 'gpt-6.3-astra' && " +
         "$('#catalog-auth-panel [data-auth-reasoning=codex]').val() === 'high' && " +
-        "$('#catalog-auth-panel [data-auth-codex-mode=apikey]').prop('checked') === true");
+        "$('#catalog-auth-panel [data-auth-codex-mode=apikey]').prop('checked') === true && " +
+        "$('#catalog-auth-panel [data-auth-owner] option').length === 2 && " +
+        "$('#catalog-auth-panel [data-auth-owner]').val() === 'admin'");
     await check("Catalog has a Codex auth tab with three configurable providers and a default radio", `
         $('#catalog-tabs .devices-tab[data-tab=auth]').length === 1 &&
         $('#catalog-table').hasClass('d-none') &&
         $('#catalog-filter-wrap').hasClass('d-none') &&
+        $('#catalog-auth-panel [data-auth-current-owner]').attr('data-auth-current-owner') === 'admin' &&
+        $('#catalog-auth-panel [data-auth-owner]').val() === 'admin' &&
+        $('#catalog-auth-panel [data-auth-owner]').attr('data-auth-owner') === 'admin' &&
+        $('#catalog-auth-panel [data-auth-owner] option').map((_, el) => el.value).get().join(',') === 'admin,bob' &&
+        $('#catalog-auth-panel [data-auth-owner-group]').text().includes('Codex auth account') &&
+        $('#catalog-auth-panel [data-auth-owner-group]').text().includes('Each account stores its own Codex auth') &&
+        $('#catalog-auth-panel [data-auth-owner-group]').text().includes('manage another account') &&
+        $('#catalog-auth-panel [role=note]').first().text().includes('stored per account') &&
+        $('#catalog-auth-panel [role=note]').first().text().includes('no fallback') &&
         $('#catalog-auth-panel [data-auth-active]').length === 3 &&
         $('#catalog-auth-panel [data-auth-active]:checked').length === 0 &&
         $('#catalog-auth-panel [data-auth-active]:disabled').length === 3 &&
@@ -2344,7 +2380,8 @@ try {
         $('#catalog-auth-panel [data-auth-download][tabindex="-1"]').length === 3 &&
         $('#catalog-auth-panel [data-auth-download]').toArray().every((el) => {
             const id = $(el).attr('data-auth-download');
-            return $(el).attr('href') === '/api/v1/catalog/auth/' + id + '/download' &&
+            return $(el).attr('href') === '/api/v1/catalog/auth/' + id + '/download?user=admin' &&
+                $(el).attr('data-auth-download-owner') === 'admin' &&
                 $(el).attr('download') === 'lightstar-codex-auth-' + id + '.zip' &&
                 $(el).text().includes('Download config') &&
                 $(el).attr('title').includes('~/.codex') &&
@@ -2356,7 +2393,7 @@ try {
             document.querySelector('#catalog-auth-panel [data-auth-download="codex"]').click();
             await new Promise((done) => setTimeout(done, 150));
             const list = await fetch('/__requests').then((r) => r.json());
-            return list.every((item) => !item.path.endsWith('/download'));
+            return list.every((item) => !item.path.includes('/download'));
         })()`);
     await evaluate("$('#catalog-auth-panel [data-auth-key=codex]').val('sk-codex-dashboard'); " +
         "$('#catalog-auth-panel [data-auth-base-url=codex]').val('https://api.example/v1'); " +
@@ -2364,7 +2401,7 @@ try {
         "$('#catalog-auth-panel [data-auth-reasoning=codex]').val('xhigh')");
     await click("#catalog-auth-panel [data-auth-save=\"codex\"]");
     await waitRequests((items) => items.some((item) => item.method === "PUT" &&
-        item.path === "/api/v1/catalog/auth/codex" &&
+        item.path === "/api/v1/catalog/auth/codex?user=admin" &&
         item.body.includes('"authMode":"apikey"') &&
         item.body.includes('"apiKey":"sk-codex-dashboard"') &&
         item.body.includes('"baseUrl":"https://api.example/v1"') &&
@@ -2384,14 +2421,14 @@ try {
         $('#catalog-auth-panel [data-auth-download="codex"]').hasClass('disabled') === false &&
         $('#catalog-auth-panel [data-auth-download="codex"]').attr('aria-disabled') === undefined &&
         $('#catalog-auth-panel [data-auth-download="codex"]').attr('tabindex') === undefined &&
-        $('#catalog-auth-panel [data-auth-download="codex"]').attr('href') === '/api/v1/catalog/auth/codex/download' &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').attr('href') === '/api/v1/catalog/auth/codex/download?user=admin' &&
         $('#catalog-auth-panel [data-auth-download="codex"]').attr('download') === 'lightstar-codex-auth-codex.zip' &&
         $('#catalog-auth-panel [data-auth-download="deepseek"]').hasClass('disabled') === true &&
         $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('aria-disabled') === 'true' &&
         $('#catalog-auth-panel [data-auth-download="codex-lb"]').hasClass('disabled') === true`);
     await click("#catalog-auth-panel [data-auth-test=\"codex\"]");
     await waitRequests((items) => items.some((item) => item.method === "POST" &&
-        item.path === "/api/v1/catalog/auth/codex/test" &&
+        item.path === "/api/v1/catalog/auth/codex/test?user=admin" &&
         item.body.includes('"model":"gpt-6.2-sol"') &&
         item.body.includes('"reasoningEffort":"xhigh"')), "Codex backend test");
     await waitFor("$('#catalog-auth-panel [data-auth-test-result=codex]').hasClass('alert-success') && " +
@@ -2419,10 +2456,10 @@ try {
             document.querySelector('#catalog-auth-panel [data-auth-download="deepseek"]').click();
             await new Promise((done) => setTimeout(done, 80));
             const list = await fetch('/__requests').then((r) => r.json());
-            return list.every((item) => !item.path.endsWith('/download'));
+            return list.every((item) => !item.path.includes('/download'));
         })()`);
     await waitRequests((items) => items.some((item) => item.method === "PUT" &&
-        item.path === "/api/v1/catalog/auth/deepseek" &&
+        item.path === "/api/v1/catalog/auth/deepseek?user=admin" &&
         item.body.includes('"apiKey":"sk-ds-dashboard"') &&
         item.body.includes('"baseUrl":"https://ds.example/v1"') &&
         item.body.includes('"model":"deepseek-v4-pro"') &&
@@ -2450,9 +2487,9 @@ try {
     await click('#catalog-auth-panel [data-auth-download="deepseek"]');
     {
         const list = await waitRequests((items) => items.some((item) =>
-            item.method === "GET" && item.path === "/api/v1/catalog/auth/deepseek/download"),
+            item.method === "GET" && item.path === "/api/v1/catalog/auth/deepseek/download?user=admin"),
             "DeepSeek config download");
-        const downloads = list.filter((item) => item.path.endsWith("/download"));
+        const downloads = list.filter((item) => item.path.includes("/download"));
         assert.equal(downloads.length, 1, "exactly one download request");
         assert.equal(downloads[0].role, "admin");
         assert.equal(downloads[0].body, "");
@@ -2486,7 +2523,7 @@ try {
         $('#catalog-auth-panel [data-auth-download][aria-disabled=true]').length === 3 &&
         $('#catalog-auth-panel [data-auth-active]:disabled').length === 3`);
     await waitRequests((items) => items.some((item) => item.method === "PUT" &&
-        item.path === "/api/v1/catalog/auth/active" &&
+        item.path === "/api/v1/catalog/auth/active?user=admin" &&
         item.body.includes('"provider":"deepseek"')), "DeepSeek default switch");
     await waitFor("$('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true && " +
         "!$('#catalog-auth-panel [data-auth-in-use=deepseek]').hasClass('d-none') && " +
@@ -2498,13 +2535,13 @@ try {
         $('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true &&
         $('#catalog-auth-panel [data-auth-download="codex"]').hasClass('disabled') === false &&
         $('#catalog-auth-panel [data-auth-download="deepseek"]').hasClass('disabled') === false &&
-        $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('href') === '/api/v1/catalog/auth/deepseek/download' &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('href') === '/api/v1/catalog/auth/deepseek/download?user=admin' &&
         $('#catalog-auth-panel [data-auth-download="codex-lb"]').hasClass('disabled') === true`);
 
     await evaluate("fetch('/__auth-hold?ms=600')");
     await click("#catalog-auth-panel [data-auth-test=\"deepseek\"]");
     await waitRequests((items) => items.some((item) => item.method === "POST" &&
-        item.path === "/api/v1/catalog/auth/deepseek/test" &&
+        item.path === "/api/v1/catalog/auth/deepseek/test?user=admin" &&
         item.body.includes('"model":"deepseek-v4-pro"') &&
         item.body.includes('"reasoningEffort":"max"')), "DeepSeek backend test");
     await check("a provider under a backend test keeps its Download config disabled", `
@@ -2522,7 +2559,7 @@ try {
     await evaluate("$('#catalog-auth-panel [data-auth-base-url=deepseek]').val('http://fail.example')");
     await click("#catalog-auth-panel [data-auth-test=\"deepseek\"]");
     await waitRequests((items) => items.some((item) => item.method === "POST" &&
-        item.path === "/api/v1/catalog/auth/deepseek/test" &&
+        item.path === "/api/v1/catalog/auth/deepseek/test?user=admin" &&
         item.body.includes('"baseUrl":"http://fail.example"')), "DeepSeek backend test failure");
     await waitFor("$('#catalog-auth-panel [data-auth-test-result=deepseek]').hasClass('alert-danger') && " +
         "$('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('no accounts available')");
@@ -2536,7 +2573,7 @@ try {
         "$('#catalog-auth-panel [data-auth-reasoning=deepseek]').val('low')");
     await click("#catalog-auth-panel [data-auth-save=\"deepseek\"]");
     await waitRequests((items) => items.some((item) => item.method === "PUT" &&
-        item.path === "/api/v1/catalog/auth/deepseek" &&
+        item.path === "/api/v1/catalog/auth/deepseek?user=admin" &&
         item.body.includes('"apiKey":""') &&
         item.body.includes('"baseUrl":"https://ds2.example/v1"') &&
         item.body.includes('"model":"deepseek-flash"') &&
@@ -2555,7 +2592,7 @@ try {
         "$('#catalog-auth-panel [data-auth-reasoning=codex-lb]').val('high')");
     await click("#catalog-auth-panel [data-auth-save=\"codex-lb\"]");
     await waitRequests((items) => items.some((item) => item.method === "PUT" &&
-        item.path === "/api/v1/catalog/auth/codex-lb" &&
+        item.path === "/api/v1/catalog/auth/codex-lb?user=admin" &&
         item.body.includes('"apiKey":"sk-clb-dashboard"') &&
         item.body.includes('"baseUrl":"http://clb.example/backend-api/codex"') &&
         item.body.includes('"model":"gpt-6.3-astra"')), "codex-lb auth save");
@@ -2570,12 +2607,114 @@ try {
         $('#catalog-auth-panel [data-auth-download].disabled').length === 0 &&
         ['codex', 'deepseek', 'codex-lb'].every((id) =>
             $('#catalog-auth-panel [data-auth-download="' + id + '"]').attr('href') ===
-                '/api/v1/catalog/auth/' + id + '/download' &&
+                '/api/v1/catalog/auth/' + id + '/download?user=admin' &&
             $('#catalog-auth-panel [data-auth-download="' + id + '"]').attr('download') ===
                 'lightstar-codex-auth-' + id + '.zip')`);
+
+    // Auth is per account: switching the administrator's owner selector to the
+    // guest loads that account's own (empty) status, and every call for it
+    // carries ?user=bob. The admin's configuration stays untouched.
+    await evaluate("$('#catalog-auth-panel [data-auth-owner]').val('bob').trigger('change')");
+    await waitFor("$('#catalog-auth-panel [data-auth-owner]').val() === 'bob' && " +
+        "$('#catalog-auth-panel [data-auth-current-owner]').attr('data-auth-current-owner') === 'bob' && " +
+        "$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Not configured' && " +
+        "$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Not configured' && " +
+        "$('#catalog-auth-panel [data-auth-badge=codexLb]').text() === 'Not configured' && " +
+        "$('#catalog-auth-panel [data-auth-base-url=deepseek]').val() === 'https://api.deepseek.com/' && " +
+        "$('#catalog-auth-panel [data-auth-model=codex]').val() === 'gpt-6.3-astra' && " +
+        "$('#catalog-auth-panel [data-auth-codex-mode=apikey]').prop('checked') === true");
+    await check("switching the owner to a guest loads that account's empty auth and updates downloads", `
+        $('#catalog-auth-panel [data-auth-owner]').val() === 'bob' &&
+        $('#catalog-auth-panel [data-auth-owner]').attr('data-auth-owner') === 'bob' &&
+        $('#catalog-auth-panel [data-auth-active]:checked').length === 0 &&
+        $('#catalog-auth-panel [data-auth-active]:disabled').length === 3 &&
+        $('#catalog-auth-panel [data-auth-in-use]').toArray().every((el) => el.classList.contains('d-none')) &&
+        $('#catalog-auth-panel [data-auth-download].disabled').length === 3 &&
+        ['codex', 'deepseek', 'codex-lb'].every((id) =>
+            $('#catalog-auth-panel [data-auth-download="' + id + '"]').attr('href') ===
+                '/api/v1/catalog/auth/' + id + '/download?user=bob' &&
+            $('#catalog-auth-panel [data-auth-download="' + id + '"]').attr('data-auth-download-owner') === 'bob') &&
+        $('#catalog-auth-panel [data-auth-key=deepseek]').val() === '' &&
+        $('#catalog-auth-panel [data-auth-base-url=deepseek]').val() === 'https://api.deepseek.com/'`);
+    await evaluate("$('#catalog-auth-panel [data-auth-key=codex]').val('sk-codex-bob'); " +
+        "$('#catalog-auth-panel [data-auth-base-url=codex]').val('https://bob.example/v1'); " +
+        "$('#catalog-auth-panel [data-auth-model=codex]').val('gpt-6.2-sol'); " +
+        "$('#catalog-auth-panel [data-auth-reasoning=codex]').val('xhigh')");
+    await click("#catalog-auth-panel [data-auth-save=\"codex\"]");
+    await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+        item.path === "/api/v1/catalog/auth/codex?user=bob" &&
+        item.body.includes('"authMode":"apikey"') &&
+        item.body.includes('"apiKey":"sk-codex-bob"') &&
+        item.body.includes('"baseUrl":"https://bob.example/v1"') &&
+        item.body.includes('"model":"gpt-6.2-sol"') &&
+        item.body.includes('"reasoningEffort":"xhigh"')), "guest Codex save");
+    await waitFor("$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-active=codex]').prop('checked') === true && " +
+        "$('#catalog-auth-panel [data-auth-key=codex]').val() === '' && " +
+        "!$('#catalog-auth-panel [data-auth-in-use=codex]').hasClass('d-none')");
+    await evaluate("$('#catalog-auth-panel [data-auth-key=deepseek]').val('sk-ds-bob'); " +
+        "$('#catalog-auth-panel [data-auth-base-url=deepseek]').val('https://bob-ds.example/v1'); " +
+        "$('#catalog-auth-panel [data-auth-model=deepseek]').val('deepseek-v4-pro'); " +
+        "$('#catalog-auth-panel [data-auth-reasoning=deepseek]').val('max')");
+    await click("#catalog-auth-panel [data-auth-save=\"deepseek\"]");
+    await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+        item.path === "/api/v1/catalog/auth/deepseek?user=bob" &&
+        item.body.includes('"apiKey":"sk-ds-bob"') &&
+        item.body.includes('"baseUrl":"https://bob-ds.example/v1"') &&
+        item.body.includes('"model":"deepseek-v4-pro"') &&
+        item.body.includes('"reasoningEffort":"max"')), "guest DeepSeek save");
+    await waitFor("$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-active=codex]').prop('checked') === true && " +
+        "!$('#catalog-auth-panel [data-auth-in-use=codex]').hasClass('d-none')");
+    await click("#catalog-auth-panel [data-auth-test=\"deepseek\"]");
+    await waitRequests((items) => items.some((item) => item.method === "POST" &&
+        item.path === "/api/v1/catalog/auth/deepseek/test?user=bob" &&
+        item.body.includes('"model":"deepseek-v4-pro"') &&
+        item.body.includes('"reasoningEffort":"max"')), "guest DeepSeek test");
+    await waitFor("$('#catalog-auth-panel [data-auth-test-result=deepseek]').hasClass('alert-success') && " +
+        "$('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('deepseek-v4-pro')");
+    await evaluate("$('#catalog-auth-panel [data-auth-key=codex]').val('sk-dirty-bob')");
+    await click('#catalog-auth-panel [data-auth-download="deepseek"]');
+    await waitRequests((items) => items.some((item) => item.method === "GET" &&
+        item.path === "/api/v1/catalog/auth/deepseek/download?user=bob"), "guest DeepSeek download");
+    assert.equal(await evaluate("$('#catalog-auth-panel [data-auth-key=codex]').val()"), "sk-dirty-bob",
+        "the guest download must not touch the form");
+    await evaluate("$('#catalog-auth-panel [data-auth-key=codex]').val('')");
+    await click("#codex-auth-active-deepseek");
+    await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+        item.path === "/api/v1/catalog/auth/active?user=bob" &&
+        item.body.includes('"provider":"deepseek"')), "guest default switch");
+    await waitFor("$('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true && " +
+        "!$('#catalog-auth-panel [data-auth-in-use=deepseek]').hasClass('d-none') && " +
+        "$('#catalog-auth-panel [data-auth-in-use=codex]').hasClass('d-none')");
+    await evaluate("$('#catalog-auth-panel [data-auth-owner]').val('admin').trigger('change')");
+    await waitFor("$('#catalog-auth-panel [data-auth-owner]').val() === 'admin' && " +
+        "$('#catalog-auth-panel [data-auth-current-owner]').attr('data-auth-current-owner') === 'admin' && " +
+        "$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-badge=codexLb]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true && " +
+        "$('#catalog-auth-panel [data-auth-base-url=deepseek]').val() === 'https://ds2.example/v1' && " +
+        "$('#catalog-auth-panel [data-auth-model=deepseek]').val() === 'deepseek-flash'");
+    await check("switching back to the admin owner restores the admin's own auth", `
+        $('#catalog-auth-panel [data-auth-owner]').val() === 'admin' &&
+        $('#catalog-auth-panel [data-auth-owner]').attr('data-auth-owner') === 'admin' &&
+        $('#catalog-auth-panel [data-auth-base-url=codex]').val() === 'https://api.example/v1' &&
+        $('#catalog-auth-panel [data-auth-model=codex]').val() === 'gpt-6.2-sol' &&
+        $('#catalog-auth-panel [data-auth-reasoning=codex]').val() === 'xhigh' &&
+        $('#catalog-auth-panel [data-auth-base-url=codex-lb]').val() === 'http://clb.example/backend-api/codex' &&
+        $('#catalog-auth-panel [data-auth-codex-mode=apikey]').prop('checked') === true &&
+        $('#catalog-auth-panel [data-auth-key=codex]').val() === '' &&
+        $('#catalog-auth-panel [data-auth-key=deepseek]').val() === '' &&
+        ['codex', 'deepseek', 'codex-lb'].every((id) =>
+            $('#catalog-auth-panel [data-auth-download="' + id + '"]').attr('href') ===
+                '/api/v1/catalog/auth/' + id + '/download?user=admin') &&
+        $('#catalog-auth-panel [data-auth-download].disabled').length === 0 &&
+        $('#catalog-auth-panel [data-auth-test="codex"]:visible').length === 1`);
+    console.log("PASS Codex auth is per account: the admin manages the guest owner's credentials separately");
     await click("#catalog-auth-panel [data-auth-test=\"codex-lb\"]");
     await waitRequests((items) => items.some((item) => item.method === "POST" &&
-        item.path === "/api/v1/catalog/auth/codex-lb/test" &&
+        item.path === "/api/v1/catalog/auth/codex-lb/test?user=admin" &&
         item.body.includes('"baseUrl":"http://clb.example/backend-api/codex"')), "codex-lb backend test");
     await waitFor("$('#catalog-auth-panel [data-auth-test-result=codex-lb]').hasClass('alert-success') && " +
         "$('#catalog-auth-panel [data-auth-test-result=codex-lb]').text().includes('gpt-6.3-astra')");
@@ -2593,7 +2732,7 @@ try {
         "$('#catalog-auth-panel [data-auth-reasoning=codex]').val('low')");
     await click("#catalog-auth-panel [data-auth-save=\"codex\"]");
     await waitRequests((items) => items.some((item) => item.method === "PUT" &&
-        item.path === "/api/v1/catalog/auth/codex" &&
+        item.path === "/api/v1/catalog/auth/codex?user=admin" &&
         item.body.includes('"authMode":"authjson"') &&
         item.body.includes('"content"') &&
         item.body.includes('"model":"gpt-6.1-sol"') &&
@@ -2610,7 +2749,7 @@ try {
     await check("auth.json mode still offers the Codex config download", `
         $('#catalog-auth-panel [data-auth-download="codex"]').hasClass('disabled') === false &&
         $('#catalog-auth-panel [data-auth-download="codex"]').attr('aria-disabled') === undefined &&
-        $('#catalog-auth-panel [data-auth-download="codex"]').attr('href') === '/api/v1/catalog/auth/codex/download' &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').attr('href') === '/api/v1/catalog/auth/codex/download?user=admin' &&
         $('#catalog-auth-panel [data-auth-download="codex"]').attr('download') === 'lightstar-codex-auth-codex.zip'`);
 
     await click("#catalog-auth-panel [data-auth-clear=\"deepseek\"]");
@@ -2619,7 +2758,7 @@ try {
     await evaluate("fetch('/__auth-hold?ms=600')");
     await click("#codex-auth-confirm [name=finish-btn]");
     await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
-        item.path === "/api/v1/catalog/auth/deepseek"), "DeepSeek auth clear");
+        item.path === "/api/v1/catalog/auth/deepseek?user=admin"), "DeepSeek auth clear");
     await check("a provider being cleared keeps its Download config disabled", `
         $('#catalog-auth-panel [data-auth-download="deepseek"]').hasClass('disabled') &&
         $('#catalog-auth-panel [data-auth-download="deepseek"]').attr('aria-disabled') === 'true' &&
@@ -2640,7 +2779,7 @@ try {
     await waitFor("$('#codex-auth-confirm').hasClass('show')");
     await click("#codex-auth-confirm [name=finish-btn]");
     await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
-        item.path === "/api/v1/catalog/auth/codex"), "Codex auth clear");
+        item.path === "/api/v1/catalog/auth/codex?user=admin"), "Codex auth clear");
     await waitFor("$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Not configured' && " +
         "$('#catalog-auth-panel [data-auth-active=codex-lb]').prop('checked') === true && " +
         "!$('#catalog-auth-panel [data-auth-in-use=codex-lb]').hasClass('d-none')");
@@ -2648,7 +2787,7 @@ try {
     await waitFor("$('#codex-auth-confirm').hasClass('show')");
     await click("#codex-auth-confirm [name=finish-btn]");
     await waitRequests((items) => items.some((item) => item.method === "DELETE" &&
-        item.path === "/api/v1/catalog/auth/codex-lb"), "codex-lb auth clear");
+        item.path === "/api/v1/catalog/auth/codex-lb?user=admin"), "codex-lb auth clear");
     await waitFor("$('#catalog-auth-panel [data-auth-badge=codexLb]').text() === 'Not configured' && " +
         "$('#catalog-auth-panel [data-auth-active]:checked').length === 0");
     await check("clearing the last provider leaves no active default and disables Clear", `
@@ -3885,26 +4024,33 @@ try {
     await waitFor("$('#catalog-body').text().includes('ubuntu-24.04')");
     await check("automation catalog has no write actions", `
         $('#catalog-body [data-action], #catalog-batch-bar, #catalog-add-template-modal').length === 0`);
-    // The runner token can read the Codex auth settings (catalog:r) but not
-    // write them: the tab is a summary with no writer actions or download.
+    // The runner token (an admin-owned token with catalog:r + env:rw, no admin
+    // scope) now manages its own Codex auth: writer controls for the
+    // signed-in owner, no owner selector, and every call is scoped to
+    // ?user=admin (the admin account owns this token, but it cannot switch
+    // accounts or manage another account's auth).
     await click("#catalog-tabs [data-tab=auth]");
     await waitFor("!$('#catalog-auth-panel').hasClass('d-none') && " +
         "$('#catalog-auth-panel [data-auth-card]').length === 3 && " +
-        "$('#catalog-auth-panel [data-auth-summary=codex]').text().includes('Codex auth mode')");
-    await check("read-only token Codex auth tab is a summary with no download action", `
+        "$('#catalog-auth-panel [data-auth-current-owner]').attr('data-auth-current-owner') === 'admin' && " +
+        "$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Not configured'");
+    await check("runner token manages its own Codex auth without an owner selector", `
         $('#catalog-auth-panel [data-auth-card]').length === 3 &&
-        $('#catalog-auth-panel [data-auth-download]').length === 0 &&
-        $('#catalog-auth-panel [data-auth-save]').length === 0 &&
-        $('#catalog-auth-panel [data-auth-clear]').length === 0 &&
-        $('#catalog-auth-panel [data-auth-test]').length === 0 &&
-        $('#catalog-auth-panel [data-auth-key]').length === 0 &&
-        $('#catalog-auth-panel a[href*="/download"]').length === 0 &&
-        $('#catalog-auth-panel').text().includes('Read-only identity cannot change credentials')`);
+        $('#catalog-auth-panel [data-auth-owner]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-save]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-clear]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-test]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download]').toArray().every((el) =>
+            $(el).attr('href') === '/api/v1/catalog/auth/' + $(el).attr('data-auth-download') +
+                '/download?user=admin' &&
+            $(el).attr('data-auth-download-owner') === 'admin') &&
+        $('#catalog-auth-panel').text().indexOf('Read-only identity cannot change credentials') < 0`);
     await click("#catalog-tabs [data-tab=tasks]");
     await waitFor("$('#catalog-body').text().includes('cluster.environment.create')");
     const runnerRequests = requests.slice(requests.findLastIndex((item) => item.path === "/runner"));
     assert.deepEqual(runnerRequests.filter((item) => item.path.startsWith("/api/") &&
-        !/^\/api\/v1\/(?:cluster\/(environments|templates|images|secrets|tasks)|catalog\/auth)(\?|$)/.test(item.path)), []);
+        !/^\/api\/v1\/(?:cluster\/(environments|templates|images|secrets|tasks)(\?|$)|catalog\/auth(?:\/|\?|$))/.test(item.path)), []);
     console.log("PASS automation login avoids unrelated manager and node APIs");
 
     const memberStart = requests.length;
@@ -3945,24 +4091,75 @@ try {
     environments[0].owner = "alice";
     console.log("PASS automation token tracks bootstrap and operates one environment member");
 
-    // A guest-owned token session with the owner-admin preset can read the
-    // Codex auth status, but the cluster-global credentials are administrator
-    // only (admin role AND admin scope): the tab is a read-only summary with
-    // no save, clear, test or download controls.
+    // A guest-owned token session with the owner-admin preset (catalog:rw) now
+    // manages its own Codex auth: writer controls for the signed-in owner, no
+    // owner selector, and every call carries ?user=guest.
     await send("Page.navigate", {url: new URL("/owner-admin#/catalog?tab=auth", url).href}, sessionId);
     await waitFor("!$('#catalog-auth-panel').hasClass('d-none') && " +
         "$('#catalog-auth-panel [data-auth-card]').length === 3 && " +
-        "$('#catalog-auth-panel [data-auth-summary=codex]').text().includes('Codex auth mode')");
-    await check("guest owner-admin token Codex auth tab is a read-only summary", `
+        "$('#catalog-auth-panel [data-auth-current-owner]').attr('data-auth-current-owner') === 'guest' && " +
+        "$('#catalog-auth-panel [data-auth-badge=codex]').text() === 'Not configured'");
+    await check("guest owner-admin token manages its own Codex auth without an owner selector", `
         $('#catalog-auth-panel [data-auth-card]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-owner]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-save]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-clear]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-test]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').attr('href') ===
+            '/api/v1/catalog/auth/codex/download?user=guest' &&
+        $('#catalog-auth-panel [data-auth-download="codex"]').attr('data-auth-download-owner') === 'guest' &&
+        $('#catalog-auth-panel').text().indexOf('Read-only identity cannot change credentials') < 0`);
+    await evaluate("$('#catalog-auth-panel [data-auth-key=deepseek]').val('sk-ds-guest'); " +
+        "$('#catalog-auth-panel [data-auth-base-url=deepseek]').val('https://guest.example/v1'); " +
+        "$('#catalog-auth-panel [data-auth-model=deepseek]').val('deepseek-v4-pro'); " +
+        "$('#catalog-auth-panel [data-auth-reasoning=deepseek]').val('max')");
+    await click("#catalog-auth-panel [data-auth-save=\"deepseek\"]");
+    await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+        item.path === "/api/v1/catalog/auth/deepseek?user=guest" &&
+        item.body.includes('"apiKey":"sk-ds-guest"') &&
+        item.body.includes('"baseUrl":"https://guest.example/v1"') &&
+        item.body.includes('"model":"deepseek-v4-pro"') &&
+        item.body.includes('"reasoningEffort":"max"')), "guest owner-admin DeepSeek save");
+    await waitFor("$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true && " +
+        "$('#catalog-auth-panel [data-auth-key=deepseek]').val() === ''");
+    await click("#catalog-auth-panel [data-auth-test=\"deepseek\"]");
+    await waitRequests((items) => items.some((item) => item.method === "POST" &&
+        item.path === "/api/v1/catalog/auth/deepseek/test?user=guest" &&
+        item.body.includes('"model":"deepseek-v4-pro"')), "guest owner-admin DeepSeek test");
+    await waitFor("$('#catalog-auth-panel [data-auth-test-result=deepseek]').hasClass('alert-success') && " +
+        "$('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('deepseek-v4-pro')");
+    await click('#catalog-auth-panel [data-auth-download="deepseek"]');
+    await waitRequests((items) => items.some((item) => item.method === "GET" &&
+        item.path === "/api/v1/catalog/auth/deepseek/download?user=guest"), "guest owner-admin DeepSeek download");
+    await check("guest owner-admin token saves, tests and downloads its own auth", `
+        $('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' &&
+        $('#catalog-auth-panel [data-auth-active=deepseek]').prop('checked') === true &&
+        $('#catalog-auth-panel [data-auth-download="deepseek"]').hasClass('disabled') === false &&
+        $('#catalog-auth-panel [data-auth-test-result=deepseek]').text().includes('deepseek-v4-pro')`);
+    console.log("PASS guest owner-admin token manages its own Codex auth");
+
+    // A guest-owned read-only token (cluster:r) still sees its own Codex auth
+    // status, but only as a summary: no writer controls, no download and no
+    // owner selector. It reads the same guest account's stored DeepSeek auth.
+    await send("Page.navigate", {url: new URL("/reader#/catalog?tab=auth", url).href}, sessionId);
+    await waitFor("!$('#catalog-auth-panel').hasClass('d-none') && " +
+        "$('#catalog-auth-panel [data-auth-card]').length === 3 && " +
+        "$('#catalog-auth-panel [data-auth-badge=deepseek]').text() === 'Configured' && " +
+        "$('#catalog-auth-panel [data-auth-summary=deepseek]').text().includes('https://guest.example/v1')");
+    await check("read-only guest token Codex auth tab is a summary with no download action", `
+        $('#catalog-auth-panel [data-auth-card]').length === 3 &&
+        $('#catalog-auth-panel [data-auth-owner]').length === 0 &&
         $('#catalog-auth-panel [data-auth-download]').length === 0 &&
         $('#catalog-auth-panel [data-auth-save]').length === 0 &&
         $('#catalog-auth-panel [data-auth-clear]').length === 0 &&
         $('#catalog-auth-panel [data-auth-test]').length === 0 &&
         $('#catalog-auth-panel [data-auth-key]').length === 0 &&
         $('#catalog-auth-panel a[href*="/download"]').length === 0 &&
+        $('#catalog-auth-panel [data-auth-summary=deepseek]').text().includes('deepseek-v4-pro') &&
         $('#catalog-auth-panel').text().includes('Read-only identity cannot change credentials')`);
-    console.log("PASS guest owner-admin token Codex auth tab stays read-only");
+    console.log("PASS read-only guest token Codex auth tab stays a summary");
 
     // ---- guest read-only shell -------------------------------------------
     // A guest account can sign in to PolarStar but only browse: the Users tab

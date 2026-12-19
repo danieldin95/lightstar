@@ -24,6 +24,14 @@ const (
 	maxModelBytes       = 256
 	maxReasoningBytes   = 32
 	catalogKeyFileMode  = 0600
+
+	// catalogAuthFormatVersion is the per-owner catalog document version. An
+	// older document stores one account at the top level; Load migrates that
+	// record to the administrator account.
+	catalogAuthFormatVersion = 2
+	// catalogAuthDefaultOwner is the administrator account that owns the
+	// legacy single-account catalog and the default for the legacy helpers.
+	catalogAuthDefaultOwner = schema.DefaultOwner
 )
 
 var supportedReasoningEfforts = map[string]struct{}{
@@ -65,7 +73,7 @@ type catalogAuthValue struct {
 	UpdatedAt       string `json:"updatedAt,omitempty"`
 }
 
-// catalogAuthRecord is the persisted catalog document.
+// catalogAuthRecord is one account's persisted Codex auth document.
 type catalogAuthRecord struct {
 	Active   string           `json:"active,omitempty"`
 	Codex    catalogAuthValue `json:"codex"`
@@ -73,18 +81,32 @@ type catalogAuthRecord struct {
 	CodexLB  catalogAuthValue `json:"codexLb"`
 }
 
-// CatalogAuths stores all configured agent credentials that every guest
+// catalogAuthDocument is the per-owner catalog document. Owners holds one
+// record per manager account; legacy documents with the record fields at the
+// top level are read as the administrator's record.
+type catalogAuthDocument struct {
+	Version int                           `json:"version,omitempty"`
+	Owners  map[string]*catalogAuthRecord `json:"owners"`
+}
+
+// CatalogAuths stores the agent credentials for every account that guest
 // bootstrap syncs into the login user's home directory: the Codex auth.json or
-// API key, the DeepSeek API key and the codex-lb token. All three may be
-// configured at once; Active selects the one bootstrap uses. The store is
+// API key, the DeepSeek API key and the codex-lb token. Each account (admin and
+// guests) has its own record; environments use the auth of their owner and an
+// unconfigured owner gets no Codex auth. All three providers may be configured
+// at once per account; Active selects the one bootstrap uses. The store is
 // independent of the deploy-key Secrets store and seals each payload with
 // catalog.key.
 type CatalogAuths struct {
 	Lock    sync.RWMutex
 	File    string
 	KeyFile string
-	values  catalogAuthRecord
+	owners  map[string]*catalogAuthRecord
 	key     []byte
+}
+
+func normalizeCatalogAuthOwner(owner string) string {
+	return schema.NormalizeOwner(owner)
 }
 
 func (c *CatalogAuths) ensureKeyLocked() error {
@@ -116,31 +138,96 @@ func (c *CatalogAuths) ensureKeyLocked() error {
 	return nil
 }
 
-func (c *CatalogAuths) providerValue(provider string) *catalogAuthValue {
+func catalogAuthValueEmpty(value catalogAuthValue) bool {
+	return value == (catalogAuthValue{})
+}
+
+func catalogAuthRecordEmpty(record *catalogAuthRecord) bool {
+	if record == nil {
+		return true
+	}
+	return record.Active == "" &&
+		catalogAuthValueEmpty(record.Codex) &&
+		catalogAuthValueEmpty(record.DeepSeek) &&
+		catalogAuthValueEmpty(record.CodexLB)
+}
+
+func cloneCatalogAuthOwners(src map[string]*catalogAuthRecord) map[string]*catalogAuthRecord {
+	out := make(map[string]*catalogAuthRecord, len(src))
+	for name, record := range src {
+		if record == nil {
+			continue
+		}
+		copied := *record
+		out[name] = &copied
+	}
+	return out
+}
+
+func (c *CatalogAuths) recordLocked(owner string) *catalogAuthRecord {
+	if c.owners == nil {
+		return nil
+	}
+	return c.owners[normalizeCatalogAuthOwner(owner)]
+}
+
+func (c *CatalogAuths) viewLocked(owner string) catalogAuthRecord {
+	if record := c.recordLocked(owner); record != nil {
+		return *record
+	}
+	return catalogAuthRecord{}
+}
+
+func (c *CatalogAuths) ensureOwnerLocked(owner string) *catalogAuthRecord {
+	if c.owners == nil {
+		c.owners = make(map[string]*catalogAuthRecord)
+	}
+	keyName := normalizeCatalogAuthOwner(owner)
+	record := c.owners[keyName]
+	if record == nil {
+		record = &catalogAuthRecord{}
+		c.owners[keyName] = record
+	}
+	return record
+}
+
+// pruneOwnerLocked drops an account record that has no remaining credentials
+// or settings after a clear.
+func (c *CatalogAuths) pruneOwnerLocked(owner string) {
+	keyName := normalizeCatalogAuthOwner(owner)
+	if record := c.owners[keyName]; record != nil && catalogAuthRecordEmpty(record) {
+		delete(c.owners, keyName)
+	}
+}
+
+func providerValue(record *catalogAuthRecord, provider string) *catalogAuthValue {
+	if record == nil {
+		return nil
+	}
 	switch provider {
 	case schema.AuthProviderCodex:
-		return &c.values.Codex
+		return &record.Codex
 	case schema.AuthProviderDeepSeek:
-		return &c.values.DeepSeek
+		return &record.DeepSeek
 	case schema.AuthProviderCodexLB:
-		return &c.values.CodexLB
+		return &record.CodexLB
 	default:
 		return nil
 	}
 }
 
-func (c *CatalogAuths) providerConfiguredLocked(provider string) bool {
-	value := c.providerValue(provider)
+func providerConfigured(record *catalogAuthRecord, provider string) bool {
+	value := providerValue(record, provider)
 	return value != nil && value.Payload != ""
 }
 
-func (c *CatalogAuths) fallbackActiveLocked() string {
+func fallbackActive(record *catalogAuthRecord) string {
 	for _, provider := range []string{
 		schema.AuthProviderCodex,
 		schema.AuthProviderDeepSeek,
 		schema.AuthProviderCodexLB,
 	} {
-		if c.providerConfiguredLocked(provider) {
+		if providerConfigured(record, provider) {
 			return provider
 		}
 	}
@@ -170,17 +257,38 @@ func providerDefaults(provider string) (name, baseURL, model string, ok bool) {
 	}
 }
 
+// normalizeCatalogAuthRecord normalizes one account record in memory: a raw
+// Codex auth.json is recognized as the authjson mode, and the active default
+// falls back to the first configured provider.
+func normalizeCatalogAuthRecord(record *catalogAuthRecord) {
+	if record == nil {
+		return
+	}
+	if record.Codex.AuthMode != schema.CodexAuthModeAPIKey && record.Codex.AuthMode != schema.CodexAuthModeAuthJSON {
+		if record.Codex.Payload != "" {
+			record.Codex.AuthMode = schema.CodexAuthModeAuthJSON
+		} else {
+			record.Codex.AuthMode = ""
+		}
+	}
+	if record.Active != "" && !providerConfigured(record, record.Active) {
+		record.Active = ""
+	}
+	if record.Active == "" {
+		record.Active = fallbackActive(record)
+	}
+}
+
 // Load reads catalog.json and the catalog master key. A missing document is an
 // empty catalog so an installation without stored agent credentials starts
-// cleanly. Older single-value catalogs are normalized in memory: a sole
-// configured provider becomes the active default and raw Codex auth.json is
-// recognized as the authjson mode.
+// cleanly. A legacy single-account document is loaded as the administrator's
+// record; the file is rewritten in the per-owner format on the next save.
 func (c *CatalogAuths) Load(file, keyFile string) error {
 	c.Lock.Lock()
 	defer c.Lock.Unlock()
 	c.File = file
 	c.KeyFile = keyFile
-	c.values = catalogAuthRecord{}
+	c.owners = make(map[string]*catalogAuthRecord)
 	if err := c.ensureKeyLocked(); err != nil {
 		return err
 	}
@@ -191,23 +299,37 @@ func (c *CatalogAuths) Load(file, keyFile string) error {
 		}
 		return err
 	}
-	var values catalogAuthRecord
-	if err := json.Unmarshal(data, &values); err != nil {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return fmt.Errorf("catalog auth %q: %w", file, err)
 	}
-	if values.Codex.AuthMode != schema.CodexAuthModeAPIKey && values.Codex.AuthMode != schema.CodexAuthModeAuthJSON {
-		if values.Codex.Payload != "" {
-			values.Codex.AuthMode = schema.CodexAuthModeAuthJSON
-		} else {
-			values.Codex.AuthMode = ""
+	if ownersRaw, ok := raw["owners"]; ok {
+		var owners map[string]*catalogAuthRecord
+		if err := json.Unmarshal(ownersRaw, &owners); err != nil {
+			return fmt.Errorf("catalog auth %q: %w", file, err)
+		}
+		c.owners = owners
+	} else {
+		var legacy catalogAuthRecord
+		if err := json.Unmarshal(data, &legacy); err != nil {
+			return fmt.Errorf("catalog auth %q: %w", file, err)
+		}
+		if !catalogAuthRecordEmpty(&legacy) {
+			c.owners[catalogAuthDefaultOwner] = &legacy
 		}
 	}
-	c.values = values
-	if c.values.Active != "" && !c.providerConfiguredLocked(c.values.Active) {
-		c.values.Active = ""
+	if c.owners == nil {
+		c.owners = make(map[string]*catalogAuthRecord)
 	}
-	if c.values.Active == "" {
-		c.values.Active = c.fallbackActiveLocked()
+	for name, record := range c.owners {
+		if record == nil {
+			delete(c.owners, name)
+			continue
+		}
+		normalizeCatalogAuthRecord(record)
+		if catalogAuthRecordEmpty(record) {
+			delete(c.owners, name)
+		}
 	}
 	return nil
 }
@@ -216,7 +338,13 @@ func (c *CatalogAuths) saveLocked() error {
 	if c.File == "" {
 		return nil
 	}
-	return savePrivateJSON(c.File, c.values)
+	if c.owners == nil {
+		c.owners = make(map[string]*catalogAuthRecord)
+	}
+	return savePrivateJSON(c.File, catalogAuthDocument{
+		Version: catalogAuthFormatVersion,
+		Owners:  c.owners,
+	})
 }
 
 func (c *CatalogAuths) sealLocked(plain string) (string, error) {
@@ -270,26 +398,29 @@ func (c *CatalogAuths) openValueLocked(value catalogAuthValue) (string, bool, er
 	return plain, true, nil
 }
 
-// setValueLocked stores one provider without touching the other providers. A
-// catalog with no active provider picks the newly saved provider; an existing
-// explicit active selection is preserved.
-func (c *CatalogAuths) setValueLocked(provider string, target *catalogAuthValue, value catalogAuthValue) error {
-	if err := c.ensureKeyLocked(); err != nil {
-		return err
+// setProviderValueLocked stores one validated provider value into the owner's
+// record. The first configured provider becomes the active default; an
+// existing valid selection is preserved. On a save failure the whole owners
+// map is rolled back.
+func (c *CatalogAuths) setProviderValueLocked(owner, provider string, value catalogAuthValue, previous map[string]*catalogAuthRecord) error {
+	record := c.ensureOwnerLocked(owner)
+	target := providerValue(record, provider)
+	if target == nil {
+		c.owners = previous
+		return fmt.Errorf("unsupported catalog auth provider %q", provider)
 	}
-	previous := c.values
 	*target = value
-	if c.values.Active == "" || !c.providerConfiguredLocked(c.values.Active) {
-		c.values.Active = provider
+	if record.Active == "" || !providerConfigured(record, record.Active) {
+		record.Active = provider
 	}
 	if err := c.saveLocked(); err != nil {
-		c.values = previous
+		c.owners = previous
 		return err
 	}
 	return nil
 }
 
-func (c *CatalogAuths) setProviderLocked(provider string, target *catalogAuthValue, apiKey string, opts CatalogAuthOptions, defaultBaseURL, defaultModel string) error {
+func (c *CatalogAuths) setProviderKeyFor(owner, provider, apiKey string, opts CatalogAuthOptions, defaultBaseURL, defaultModel string) error {
 	base, err := validateBaseURL(provider, opts.BaseURL)
 	if err != nil {
 		return err
@@ -317,9 +448,15 @@ func (c *CatalogAuths) setProviderLocked(provider string, target *catalogAuthVal
 	if err := c.ensureKeyLocked(); err != nil {
 		return err
 	}
-	sealed := target.Payload
+	var existing catalogAuthValue
+	if record := c.recordLocked(owner); record != nil {
+		if target := providerValue(record, provider); target != nil {
+			existing = *target
+		}
+	}
+	sealed := existing.Payload
 	if keyErr != nil {
-		if strings.TrimSpace(apiKey) != "" || target.Payload == "" {
+		if strings.TrimSpace(apiKey) != "" || existing.Payload == "" {
 			return keyErr
 		}
 	} else {
@@ -328,39 +465,39 @@ func (c *CatalogAuths) setProviderLocked(provider string, target *catalogAuthVal
 			return err
 		}
 	}
-	return c.setValueLocked(provider, target, catalogAuthValue{
+	previous := cloneCatalogAuthOwners(c.owners)
+	return c.setProviderValueLocked(owner, provider, catalogAuthValue{
 		Payload:         sealed,
 		BaseURL:         base,
 		Model:           model,
 		ReasoningEffort: effort,
 		UpdatedAt:       time.Now().UTC().Format(time.RFC3339),
-	})
+	}, previous)
 }
 
-// SetDeepSeek stores the DeepSeek API key and server URL while keeping the
-// other configured providers. Empty baseURL uses schema.DefaultDeepSeekBaseURL.
-func (c *CatalogAuths) SetDeepSeek(apiKey, baseURL string) error {
-	return c.SetDeepSeekConfig(apiKey, CatalogAuthOptions{BaseURL: baseURL})
+// SetDeepSeekFor stores the DeepSeek API key and server URL for one account.
+// Empty baseURL uses schema.DefaultDeepSeekBaseURL.
+func (c *CatalogAuths) SetDeepSeekFor(owner, apiKey, baseURL string) error {
+	return c.SetDeepSeekConfigFor(owner, apiKey, CatalogAuthOptions{BaseURL: baseURL})
 }
 
-// SetDeepSeekConfig stores the DeepSeek API key, server URL, model and think
-// mode. The other providers stay configured.
-func (c *CatalogAuths) SetDeepSeekConfig(apiKey string, opts CatalogAuthOptions) error {
-	return c.setProviderLocked(schema.AuthProviderDeepSeek, &c.values.DeepSeek, apiKey,
-		opts, schema.DefaultDeepSeekBaseURL, schema.DefaultDeepSeekModel)
+// SetDeepSeekConfigFor stores the DeepSeek API key, server URL, model and think
+// mode for one account; the account's other providers stay configured.
+func (c *CatalogAuths) SetDeepSeekConfigFor(owner, apiKey string, opts CatalogAuthOptions) error {
+	return c.setProviderKeyFor(owner, schema.AuthProviderDeepSeek, apiKey, opts,
+		schema.DefaultDeepSeekBaseURL, schema.DefaultDeepSeekModel)
 }
 
-// SetCodexLB stores the codex-lb bearer token and server URL while keeping the
-// other configured providers. Empty baseURL uses schema.DefaultCodexLBBaseURL.
-func (c *CatalogAuths) SetCodexLB(apiKey, baseURL string) error {
-	return c.SetCodexLBConfig(apiKey, CatalogAuthOptions{BaseURL: baseURL})
+// SetCodexLBFor stores the codex-lb bearer token and server URL for one account.
+func (c *CatalogAuths) SetCodexLBFor(owner, apiKey, baseURL string) error {
+	return c.SetCodexLBConfigFor(owner, apiKey, CatalogAuthOptions{BaseURL: baseURL})
 }
 
-// SetCodexLBConfig stores the codex-lb token, server URL, model and think mode.
-// The other providers stay configured.
-func (c *CatalogAuths) SetCodexLBConfig(apiKey string, opts CatalogAuthOptions) error {
-	return c.setProviderLocked(schema.AuthProviderCodexLB, &c.values.CodexLB, apiKey,
-		opts, schema.DefaultCodexLBBaseURL, schema.DefaultCodexLBModel)
+// SetCodexLBConfigFor stores the codex-lb token, server URL, model and think
+// mode for one account; the account's other providers stay configured.
+func (c *CatalogAuths) SetCodexLBConfigFor(owner, apiKey string, opts CatalogAuthOptions) error {
+	return c.setProviderKeyFor(owner, schema.AuthProviderCodexLB, apiKey, opts,
+		schema.DefaultCodexLBBaseURL, schema.DefaultCodexLBModel)
 }
 
 // validateCodexAuthJSON verifies a raw auth.json document.
@@ -381,16 +518,15 @@ func validateCodexAuthJSON(content string) error {
 	return nil
 }
 
-// SetCodex stores the raw ~/.codex/auth.json document while keeping the other
-// providers configured. It must be a JSON object.
-func (c *CatalogAuths) SetCodex(content string) error {
-	return c.SetCodexAuthJSON(content, CatalogAuthOptions{})
+// SetCodexFor stores a raw ~/.codex/auth.json document for one account.
+func (c *CatalogAuths) SetCodexFor(owner, content string) error {
+	return c.SetCodexAuthJSONFor(owner, content, CatalogAuthOptions{})
 }
 
-// SetCodexAuthJSON stores a raw auth.json document plus the model and think
-// mode. An empty content updates only settings when authjson is already the
-// stored Codex mode.
-func (c *CatalogAuths) SetCodexAuthJSON(content string, opts CatalogAuthOptions) error {
+// SetCodexAuthJSONFor stores a raw auth.json document plus the model and think
+// mode for one account. An empty content updates only settings when authjson is
+// already the stored Codex mode.
+func (c *CatalogAuths) SetCodexAuthJSONFor(owner, content string, opts CatalogAuthOptions) error {
 	if content != "" {
 		if err := validateCodexAuthJSON(content); err != nil {
 			return err
@@ -415,28 +551,33 @@ func (c *CatalogAuths) SetCodexAuthJSON(content string, opts CatalogAuthOptions)
 	if err := c.ensureKeyLocked(); err != nil {
 		return err
 	}
-	sealed := c.values.Codex.Payload
+	var existing catalogAuthValue
+	if record := c.recordLocked(owner); record != nil {
+		existing = record.Codex
+	}
+	sealed := existing.Payload
 	if content != "" {
 		sealed, err = c.sealLocked(content)
 		if err != nil {
 			return err
 		}
-	} else if c.values.Codex.Payload == "" || effectiveCodexAuthMode(c.values.Codex) != schema.CodexAuthModeAuthJSON {
+	} else if existing.Payload == "" || effectiveCodexAuthMode(existing) != schema.CodexAuthModeAuthJSON {
 		return fmt.Errorf("codex auth content is required")
 	}
-	return c.setValueLocked(schema.AuthProviderCodex, &c.values.Codex, catalogAuthValue{
+	previous := cloneCatalogAuthOwners(c.owners)
+	return c.setProviderValueLocked(owner, schema.AuthProviderCodex, catalogAuthValue{
 		Payload:         sealed,
 		AuthMode:        schema.CodexAuthModeAuthJSON,
 		Model:           model,
 		ReasoningEffort: effort,
 		UpdatedAt:       time.Now().UTC().Format(time.RFC3339),
-	})
+	}, previous)
 }
 
-// SetCodexAPIKey stores an OpenAI API key that bootstrap writes as Codex's
-// API-key auth.json, plus its server URL, model and think mode. An empty key
-// updates only settings when apikey is already the stored Codex mode.
-func (c *CatalogAuths) SetCodexAPIKey(apiKey string, opts CatalogAuthOptions) error {
+// SetCodexAPIKeyFor stores an OpenAI API key that bootstrap writes as Codex's
+// API-key auth.json, plus its server URL, model and think mode for one account.
+// An empty key updates only settings when apikey is already the stored mode.
+func (c *CatalogAuths) SetCodexAPIKeyFor(owner, apiKey string, opts CatalogAuthOptions) error {
 	base, err := validateBaseURL(schema.AuthProviderCodex, opts.BaseURL)
 	if err != nil {
 		return err
@@ -464,10 +605,14 @@ func (c *CatalogAuths) SetCodexAPIKey(apiKey string, opts CatalogAuthOptions) er
 	if err := c.ensureKeyLocked(); err != nil {
 		return err
 	}
-	sealed := c.values.Codex.Payload
+	var existing catalogAuthValue
+	if record := c.recordLocked(owner); record != nil {
+		existing = record.Codex
+	}
+	sealed := existing.Payload
 	if keyErr != nil {
-		if strings.TrimSpace(apiKey) != "" || c.values.Codex.Payload == "" ||
-			effectiveCodexAuthMode(c.values.Codex) != schema.CodexAuthModeAPIKey {
+		if strings.TrimSpace(apiKey) != "" || existing.Payload == "" ||
+			effectiveCodexAuthMode(existing) != schema.CodexAuthModeAPIKey {
 			return keyErr
 		}
 	} else {
@@ -476,14 +621,15 @@ func (c *CatalogAuths) SetCodexAPIKey(apiKey string, opts CatalogAuthOptions) er
 			return err
 		}
 	}
-	return c.setValueLocked(schema.AuthProviderCodex, &c.values.Codex, catalogAuthValue{
+	previous := cloneCatalogAuthOwners(c.owners)
+	return c.setProviderValueLocked(owner, schema.AuthProviderCodex, catalogAuthValue{
 		Payload:         sealed,
 		AuthMode:        schema.CodexAuthModeAPIKey,
 		BaseURL:         base,
 		Model:           model,
 		ReasoningEffort: effort,
 		UpdatedAt:       time.Now().UTC().Format(time.RFC3339),
-	})
+	}, previous)
 }
 
 // validateProviderKey keeps provider API keys safe to embed in TOML and on a
@@ -591,59 +737,72 @@ func effectiveReasoningEffort(stored string) string {
 	return schema.DefaultReasoningEffort
 }
 
-// Codex returns the stored auth.json or API key payload, or empty when none is
-// stored.
-func (c *CatalogAuths) Codex() (string, bool, error) {
+// CodexFor returns the stored auth.json or API key payload for one account, or
+// empty when none is stored.
+func (c *CatalogAuths) CodexFor(owner string) (string, bool, error) {
 	c.Lock.Lock()
 	defer c.Lock.Unlock()
-	return c.openValueLocked(c.values.Codex)
+	record := c.recordLocked(owner)
+	if record == nil {
+		return "", false, nil
+	}
+	return c.openValueLocked(record.Codex)
 }
 
-// DeepSeek returns the stored DeepSeek API key, or empty when none is stored.
-func (c *CatalogAuths) DeepSeek() (string, bool, error) {
+// DeepSeekFor returns the stored DeepSeek API key for one account.
+func (c *CatalogAuths) DeepSeekFor(owner string) (string, bool, error) {
 	c.Lock.Lock()
 	defer c.Lock.Unlock()
-	return c.openValueLocked(c.values.DeepSeek)
+	record := c.recordLocked(owner)
+	if record == nil {
+		return "", false, nil
+	}
+	return c.openValueLocked(record.DeepSeek)
 }
 
-// CodexLB returns the stored codex-lb bearer token, or empty when none is stored.
-func (c *CatalogAuths) CodexLB() (string, bool, error) {
+// CodexLBFor returns the stored codex-lb bearer token for one account.
+func (c *CatalogAuths) CodexLBFor(owner string) (string, bool, error) {
 	c.Lock.Lock()
 	defer c.Lock.Unlock()
-	return c.openValueLocked(c.values.CodexLB)
+	record := c.recordLocked(owner)
+	if record == nil {
+		return "", false, nil
+	}
+	return c.openValueLocked(record.CodexLB)
 }
 
-// Snapshot returns every plaintext credential and effective setting for one
-// bootstrap run. Missing credentials are empty strings.
-func (c *CatalogAuths) Snapshot() (schema.CatalogAuthExport, error) {
+// SnapshotFor returns every plaintext credential and effective setting of one
+// account for one bootstrap run. Missing credentials are empty strings.
+func (c *CatalogAuths) SnapshotFor(owner string) (schema.CatalogAuthExport, error) {
 	c.Lock.Lock()
 	defer c.Lock.Unlock()
-	codex, _, err := c.openValueLocked(c.values.Codex)
+	record := c.viewLocked(owner)
+	codex, _, err := c.openValueLocked(record.Codex)
 	if err != nil {
 		return schema.CatalogAuthExport{}, err
 	}
-	deepseek, _, err := c.openValueLocked(c.values.DeepSeek)
+	deepseek, _, err := c.openValueLocked(record.DeepSeek)
 	if err != nil {
 		return schema.CatalogAuthExport{}, err
 	}
-	codexLB, _, err := c.openValueLocked(c.values.CodexLB)
+	codexLB, _, err := c.openValueLocked(record.CodexLB)
 	if err != nil {
 		return schema.CatalogAuthExport{}, err
 	}
 	out := schema.CatalogAuthExport{
-		Active:                  c.values.Active,
-		CodexAuthMode:           effectiveCodexAuthMode(c.values.Codex),
-		CodexBaseURL:            effectiveBaseURL(c.values.Codex.BaseURL, schema.DefaultCodexBaseURL),
-		CodexModel:              effectiveModel(c.values.Codex.Model, schema.DefaultCodexModel),
-		CodexReasoningEffort:    effectiveReasoningEffort(c.values.Codex.ReasoningEffort),
+		Active:                  record.Active,
+		CodexAuthMode:           effectiveCodexAuthMode(record.Codex),
+		CodexBaseURL:            effectiveBaseURL(record.Codex.BaseURL, schema.DefaultCodexBaseURL),
+		CodexModel:              effectiveModel(record.Codex.Model, schema.DefaultCodexModel),
+		CodexReasoningEffort:    effectiveReasoningEffort(record.Codex.ReasoningEffort),
 		DeepSeekAPIKey:          deepseek,
-		DeepSeekBaseURL:         effectiveBaseURL(c.values.DeepSeek.BaseURL, schema.DefaultDeepSeekBaseURL),
-		DeepSeekModel:           effectiveModel(c.values.DeepSeek.Model, schema.DefaultDeepSeekModel),
-		DeepSeekReasoningEffort: effectiveReasoningEffort(c.values.DeepSeek.ReasoningEffort),
+		DeepSeekBaseURL:         effectiveBaseURL(record.DeepSeek.BaseURL, schema.DefaultDeepSeekBaseURL),
+		DeepSeekModel:           effectiveModel(record.DeepSeek.Model, schema.DefaultDeepSeekModel),
+		DeepSeekReasoningEffort: effectiveReasoningEffort(record.DeepSeek.ReasoningEffort),
 		CodexLBToken:            codexLB,
-		CodexLBBaseURL:          effectiveBaseURL(c.values.CodexLB.BaseURL, schema.DefaultCodexLBBaseURL),
-		CodexLBModel:            effectiveModel(c.values.CodexLB.Model, schema.DefaultCodexLBModel),
-		CodexLBReasoningEffort:  effectiveReasoningEffort(c.values.CodexLB.ReasoningEffort),
+		CodexLBBaseURL:          effectiveBaseURL(record.CodexLB.BaseURL, schema.DefaultCodexLBBaseURL),
+		CodexLBModel:            effectiveModel(record.CodexLB.Model, schema.DefaultCodexLBModel),
+		CodexLBReasoningEffort:  effectiveReasoningEffort(record.CodexLB.ReasoningEffort),
 	}
 	if out.CodexAuthMode == schema.CodexAuthModeAPIKey {
 		out.CodexAPIKey = codex
@@ -653,9 +812,10 @@ func (c *CatalogAuths) Snapshot() (schema.CatalogAuthExport, error) {
 	return out, nil
 }
 
-// ResolveForTest returns the configuration a provider test should use. Optional
-// overrides are validated but never written to the catalog.
-func (c *CatalogAuths) ResolveForTest(provider, apiKeyOverride, baseURLOverride, modelOverride, reasoningOverride string) (CatalogAuthTestConfig, error) {
+// ResolveForTestFor returns the configuration a provider test should use for
+// one account. Optional overrides are validated but never written to the
+// catalog.
+func (c *CatalogAuths) ResolveForTestFor(owner, provider, apiKeyOverride, baseURLOverride, modelOverride, reasoningOverride string) (CatalogAuthTestConfig, error) {
 	_, defaultBaseURL, defaultModel, ok := providerDefaults(provider)
 	if !ok {
 		return CatalogAuthTestConfig{}, fmt.Errorf("unsupported catalog auth provider %q", provider)
@@ -681,9 +841,10 @@ func (c *CatalogAuths) ResolveForTest(provider, apiKeyOverride, baseURLOverride,
 	}
 	c.Lock.Lock()
 	defer c.Lock.Unlock()
-	target := c.providerValue(provider)
+	record := c.recordLocked(owner)
+	target := providerValue(record, provider)
 	if target == nil {
-		return CatalogAuthTestConfig{}, fmt.Errorf("unsupported catalog auth provider %q", provider)
+		target = &catalogAuthValue{}
 	}
 	key := keyOverride
 	if key == "" {
@@ -717,9 +878,9 @@ func (c *CatalogAuths) ResolveForTest(provider, apiKeyOverride, baseURLOverride,
 	}, nil
 }
 
-// SetActive selects the provider bootstrap uses. The provider must be
-// configured.
-func (c *CatalogAuths) SetActive(provider string) error {
+// SetActiveFor selects the provider bootstrap uses for one account. The
+// provider must already be configured on that account.
+func (c *CatalogAuths) SetActiveFor(owner, provider string) error {
 	c.Lock.Lock()
 	defer c.Lock.Unlock()
 	if provider != schema.AuthProviderCodex &&
@@ -727,83 +888,203 @@ func (c *CatalogAuths) SetActive(provider string) error {
 		provider != schema.AuthProviderCodexLB {
 		return fmt.Errorf("unsupported catalog auth provider %q", provider)
 	}
-	if !c.providerConfiguredLocked(provider) {
+	record := c.recordLocked(owner)
+	if record == nil || !providerConfigured(record, provider) {
 		return fmt.Errorf("%s is not configured", provider)
 	}
-	previous := c.values.Active
-	c.values.Active = provider
+	previous := cloneCatalogAuthOwners(c.owners)
+	record = c.ensureOwnerLocked(owner)
+	record.Active = provider
 	if err := c.saveLocked(); err != nil {
-		c.values.Active = previous
+		c.owners = previous
 		return err
 	}
 	return nil
 }
 
-// Status returns the public metadata of all stored credentials.
-func (c *CatalogAuths) Status() schema.CatalogAuthStatus {
+// StatusFor returns the public metadata of one account's stored credentials.
+func (c *CatalogAuths) StatusFor(owner string) schema.CatalogAuthStatus {
 	c.Lock.RLock()
 	defer c.Lock.RUnlock()
-	active := c.values.Active
-	if active != "" && !c.providerConfiguredLocked(active) {
+	record := c.viewLocked(owner)
+	active := record.Active
+	if active != "" && !providerConfigured(&record, active) {
 		active = ""
 	}
 	return schema.CatalogAuthStatus{
 		Active: active,
 		Codex: schema.CatalogAuthEntry{
-			Configured:      c.values.Codex.Payload != "",
-			UpdatedAt:       c.values.Codex.UpdatedAt,
-			AuthMode:        effectiveCodexAuthMode(c.values.Codex),
-			BaseURL:         effectiveBaseURL(c.values.Codex.BaseURL, schema.DefaultCodexBaseURL),
-			Model:           effectiveModel(c.values.Codex.Model, schema.DefaultCodexModel),
-			ReasoningEffort: effectiveReasoningEffort(c.values.Codex.ReasoningEffort),
+			Configured:      record.Codex.Payload != "",
+			UpdatedAt:       record.Codex.UpdatedAt,
+			AuthMode:        effectiveCodexAuthMode(record.Codex),
+			BaseURL:         effectiveBaseURL(record.Codex.BaseURL, schema.DefaultCodexBaseURL),
+			Model:           effectiveModel(record.Codex.Model, schema.DefaultCodexModel),
+			ReasoningEffort: effectiveReasoningEffort(record.Codex.ReasoningEffort),
 		},
 		DeepSeek: schema.CatalogAuthEntry{
-			Configured:      c.values.DeepSeek.Payload != "",
-			UpdatedAt:       c.values.DeepSeek.UpdatedAt,
-			BaseURL:         effectiveBaseURL(c.values.DeepSeek.BaseURL, schema.DefaultDeepSeekBaseURL),
-			Model:           effectiveModel(c.values.DeepSeek.Model, schema.DefaultDeepSeekModel),
-			ReasoningEffort: effectiveReasoningEffort(c.values.DeepSeek.ReasoningEffort),
+			Configured:      record.DeepSeek.Payload != "",
+			UpdatedAt:       record.DeepSeek.UpdatedAt,
+			BaseURL:         effectiveBaseURL(record.DeepSeek.BaseURL, schema.DefaultDeepSeekBaseURL),
+			Model:           effectiveModel(record.DeepSeek.Model, schema.DefaultDeepSeekModel),
+			ReasoningEffort: effectiveReasoningEffort(record.DeepSeek.ReasoningEffort),
 		},
 		CodexLB: schema.CatalogAuthEntry{
-			Configured:      c.values.CodexLB.Payload != "",
-			UpdatedAt:       c.values.CodexLB.UpdatedAt,
-			BaseURL:         effectiveBaseURL(c.values.CodexLB.BaseURL, schema.DefaultCodexLBBaseURL),
-			Model:           effectiveModel(c.values.CodexLB.Model, schema.DefaultCodexLBModel),
-			ReasoningEffort: effectiveReasoningEffort(c.values.CodexLB.ReasoningEffort),
+			Configured:      record.CodexLB.Payload != "",
+			UpdatedAt:       record.CodexLB.UpdatedAt,
+			BaseURL:         effectiveBaseURL(record.CodexLB.BaseURL, schema.DefaultCodexLBBaseURL),
+			Model:           effectiveModel(record.CodexLB.Model, schema.DefaultCodexLBModel),
+			ReasoningEffort: effectiveReasoningEffort(record.CodexLB.ReasoningEffort),
 		},
 	}
 }
 
-func (c *CatalogAuths) clearProviderLocked(provider string, target *catalogAuthValue) error {
-	previous := c.values
-	*target = catalogAuthValue{}
-	if c.values.Active == provider {
-		c.values.Active = c.fallbackActiveLocked()
+func (c *CatalogAuths) clearProviderFor(owner, provider string) error {
+	c.Lock.Lock()
+	defer c.Lock.Unlock()
+	if record := c.recordLocked(owner); record == nil {
+		return nil
 	}
+	previous := cloneCatalogAuthOwners(c.owners)
+	record := c.ensureOwnerLocked(owner)
+	target := providerValue(record, provider)
+	if target == nil {
+		c.owners = previous
+		return fmt.Errorf("unsupported catalog auth provider %q", provider)
+	}
+	*target = catalogAuthValue{}
+	if record.Active == provider {
+		record.Active = fallbackActive(record)
+	}
+	c.pruneOwnerLocked(owner)
 	if err := c.saveLocked(); err != nil {
-		c.values = previous
+		c.owners = previous
 		return err
 	}
 	return nil
 }
 
-// ClearCodex removes the stored Codex credential.
+// ClearCodexFor removes one account's stored Codex credential.
+func (c *CatalogAuths) ClearCodexFor(owner string) error {
+	return c.clearProviderFor(owner, schema.AuthProviderCodex)
+}
+
+// ClearDeepSeekFor removes one account's stored DeepSeek API key.
+func (c *CatalogAuths) ClearDeepSeekFor(owner string) error {
+	return c.clearProviderFor(owner, schema.AuthProviderDeepSeek)
+}
+
+// ClearCodexLBFor removes one account's stored codex-lb bearer token.
+func (c *CatalogAuths) ClearCodexLBFor(owner string) error {
+	return c.clearProviderFor(owner, schema.AuthProviderCodexLB)
+}
+
+// DeleteOwner removes every Codex auth record owned by an account (used when
+// the account is deleted).
+func (c *CatalogAuths) DeleteOwner(owner string) error {
+	c.Lock.Lock()
+	defer c.Lock.Unlock()
+	keyName := normalizeCatalogAuthOwner(owner)
+	if c.owners == nil {
+		return nil
+	}
+	if _, exists := c.owners[keyName]; !exists {
+		return nil
+	}
+	previous := cloneCatalogAuthOwners(c.owners)
+	delete(c.owners, keyName)
+	if err := c.saveLocked(); err != nil {
+		c.owners = previous
+		return err
+	}
+	return nil
+}
+
+// The methods below keep the pre-per-owner API: they operate on the
+// administrator account (the owner of the legacy single-account catalog) and
+// are used by tests and older callers. New code should call the *For methods
+// with the account that owns the environment or the requested auth.
+
+// Codex returns the administrator account's stored Codex payload.
+func (c *CatalogAuths) Codex() (string, bool, error) {
+	return c.CodexFor(catalogAuthDefaultOwner)
+}
+
+// DeepSeek returns the administrator account's stored DeepSeek API key.
+func (c *CatalogAuths) DeepSeek() (string, bool, error) {
+	return c.DeepSeekFor(catalogAuthDefaultOwner)
+}
+
+// CodexLB returns the administrator account's stored codex-lb bearer token.
+func (c *CatalogAuths) CodexLB() (string, bool, error) {
+	return c.CodexLBFor(catalogAuthDefaultOwner)
+}
+
+// Status returns the administrator account's public metadata.
+func (c *CatalogAuths) Status() schema.CatalogAuthStatus {
+	return c.StatusFor(catalogAuthDefaultOwner)
+}
+
+// Snapshot returns the administrator account's plaintext snapshot.
+func (c *CatalogAuths) Snapshot() (schema.CatalogAuthExport, error) {
+	return c.SnapshotFor(catalogAuthDefaultOwner)
+}
+
+// SetDeepSeek stores the administrator account's DeepSeek API key and URL.
+func (c *CatalogAuths) SetDeepSeek(apiKey, baseURL string) error {
+	return c.SetDeepSeekConfigFor(catalogAuthDefaultOwner, apiKey, CatalogAuthOptions{BaseURL: baseURL})
+}
+
+// SetDeepSeekConfig stores the administrator account's DeepSeek settings.
+func (c *CatalogAuths) SetDeepSeekConfig(apiKey string, opts CatalogAuthOptions) error {
+	return c.SetDeepSeekConfigFor(catalogAuthDefaultOwner, apiKey, opts)
+}
+
+// SetCodexLB stores the administrator account's codex-lb token and URL.
+func (c *CatalogAuths) SetCodexLB(apiKey, baseURL string) error {
+	return c.SetCodexLBConfigFor(catalogAuthDefaultOwner, apiKey, CatalogAuthOptions{BaseURL: baseURL})
+}
+
+// SetCodexLBConfig stores the administrator account's codex-lb settings.
+func (c *CatalogAuths) SetCodexLBConfig(apiKey string, opts CatalogAuthOptions) error {
+	return c.SetCodexLBConfigFor(catalogAuthDefaultOwner, apiKey, opts)
+}
+
+// SetCodex stores the administrator account's raw auth.json document.
+func (c *CatalogAuths) SetCodex(content string) error {
+	return c.SetCodexAuthJSONFor(catalogAuthDefaultOwner, content, CatalogAuthOptions{})
+}
+
+// SetCodexAuthJSON stores the administrator account's auth.json and settings.
+func (c *CatalogAuths) SetCodexAuthJSON(content string, opts CatalogAuthOptions) error {
+	return c.SetCodexAuthJSONFor(catalogAuthDefaultOwner, content, opts)
+}
+
+// SetCodexAPIKey stores the administrator account's API-key Codex mode.
+func (c *CatalogAuths) SetCodexAPIKey(apiKey string, opts CatalogAuthOptions) error {
+	return c.SetCodexAPIKeyFor(catalogAuthDefaultOwner, apiKey, opts)
+}
+
+// ResolveForTest resolves a provider test against the administrator account.
+func (c *CatalogAuths) ResolveForTest(provider, apiKeyOverride, baseURLOverride, modelOverride, reasoningOverride string) (CatalogAuthTestConfig, error) {
+	return c.ResolveForTestFor(catalogAuthDefaultOwner, provider, apiKeyOverride, baseURLOverride, modelOverride, reasoningOverride)
+}
+
+// SetActive selects the administrator account's active provider.
+func (c *CatalogAuths) SetActive(provider string) error {
+	return c.SetActiveFor(catalogAuthDefaultOwner, provider)
+}
+
+// ClearCodex removes the administrator account's Codex credential.
 func (c *CatalogAuths) ClearCodex() error {
-	c.Lock.Lock()
-	defer c.Lock.Unlock()
-	return c.clearProviderLocked(schema.AuthProviderCodex, &c.values.Codex)
+	return c.ClearCodexFor(catalogAuthDefaultOwner)
 }
 
-// ClearDeepSeek removes the stored DeepSeek API key.
+// ClearDeepSeek removes the administrator account's DeepSeek API key.
 func (c *CatalogAuths) ClearDeepSeek() error {
-	c.Lock.Lock()
-	defer c.Lock.Unlock()
-	return c.clearProviderLocked(schema.AuthProviderDeepSeek, &c.values.DeepSeek)
+	return c.ClearDeepSeekFor(catalogAuthDefaultOwner)
 }
 
-// ClearCodexLB removes the stored codex-lb bearer token.
+// ClearCodexLB removes the administrator account's codex-lb bearer token.
 func (c *CatalogAuths) ClearCodexLB() error {
-	c.Lock.Lock()
-	defer c.Lock.Unlock()
-	return c.clearProviderLocked(schema.AuthProviderCodexLB, &c.values.CodexLB)
+	return c.ClearCodexLBFor(catalogAuthDefaultOwner)
 }

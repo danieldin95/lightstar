@@ -68,7 +68,15 @@ The checks encode the 2026-12-18 fixes: an admin-owned cluster-read token
 cannot use legacy `/api/user` or mint tokens, node service-token metadata
 follows node visibility, proxy collection GET (even with `?name=`) is rejected,
 public guests are read-only for non-owners and guest-owned `catalog:rw` tokens
-cannot export/write manager catalog credentials. The 2026-12-19 guest-token
+cannot write resources they do not own. Per-account Codex auth (2026-12-19) is
+covered in the manager area: a fresh guest has no Codex auth of its own (no
+admin fallback); guest tokens with `env:rw`/`catalog:rw` can save, clear, test,
+export and download their own record while `cluster:r`/`catalog:r` tokens read
+their own status only; guest tokens never target admin or another account via
+`?user=`; an administrator session or an admin-scope token can manage a guest's
+record through `?user=<name>` (including export/download), while an admin-owned
+`catalog:rw` token without the admin scope cannot; password guest sessions stay
+403; admin's own auth is unchanged after guest/cross-account attempts. The 2026-12-19 guest-token
 policy is covered too: manager guest-owned tokens are limited to the
 `env-automation`, `owner-admin` and `cluster-read` presets (or fine scopes drawn
 from them), and creating a guest-owned token with the `cluster-write` group or

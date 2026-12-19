@@ -948,14 +948,16 @@ func createProjectEnvironment(owner string, plan environmentPlan, progress func(
 			KnownHosts: autoKnownHosts,
 		}
 	}
-	// Agent credentials stored in the catalog are installed into the guest home
-	// before every bootstrap: the active provider, its model/think mode and its
-	// effective server URL. A manager-managed environment uses the manager's
-	// catalog when it supplied one; otherwise the node's own catalog applies.
+	// Codex auth is per account: the active provider, model/think mode and
+	// effective server URL of the environment owner are installed into the
+	// guest home before every bootstrap. A manager-managed environment uses the
+	// owner snapshot the manager supplied (even an empty one, so an owner
+	// without auth gets no fallback); a node-local environment uses the owner's
+	// record from the node's own catalog.
 	if plan.CatalogAuth != nil {
 		applyCatalogAuth(&cfg, *plan.CatalogAuth)
 	} else if service.SERVICE.CatalogAuths != nil {
-		auth, catalogErr := service.SERVICE.CatalogAuths.Snapshot()
+		auth, catalogErr := service.SERVICE.CatalogAuths.SnapshotFor(owner)
 		if catalogErr != nil {
 			return environmentCreationResult{}, http.StatusInternalServerError, "catalog_auth", catalogErr
 		}

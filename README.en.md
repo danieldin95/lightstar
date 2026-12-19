@@ -262,7 +262,7 @@ delete everything again without touching the Dashboard.
 | Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries (process-local cache), wait for SSH | `starctl guest ...`, `/api/v1/instance` |
 | SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding (listens on `0.0.0.0` by default; narrow with `--bind`), WebSSH | `starctl guest ssh` / `starctl guest portmap`, `/api/v1/instance/{id}/ssh` |
 | Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `starctl environment ...`, `/api/v1/environment` |
-| Agent auth | Store Codex API-key/auth.json, DeepSeek and codex-lb credentials together; the selected default, model and think mode are applied by bootstrap; download each provider's `~/.codex` config bundle | PolarStar **Catalog → Codex Auth**, `starctl catalog auth ...`, `/api/v1/catalog/auth` |
+| Agent auth | Store Codex API-key/auth.json, DeepSeek and codex-lb credentials **per account**; environments use their owner's auth (no auth is injected and there is no fallback when unconfigured); the selected default, model and think mode are applied by bootstrap; administrators can switch accounts; download each provider's `~/.codex` config bundle for the selected account | PolarStar **Catalog → Codex Auth**, `starctl catalog auth ...`, `/api/v1/catalog/auth` |
 | Cluster networks | Manager-owned VXLAN networks with per-node segments, template selection and static IP allocation for environment members | PolarStar **Networks**, `/api/v1/cluster/networks` |
 | Environment diagnostics | Environment-side `errorClass`, stage, exit code and `suggestedAction`; never a business verdict | `starctl guest diagnostics`, `/api/v1/instance/{id}/diagnostics`, `/api/v1/environment/{name}/diagnostics` |
 | Log index | Console and bootstrap transcripts with sha256, size and first-seen, for read-only facts consumers | `starctl guest logs` / `guest log`, `/api/v1/instance/{id}/logs` |
@@ -270,11 +270,16 @@ delete everything again without touching the Dashboard.
 | Configuration drift | Structured diff between the persistent and live domain (disks, NICs, channels, console) | `starctl guest diff`, `/api/v1/instance/{id}/diff` |
 | Tasks and events | Persisted background tasks for batch and async creates, plus an SSE event stream with resumable ids | `starctl task ...`, `/api/v1/task`, `/api/v1/events` |
 
-The manager catalog also holds the Codex, DeepSeek and codex-lb agent
-credentials. All three can be stored at once; the default selected in the
-Dashboard, together with its model and think mode, is what bootstrap writes into
-the guest's `~/.codex`. See the [Dashboard guide](docs/dashboard.md#catalog) and
-the [CLI guide](docs/cli.md) for the fields and `catalog auth` commands.
+The manager catalog also holds Codex, DeepSeek and codex-lb agent credentials
+**per account**: admin and each guest have their own records, and environments
+use the auth of their owner (an unconfigured owner gets none; there is no
+fallback to admin or the node catalog). All three can be stored at once per
+account; the default selected in the Dashboard, together with its model and
+think mode, is what bootstrap writes into the guest's `~/.codex`. An
+administrator can switch accounts in Codex Auth to manage another account's
+auth; tokens with `env-automation`/`owner-admin` manage their own. See the
+[Dashboard guide](docs/dashboard.md#catalog) and the [CLI guide](docs/cli.md)
+for the fields and `catalog auth` commands.
 
 The diagnostics, log, diff and bundle endpoints are the read-only facts a
 control loop consumes before it acts; the corresponding writes keep flowing

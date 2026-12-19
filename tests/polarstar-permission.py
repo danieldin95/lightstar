@@ -6,7 +6,8 @@ through the same HTTP API the dashboard and starctl use:
 
   admin       administrator session and admin-scope token surface
   guest       password guest session: readable views, denied writes and admin APIs
-  groups      token permission groups: expansion, scope validation and gates
+  groups      token permission groups: expansion, scope validation, per-account
+              Codex auth rules and gates
   owner       resource ownership: owner/public visibility, transfer and write rules
               (secret, template, disposable guest, plus read-only network/datastore checks)
 
@@ -35,19 +36,27 @@ Other environment:
   POLARSTAR_TIMEOUT=30                    per-request timeout (seconds)
   POLARSTAR_RESULTS=/path/results.json    optional machine-readable result file
 
-The checks encode the permission model including the 2026-12-18 fixes and the
-2026-12-19 guest-token policy: an admin-owned cluster-read token cannot use
-legacy /api/user or mint tokens, node service-token metadata follows node
-visibility, proxy collection GET (even with ?name=) is rejected, public guests
-are read-only for non-owners, and guest-owned catalog:rw tokens cannot
-export/write manager catalog credentials. Manager guest-owned tokens are
-limited to the env-automation, owner-admin and cluster-read permission groups
-(or fine scopes drawn from them): cluster-write, cluster:rw and admin are
-refused with 422 invalid_token on both POST /api/v1/token and
-POST /api/user/{name}/token. Auth-time rejection of pre-existing guest tokens
-carrying those scopes is covered by the Go tests (the live suite cannot mint
-them through the API). Cluster-write endpoint coverage therefore uses the
-admin-owned admin_crw token.
+The checks encode the permission model including the 2026-12-18 fixes, the
+2026-12-19 guest-token policy and the 2026-12-19 per-account Codex auth model:
+an admin-owned cluster-read token cannot use legacy /api/user or mint tokens,
+node service-token metadata follows node visibility, proxy collection GET (even
+with ?name=) is rejected, and public guests are read-only for non-owners.
+Manager guest-owned tokens are limited to the env-automation, owner-admin and
+cluster-read permission groups (or fine scopes drawn from them): cluster-write,
+cluster:rw and admin are refused with 422 invalid_token on both POST
+/api/v1/token and POST /api/user/{name}/token. Auth-time rejection of
+pre-existing guest tokens carrying those scopes is covered by the Go tests (the
+live suite cannot mint them through the API). Cluster-write endpoint coverage
+therefore uses the admin-owned admin_crw token.
+
+The Codex/DeepSeek/codex-lb agent credentials are stored per owner account (no
+admin fallback): a fresh guest has an empty record; guest tokens with env:rw or
+catalog:rw may read/write/clear/export/download their own record, cluster:r and
+catalog:r tokens read own status only, admin identities (admin session, or
+admin-owned token with the admin scope) may target another owner with
+?user=<owner>, a guest may never target another account, and password guest
+sessions are refused with 403. The suite's cross-account checks only touch the
+temporary guest users' records and verify admin's own status is unchanged.
 The known-gap reporting machinery remains for future documented gaps
 (known_gap="..." marks a check as KNOWN-FAIL; POLARSTAR_STRICT=1 counts them).
 """
@@ -715,16 +724,16 @@ class Suite:
             ("catalog:r cannot read datastores", "GET", "/api/v1/cluster/datastores?limit=500&fresh=true", 403, None),
             ("catalog:r cannot read environments", "GET", "/api/v1/cluster/environments?limit=500&fresh=true", 403, None),
             ("catalog:r cannot read tasks", "GET", "/api/v1/cluster/tasks", 403, None),
-            ("catalog:r reads manager catalog auth status", "GET", "/api/v1/catalog/auth", 200, None),
+            ("catalog:r reads its own catalog auth status", "GET", "/api/v1/catalog/auth", 200, None),
             ("catalog:r cannot create secrets", "POST",
              "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403,
              {"name": self.prefix + "-catr", "type": "ssh_deploy_key"}),
         ])
-        self.check(P, "catalog:r cannot export manager catalog credentials", "GET",
+        self.check(P, "catalog:r cannot export its own Codex auth", "GET",
                    "/api/v1/catalog/auth/export", "bob_catr", 403, sensitive=True)
-        self.check(P, "catalog:r cannot download the Codex auth bundle", "GET",
+        self.check(P, "catalog:r cannot download its own Codex auth bundle", "GET",
                    "/api/v1/catalog/auth/codex/download", "bob_catr", 403, sensitive=True)
-        self.check(P, "catalog:rw can read manager catalog auth status", "GET",
+        self.check(P, "catalog:rw reads its own catalog auth status", "GET",
                    "/api/v1/catalog/auth", "bob_catw", 200)
         paths("bob_catw", [
             ("catalog:rw reads templates", "GET", "/api/v1/cluster/templates?limit=500&fresh=true", 200, None),
@@ -807,13 +816,199 @@ class Suite:
               "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINDuucRjqnA+f5jdE+YTBMTvEBnvXva5RsWC3UL7GoxT"}),
         ])
 
-        # Guest-owned catalog:rw exposes the manager's global agent credentials.
-        self.check(P, "owner-admin can read manager catalog auth status", "GET",
-                   "/api/v1/catalog/auth", "bob_oa", 200)
-        self.check(P, "guest-owned catalog:rw token cannot export manager catalog credentials", "GET",
-                   "/api/v1/catalog/auth/export", "bob_oa", 403, sensitive=True)
-        self.check(P, "guest-owned catalog:rw token cannot download the Codex auth bundle", "GET",
-                   "/api/v1/catalog/auth/codex/download", "bob_oa", 403, sensitive=True)
+        # ---- per-account Codex auth --------------------------------------
+        # Codex/DeepSeek/codex-lb credentials belong to one owner account (a
+        # fresh guest starts empty; admin's record is never a fallback). A
+        # guest token with env:rw or catalog:rw manages its own record and can
+        # export/download it; cluster:r/catalog:r tokens read own status only;
+        # admin identities may target another owner with ?user=<owner>; a guest
+        # never targets another account; password guest sessions are refused.
+        bob_q = "?user=" + urllib.parse.quote(u_bob)
+        carol_q = "?user=" + urllib.parse.quote(u_carol)
+        admin_q = "?user=" + urllib.parse.quote("admin")
+        fake_key = "sk-pp-" + secrets.token_hex(8)
+        dz = "/api/v1/catalog/auth/deepseek"
+
+        def auth_entry(r, provider):
+            return ((r.json or {}).get(provider) or {}).get("configured")
+
+        def configured(provider, expected):
+            def predicate(r):
+                value = auth_entry(r, provider)
+                return ((value is True) == expected, "%s.configured=%r" % (provider, value))
+            return predicate
+
+        def nothing_configured(r):
+            flags = {k: auth_entry(r, k) for k in ("codex", "deepseek", "codexLb")}
+            return (not any(flags.values()), "configured=%s" % flags)
+
+        def own_export(key):
+            def predicate(r):
+                data = r.json or {}
+                ok = (data.get("deepseekApiKey") == key and
+                      not data.get("codexAuth") and not data.get("codexApiKey") and
+                      not data.get("codexLbToken"))
+                return (ok, "deepseek=%s codex=%s codexLb=%s" % (
+                    data.get("deepseekApiKey") == key,
+                    bool(data.get("codexAuth") or data.get("codexApiKey")),
+                    bool(data.get("codexLbToken"))))
+            return predicate
+
+        def auth_zip(filename):
+            def predicate(r):
+                ctype = (r.headers.get("Content-Type") or "") if r.headers else ""
+                disposition = (r.headers.get("Content-Disposition") or "") if r.headers else ""
+                magic = r.text[:2] == "PK"
+                ok = "application/zip" in ctype.lower() and filename in disposition and magic
+                return (ok, "content-type=%s zip=%s disposition=%s" % (ctype, magic, disposition))
+            return predicate
+
+        admin_auth_before = self.request("GET", "/api/v1/catalog/auth")
+
+        # Per-account means no admin fallback: a newly created guest record is
+        # empty even when admin has Codex auth configured.
+        self.check(P, "new guest account has no Codex auth of its own (no admin fallback)", "GET",
+                   "/api/v1/catalog/auth", "bob_oa", 200, predicate=nothing_configured)
+
+        # Self status reads: env:rw, catalog:rw, catalog:r and cluster:r.
+        for actor, who in (("bob_oa", "owner-admin"), ("bob_ea", "env-automation"),
+                           ("bob_env", "env:rw"), ("bob_cr", "cluster-read")):
+            self.check(P, "%s token reads its own Codex auth status" % who, "GET",
+                       "/api/v1/catalog/auth", actor, 200)
+
+        # Tokens without a catalog/cluster/env scope cannot read it.
+        for actor, who in (("bob_img", "image:rw"), ("bob_guest", "guest:rw"), ("bob_net", "network:rw")):
+            self.check(P, "%s token cannot read Codex auth status" % who, "GET",
+                       "/api/v1/catalog/auth", actor, 403)
+
+        # Read-only identities cannot write, clear, export or download.
+        self.check(P, "catalog:r token cannot write its own Codex auth", "PUT", dz,
+                   "bob_catr", 403, body={"apiKey": fake_key}, sensitive=True)
+        self.check(P, "catalog:r token cannot clear its own Codex auth", "DELETE", dz,
+                   "bob_catr", 403)
+        self.check(P, "cluster-read token cannot write its own Codex auth", "PUT", dz,
+                   "bob_cr", 403, body={"apiKey": fake_key}, sensitive=True)
+        self.check(P, "cluster-read token cannot clear its own Codex auth", "DELETE", dz,
+                   "bob_cr", 403)
+        self.check(P, "cluster-read token cannot export its own Codex auth", "GET",
+                   "/api/v1/catalog/auth/export", "bob_cr", 403, sensitive=True)
+        self.check(P, "cluster-read token cannot download its own Codex auth bundle", "GET",
+                   dz + "/download", "bob_cr", 403, sensitive=True)
+
+        # owner-admin (catalog:rw) writes its own deepseek key; its read-only
+        # sibling sees the same owner record; export/download return exactly
+        # that record; clearing removes it again.
+        self.check(P, "owner-admin writes its own deepseek key", "PUT", dz, "bob_oa", 200,
+                   body={"apiKey": fake_key}, predicate=configured("deepseek", True),
+                   sensitive=True)
+        self.check(P, "catalog:r token sees the owner-admin deepseek key as configured", "GET",
+                   "/api/v1/catalog/auth", "bob_catr", 200,
+                   predicate=configured("deepseek", True))
+        self.check(P, "owner-admin exports its own plaintext Codex auth snapshot", "GET",
+                   "/api/v1/catalog/auth/export", "bob_oa", 200,
+                   predicate=own_export(fake_key), sensitive=True)
+        self.check(P, "owner-admin downloads its own configured deepseek bundle", "GET",
+                   dz + "/download", "bob_oa", 200,
+                   predicate=auth_zip("lightstar-codex-auth-deepseek.zip"), sensitive=True)
+        self.check(P, "owner-admin clears its own deepseek key", "DELETE", dz, "bob_oa", 200,
+                   predicate=configured("deepseek", False))
+
+        # env-automation (env:rw), raw env:rw and raw catalog:rw are also
+        # self-management writers for the token owner's record.
+        for actor, who in (("bob_ea", "env-automation"), ("bob_env", "env:rw"),
+                           ("bob_catw", "catalog:rw")):
+            self.check(P, "%s token writes its own deepseek key" % who, "PUT", dz, actor, 200,
+                       body={"apiKey": fake_key}, predicate=configured("deepseek", True),
+                       sensitive=True)
+            self.check(P, "%s token clears its own deepseek key" % who, "DELETE", dz, actor, 200,
+                       predicate=configured("deepseek", False))
+
+        # A guest writer can only manage its own record: targeting admin or
+        # another guest is refused on every endpoint.
+        for target, target_q in (("admin", admin_q), ("carol", carol_q)):
+            self.check(P, "owner-admin guest cannot read %s's Codex auth" % target, "GET",
+                       "/api/v1/catalog/auth" + target_q, "bob_oa", 403, sensitive=True)
+            self.check(P, "owner-admin guest cannot write %s's deepseek key" % target, "PUT",
+                       dz + target_q, "bob_oa", 403, body={"apiKey": fake_key}, sensitive=True)
+            self.check(P, "owner-admin guest cannot clear %s's deepseek key" % target, "DELETE",
+                       dz + target_q, "bob_oa", 403, sensitive=True)
+            self.check(P, "owner-admin guest cannot export %s's Codex auth" % target, "GET",
+                       "/api/v1/catalog/auth/export" + target_q, "bob_oa", 403, sensitive=True)
+            self.check(P, "owner-admin guest cannot download %s's Codex auth bundle" % target, "GET",
+                       dz + "/download" + target_q, "bob_oa", 403, sensitive=True)
+
+        # Admin session targets bob with ?user=: read, write, export, download
+        # and clear all operate on bob's record.
+        self.check(P, "admin reads bob's empty Codex auth record via ?user=", "GET",
+                   "/api/v1/catalog/auth" + bob_q, "admin", 200, predicate=nothing_configured)
+        self.check(P, "admin writes bob's deepseek key via ?user=", "PUT", dz + bob_q, "admin", 200,
+                   body={"apiKey": fake_key}, predicate=configured("deepseek", True),
+                   sensitive=True)
+        self.check(P, "admin sees bob's deepseek key as configured via ?user=", "GET",
+                   "/api/v1/catalog/auth" + bob_q, "admin", 200,
+                   predicate=configured("deepseek", True))
+        self.check(P, "bob sees the deepseek key admin stored for him", "GET",
+                   "/api/v1/catalog/auth", "bob_oa", 200, predicate=configured("deepseek", True))
+        self.check(P, "admin exports bob's plaintext Codex auth snapshot via ?user=", "GET",
+                   "/api/v1/catalog/auth/export" + bob_q, "admin", 200,
+                   predicate=own_export(fake_key), sensitive=True)
+        self.check(P, "admin downloads bob's configured deepseek bundle via ?user=", "GET",
+                   dz + "/download" + bob_q, "admin", 200,
+                   predicate=auth_zip("lightstar-codex-auth-deepseek.zip"), sensitive=True)
+        self.check(P, "admin clears bob's deepseek key via ?user=", "DELETE", dz + bob_q, "admin", 200,
+                   predicate=configured("deepseek", False), sensitive=True)
+
+        # The admin-owned admin-scope token is also an admin identity for the
+        # cross-account ?user= surface.
+        self.check(P, "admin-scope token reads bob's Codex auth status via ?user=", "GET",
+                   "/api/v1/catalog/auth" + bob_q, "admin_admin", 200,
+                   predicate=nothing_configured)
+        self.check(P, "admin-scope token writes bob's deepseek key via ?user=", "PUT",
+                   dz + bob_q, "admin_admin", 200, body={"apiKey": fake_key},
+                   predicate=configured("deepseek", True), sensitive=True)
+        self.check(P, "admin-scope token clears bob's deepseek key via ?user=", "DELETE",
+                   dz + bob_q, "admin_admin", 200, predicate=configured("deepseek", False),
+                   sensitive=True)
+
+        # Admin-owned cluster-read (no admin scope, no write scope): own status
+        # is readable, everything else (including targeting bob) is refused.
+        self.check(P, "admin-owned cluster-read reads its own Codex auth status", "GET",
+                   "/api/v1/catalog/auth", "admin_cr", 200)
+        self.check(P, "admin-owned cluster-read cannot write its own Codex auth", "PUT",
+                   dz, "admin_cr", 403, body={"apiKey": fake_key}, sensitive=True)
+        self.check(P, "admin-owned cluster-read cannot export its own Codex auth", "GET",
+                   "/api/v1/catalog/auth/export", "admin_cr", 403, sensitive=True)
+        self.check(P, "admin-owned cluster-read cannot download its own Codex auth bundle", "GET",
+                   dz + "/download", "admin_cr", 403, sensitive=True)
+        self.check(P, "admin-owned cluster-read cannot read bob's Codex auth via ?user=", "GET",
+                   "/api/v1/catalog/auth" + bob_q, "admin_cr", 403, sensitive=True)
+        self.check(P, "admin-owned cluster-read cannot write bob's Codex auth via ?user=", "PUT",
+                   dz + bob_q, "admin_cr", 403, body={"apiKey": fake_key}, sensitive=True)
+
+        # Password guest sessions are denied every Codex auth endpoint.
+        for desc, method, path, body in (
+                ("read its status", "GET", "/api/v1/catalog/auth", None),
+                ("read its status via ?user=", "GET", "/api/v1/catalog/auth" + bob_q, None),
+                ("write its deepseek key", "PUT", dz, {"apiKey": fake_key}),
+                ("clear its deepseek key", "DELETE", dz, None),
+                ("export its Codex auth", "GET", "/api/v1/catalog/auth/export", None),
+                ("download its Codex auth bundle", "GET", dz + "/download", None)):
+            self.check(P, "password guest session cannot %s" % desc, method, path, "bob_sess", 403,
+                       body=body, sensitive=True)
+        self.check(P, "carol password guest session cannot read her Codex auth status", "GET",
+                   "/api/v1/catalog/auth", "carol_sess", 403)
+
+        # The denied guest attempts left carol's record empty and admin's own
+        # record untouched.
+        self.check(P, "carol's Codex auth is still empty after guest cross-account attempts", "GET",
+                   "/api/v1/catalog/auth" + carol_q, "admin", 200, predicate=nothing_configured)
+        admin_auth_after = self.request("GET", "/api/v1/catalog/auth")
+        self.local(P, "admin's own Codex auth status is untouched by guest/cross-account checks",
+                   admin_auth_before.status == 200 and admin_auth_after.status == 200 and
+                   admin_auth_before.json == admin_auth_after.json,
+                   "before=%s after=%s equal=%s" % (
+                       admin_auth_before.status, admin_auth_after.status,
+                       admin_auth_before.json == admin_auth_after.json))
 
     # -- resource owner area ----------------------------------------------
     def area_owner(self):

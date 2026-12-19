@@ -535,19 +535,18 @@ func runClusterEnvironmentCreate(taskID, name, owner string) {
 		stage = "create"
 		task.Update(taskID, func(item *task.Task) { item.Stage = stage })
 	}
-	// The manager's catalog holds the cluster-wide agent credentials. Pass them
-	// with each node create so the guest bootstrap installs them before clone
-	// and postCreate; a nil value lets the node fall back to its own catalog.
+	// Codex auth is per account: the environment owner's snapshot is passed
+	// with each node create so the guest bootstrap installs it before clone and
+	// postCreate. An empty snapshot is passed as well (never nil) so an owner
+	// without Codex auth gets no fallback to another account or the node.
 	var catalogAuth *schema.CatalogAuthExport
 	if service.SERVICE.CatalogAuths != nil {
-		auth, snapshotErr := service.SERVICE.CatalogAuths.Snapshot()
+		auth, snapshotErr := service.SERVICE.CatalogAuths.SnapshotFor(record.Owner)
 		if snapshotErr != nil {
 			fail("catalog_auth", snapshotErr)
 			return
 		}
-		if auth.HasCredentials() {
-			catalogAuth = &auth
-		}
+		catalogAuth = &auth
 	}
 	firstCreated := schema.Environment{}
 	for index, member := range record.Members {

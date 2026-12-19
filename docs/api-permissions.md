@@ -39,7 +39,7 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 3. `cluster:r`、`cluster:rw`、`catalog:r` 和 `env:rw` 只用于 manager，`node:*` 只用于节点联邦。
 4. **legacy `/api/*` 的 token 授权已统一（2026-12-18）**：token 不再继承 owner 的 admin 角色放行 legacy，而是按统一 scope 映射判定（见 §4.2/§4.7/§10.1）；manager `/api/user*` 对 token 要求 admin 角色 + `admin` scope；
 5. 当前跨节点代理还没有端到端身份断言，节点侧看到的是 service token，而不是真实操作者；
-6. manager 的 Codex/DeepSeek/codex-lb 凭据是**集群级**的：修改、测试、导出和配置下载要求管理员角色 + `admin` scope（token）或管理员会话，guest 的 `owner-admin`/`catalog:rw` 只能读取状态；
+6. manager 的 Codex/DeepSeek/codex-lb 认证**按账号隔离（2026-12-19）**：admin 和每个 guest 各有自己的三提供方记录；每个账号默认管理自己的记录，管理员身份可用 `?user=<账号>` 代管其他账号。guest 具有 `env:rw`（环境自动化）或 `catalog:rw`（所属资源 · 读写）即可保存/清除/测试/下载自己的认证；只读 scope 只能读取自己的状态；密码 guest 会话仍被拒绝。环境创建与重新引导使用环境 owner 自己的认证；owner 未配置时不注入、不回退到管理员或节点 catalog。旧单账号 `catalog.json` 加载为 admin 的记录；
 7. **PolarStar 管理面 guest-owned token 的权限上限（2026-12-19）**：管理面 guest 账号名下的 token 只能拥有 `env-automation`（`catalog:r`、`env:rw`）、`owner-admin`（`catalog:rw`、`image:rw`、`guest:rw`、`network:rw`）和 `cluster-read`（`cluster:r`）这三组及其细粒度子集；`cluster:rw` 与 `admin` scope 只允许 admin 账号名下的 token。两个签发入口对 guest owner 返回 422，已存在的违规 guest token 在认证时被拒绝，Dashboard 在所属账号为 guest 时隐藏 **Cluster · read/write** 组。节点 listener 上 guest 名下的节点侧 scope（`instance:*`、`template:*`、`secret:*`、`node:*`）不受这三组限制，但 guest token 两端都不得携带 `admin` scope。
 
 ## 1. 控制面边界
@@ -133,7 +133,7 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 | 节点存储联邦 | `node:datastores:r` / `node:datastores:rw` | 节点存储联邦读/写、删除 |
 | 节点目录联邦 | `node:catalog:r` | 节点模板/镜像/环境名称读取 |
 | 集群 | `cluster:r` / `cluster:rw` | manager 读/写 |
-| 集群目录 | `catalog:r` / `catalog:rw` | 读取聚合模板、镜像和密钥公开信息；`catalog:rw` 可管理 owner 为自己的模板、密钥；Codex/DeepSeek/codex-lb 认证是集群级凭据，不按 owner 隔离，见 §3.1/§3.3 |
+| 集群目录 | `catalog:r` / `catalog:rw` | 读取聚合模板、镜像和密钥公开信息；`catalog:rw` 可管理 owner 为自己的模板、密钥和本人账号的 Codex/DeepSeek/codex-lb 认证（按账号隔离，见 §3.3.1） |
 | 集群环境 | `env:rw` | 管理本账号的托管环境和成员客户机，读取环境任务与引导日志 |
 | 管理面客户机 | `guest:rw` | 管理 owner 为自己的客户机（公开客户机只读） |
 | 管理面网络 | `network:rw` | 管理 owner 为自己的网络（公开网络只读） |
@@ -151,7 +151,7 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 | `cluster-read` | `cluster:r` | manager |
 | `cluster-write` | `cluster:r` + `cluster:rw` | manager |
 | `env-automation` | `catalog:r` + `env:rw` | PolarStar 环境自动化 |
-| `owner-admin` | `catalog:rw` + `image:rw` + `guest:rw` + `network:rw` | PolarStar owner 自管理资源（不含 Codex/DeepSeek/codex-lb 凭据写/导出/下载） |
+| `owner-admin` | `catalog:rw` + `image:rw` + `guest:rw` + `network:rw` | PolarStar owner 自管理资源与**本人账号**的 Codex/DeepSeek/codex-lb 认证（不能管理其他账号的认证） |
 
 管理面权限组对 guest 所属账号开放 `cluster-read`、`env-automation` 和 `owner-admin`；`cluster-write` 只允许 admin 所属账号。token 可以只带某组的细粒度子集（例如 guest 名下的 `catalog:rw`、`image:rw`），这些子集不超出上述三组的并集；`cluster:rw` 与 `admin` scope 对 guest owner 一律拒绝。
 
@@ -170,13 +170,15 @@ PolarStar 和 LightStar 不是同一套 API 的两个视图，而是两个独立
 检查令牌的全部 scope 是否适用于当前端口。此检查也覆盖令牌生成的会话。
 单独授予的 `admin` scope 两端均接受，但 guest 所属账号的 token 不得携带。
 
-### 3.3.1 集群级 Agent 凭据
+### 3.3.1 按账号隔离的 Agent 凭据
 
-manager 的 `/api/v1/catalog/auth*` 保存 Codex/DeepSeek/codex-lb 认证，这些值会被安装到所有客户机，因此是**集群级凭据**，不按 owner 隔离：
+manager 的 `/api/v1/catalog/auth*` 按账号保存 Codex/DeepSeek/codex-lb 认证（`catalog.json` 为 `{"version":2,"owners":{<账号>:<记录>}}`；旧单账号格式加载为 admin 的记录）。环境使用其 owner 账号的记录；每个账号有自己的默认提供方（`active`）：
 
-- `GET /api/v1/catalog/auth` 状态读取允许 `catalog:r/rw`、`cluster:r/rw`、`secret:r/rw` 和管理员会话；
-- 写入/清除/默认切换/后端测试/`/export`/`/download` 同时要求：具备写 scope（`catalog:rw`、`cluster:rw`、`secret:rw` 或 admin）**且** `IsAdmin(user) && HasScope(user, admin)`（token 需 owner 角色 admin 且带 `admin` scope；管理员会话通过）；
-- 因此 guest-owned 的 `owner-admin`、`catalog:rw` 或 `env-automation`（`catalog:r`）token 只能读取状态，敏感操作返回 403；guest-owned 的 `cluster:rw`/`admin` scope 已不能签发（422），存量违规 token 在认证时被拒绝；admin-owned 但缺 `admin` scope 的 token 也返回 403（与 `/api/v1/token`、`/api/user*` 一致）。
+- **目标账号**：所有 endpoint 默认操作调用者自己的记录；`?user=<账号>` 选择其他账号，只有管理员身份（管理员会话，或 admin 角色 + `admin` scope 的 token）可用，且目标账号必须存在（否则 422 `unknown_user`）。guest 不能读取、写入、清除、导出或下载其他账号（含 admin）的认证。
+- **读取状态**（`GET /api/v1/catalog/auth`）：自己的记录允许 `catalog:r/rw`、`cluster:r/rw`、`secret:r/rw`、`env:rw` 或 admin scope；管理员会话通过。读取其他账号需要管理员身份。密码 guest 会话仍返回 403。
+- **写入/清除/默认切换/后端测试/`/export`/`/download`**：操作自己的记录需要 `env:rw`（环境自动化）、`catalog:rw`（所属资源 · 读写）、节点上的 `secret:rw`，或 admin scope/管理员会话；操作其他账号需要管理员身份。admin-owned 但缺写 scope 的 `cluster:r` token 只能读自己的状态；admin-owned `catalog:rw`/`env:rw` token 可以管理自己的记录但不能选择其他账号。
+- **环境注入**：PolarStar 创建集群环境与代理 rerun 时传递 owner 的快照（即使为空也显式传递，节点不回到自己的 catalog 或 admin 的记录）；节点本地环境创建与 rerun 读取节点 catalog 中 `environment.Owner` 的记录。owner 未配置时不会注入 Codex 认证（并清理本功能写入的托管文件）。删除账号会同时删除其认证记录。
+- **Dashboard**：管理员可在 Codex 认证页通过所属账号选择器查看/保存/清除/测试/下载任意账号的认证；拥有 `env:rw` 或 `catalog:rw` 的 guest token 管理自己的认证但没有该选择器；`cluster:r`/`catalog:r` 等只读 token 只显示自己的状态摘要；密码 guest 不显示该页签。
 
 ### 3.4 node-service 的当前范围
 
@@ -730,7 +732,7 @@ manager guest 会话可以登录 PolarStar 并以 GET/HEAD 只读浏览统一视
 | 节点中间件、guest 权限、token 分流 | [pkg/http/server.go](../pkg/http/server.go) |
 | 跨节点 WebSocket | [pkg/http/cluster_ws.go](../pkg/http/cluster_ws.go) |
 | Legacy token 授权映射 | [pkg/http/legacy_token.go](../pkg/http/legacy_token.go)、[pkg/http/server.go](../pkg/http/server.go) |
-| 集群级 Agent 凭据权限 | [pkg/http/api/catalog_auth.go](../pkg/http/api/catalog_auth.go) |
+| 按账号 Agent 凭据权限 | [pkg/http/api/catalog_auth.go](../pkg/http/api/catalog_auth.go) |
 | 实例归属判断 | [pkg/http/api/instance.go](../pkg/http/api/instance.go) |
 | 多节点设计 | [docs/multi-node-management.md](multi-node-management.md) |
 | Automation 控制面设计 | [docs/automation-multi-node.md](automation-multi-node.md) |

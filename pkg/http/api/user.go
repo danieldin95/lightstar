@@ -186,6 +186,13 @@ func (u User) Delete(w http.ResponseWriter, r *http.Request) {
 			libstar.Info("User.Delete %s: revoked %d tokens", name, count)
 		}
 	}
+	// A deleted account's per-account Codex auth must not linger and be reused
+	// if the name is later recreated.
+	if auths := service.SERVICE.CatalogAuths; auths != nil {
+		if err := auths.DeleteOwner(name); err != nil {
+			libstar.Warn("User.Delete catalog auth for %s: %s", name, err)
+		}
+	}
 	ResponseMsg(w, 0, "success")
 }
 

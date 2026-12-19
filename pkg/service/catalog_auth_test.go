@@ -377,14 +377,20 @@ func TestCatalogAuthsLoadMigratesLegacyRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc map[string]interface{}
+	var doc struct {
+		Owners map[string]map[string]interface{} `json:"owners"`
+	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	delete(doc, "active")
-	codex, ok := doc["codex"].(map[string]interface{})
+	owner, ok := doc.Owners[catalogAuthDefaultOwner]
 	if !ok {
-		t.Fatalf("codex record = %#v", doc["codex"])
+		t.Fatalf("per-owner document missing %s: %s", catalogAuthDefaultOwner, data)
+	}
+	delete(owner, "active")
+	codex, ok := owner["codex"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("codex record = %#v", owner["codex"])
 	}
 	delete(codex, "authMode")
 	delete(codex, "model")
@@ -403,4 +409,147 @@ func TestCatalogAuthsLoadMigratesLegacyRecord(t *testing.T) {
 		status.Codex.ReasoningEffort != schema.DefaultReasoningEffort {
 		t.Fatalf("migrated status = %+v", status)
 	}
+}
+
+func TestCatalogAuthsPerOwnerIsolationAndLegacyMigration(t *testing.T) {
+	store, dir := catalogAuthFixture(t)
+	if err := store.SetCodexAPIKeyFor("admin", "sk-admin-codex", CatalogAuthOptions{
+		BaseURL: "https://admin.example/v1", Model: "gpt-6.2-sol", ReasoningEffort: "xhigh",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetDeepSeekConfigFor("bob", "sk-bob-deepseek", CatalogAuthOptions{
+		BaseURL: "https://bob.example/v1", Model: "deepseek-v4-pro", ReasoningEffort: "max",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	admin := store.StatusFor("admin")
+	if admin.Active != schema.AuthProviderCodex || !admin.Codex.Configured ||
+		admin.DeepSeek.Configured || admin.CodexLB.Configured {
+		t.Fatalf("admin status = %+v", admin)
+	}
+	bob := store.StatusFor("bob")
+	if bob.Active != schema.AuthProviderDeepSeek || bob.Codex.Configured ||
+		!bob.DeepSeek.Configured || bob.CodexLB.Configured {
+		t.Fatalf("bob status = %+v", bob)
+	}
+	adminSnap, err := store.SnapshotFor("admin")
+	if err != nil || adminSnap.CodexAPIKey != "sk-admin-codex" || adminSnap.DeepSeekAPIKey != "" {
+		t.Fatalf("admin snapshot = %+v, %v", adminSnap, err)
+	}
+	bobSnap, err := store.SnapshotFor("bob")
+	if err != nil || bobSnap.CodexAPIKey != "" || bobSnap.DeepSeekAPIKey != "sk-bob-deepseek" {
+		t.Fatalf("bob snapshot = %+v, %v", bobSnap, err)
+	}
+	// Another account (or an unknown owner, or the normalized empty owner =>
+	// admin) never sees the admin's or bob's auth.
+	if other, err := store.SnapshotFor("carol"); err != nil || other.HasCredentials() {
+		t.Fatalf("carol snapshot = %+v, %v", other, err)
+	}
+	if aliased, err := store.SnapshotFor(""); err != nil || aliased.CodexAPIKey != "sk-admin-codex" {
+		t.Fatalf("empty owner did not resolve to admin: %+v, %v", aliased, err)
+	}
+	if _, err := store.SnapshotFor("bob"); err != nil {
+		t.Fatal(err)
+	}
+	// set-active is per owner and only accepts a configured provider of that
+	// owner.
+	if err := store.SetActiveFor("bob", schema.AuthProviderCodex); err == nil {
+		t.Fatal("bob active selected an unconfigured provider")
+	}
+	if err := store.SetActiveFor("bob", schema.AuthProviderDeepSeek); err != nil {
+		t.Fatal(err)
+	}
+	if status := store.StatusFor("bob"); status.Active != schema.AuthProviderDeepSeek {
+		t.Fatalf("bob active = %+v", status)
+	}
+	if status := store.StatusFor("admin"); status.Active != schema.AuthProviderCodex {
+		t.Fatalf("admin active changed by bob: %+v", status)
+	}
+	// Clearing one account's provider leaves the other account untouched.
+	if err := store.ClearDeepSeekFor("bob"); err != nil {
+		t.Fatal(err)
+	}
+	if status := store.StatusFor("bob"); status.DeepSeek.Configured || status.Active != "" {
+		t.Fatalf("bob status after clear = %+v", status)
+	}
+	if status := store.StatusFor("admin"); !status.Codex.Configured || status.Active != schema.AuthProviderCodex {
+		t.Fatalf("admin status after bob clear = %+v", status)
+	}
+	// The persisted document is per-owner and never stores plaintext.
+	raw, err := os.ReadFile(filepath.Join(dir, "catalog.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"sk-admin-codex", "sk-bob-deepseek"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("catalog.json stores %q in plaintext", secret)
+		}
+	}
+	var doc struct {
+		Version int                       `json:"version"`
+		Owners  map[string]map[string]any `json:"owners"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Version != catalogAuthFormatVersion || doc.Owners["admin"] == nil {
+		t.Fatalf("saved document = %s", raw)
+	}
+
+	// Deleting an account drops its auth record only.
+	if err := store.DeleteOwner("bob"); err != nil {
+		t.Fatal(err)
+	}
+	if snap, err := store.SnapshotFor("bob"); err != nil || snap.HasCredentials() {
+		t.Fatalf("deleted owner snapshot = %+v, %v", snap, err)
+	}
+	if snap, err := store.SnapshotFor("admin"); err != nil || snap.CodexAPIKey != "sk-admin-codex" {
+		t.Fatalf("admin snapshot after delete = %+v, %v", snap, err)
+	}
+
+	// A legacy single-account document loads as the administrator's record.
+	legacy, legacyDir := catalogAuthFixture(t)
+	if err := legacy.SetDeepSeekConfig("sk-legacy-deepseek", CatalogAuthOptions{
+		BaseURL: "https://legacy.example/v1", Model: "deepseek-v4-pro", ReasoningEffort: "max",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(legacyDir, "catalog.json")
+	data, err := os.ReadFile(legacyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newDoc map[string]interface{}
+	if err := json.Unmarshal(data, &newDoc); err != nil {
+		t.Fatal(err)
+	}
+	owners, _ := newDoc["owners"].(map[string]interface{})
+	adminDoc, _ := owners[catalogAuthDefaultOwner].(map[string]interface{})
+	if adminDoc == nil {
+		t.Fatalf("new document has no admin owner: %s", data)
+	}
+	if err := os.WriteFile(legacyPath, mustJSON(t, adminDoc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	migrated, _ := catalogAuthFixtureAt(t, legacyDir)
+	status := migrated.StatusFor("admin")
+	if status.Active != schema.AuthProviderDeepSeek || !status.DeepSeek.Configured {
+		t.Fatalf("migrated admin status = %+v", status)
+	}
+	if snap, err := migrated.SnapshotFor("admin"); err != nil || snap.DeepSeekAPIKey != "sk-legacy-deepseek" {
+		t.Fatalf("migrated admin snapshot = %+v, %v", snap, err)
+	}
+	if snap, err := migrated.SnapshotFor("bob"); err != nil || snap.HasCredentials() {
+		t.Fatalf("bob got legacy admin auth: %+v, %v", snap, err)
+	}
+}
+
+func mustJSON(t *testing.T, value interface{}) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

@@ -111,10 +111,11 @@ export class Catalog extends Container {
         // Catalog writes require a cluster write or an owner-scoped catalog /
         // image scope; the API limits owner-scoped tokens to their resources.
         this.writer = Permission.canWriteCatalog();
-        // The Codex credentials are cluster-global, so their write controls
-        // are gated separately: only an admin role with the admin scope may
-        // save, clear, test or download them.
+        // Codex auth is per account: env:rw / catalog:rw / admin tokens manage
+        // their own credentials, while switching the owner (and managing
+        // another account's auth) needs an administrator identity.
         this.authWriter = Permission.canWriteCodexAuth();
+        this.authCanSwitchOwner = Permission.canManageOtherCodexAuth();
         this.api = new ClusterApi({silent: true});
         this.tabs = TABS.filter((tab) =>
             (tab.id !== "tasks" || Permission.canReadEnvironments() || Permission.canReadResources()) &&
@@ -386,8 +387,14 @@ export class Catalog extends Container {
         const selector = this.id("#catalog-auth-panel");
         $(selector).removeClass("d-none");
         if (!this.authPanel) {
-            this.authPanel = new CodexAuthPanel({parent: selector, writer: this.authWriter});
+            this.authPanel = new CodexAuthPanel({
+                parent: selector,
+                writer: this.authWriter,
+                canSwitchOwner: this.authCanSwitchOwner,
+            });
         } else {
+            // The account list may have changed while another tab was shown.
+            this.authPanel.loadOwners();
             this.authPanel.load();
         }
     }

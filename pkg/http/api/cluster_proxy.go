@@ -432,9 +432,11 @@ func proxyCreatedResourceID(kind, requested string, body []byte) string {
 	return requested
 }
 
-// proxyRerunCatalogAuth returns the manager catalog snapshot when the proxy
-// target is a bootstrap rerun for a manager-managed environment member. Node
-// local environments keep using the node's own catalog.
+// proxyRerunCatalogAuth returns the environment owner's manager catalog
+// snapshot when the proxy target is a bootstrap rerun for a manager-managed
+// environment member. An empty snapshot is returned as well so a manager-owned
+// environment never falls back to the node catalog. Node local environments
+// keep using the node's own per-owner catalog.
 func proxyRerunCatalogAuth(nodeName, target string) *schema.CatalogAuthExport {
 	parts := strings.Split(strings.Trim(target, "/"), "/")
 	if len(parts) != 6 || parts[0] != "api" || parts[1] != "v1" ||
@@ -462,8 +464,8 @@ func proxyRerunCatalogAuth(nodeName, target string) *schema.CatalogAuthExport {
 			if !matched {
 				continue
 			}
-			auth, err := service.SERVICE.CatalogAuths.Snapshot()
-			if err != nil || !auth.HasCredentials() {
+			auth, err := service.SERVICE.CatalogAuths.SnapshotFor(record.Owner)
+			if err != nil {
 				return nil
 			}
 			return &auth

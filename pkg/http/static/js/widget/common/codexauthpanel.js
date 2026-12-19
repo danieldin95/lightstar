@@ -5,9 +5,14 @@ import {ConfirmActionWid} from "./confirmaction.js";
 import {CatalogAuthApi} from "../../api/catalogauthapi.js";
 import {V1Api} from "../../api/v1api.js";
 
-// Catalog-backed agent credentials shown in the PolarStar Catalog page. All
-// three providers can stay configured; the default radio selects the one
-// bootstrap uses. Secrets are write-only and never read back.
+const escapeHtml = (value) => $("<div>").text(value == null ? "" : String(value)).html();
+const escapeAttr = (value) => escapeHtml(value).replace(/"/g, "&quot;");
+
+// Catalog-backed agent credentials shown in the PolarStar Catalog page. Auth is
+// stored per account: the panel manages one owner at a time (the signed-in
+// caller, or the account an administrator selects). All three providers can
+// stay configured; the default radio selects the one bootstrap uses for that
+// account. Secrets are write-only and never read back.
 const MODEL_SUGGESTIONS = [
     "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-reserve",
     "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol",
@@ -40,10 +45,16 @@ export class CodexAuthPanel {
     // {
     //   parent: '#container #index #catalog-auth-panel',
     //   writer: true,
+    //   canSwitchOwner: true,
     // }
     constructor(props) {
         this.parent = props.parent;
         this.writer = props.writer === true;
+        this.canSwitchOwner = props.canSwitchOwner === true;
+        // Every call targets `owner` (the signed-in caller by default); only an
+        // administrator identity may switch it and manage another account.
+        this.owner = this.signedInUser();
+        this.owners = [];
         this.api = new CatalogAuthApi({silent: true});
         this.status = {};
         this.busy = {};
@@ -54,11 +65,18 @@ export class CodexAuthPanel {
         this.alive = true;
         this.render();
         this.bind();
+        if (this.canSwitchOwner) {
+            this.loadOwners();
+        }
         this.load();
     }
 
     q(selector) {
         return $(`${this.parent} ${selector}`);
+    }
+
+    signedInUser() {
+        return String($("hyper").attr("user") || "").trim();
     }
 
     provider(id) {
@@ -85,12 +103,93 @@ export class CodexAuthPanel {
         return true;
     }
 
+    // The owner selector is only rendered for an administrator identity that
+    // may manage another account's auth.
+    ownerHTML() {
+        if (!this.canSwitchOwner) {
+            return "";
+        }
+        const owner = escapeAttr(this.owner);
+        return `
+            <div class="form-group mb-3" data-auth-owner-group>
+                <label class="small text-muted d-block mb-1" for="codex-auth-owner">
+                    ${I18N.i("codex auth owner")}
+                </label>
+                <select class="form-control form-control-sm" id="codex-auth-owner"
+                        data-auth-owner="${owner}">
+                    ${owner ? `<option value="${owner}">${escapeHtml(this.owner)}</option>` : ""}
+                </select>
+                <small class="form-text text-muted">${I18N.i("codex auth owner hint")}</small>
+            </div>`;
+    }
+
+    // Administrators may manage another account's auth; the user list comes
+    // from the admin-only /api/user endpoint. The signed-in account is always
+    // an option and the list stays sorted so the selector is stable.
+    loadOwners() {
+        if (!this.canSwitchOwner) {
+            return;
+        }
+        $.GET("/api/user", (resp) => {
+            if (!this.alive) {
+                return;
+            }
+            const items = Array.isArray(resp) ? resp : ((resp && resp.items) || []);
+            const names = [];
+            const self = this.signedInUser();
+            if (self) {
+                names.push(self);
+            }
+            for (const user of items) {
+                if (user && user.name && names.indexOf(user.name) < 0) {
+                    names.push(user.name);
+                }
+            }
+            names.sort((left, right) => left.localeCompare(right));
+            this.owners = names;
+            // A shell without a signed-in user name falls back to the first
+            // listed account instead of leaving the select and the API calls
+            // out of sync.
+            const fallback = !this.owner && names.length ? names[0] : this.owner;
+            const changed = fallback !== this.owner;
+            if (changed) {
+                this.owner = fallback;
+            }
+            this.renderOwnerOptions();
+            if (changed) {
+                this.updateDownloadHrefs();
+                this.load();
+            }
+        }).fail(() => {
+            // Keep the signed-in account as the only option.
+        });
+    }
+
+    renderOwnerOptions() {
+        const select = this.q("[data-auth-owner]");
+        if (!select.length) {
+            return;
+        }
+        const names = this.owners.slice();
+        if (this.owner && names.indexOf(this.owner) < 0) {
+            names.push(this.owner);
+        }
+        select.empty();
+        for (const name of names) {
+            select.append($("<option>").val(name).text(name));
+        }
+        if (this.owner) {
+            select.val(this.owner);
+        }
+    }
+
     render() {
         $(this.parent).html(`
-            <div class="codex-auth-panel">
+            <div class="codex-auth-panel" data-auth-current-owner="${escapeAttr(this.owner)}">
                 <div class="small text-muted mb-3" role="note">
                     ${I18N.i("codex auth note")}
                 </div>
+                ${this.ownerHTML()}
                 <div class="form-group mb-3">
                     <span class="small text-muted d-block mb-1">${I18N.i("codex auth default")}</span>
                     <div class="d-flex flex-wrap" role="radiogroup"
@@ -263,8 +362,9 @@ export class CodexAuthPanel {
                     <i class="bi bi-speedometer2" aria-hidden="true"></i>${I18N.i("test backend")}
                 </button>
                 <a class="btn btn-outline-secondary btn-sm mr-2 disabled"
-                   data-auth-download="${item.id}" download="lightstar-codex-auth-${item.id}.zip"
-                   href="${this.api.downloadURL(item.id)}"
+                   data-auth-download="${item.id}" data-auth-download-owner="${escapeAttr(this.owner)}"
+                   download="lightstar-codex-auth-${item.id}.zip"
+                   href="${escapeAttr(this.api.downloadURL(this.owner, item.id))}"
                    title="${I18N.i("codex auth download hint")}"
                    aria-disabled="true" tabindex="-1">
                     <i class="bi bi-download" aria-hidden="true"></i>${I18N.i("codex auth download")}
@@ -277,6 +377,9 @@ export class CodexAuthPanel {
     bind() {
         const root = $(this.parent);
         root.off(".codexauth");
+        root.on("change.codexauth", "[data-auth-owner]", (event) => {
+            this.switchOwner(String($(event.currentTarget).val() || ""));
+        });
         root.on("change.codexauth", "[data-auth-active]", (event) => {
             this.setActive(String($(event.currentTarget).val() || ""));
         });
@@ -311,7 +414,7 @@ export class CodexAuthPanel {
 
     load() {
         const seq = ++this.seq;
-        this.api.status((status) => {
+        this.api.status(this.owner, (status) => {
             if (!this.alive || seq !== this.seq) {
                 return;
             }
@@ -421,6 +524,73 @@ export class CodexAuthPanel {
         this.updateActions();
     }
 
+    // Switching accounts drops everything tied to the previous owner: its
+    // form values, secrets, test results, status badges and pending requests.
+    // Late callbacks compare the captured owner and are ignored.
+    switchOwner(owner) {
+        const next = String(owner || "").trim();
+        if (!this.canSwitchOwner) {
+            return;
+        }
+        if (!next || next === this.owner) {
+            this.q("[data-auth-owner]").val(this.owner);
+            return;
+        }
+        this.owner = next;
+        this.seq += 1;
+        this.testSeq = {};
+        this.busy = {};
+        this.activeBusy = false;
+        this.initialized = false;
+        this.status = {};
+        this.clearTestResult("");
+        this.resetForms();
+        this.updateDownloadHrefs();
+        this.resetStatusDisplay();
+        this.q("[data-auth-owner]").val(this.owner);
+        this.load();
+    }
+
+    resetForms() {
+        for (const item of PROVIDERS) {
+            this.clearSecretFields(item);
+            this.q(`[data-auth-base-url="${item.id}"]`).val("");
+            this.q(`[data-auth-model="${item.id}"]`).val("");
+            this.q(`[data-auth-reasoning="${item.id}"]`).val("high");
+        }
+        this.q('[data-auth-codex-mode="apikey"]').prop("checked", true);
+        this.q('[data-auth-codex-mode="authjson"]').prop("checked", false);
+        if (this.writer) {
+            this.applyCodexMode();
+        }
+    }
+
+    // Blank the previous account's badges while the replacement status loads;
+    // renderStatus fills the cards once the ?user= response arrives.
+    resetStatusDisplay() {
+        for (const item of PROVIDERS) {
+            this.q(`[data-auth-badge="${item.statusKey}"]`)
+                .text("—").removeClass("badge-success").addClass("badge-secondary");
+            this.q(`[data-auth-method-badge="${item.statusKey}"]`)
+                .text("—").removeClass("badge-success").addClass("badge-secondary");
+            this.q(`[data-auth-updated="${item.statusKey}"]`).text("—");
+            this.q(`[data-auth-in-use="${item.id}"]`).addClass("d-none");
+            this.q(`[data-auth-summary="${item.id}"]`).text("");
+        }
+        $(this.parent).find("[data-auth-active]").prop("checked", false).prop("disabled", true);
+        this.updateActions();
+    }
+
+    updateDownloadHrefs() {
+        $(this.parent).find(".codex-auth-panel").attr("data-auth-current-owner", this.owner);
+        this.q("[data-auth-owner]").attr("data-auth-owner", this.owner);
+        for (const item of PROVIDERS) {
+            this.q(`[data-auth-download="${item.id}"]`)
+                .attr("href", this.api.downloadURL(this.owner, item.id))
+                .attr("data-auth-download-owner", this.owner);
+        }
+    }
+
     updateActions() {
         for (const item of PROVIDERS) {
             const busy = !!this.busy[item.id] || this.activeBusy;
@@ -479,20 +649,22 @@ export class CodexAuthPanel {
         } else {
             payload = {apiKey: secret, baseUrl: baseURL, model, reasoningEffort};
         }
+        const owner = this.owner;
         this.clearTestResult(id);
         this.busy[id] = true;
         this.updateActions();
-        const done = (status) => this.finish(id, status, "codex auth saved", () => this.clearSecretFields(item));
-        const fail = (err) => this.failed(id, "codex auth save failed", err);
+        const done = (status) => this.finish(id, status, "codex auth saved",
+            () => this.clearSecretFields(item), owner);
+        const fail = (err) => this.failed(id, "codex auth save failed", err, owner);
         switch (id) {
         case "codex":
-            this.api.setCodex(payload, done, fail);
+            this.api.setCodex(owner, payload, done, fail);
             break;
         case "deepseek":
-            this.api.setDeepSeek(payload, done, fail);
+            this.api.setDeepSeek(owner, payload, done, fail);
             break;
         case "codex-lb":
-            this.api.setCodexLB(payload, done, fail);
+            this.api.setCodexLB(owner, payload, done, fail);
             break;
         }
     }
@@ -525,14 +697,15 @@ export class CodexAuthPanel {
         const model = String(this.q(`[data-auth-model="${id}"]`).val() || "").trim();
         const reasoningEffort = String(this.q(`[data-auth-reasoning="${id}"]`).val() || "").trim();
         const payload = {apiKey: key, baseUrl: baseURL, model, reasoningEffort};
+        const owner = this.owner;
         const seq = (this.testSeq[id] || 0) + 1;
         this.testSeq[id] = seq;
         this.busy[id] = true;
         this.clearTestResult(id);
         this.showTestResult(id, "info", I18N.i("testing backend"));
         this.updateActions();
-        this.api.test(id, payload, (result) => {
-            if (!this.alive) {
+        this.api.test(owner, id, payload, (result) => {
+            if (!this.alive || owner !== this.owner) {
                 return;
             }
             this.busy[id] = false;
@@ -552,7 +725,7 @@ export class CodexAuthPanel {
             }
             this.showTestResult(id, "success", parts.join(" · "));
         }, (err) => {
-            if (!this.alive) {
+            if (!this.alive || owner !== this.owner) {
                 return;
             }
             this.busy[id] = false;
@@ -589,16 +762,17 @@ export class CodexAuthPanel {
             this.syncActiveRadios(String(this.status.active || ""));
             return;
         }
+        const owner = this.owner;
         this.activeBusy = true;
         this.updateActions();
-        this.api.setActive(id, (status) => {
-            if (!this.alive) {
+        this.api.setActive(owner, id, (status) => {
+            if (!this.alive || owner !== this.owner) {
                 return;
             }
             this.activeBusy = false;
             this.applyStatus(status || {});
         }, (err) => {
-            if (!this.alive) {
+            if (!this.alive || owner !== this.owner) {
                 return;
             }
             this.activeBusy = false;
@@ -632,20 +806,22 @@ export class CodexAuthPanel {
         if (!item || this.busy[id] || this.activeBusy) {
             return;
         }
+        const owner = this.owner;
         this.clearTestResult(id);
         this.busy[id] = true;
         this.updateActions();
-        const done = (status) => this.finish(id, status, "codex auth cleared", () => this.clearSecretFields(item));
-        const fail = (err) => this.failed(id, "codex auth clear failed", err);
+        const done = (status) => this.finish(id, status, "codex auth cleared",
+            () => this.clearSecretFields(item), owner);
+        const fail = (err) => this.failed(id, "codex auth clear failed", err, owner);
         switch (id) {
         case "codex":
-            this.api.clearCodex(done, fail);
+            this.api.clearCodex(owner, done, fail);
             break;
         case "deepseek":
-            this.api.clearDeepSeek(done, fail);
+            this.api.clearDeepSeek(owner, done, fail);
             break;
         case "codex-lb":
-            this.api.clearCodexLB(done, fail);
+            this.api.clearCodexLB(owner, done, fail);
             break;
         }
     }
@@ -663,8 +839,8 @@ export class CodexAuthPanel {
         this.q(`[data-auth-key="${item.id}"]`).val("");
     }
 
-    finish(provider, status, message, after) {
-        if (!this.alive) {
+    finish(provider, status, message, after, owner) {
+        if (!this.alive || (owner !== undefined && owner !== this.owner)) {
             return;
         }
         this.busy[provider] = false;
@@ -675,8 +851,8 @@ export class CodexAuthPanel {
         Toast.show("success", I18N.i(message));
     }
 
-    failed(provider, message, err) {
-        if (!this.alive) {
+    failed(provider, message, err, owner) {
+        if (!this.alive || (owner !== undefined && owner !== this.owner)) {
             return;
         }
         this.busy[provider] = false;

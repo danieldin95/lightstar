@@ -45,7 +45,12 @@ func (CatalogAuth) TestCodexLB(w http.ResponseWriter, r *http.Request) {
 }
 
 func catalogAuthTestBackend(w http.ResponseWriter, r *http.Request, provider string) {
-	if !requireCatalogAuthAdmin(w, r) {
+	user, ok := requireCatalogAuthWrite(w, r)
+	if !ok {
+		return
+	}
+	owner, ok := catalogAuthOwner(w, r, user)
+	if !ok {
 		return
 	}
 	req := catalogProviderKeyRequest{}
@@ -58,7 +63,7 @@ func catalogAuthTestBackend(w http.ResponseWriter, r *http.Request, provider str
 	if store == nil {
 		return
 	}
-	resolved, err := store.ResolveForTest(provider, req.APIKey, req.BaseURL, req.Model, req.ReasoningEffort)
+	resolved, err := store.ResolveForTestFor(owner, provider, req.APIKey, req.BaseURL, req.Model, req.ReasoningEffort)
 	if err != nil {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_backend_test_config", err.Error())
 		return

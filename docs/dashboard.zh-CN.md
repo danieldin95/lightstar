@@ -203,9 +203,9 @@ scope，因此 v1 接口执行与 Bearer 请求完全相同的 scope 校验；�
 `cluster-read`、`cluster-write`、`env-automation` 和 `owner-admin` 仅在
 [PolarStar 管理面](#用户与访问令牌)签发。`owner-admin` 展开为
 `catalog:rw`、`image:rw`、`guest:rw`、`network:rw`，对齐管理员的资源权限，
-但管理面按 owner 限制为令牌所属账号自己的资源（公开资源只读）。它不授予集群级
-Codex/DeepSeek/codex-lb 凭据的修改/测试/导出/下载（这些需要管理员会话或带
-`admin` scope 的 admin 角色 token）。节点不接受这些权限组及其 scope。PolarStar
+但管理面按 owner 限制为令牌所属账号自己的资源（公开资源只读）。它还可以管理
+**本人账号**的 Codex/DeepSeek/codex-lb 认证（`env-automation` 同样可以）；管理
+其他账号的认证需要管理员会话或带 `admin` scope 的 admin 角色 token。节点不接受这些权限组及其 scope。PolarStar
 同样拒绝节点专用的权限组和 scope。
 
 创建对话框为每个权限组提供一个复选框（默认 `instance-write`）；令牌列表和详情对话框
@@ -735,22 +735,27 @@ VXLAN 网络不在环境向导中配置：先在 **网络 → 新建网络** 创
 | 实例模板 | 节点、名称、镜像、架构、版本、vCPU、内存、保护状态 |
 | 镜像库 | 节点、名称、架构、数据存储、文件、格式、大小 |
 | 部署密钥 | 节点、名称、类型、指纹、创建时间 |
-| Codex 认证 | 三个可同时配置的提供方（Codex API Key/auth.json、DeepSeek、codex-lb）、默认认证单选、各提供方的服务器地址/模型/思考模式、只写表单、测试后端和下载配置按钮 |
+| Codex 认证 | 管理员与来宾按账号分别保存；管理员身份可见 **Codex 认证账号** 选择器；三个可同时配置的提供方（Codex API Key/auth.json、DeepSeek、codex-lb）、默认认证单选、各提供方的服务器地址/模型/思考模式、只写表单、测试后端和下载配置按钮 |
 | 任务中心 | 节点、ID、操作、目标、状态、进度、创建时间；点击 ID 打开完整任务详情（阶段、时间戳、错误与错误码、条目列表、进度条） |
 
-**Codex 认证** 管理面加密 catalog 中的认证，引导前同步到客户机 `~/.codex`。三个提供方
-可以同时配置；顶部 **默认认证方式** 单选决定 bootstrap 使用哪一个，只有已配置的提供方
-可选，点选后会立即保存默认。每个提供方都有独立的保存、清除（前弹确认）、**测试后端**
-和 **下载配置** 按钮。**下载配置** 只在提供方已配置时可用，下载该提供方当前已保存设置的
-`~/.codex` 文件包 `lightstar-codex-auth-<provider>.zip`：根目录包含 bootstrap 会写入的
-`auth.json`、`config.toml`、`models.json` 中该提供方生效的文件（Codex 为 `auth.json` +
-`config.toml`，DeepSeek 为 `config.toml` + `models.json`，codex-lb 为 `config.toml`），
-内容取自 bootstrap 对同一已保存设置的渲染结果，config.toml 不含项目信任项、auth.json
-为保存的原文；解压到本机 `~/.codex` 即可使用。
+**Codex 认证** 管理面**按账号隔离**的加密 catalog 认证，引导前同步到客户机 `~/.codex`。
+管理员和每个来宾账号各有自己的三提供方记录；环境使用其 owner 的认证，未配置的 owner
+不会获得认证（不回退到 admin 或节点 catalog）。管理员身份（管理员会话，或 admin 角色 +
+`admin` scope 的 token）在顶部看到 **Codex 认证账号** 选择器，可查看/保存/测试/下载/清除
+任意账号的认证；其他身份只能管理自己的记录。每个账号的三个提供方可以同时配置；顶部
+**默认认证方式** 单选决定该账号的 bootstrap 使用哪一个，只有已配置的提供方可选，点选后
+会立即保存默认。每个提供方都有独立的保存、清除（前弹确认）、**测试后端** 和
+**下载配置** 按钮。**下载配置** 只在提供方已配置时可用，下载所选账号该提供方当前已保存
+设置的 `~/.codex` 文件包 `lightstar-codex-auth-<provider>.zip`：根目录包含 bootstrap 会
+写入的 `auth.json`、`config.toml`、`models.json` 中该提供方生效的文件（Codex 为
+`auth.json` + `config.toml`，DeepSeek 为 `config.toml` + `models.json`，codex-lb 为
+`config.toml`），内容取自 bootstrap 对同一已保存设置的渲染结果，config.toml 不含项目
+信任项、auth.json 为保存的原文；解压到本机 `~/.codex` 即可使用。
 下载的是已保存配置，不使用表单中尚未保存的修改，也不受默认认证方式影响。由于下载包含
-凭据明文，只对管理员会话或带 `admin` scope 的 admin 角色 token 显示（其他会话包括
-`cluster:rw`/`catalog:rw` 与 `owner-admin` token 只能查看状态和有效设置摘要，写/测试/
-导出/下载由 API 返回 403）。
+凭据明文，保存/清除/测试/下载只对管理员会话、带 `admin` scope 的 admin 角色 token，或
+（针对自己的记录）持有 `env:rw`（环境自动化）/`catalog:rw`（所属资源 · 读写）的 token
+显示；`cluster:r`/`catalog:r` 等只读身份只能查看状态与有效设置摘要，写/测试/导出/下载由
+API 返回 403。通过 `?user=<账号>` 管理其他账号需要管理员身份。
 Codex 可在 OpenAI API Key 模式（生成 `~/.codex/auth.json`，`auth_mode=apikey`）
 和 auth.json 模式（上传或粘贴原文）之间切换。三个提供方都提供服务器地址（Codex 仅
 API Key 模式使用）、可输入自定义模型名的模型输入框和思考模式下拉框，默认值会预填；
@@ -764,8 +769,11 @@ API Key 模式使用）、可输入自定义模型名的模型输入框和思考
 只写输入；状态显示配置/更新时间、有效服务器地址、模型、思考模式以及 Codex 的
 `authMode`。**测试后端** 按钮使用当前表单值（凭据留空用已保存 key，地址留空用保存值/
 默认地址）发送最小流式 Responses API 请求，显示提供方/模型/思考模式/地址/耗时或后端
-HTTP 错误，不保存也不修改 catalog；Codex auth.json 模式不显示该按钮。等价 CLI 为
-`starctl catalog auth show|set-codex|set-deepseek|set-codex-lb|use|clear`（见 [CLI](cli.md)）。
+HTTP 错误，不保存也不修改 catalog；Codex auth.json 模式不显示该按钮。节点 listener 在
+节点上以 `secret:r`/`secret:rw` 暴露同一 API，操作调用者自己的节点账号（账号选择器仅在
+管理面）。等价 CLI 为 `starctl catalog auth show|set-codex|set-deepseek|set-codex-lb|use|clear`
+（见 [CLI](cli.md)），操作调用者自己的记录；管理员管理来宾认证请用 Dashboard 的账号
+选择器或 API 的 `?user=<账号>`。
 
 具备 `cluster:rw` 的写权限会话（管理员或写令牌）还会看到选择列、全选和批量操作栏：
 
@@ -842,8 +850,9 @@ ID、状态、结果和客户端地址。
 | `owner-admin` | `catalog:rw`、`image:rw`、`guest:rw`、`network:rw` |
 
 `owner-admin` 拥有与管理面管理员相同的目录、镜像、客户机和网络操作权限，
-但只能操作 owner 为令牌所属账号的资源（公开资源只读；节点管理、用户、审计、令牌以及
-集群级 Codex/DeepSeek/codex-lb 凭据写/导出/下载不在范围内）。
+但只能操作 owner 为令牌所属账号的资源（公开资源只读）。它还可以管理**本人账号**的
+Codex/DeepSeek/codex-lb 认证（`env-automation` 同样可以）；节点管理、用户、审计、令牌
+以及其他账号的 Codex 认证不在范围内。
 
 所属账号为 **来宾** 时，创建对话框隐藏 **集群 · 读写**（`cluster-write`），并自动清除
 已勾选的该项；来宾名下的 token 只能拥有 **集群 · 只读**、**环境自动化** 和
