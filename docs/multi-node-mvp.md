@@ -1769,3 +1769,12 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 实现：`ClusterUI.Index` 预渲染身份字段 `Initial`/`RoleLabel`/`RoleClass`，侧栏首屏即有首字母头像、Administrator/Guest 角色、主题类与 `Signed in as` 提示（脚本仍按语言覆盖）；修复 `.polarstar-side-user.is-admin/.is-guest` 头像选择器（32px + inset 描边，管理员青蓝/来宾琥珀）；身份行下方版本与 `Log out` 合并为同一行两端对齐，移除 column 居中覆盖；只读 chip、折叠态与移动端保持可用。
 - 验证：浏览器 `dashboard-polarstar.mjs` **372 PASS / 0 FAIL**（新增 admin/guest 首屏身份、头像主题色、底栏同一行与顺序断言）；`go test ./pkg/http/...` 通过（增加 guest/admin 首屏身份断言）；254/250 healthy，health 均 `2.1.0`/`5d39d3d1`；`polarstar.html` 容器内 sha256 `c9385736…` 与工作区一致；tokens/catalog/environments 未变、运行客户机未变；Live 首屏 HTML 与无头 Chrome 登录态截图确认头像/角色/底栏布局；报告 `docs/report/polar-sidebar-layout-254-20261219-104216/`。
 - 部署/回滚：254/250 镜像 `20261219-104216`（`ROLLBACK.txt` 回 T21 `20261219-101240`）；250 镜像经 254→250 `docker save | gzip` 传入；未注入临时 token，tokens 保持 `cc`/`tt`/既有 `k8s-env-setup`，catalog v2 仅 admin。
+
+### 11.147 2026-12-19 环境详情去重与 overview 风格（T23+T24）
+
+- 需求 1：「env details 中 Instance k8s-dev-master, k8s-dev-worker 显示多余的，下面已经有 members」。
+  - 提交 `d1653512`（T23 镜像 `20261219-120335`）：受管环境详情的弹窗 facts 与详情页指标卡不再重复 Instance，成员链接/日志按钮只在 Members 表出现；节点本地环境保留单个 Instance 字段。
+- 需求 2：「Environment details 的 label value 域使用 overview 的方式组织，现在跟下面的 members 展示，不太协调」。
+  - 提交 `3445b305`（最终镜像 `lightstar:2.1.0-polarstar-20261219-120937`，image id `569d467c4a4ffcf25cd3e23e4cb3a57eda286aeb8e767d600cffc56b3b6fe98e`）：弹窗 label/value 域改为 `.res-overview > dl.res-facts > .res-fact`（label 固定宽、全宽、与 Members 表对齐）；Node/catalog details 保持居中 `detail-kv-only`。
+- 验证：浏览器 `dashboard-polarstar.mjs` 375 PASS；无 API 变更，T21 Go 19 ok 与 live 387 PASS / 0 FAIL / 1 SKIP 继续适用；`polarstar-environments.js` 容器内 sha256 一致；报告 `docs/report/polar-env-detail-overview-254-20261219-120937/`。
+- 部署/回滚：254/250 最终镜像 `20261219-120937`，`ROLLBACK.txt` 回 T23 `20261219-120335`（再回 T22 `115444`）；两机 healthy，health `3445b305`；tokens 保持 `cc`/`tt`。
