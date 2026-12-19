@@ -1786,3 +1786,19 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 实现：环境向导 Instances / Add instance / Instance name / Remove instance / 提示与错误文案改为 instance；详情表格标题 Instances、首列 Name、客户机链接列保留 Instance；错误码 invalid_member、API members[]、?member= 与 --member 兼容别名保留；starctl 新增 --instance，输出表头 INSTANCE/GUEST。
 - 验证：浏览器 `dashboard-polarstar.mjs` 376 PASS；Go 全量 19 ok；live T21 387 PASS / 0 FAIL / 1 SKIP 继续适用；三份静态文件 sha256 一致；报告 `docs/report/polar-env-instance-wording-254-20261219-122654/`。
 - 部署/回滚：254/250 镜像 `20261219-122654`，`ROLLBACK.txt` 回 T24 `20261219-120937`；两机 healthy，health `db235d71`；tokens 保持 `cc`/`tt`。
+
+### 11.149 2026-12-19 环境实例网络显示、环境网络增删与详情页（T26）
+
+- 需求：成员 `networks` 在环境中显示；create/clone 时 env network 可 add/delete；env 使用 detail page。
+- 提交：`42311ef8`（`Show environment networks and use the env detail page`）；镜像 `lightstar:2.1.0-polarstar-20261219-124525`（image id `98ff89959ad6e4a6de196f0fb11a059f654272d584fa6cfe834272308ebc9ca5`）。
+- 实现：Instances 表新增 Networks 列；创建/克隆向导新增 Environment networks（name/prefix/MTU/可选 VNI，Add/Remove，克隆 VNI 自动）；受管环境名称链接 `#/environments/<name>` 详情页，节点本地仍用只读弹窗；克隆/删除/刷新在详情页完成。
+- 验证：浏览器 `dashboard-polarstar.mjs` 377 PASS；无 API 变更，T25 Go 19 ok 与 T21 live 387 PASS / 0 FAIL / 1 SKIP 继续适用；报告 `docs/report/polar-env-networks-page-254-20261219-124525/`。
+- 部署/回滚：254/250 镜像 `20261219-124525`，`ROLLBACK.txt` 回 T25 `122654`；tokens 保持 `cc`/`tt`。
+
+### 11.150 2026-12-19 环境详情只限制最小高度（T27）
+
+- 需求：「env details 只限制最小高度」。
+- 提交：`dc444af7`（`Let environment detail page grow with content`）；最终镜像 `lightstar:2.1.0-polarstar-20261219-125846`（image id `2ca93295088b5026692350a3f610b44c4ce8125648428e4a5ae9fb380e46b38d`）。
+- 实现：`#environment-detail .card-body` 设置 `max-height:none; overflow:visible`，不再被全局 340px 卡片高度裁切；只保留内容自然高度。
+- 验证：浏览器 `dashboard-polarstar.mjs` 377 PASS（computed style 断言）；T25 Go 19 ok 与 T21 live 387 PASS / 0 FAIL / 1 SKIP 继续适用；`main.css` 容器内 sha256 一致；报告 `docs/report/polar-env-detail-height-254-20261219-125846/`。
+- 部署/回滚：254/250 最终镜像 `20261219-125846`，`ROLLBACK.txt` 回 T26 `20261219-124525`（再回 T25 `122654`）；两机 healthy，health `dc444af7`；tokens 保持 `cc`/`tt`。
