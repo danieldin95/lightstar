@@ -1167,7 +1167,12 @@ sessions remain read-only. It can read node information (list, detail and
 facts; names, status, labels, capacity and fact summaries) even for
 admin-private nodes so the environment wizard, catalog pickers and cluster
 views work; node writes and node service-token metadata stay denied. Networks,
-datastores and catalog rows stay owner/public filtered. Administrator sessions and tokens with cluster-wide
+datastores and catalog rows stay owner/public filtered. In the guest list and
+detail, a guest password session sees every VM action button; actions it cannot
+perform are visible but disabled (console/SSH stay enabled only for guests it
+owns). The environment create wizard keeps the repository **Test access**
+buttons for administrators and guest password sessions, and read-only Codex
+Auth summaries show a disabled **Test backend** button. Administrator sessions and tokens with cluster-wide
 read access see all environments. **Audit** and **Users** require an
 administrator account. Tokens also need cluster-wide read access to open those
 pages. An administrator's `cluster:r` token can still open both, while a token
