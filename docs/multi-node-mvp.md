@@ -1778,3 +1778,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
   - 提交 `3445b305`（最终镜像 `lightstar:2.1.0-polarstar-20261219-120937`，image id `569d467c4a4ffcf25cd3e23e4cb3a57eda286aeb8e767d600cffc56b3b6fe98e`）：弹窗 label/value 域改为 `.res-overview > dl.res-facts > .res-fact`（label 固定宽、全宽、与 Members 表对齐）；Node/catalog details 保持居中 `detail-kv-only`。
 - 验证：浏览器 `dashboard-polarstar.mjs` 375 PASS；无 API 变更，T21 Go 19 ok 与 live 387 PASS / 0 FAIL / 1 SKIP 继续适用；`polarstar-environments.js` 容器内 sha256 一致；报告 `docs/report/polar-env-detail-overview-254-20261219-120937/`。
 - 部署/回滚：254/250 最终镜像 `20261219-120937`，`ROLLBACK.txt` 回 T23 `20261219-120335`（再回 T22 `115444`）；两机 healthy，health `3445b305`；tokens 保持 `cc`/`tt`。
+
+### 11.148 2026-12-19 环境 UI/CLI 统一 member → instance（T25）
+
+- 需求：「改成 instance，在 env 中 member 统一改成 instance」。
+- 提交：`db235d71`（`Unify environment member wording as instance`）；镜像 `lightstar:2.1.0-polarstar-20261219-122654`（image id `44c06ab13d507fbc2dfe2e152e10c65c5da16788404600f6739d9576a3381032`）。
+- 实现：环境向导 Instances / Add instance / Instance name / Remove instance / 提示与错误文案改为 instance；详情表格标题 Instances、首列 Name、客户机链接列保留 Instance；错误码 invalid_member、API members[]、?member= 与 --member 兼容别名保留；starctl 新增 --instance，输出表头 INSTANCE/GUEST。
+- 验证：浏览器 `dashboard-polarstar.mjs` 376 PASS；Go 全量 19 ok；live T21 387 PASS / 0 FAIL / 1 SKIP 继续适用；三份静态文件 sha256 一致；报告 `docs/report/polar-env-instance-wording-254-20261219-122654/`。
+- 部署/回滚：254/250 镜像 `20261219-122654`，`ROLLBACK.txt` 回 T24 `20261219-120937`；两机 healthy，health `db235d71`；tokens 保持 `cc`/`tt`。
