@@ -1705,3 +1705,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 实现：`polarstar.html` 的 `.detail-kv-only` 将 label/value 定义块改为 `fit-content` 两列 grid 居中（label 右对齐、value 左对齐）；Node details 始终使用；Environment details 与 catalog 资源/任务详情中的 label/value 也使用；成员表、操作栏、任务条目列表保持全宽原样。
 - 验证：浏览器 `dashboard-polarstar.mjs` **363 PASS**（computed style 校验覆盖 node/env/catalog 详情），`dashboard-tasks.mjs` 207 PASS；无 API 变更，T12 live 379 PASS / 0 FAIL / 1 SKIP 继续适用；四份静态文件容器内 sha256 与工作区一致；报告 `docs/report/polar-node-detail-style-254-20261219-085740/`。
 - 部署/回滚：254/250 最终镜像 `20261219-085740`，`ROLLBACK.txt` 回 T13 `20261219-085200`（再回 T12 `084130`）；两机 healthy，health `9bd0d8eb`；tokens 保持 `tt`/`cc`。
+
+### 11.139 2026-12-19 详情弹窗与 label/value 块固定宽度（T15）
+
+- 需求：「catalog / env 的 detail 宽度固定下」。
+- 提交：`b6db5410`（`Fix detail dialog and label/value widths`）；镜像 `lightstar:2.1.0-polarstar-20261219-090347`（image id `6eef2116c2916d9208903fa6353758335a0cb2912eb513596ce0b6bd0e1a49c2`）。
+- 实现：`modal.css` 将 Node details 纳入与 catalog/environment details 相同的固定弹窗宽度 `min(800px, 94vw)`；`polarstar.html` 的 `.detail-kv-only dl.row` 从 `fit-content` 改为固定 `min(720px, 100%)` 并继续居中；成员表、操作栏、任务列表保持全宽。
+- 验证：浏览器 `dashboard-polarstar.mjs` **363 PASS**；无 API 变更，T12 live 379 PASS / 0 FAIL / 1 SKIP 继续适用；`modal.css`/`polarstar.html` 容器内 sha256 一致；报告 `docs/report/polar-node-detail-width-254-20261219-090347/`。
+- 部署/回滚：254/250 最终镜像 `20261219-090347`，`ROLLBACK.txt` 回 T14 `20261219-085740`；两机 healthy，health `b6db5410`；tokens 保持 `tt`/`cc`。
