@@ -33,7 +33,12 @@ const meta = () => ({generatedAt: new Date().toISOString(), partial: false});
 // same file can be served to an administrator or to a read-only guest.
 function renderShell(role, scopes = "") {
     const admin = role === "admin";
+    // Admin-only blocks (Users/Audit) are dropped for a guest; the inverse
+    // guest self-service Access Tokens entry is dropped for an admin.
     let html = shellText.replace(
+        /\{\{\s*if ne \.User\.Type "admin"\s*\}\}([\s\S]*?)\{\{\s*end\s*\}\}/g,
+        (_, block) => (admin ? "" : block));
+    html = html.replace(
         /\{\{\s*if eq \.User\.Type "admin"\s*\}\}([\s\S]*?)\{\{\s*end\s*\}\}/g,
         (_, block) => (admin ? block : ""));
     return html
@@ -110,6 +115,22 @@ function catalogAuthFor(owner) {
     }
     return catalogAuthOwners[name];
 }
+
+// API tokens for the manager token pages. "guest-own" belongs to the guest
+// shell identity; "cluster-ci" belongs to the administrator. The delete/create
+// routes below mutate this list so the guest self-service page can be tested.
+const managerTokens = [
+    {id: "t-1", name: "cluster-ci", user: "admin", scopes: ["cluster:r"],
+        groups: ["cluster-read"], createdAt: "2026-12-13T10:00:00Z"},
+    {id: "t-2", name: "guest-own", user: "guest", scopes: ["catalog:r", "env:rw"],
+        groups: ["env-automation"], createdAt: "2026-12-13T10:05:00Z"},
+];
+let nextManagerTokenId = 3;
+const managerTokenScopes = {
+    "cluster-read": ["cluster:r"],
+    "env-automation": ["catalog:r", "env:rw"],
+    "owner-admin": ["catalog:rw", "image:rw", "guest:rw", "network:rw"],
+};
 
 // Manager audit trail: 60 records, 40 attributed to node-a and 20 to node-b, so
 // the server-side pager has pages and the node filter narrows the table. The
@@ -236,14 +257,91 @@ const server = createServer(async (req, res) => {
     await new Promise((done) => req.on("end", done));
     requests.push({method: req.method, path: pathname + url.search, body, role,
         contentType: req.headers["content-type"] || ""});
-    // Users, access tokens and the audit trail stay administrator-only; a
-    // read-only guest must never probe them (the UI hides the pages and the
-    // audit badge).
-    if (role === "guest" && (pathname === "/api/user" || pathname === "/api/v1/token" ||
+    // Users and the audit trail stay administrator-only; a read-only guest
+    // must never probe them. Guests get a self-service /api/v1/token surface
+    // for their own account, handled below.
+    if (role === "guest" && (pathname === "/api/user" ||
             pathname === "/api/audit" || pathname.startsWith("/api/audit/") ||
             pathname === "/api/v1/cluster/catalog/copy")) {
         reply(res, {error: {code: "forbidden", message: "administrator access required"}}, 403);
         return;
+    }
+    if (pathname === "/api/v1/token" || pathname.startsWith("/api/v1/token/")) {
+        const caller = role === "admin" ? "admin" : "guest";
+        const guest = role !== "admin";
+        if (pathname === "/api/v1/token" && req.method === "GET") {
+            const filter = url.searchParams.get("user") || "";
+            if (guest) {
+                if (filter && filter !== caller) {
+                    reply(res, {error: {code: "forbidden",
+                        message: "guests may only list tokens for their own account"}}, 403);
+                    return;
+                }
+                const items = managerTokens.filter((item) => item.user === caller);
+                reply(res, {items, total: items.length});
+                return;
+            }
+            const items = filter ? managerTokens.filter((item) => item.user === filter) : managerTokens;
+            reply(res, {items, total: items.length});
+            return;
+        }
+        if (pathname === "/api/v1/token" && req.method === "POST") {
+            const payload = JSON.parse(body || "{}");
+            if (guest && payload.user && payload.user !== caller) {
+                reply(res, {error: {code: "forbidden",
+                    message: "guests may only create tokens for their own account"}}, 403);
+                return;
+            }
+            const owner = guest ? caller : (payload.user || caller);
+            if (guest) {
+                const allowed = ["cluster-read", "env-automation", "owner-admin"];
+                if ((payload.scopes || []).some((scope) => !allowed.includes(scope) &&
+                    !Object.values(managerTokenScopes).flat().includes(scope))) {
+                    reply(res, {error: {code: "forbidden",
+                        message: "guest tokens may only create a subset of their own scopes"}}, 403);
+                    return;
+                }
+            }
+            const scopes = [];
+            const groups = [];
+            for (const value of payload.scopes || []) {
+                if (managerTokenScopes[value]) {
+                    groups.push(value);
+                    for (const scope of managerTokenScopes[value]) {
+                        if (!scopes.includes(scope)) {
+                            scopes.push(scope);
+                        }
+                    }
+                } else if (!scopes.includes(value)) {
+                    scopes.push(value);
+                }
+            }
+            if (!scopes.length) {
+                scopes.push("cluster:r");
+            }
+            const created = {id: "t-" + (nextManagerTokenId++), name: payload.name || "token",
+                user: owner, scopes, groups, createdAt: new Date().toISOString(),
+                expires: payload.expires || ""};
+            managerTokens.push(created);
+            reply(res, Object.assign({token: "lst_test"}, created), 201);
+            return;
+        }
+        if (pathname.startsWith("/api/v1/token/") && req.method === "DELETE") {
+            const id = decodeURIComponent(pathname.slice("/api/v1/token/".length));
+            const index = managerTokens.findIndex((item) => item.id === id);
+            if (index < 0) {
+                reply(res, {error: {code: "not_found", message: "token not found"}}, 404);
+                return;
+            }
+            if (guest && managerTokens[index].user !== caller) {
+                reply(res, {error: {code: "forbidden",
+                    message: "guests may only revoke tokens for their own account"}}, 403);
+                return;
+            }
+            managerTokens.splice(index, 1);
+            reply(res, {message: "revoked"});
+            return;
+        }
     }
     if (pathname.startsWith("/api/v1/catalog/auth")) {
         const keyFor = (provider) => provider === "codex" ? "codex"
@@ -476,10 +574,6 @@ const server = createServer(async (req, res) => {
     if (req.method === "DELETE" && pathname === "/api/v1/cluster/environments/env-busy") {
         reply(res, {error: {code: "environment_busy",
             message: "environment operation is still running"}}, 409);
-        return;
-    }
-    if (pathname === "/api/v1/token" && req.method === "POST") {
-        reply(res, {name: "runner", token: "lst_test", scopes: ["catalog:r", "env:rw"]}, 201);
         return;
     }
     if (req.method !== "GET") {
@@ -832,12 +926,6 @@ const server = createServer(async (req, res) => {
             {name: "admin", type: "admin", authVersion: "v1"},
             {name: "bob", type: "guest", authVersion: "v1", instances: ["g-1"]},
         ]});
-        return;
-    case "/api/v1/token":
-        reply(res, {items: [
-            {id: "t-1", name: "cluster-ci", user: "admin", scopes: ["cluster:r"],
-                groups: ["cluster-read"], createdAt: "2026-12-13T10:00:00Z"},
-        ], total: 1});
         return;
     case "/api/health":
         res.writeHead(200).end("ok");
@@ -4167,8 +4255,10 @@ try {
     // admin-only /api/user endpoint is never requested.
     await send("Page.navigate", {url: guestUrl}, sessionId);
     await waitFor("$('#table-body .js-row').length === 3");
-    await check("guest shell hides the Users tab", `
-        $('#polarstar-tabs .polarstar-tab[data-tab=users]').length === 0`);
+    await check("guest shell hides Users but exposes self-service Access Tokens", `
+        $('#polarstar-tabs .polarstar-tab[data-tab=users]').length === 0 &&
+        $('#polarstar-tabs .polarstar-tab[data-tab=tokens]').length === 1 &&
+        $('#polarstar-tabs .polarstar-tab[data-tab=tokens]').text().trim().includes('Access Tokens')`);
     await check("guest shell marks itself read-only", `
         $('#polarstar-readonly').length === 1 &&
         $('#polarstar-readonly').text().includes('Read only') &&
@@ -4355,10 +4445,84 @@ try {
     await waitFor("location.hash === '#/dashboard' && $('#dashboard-body .dash-kpi').length === 8");
     console.log("PASS guest #/audit falls back to the read-only dashboard");
 
+    // ---- guest self-service access tokens --------------------------------
+    await evaluate("location.hash = '#/tokens'");
+    await waitFor("$('#access-tokens').length === 1 && $('#access-tokens').text().includes('guest-own')");
+    await check("guest Access Tokens page lists only its own tokens", `
+        location.hash === '#/tokens' &&
+        $('#access-tokens').text().includes('guest-own') &&
+        !$('#access-tokens').text().includes('cluster-ci') &&
+        $('#access-tokens [data-token-user-filter]').length === 0 &&
+        $('#access-tokens #create').length === 1`);
+    await evaluate("$('#access-tokens #create').click()");
+    await waitFor("$('#createDialogModal').hasClass('show') && " +
+        "$('#createDialogModal [data-owner-group]').hasClass('d-none') && " +
+        "!($('#createDialogModal').data('bs.modal') || {})._isTransitioning");
+    await check("guest token dialog is limited to self-service guest presets", `
+        $('#createDialogModal [data-owner-group]').hasClass('d-none') &&
+        $('#tokenGroup-cluster-read').length === 1 &&
+        $('#tokenGroup-env-automation').length === 1 &&
+        $('#tokenGroup-owner-admin').length === 1 &&
+        $('#tokenGroup-cluster-write, #tokenGroup-instance-read, #tokenGroup-node-service, #tokenGroup-catalog-read').length === 0 &&
+        $('#tokenGroup-env-automation').prop('checked') === true &&
+        $('[data-token-self-hint]').hasClass('d-none') === false &&
+        $('[data-token-guest-hint]').hasClass('d-none') === true`);
+    await evaluate("$('#tokenName').val('guest-made');");
+    const guestTokenPostsBefore = requests.filter((item) => item.method === "POST" &&
+        item.path === "/api/v1/token").length;
+    await click("#createDialogModal [name=finish-btn]");
+    await waitFor("$('#tokenReveal').text().includes('env-automation')");
+    const guestTokenPost = requests.filter((item) => item.method === "POST" &&
+        item.path === "/api/v1/token")[guestTokenPostsBefore];
+    assert.ok(guestTokenPost, "guest self token create request");
+    assert.equal(JSON.parse(guestTokenPost.body).name, "guest-made");
+    assert.equal(JSON.parse(guestTokenPost.body).user, "guest");
+    assert.deepEqual(JSON.parse(guestTokenPost.body).scopes, ["env-automation"]);
+    await waitFor("$('#tokenRevealModal').hasClass('show') && " +
+        "!($('#tokenRevealModal').data('bs.modal') || {})._isTransitioning");
+    await click("#tokenRevealModal [name=cancel-btn]");
+    await waitFor("!$('#tokenRevealModal').hasClass('show') && $('.modal-backdrop').length === 0");
+    await waitFor("$('#access-tokens').text().includes('guest-made')");
+    // Revoke the token through the same row action the admin page uses.
+    await evaluate("$('#access-tokens [data-select-row]').filter(function () { " +
+        "return $(this).closest('tr').text().includes('guest-made'); }).prop('checked', true).trigger('change')");
+    await waitFor("$('#access-tokens #more').prop('disabled') === false");
+    await evaluate("$('#access-tokens #more').click()");
+    await waitFor("$('#access-tokens [data-table-action]').length === 2");
+    await click("#access-tokens [data-table-action=\"1\"]");
+    await waitFor("$('#access-tokens #confirmActionModal').hasClass('show') && " +
+        "!($('#access-tokens #confirmActionModal').data('bs.modal') || {})._isTransitioning");
+    await click("#access-tokens #confirmActionModal [name=finish-btn]");
+    await waitFor("!$('#access-tokens [data-table]').text().includes('guest-made')");
+    const revoke = requests.findLast((item) => item.method === "DELETE" &&
+        item.path.startsWith("/api/v1/token/"));
+    assert.ok(revoke && revoke.path.startsWith("/api/v1/token/t-"), "guest token revoke request");
+    await check("guest creates and revokes its own token", `
+        $('#access-tokens [data-table]').text().includes('guest-own') &&
+        !$('#access-tokens [data-table]').text().includes('cluster-ci') &&
+        !$('#access-tokens [data-table]').text().includes('guest-made')`);
+    console.log("PASS guest self-service access tokens list, create and revoke");
+
+    // A guest-owned token session only offers presets its own scopes cover.
+    await send("Page.navigate", {url: new URL("/owner-admin#/tokens", url).href}, sessionId);
+    await waitFor("$('#access-tokens').length === 1 && $('#access-tokens').text().includes('guest-own')");
+    await evaluate("$('#access-tokens #create').click()");
+    await waitFor("$('#createDialogModal').hasClass('show') && " +
+        "$('#tokenGroup-owner-admin').length === 1 && " +
+        "!($('#createDialogModal').data('bs.modal') || {})._isTransitioning");
+    await check("owner-admin guest token can only mint its own preset", `
+        $('#tokenGroup-owner-admin').length === 1 &&
+        $('#tokenGroup-cluster-read, #tokenGroup-env-automation, #tokenGroup-cluster-write, #tokenGroup-instance-read').length === 0 &&
+        $('#tokenGroup-owner-admin').prop('checked') === true &&
+        $('[data-token-self-hint]').hasClass('d-none') === false`);
+    await click("#createDialogModal [name=cancel-btn]");
+    await waitFor("!$('#createDialogModal').hasClass('show') && $('.modal-backdrop').length === 0");
+    console.log("PASS guest token self-service only offers scope subsets");
+
     {
         const audit = await evaluate("fetch('/__requests').then((r) => r.json())");
         const forbidden = audit.filter((item) => item.role === "guest" &&
-            (item.path.startsWith("/api/user") || item.path.startsWith("/api/v1/token") ||
+            (item.path.startsWith("/api/user") ||
                 item.path.startsWith("/api/audit") ||
                 item.path.startsWith("/api/v1/cluster/catalog/copy") ||
                 item.path.startsWith("/api/v1/cluster/tasks/ct-copy-1") ||
@@ -4368,7 +4532,7 @@ try {
         assert.ok(audit.some((item) => item.role === "guest" &&
             item.path.startsWith("/api/v1/cluster/instances")), "guest reads should still be issued");
     }
-    console.log("PASS guest shell never calls the admin-only user/token/audit APIs");
+    console.log("PASS guest shell never calls the admin-only user/audit APIs");
 
     assert.equal(browserErrors, 0, "browser exceptions");
     console.log("ALL POLARSTAR DASHBOARD CHECKS PASSED");

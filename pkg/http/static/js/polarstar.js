@@ -24,6 +24,7 @@ import {Environments, EnvironmentDetail} from "./container/polarstar-environment
 import {Catalog} from "./container/polarstar-catalog.js";
 import {Audit} from "./container/polarstar-audit.js";
 import {Users} from "./container/users.js";
+import {AccessTokens} from "./container/access-tokens.js";
 import {initPolarStarMenu, restorePolarStarMenu} from "./widget/polarstar-menu.js";
 import {bindRowActionMenus} from "./widget/common/rowactions.js";
 
@@ -37,9 +38,15 @@ const PAGES = {
     catalog: Catalog,
     audit: Audit,
     users: Users,
+    tokens: AccessTokens,
 };
 
 function canOpenPage(page) {
+    if (page === "tokens") {
+        // Guest self-service access tokens live on the manager only; the node
+        // shell has no such page and administrators use the Users page.
+        return Permission.canManageOwnTokens();
+    }
     if (page === "environments") {
         return Permission.canReadEnvironments();
     }
@@ -79,6 +86,7 @@ const TAB_LABELS = {
     catalog: "catalog",
     audit: "audit",
     users: "users",
+    tokens: "access tokens",
 };
 
 // #/guests and #/guests?x=1 both name the guests list; #/guests/<node>/<uuid>

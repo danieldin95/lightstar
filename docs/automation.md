@@ -30,8 +30,11 @@ starctl --url "$LS" --token "$TOKEN" token whoami
 
 Token 的签发与吊销也可以在 Dashboard 的 **用户 → 访问令牌** 标签页
 （`#/users?tab=tokens`）完成：管理员可以为任意账号（包括运行 CI 的客户机角色）
-创建带 scope 的 Token，创建后可随时吊销，明文只在创建时显示一次。账号本人还能在
-登录页切换到“访问令牌”模式，用 Token 登录 Dashboard；命令行上 HTTP Basic 接受
+创建带 scope 的 Token，创建后可随时吊销，明文只在创建时显示一次。PolarStar 管理面上
+的 guest 账号（密码会话或 guest-owned token）还会看到仅来宾可见的侧栏 **访问令牌**
+页（`#/tokens`），只能列出/创建/吊销自己账号的 token；guest token 只能创建 scope
+不超过自身的 token（节点 listener 与 `/api/user/{name}/token` 仍仅管理员可管理）。
+账号本人还能在登录页切换到“访问令牌”模式，用 Token 登录 Dashboard；命令行上 HTTP Basic 接受
 `用户名:Token`（用户名可省略，给出时必须与 Token 所有者一致）。
 `Authorization: Bearer <Token>` 与 CI 用法完全不变；Token 被吊销或过期后，Bearer
 请求和由它建立的浏览器会话都会立即失效。
@@ -390,11 +393,13 @@ cloud-init user-data 与 deploy key 不会进入证据包。
 | 模板创建/删除 | `template:rw` |
 | Deploy Key 列表/下载公钥 | `secret:r` |
 | Deploy Key 创建/删除 | `secret:rw` |
-| Token 创建/列表/吊销 | `admin`（且必须是管理员账号） |
+| Token 创建/列表/吊销 | `admin`（管理员，可管理任意账号）；PolarStar 管理面 guest 另可自助管理自己账号的 token（节点 listener 仍仅管理员） |
 | 读取镜像/模板/诊断/日志/漂移/证据包 | 已认证身份即可（读取仍受客户机 owner 限制） |
 
-`admin` scope 覆盖全部资源。Token 管理本身仍然只对管理员开放，其余能力都可以用
-最小 scope 组合出来。
+`admin` scope 覆盖全部资源。Token 管理以管理员为主；PolarStar 管理面 `/api/v1/token`
+允许 guest 密码会话或 guest-owned token 管理自己账号的 token（guest token 创建时受
+自身 scope 子集限制，`admin`/`cluster:rw` 仍被拒绝），节点 listener 与 legacy
+`/api/user/{name}/token` 仍仅管理员可用。其余能力都可以用最小 scope 组合出来。
 
 ### 4.1 权限组（instance-read / instance-write / catalog-read / catalog-write / node-service）
 

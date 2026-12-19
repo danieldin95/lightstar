@@ -12,8 +12,12 @@ import {TokenApi} from "../../api/automationapi.js";
 class TokenCreateWid extends FormModalWid {
     constructor(props) {
         super(props);
+        this.selfService = props.selfService === true;
         this.users = [];
         this.lockedUser = "";
+        // Guest self-service lists only the caller's own account and only the
+        // presets the caller may mint (the server enforces the same limits).
+        this.groups = this.selfService ? Permission.ownTokenGroups() : Permission.GROUPS;
         this.render();
         this.loading();
     }
@@ -26,7 +30,7 @@ class TokenCreateWid extends FormModalWid {
     }
 
     setOwners(users, lockedUser) {
-        this.users = Array.isArray(users) ? users : [];
+        this.users = this.selfService ? [] : (Array.isArray(users) ? users : []);
         this.lockedUser = String(lockedUser || "").trim();
         this.populateOwners();
     }
@@ -36,6 +40,18 @@ class TokenCreateWid extends FormModalWid {
     populateOwners() {
         const group = this.view.find("[data-owner-group]");
         const select = this.view.find("select[name='user']");
+        if (this.selfService) {
+            // The page is bound to the signed-in guest; the hidden select still
+            // carries the owner for ownerName()/data().
+            group.addClass("d-none");
+            select.empty().prop("disabled", true);
+            if (this.lockedUser) {
+                select.append($("<option>").val(this.lockedUser).text(this.lockedUser))
+                    .val(this.lockedUser);
+            }
+            this.applyOwnerGroups();
+            return;
+        }
         if (!this.users.length && !this.lockedUser) {
             group.addClass("d-none");
             select.empty().prop("disabled", true);
@@ -95,13 +111,16 @@ class TokenCreateWid extends FormModalWid {
     // Guests may not hold Cluster · read/write: hide the preset row, clear a
     // previously checked box so it cannot be submitted, and explain the limit.
     applyOwnerGroups() {
-        const guest = Permission.isGuestTokenOwner(this.ownerType());
+        const self = this.selfService;
+        const guest = !self && Permission.isGuestTokenOwner(this.ownerType());
         const row = this.view.find('[data-token-group-row="cluster-write"]');
-        row.toggleClass("d-none", guest);
-        if (guest) {
+        row.toggleClass("d-none", guest || self);
+        if (guest || self) {
             row.find("input[name='scopes'][value='cluster-write']").prop("checked", false);
         }
         this.view.find("[data-token-guest-hint]").toggleClass("d-none", !guest);
+        this.view.find("[data-token-self-hint]").toggleClass("d-none", !self);
+        this.view.find("[data-token-self-empty]").toggleClass("d-none", !(self && !this.groups.length));
     }
 
     defaultOwner(names) {
@@ -121,8 +140,19 @@ class TokenCreateWid extends FormModalWid {
         if (form && typeof form.reset === "function") {
             form.reset();
         }
-        // instance-write covers creating and operating guests, the usual CI preset.
-        this.view.find("input[name='scopes'][value='instance-write']").prop("checked", true);
+        if (this.selfService) {
+            this.view.find("input[name='scopes']").prop("checked", false);
+            // Default to the usual runner preset when this token may mint it,
+            // otherwise to the first available preset.
+            const preferred = this.groups.indexOf("env-automation") >= 0
+                ? "env-automation" : (this.groups[0] || "");
+            if (preferred) {
+                this.view.find(`input[name='scopes'][value='${preferred}']`).prop("checked", true);
+            }
+        } else {
+            // instance-write covers creating and operating guests, the usual CI preset.
+            this.view.find("input[name='scopes'][value='instance-write']").prop("checked", true);
+        }
         this.populateOwners();
     }
 
@@ -133,10 +163,12 @@ class TokenCreateWid extends FormModalWid {
         });
         // Defense in depth: a hidden preset must never travel in the create
         // body even if a box was checked before the owner changed.
-        const allowed = Permission.tokenGroupsForOwner(this.ownerType());
+        const allowed = this.selfService
+            ? Permission.ownTokenGroups()
+            : Permission.tokenGroupsForOwner(this.ownerType());
         return {
             name: (this.view.find("input[name='name']").val() || "").trim(),
-            user: (this.view.find("select[name='user']").val() || "").trim(),
+            user: this.ownerName(),
             scopes: scopes.filter((scope) => allowed.indexOf(scope) >= 0),
             expires: (this.view.find("input[name='expires']").val() || "").trim(),
         };
@@ -144,7 +176,7 @@ class TokenCreateWid extends FormModalWid {
 
     template() {
         let groupInputs = "";
-        for (const group of Permission.GROUPS) {
+        for (const group of this.groups) {
             const scopes = Permission.groupScopes(group).join(", ");
             groupInputs += `
             <div class="form-group col-12 col-md-6" data-token-group-row="${group}">
@@ -193,6 +225,10 @@ class TokenCreateWid extends FormModalWid {
                         <small class="form-text text-muted">{{'permission group hint' | i}}</small>
                         <small class="form-text text-warning d-none" data-token-guest-hint
                                role="note">{{'token guest group hint' | i}}</small>
+                        <small class="form-text text-muted d-none" data-token-self-hint
+                               role="note">{{'token self service hint' | i}}</small>
+                        <small class="form-text text-warning d-none" data-token-self-empty
+                               role="note">{{'token self service no groups' | i}}</small>
                     </div>
                 </div>
                 </form>
@@ -225,8 +261,16 @@ export class TokensPage extends AutomationPage {
         this.columns = 6;
         this.embedded = props.embedded === true;
         this.local = props.local === true;
+        this.selfService = props.selfService === true;
+        this.owner = String(props.owner || ($("hyper").attr("user") || "")).trim();
         this.users = Array.isArray(props.users) ? props.users : [];
         this.user = String(props.user || "").trim();
+        if (this.selfService) {
+            // Self-service always lists the signed-in guest's own tokens; the
+            // owner filter and account list are not exposed.
+            this.user = "";
+            this.users = this.owner ? [{name: this.owner, type: "guest"}] : [];
+        }
         this.api = new TokenApi({local: this.local});
         this.items = [];
         this.render();
@@ -236,6 +280,9 @@ export class TokensPage extends AutomationPage {
     // The user manager loads its user list asynchronously; refresh the owner
     // options once it arrives without re-fetching the tokens.
     setUsers(users) {
+        if (this.selfService) {
+            return;
+        }
         this.users = Array.isArray(users) ? users : [];
         this.createWid?.setOwners(this.users, this.user);
     }
@@ -243,8 +290,8 @@ export class TokensPage extends AutomationPage {
     template() {
         return this.layout({
             icon: "bi-key",
-            title: I18N.i("api tokens"),
-            description: I18N.i("token description"),
+            title: I18N.i(this.selfService ? "access tokens" : "api tokens"),
+            description: I18N.i(this.selfService ? "token self service description" : "token description"),
             createLabel: I18N.i("create access token"),
             extraButtons: this.filterButtons(),
             head: `
@@ -278,7 +325,7 @@ export class TokensPage extends AutomationPage {
     // tokens. The clear action reloads the page through its hash so the user
     // manager can drop the filter from the deep link as well.
     filterButtons() {
-        if (!this.user) {
+        if (this.selfService || !this.user) {
             return "";
         }
         return `
@@ -303,8 +350,8 @@ export class TokensPage extends AutomationPage {
     }
 
     loading() {
-        this.createWid = new TokenCreateWid({id: this.createModal});
-        this.createWid.setOwners(this.users, this.user);
+        this.createWid = new TokenCreateWid({id: this.createModal, selfService: this.selfService});
+        this.createWid.setOwners(this.users, this.selfService ? this.owner : this.user);
         this.createWid.onsubmit(() => {
             const data = this.createWid.data();
             if (!data.name) {
@@ -326,7 +373,7 @@ export class TokensPage extends AutomationPage {
     }
 
     clearFilter() {
-        if (!this.user) {
+        if (this.selfService || !this.user) {
             return;
         }
         if (this.embedded) {
@@ -341,7 +388,7 @@ export class TokensPage extends AutomationPage {
 
     refresh() {
         this.renderRows(this.loadingRow(this.columns));
-        this.api.list(this.user, (resp) => {
+        this.api.list(this.selfService ? "" : this.user, (resp) => {
             this.items = (resp && resp.items) || [];
             this.renderTable();
         }, (e, reason) => {

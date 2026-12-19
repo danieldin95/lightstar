@@ -104,12 +104,28 @@ func TestClusterGuestReadOnlyDashboard(t *testing.T) {
 		t.Fatalf("decode node list: %v", err)
 	}
 
-	// Administrator-only surfaces stay administrator-only.
+	// User administration stays administrator-only. A guest session may list
+	// its own API tokens (guest self-service on the manager) but never sees
+	// another account's tokens.
 	if w = withSession(router, http.MethodGet, "http://polarstar/api/user", cookie); w.Code != http.StatusForbidden {
 		t.Fatalf("guest GET /api/user = %d %s", w.Code, w.Body.String())
 	}
-	if w = withSession(router, http.MethodGet, "http://polarstar/api/v1/token", cookie); w.Code != http.StatusForbidden {
+	if w = withSession(router, http.MethodGet, "http://polarstar/api/v1/token", cookie); w.Code != http.StatusOK {
 		t.Fatalf("guest GET /api/v1/token = %d %s", w.Code, w.Body.String())
+	} else {
+		var tokens struct {
+			Items []struct {
+				User string `json:"user"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &tokens); err != nil {
+			t.Fatalf("decode guest token list: %v", err)
+		}
+		for _, item := range tokens.Items {
+			if item.User != "bob" {
+				t.Fatalf("guest listed another account's token: %+v", item)
+			}
+		}
 	}
 
 	// The generic node proxy reaches node APIs with the node service token, so

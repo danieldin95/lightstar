@@ -79,7 +79,14 @@ record through `?user=<name>` (including export/download), while an admin-owned
 403; admin's own auth is unchanged after guest/cross-account attempts. Backend
 probe calls, unknown-account 422 responses and legacy-catalog migration are
 covered by the Go tests and independent live verification (the suite has no
-probe or admin-owned `catalog:rw` token). The 2026-12-19 guest-token
+probe or admin-owned `catalog:rw` token). Manager guest self-service tokens
+(2026-12-19) are covered in the guest and groups areas: a guest password session
+lists only its own tokens, creates its own env-automation token and revokes it;
+owner-admin/env-automation/cluster-read tokens list only their own account and
+mint only a subset of their own scopes, while cross-account targets and scope
+escalation return 403 and guest admin-scope grants return 422; the node listener
+stays administrator-only and admin-owned tokens without the admin scope stay
+403 (covered by the Go tests). The 2026-12-19 guest-token
 policy is covered too: manager guest-owned tokens are limited to the
 `env-automation`, `owner-admin` and `cluster-read` presets (or fine scopes drawn
 from them), and creating a guest-owned token with the `cluster-write` group or

@@ -203,7 +203,8 @@ assignments, or password revokes that user's existing sessions immediately.
 
 The Users page also owns **API access tokens**. Its **Access Tokens** tab
 (`#/users?tab=tokens`) lists the tokens of every account, or of one owner when
-opened with `&user=<name>`. The create dialog offers an owner select for any
+opened with `&user=<name>`. A guest does not open the Users page; its own
+**Access Tokens** page is described below. The create dialog offers an owner select for any
 existing account (administrator tokens can be issued for themselves or for a
 guest that runs CI), and a token's
 permission groups, expanded scopes, creation, expiry and last use are shown in
@@ -260,6 +261,18 @@ The create dialog offers one checkbox per group and defaults to
 plus the expanded scopes the token stores. Fine scopes can still be passed
 to the API directly, and a token created that way reports every group whose
 complete scope set it holds.
+
+Guest self-service tokens live on a guest-only **Access Tokens** rail page
+(`#/tokens`), which appears for guest password sessions and guest-owned tokens
+on the manager (the node shell has no such page). It lists only the signed-in
+account's tokens and has no owner selector or owner filter. The create dialog
+offers only manager presets the caller may mint: all three guest presets for a
+password guest session, and only presets whose complete scope set the guest
+token already holds for a token login; each created token is also limited to a
+subset of the caller's scopes. A guest may revoke only its own account's tokens.
+A guest token can never target another account; the manager API enforces the
+same rules. Administrators keep using **Users → Access Tokens** for every
+account.
 
 A guest who signs in with an API token sees the **Automation Center** with the
 tabs and write actions its scopes allow: the rail entry appears as soon as the
@@ -1106,8 +1119,9 @@ but only the manager presets are offered:
 `owner-admin` gives the same catalog, image, guest and network actions as an
 administrator, but only for resources whose owner is the token owner (public
 resources remain read-only). It can manage its own account's
-Codex/DeepSeek/codex-lb auth (as can `env-automation`); node management, users,
-audit, tokens and other accounts' Codex auth stay out of scope.
+Codex/DeepSeek/codex-lb auth and its own access tokens (as can `env-automation`);
+node management, users, audit, other accounts' tokens and other accounts' Codex
+auth stay out of scope.
 
 Select only **Environment automation** for a runner. Its dashboard opens
 **Environments** and also offers **Catalog**. It can read templates, images
@@ -1127,8 +1141,9 @@ A **Guest** password session or a token with only `cluster:r` can browse the
 cluster in read-only mode.
 The shell renders the same data views but hides every write entry — **Add
 node**, create dialogs, row action menus, batch bars, owner and lifecycle
-actions — with the role-gated Audit and Users pages as the only exceptions (see
-below), and shows a **Read only** chip in the rail footer. The manager API
+actions — with the role-gated Audit and Users pages and the guest self-service
+**Access Tokens** page (`#/tokens`) as the exceptions (see below), and shows a
+**Read only** chip in the rail footer. The manager API
 enforces the same rule: GET/HEAD are allowed and every mutation is rejected, so
 hiding the UI is not the only guard.
 
@@ -1142,7 +1157,8 @@ account. Tokens also need cluster-wide read access to open those pages.
 An administrator's `cluster:r` token can still open both, while a token with
 only `env-automation` cannot open either page, the remote console or WebSSH.
 Guests signed in with a password can open the console and WebSSH for guests
-they own.
+they own. A guest password session or guest-owned token can also open the
+self-service **Access Tokens** page; it manages only tokens owned by itself.
 
 ### Manager API and refresh behaviour
 

@@ -241,7 +241,8 @@ The Dashboard also has an **Automation Center** with **Guest Templates**, an
 **Image Library**, **Project Environments**, **Deploy Keys** and a **Task
 Center**, plus an SSH panel on every guest. API access tokens are part of user
 management: the **Users** page has an **Access Tokens** tab for issuing,
-filtering and revoking scoped tokens for any account.
+filtering and revoking scoped tokens for any account. On the PolarStar manager,
+guests also get a guest-only **Access Tokens** page for their own account.
 
 ## Automation and project environments
 
@@ -258,7 +259,7 @@ delete everything again without touching the Dashboard.
 | --- | --- | --- |
 | Image library | Register an existing qcow2/raw datastore file, or export a shut-off guest's system disk as a standalone image; detect format and record sha256 | `starctl image ...`, `/api/v1/image`, `/api/v1/instance/{id}/export` |
 | Guest templates | Image, CPU/memory, NIC and initial-user defaults; protected while guests or environments reference it | `starctl template ...`, `/api/v1/template` |
-| Scoped API tokens | Administrator-issued bearer tokens with resource scopes, expiry and revocation, created from node permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`, `node-service`) or the PolarStar presets `cluster-read`, `cluster-write` and `env-automation`; also usable as a Dashboard login for the token owner | `Users → Access Tokens`, `starctl token ...`, `/api/v1/token` |
+| Scoped API tokens | Bearer tokens with resource scopes, expiry and revocation; administrators issue them from node permission-group presets (`instance-read`, `instance-write`, `catalog-read`, `catalog-write`, `node-service`) or the PolarStar presets (`cluster-read`, `cluster-write`, `env-automation`, `owner-admin`); on the PolarStar manager guests also manage tokens for their own account (a guest token can only mint a subset of its own scopes); also usable as a Dashboard login for the token owner | `Users → Access Tokens` (administrator) / **Access Tokens** (guest), `starctl token ...`, `/api/v1/token` |
 | Guest lifecycle | Create from a template or image, labels, batch creation, idempotent retries (process-local cache), wait for SSH | `starctl guest ...`, `/api/v1/instance` |
 | SSH access | SSH bundle, manual address for images without cloud-init, host-port forwarding (listens on `0.0.0.0` by default; narrow with `--bind`), WebSSH | `starctl guest ssh` / `starctl guest portmap`, `/api/v1/instance/{id}/ssh` |
 | Project environments | Deploy key, access preflight, first-boot clone, post-create hook and bootstrap log | `starctl environment ...`, `/api/v1/environment` |
@@ -301,9 +302,11 @@ delivery system built on these facts is in
 
 ### Token scopes
 
-Tokens are created by an administrator, from the **Users → Access Tokens** tab
-for any account or with `starctl token ...`, and the plaintext value is
-returned only once. `--expires` accepts a Go duration (`24h`) or an RFC3339
+Tokens are usually created by an administrator, from the **Users → Access
+Tokens** tab for any account or with `starctl token ...`; on the PolarStar
+manager a guest can also manage its own account's tokens from the **Access
+Tokens** page (only its own account; a guest token can only mint a subset of its
+own scopes). The plaintext value is returned only once. `--expires` accepts a Go duration (`24h`) or an RFC3339
 timestamp, and a token without a scope defaults to `instance:rw`. The token owner
 can also sign in to the Dashboard with it: use the login page's **access token**
 mode, paste the token into the password box, or pass HTTP Basic
@@ -337,6 +340,15 @@ and the `admin` scope require an administrator-owned token (guest creation
 returns 422 and the Dashboard hides **Cluster · read/write** for guest owners).
 Node-side scopes on the node listener are not part of this manager allowlist,
 but a guest token never carries the `admin` scope on either listener.
+
+On the PolarStar manager, guest password sessions and guest-owned tokens can
+manage tokens owned by themselves from the **Access Tokens** page: list,
+create and revoke only their own account's tokens, never target another account
+with `?user=` or a `user` body field (403); a guest token may only create tokens
+whose scopes are a subset of its own (otherwise 403), while `admin`/`cluster:rw`
+still return 422. The node listener and the legacy `/api/user/{name}/token`
+routes remain administrator-only, and admin-owned tokens without the `admin`
+scope still cannot manage tokens.
 
 Group names are accepted wherever a scope is: `starctl token create ci
 --scope instance-write --scope catalog-read ...` or the checkboxes in the Dashboard create

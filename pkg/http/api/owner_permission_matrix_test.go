@@ -369,8 +369,9 @@ func TestOwnerAdminPermissionMatrix(t *testing.T) {
 	// a manager token without cluster:rw.
 	call(bobAdmin.Token, http.MethodGet, "catalog/auth", "", http.StatusOK)
 
-	// Token management remains administrator-only, even for an admin-owned
-	// resource token that lacks the admin scope.
-	call(bobAdmin.Token, http.MethodGet, "token", "", http.StatusForbidden)
+	// Guest self-service on the manager lets an owner-admin token list its own
+	// tokens; an admin-owned resource token that lacks the admin scope still
+	// cannot manage tokens.
+	call(bobAdmin.Token, http.MethodGet, "token", "", http.StatusOK)
 	call(adminAdmin.Token, http.MethodGet, "token", "", http.StatusForbidden)
 }

@@ -49,6 +49,14 @@ pre-existing guest tokens carrying those scopes is covered by the Go tests (the
 live suite cannot mint them through the API). Cluster-write endpoint coverage
 therefore uses the admin-owned admin_crw token.
 
+Manager guest token self-service (2026-12-19): on the PolarStar manager only, a
+guest password session may list/create/revoke tokens owned by itself with any
+guest-allowed preset, and a guest token may additionally only mint tokens whose
+scopes are a subset of its own. A guest can never target another account with
+?user=, and the node listener keeps token management administrator-only.
+Admin-owned tokens without the admin scope stay 403; the legacy
+/api/user/{name}/token* routes stay admin-only.
+
 The Codex/DeepSeek/codex-lb agent credentials are stored per owner account (no
 admin fallback): a fresh guest has an empty record; guest tokens with env:rw or
 catalog:rw may read/write/clear/export/download their own record, cluster:r and
@@ -396,6 +404,7 @@ class Suite:
     # -- guest area --------------------------------------------------------
     def area_guest(self):
         G = "guest"
+        u_bob = self.users["bob"]["name"]
         bob_sess, carol_sess = "bob_sess", "carol_sess"
         self.check(G, "guest session reports type=guest and no scopes", "GET", "/api/me", bob_sess, 200,
                    predicate=lambda r: ((r.json or {}).get("type") == "guest" and not (r.json or {}).get("scopes"),
@@ -419,7 +428,6 @@ class Suite:
             ("network create", "POST", "/api/v1/cluster/networks", {}),
             ("environment create", "POST", "/api/v1/cluster/environments", {}),
             ("catalog copy", "POST", "/api/v1/cluster/catalog/copy", {}),
-            ("token create", "POST", "/api/v1/token", {"name": self.prefix + "-denied"}),
             ("user create", "POST", "/api/user", {"name": self.prefix + "-denied"}),
         ]
         for desc, method, path, body in writes:
@@ -429,10 +437,44 @@ class Suite:
         for desc, path in [
             ("users", "/api/user"),
             ("audit", "/api/audit"),
-            ("tokens", "/api/v1/token"),
             ("catalog auth status", "/api/v1/catalog/auth"),
         ]:
             self.check(G, "guest session cannot read %s" % desc, "GET", path, bob_sess, 403)
+
+        # Guest self-service tokens: a password guest may list/create/revoke
+        # only tokens owned by its own account; it can never target another
+        # account or grant admin-only scopes.
+        own_token = lambda r: (
+            all((t.get("user") == u_bob) for t in r.items()) and
+            all("hash" not in t and "token" not in t for t in r.items()),
+            "users=%s" % sorted(set(t.get("user") for t in r.items())))
+        self.check(G, "guest session lists only its own tokens", "GET", "/api/v1/token",
+                   bob_sess, 200, predicate=own_token)
+        self.check(G, "guest session cannot list another account's tokens", "GET",
+                   "/api/v1/token?user=admin", bob_sess, 403)
+        r = self.check(G, "guest session creates its own token", "POST", "/api/v1/token", bob_sess,
+                       201, body={"name": self.prefix + "-guest-self-session",
+                                  "scopes": ["env-automation"], "expires": "1h"},
+                       predicate=lambda r: ((r.json or {}).get("user") == u_bob and
+                                            set((r.json or {}).get("scopes") or []) ==
+                                            {"catalog:r", "env:rw"},
+                                            "user=%s scopes=%s" % ((r.json or {}).get("user"),
+                                                                   (r.json or {}).get("scopes"))),
+                       sensitive=True)
+        created_session_token = (r.json or {}).get("id") if r.status == 201 else ""
+        if created_session_token:
+            self.token_ids.append(created_session_token)
+            self.check(G, "guest session revokes its own token", "DELETE",
+                       "/api/v1/token/" + created_session_token, bob_sess, 200)
+        self.check(G, "guest session cannot create a token for admin", "POST", "/api/v1/token",
+                   bob_sess, 403, body={"name": self.prefix + "-guest-self-admin",
+                                        "user": "admin", "scopes": ["env-automation"],
+                                        "expires": "1h"}, sensitive=True)
+        self.check(G, "guest session cannot create an admin-scope token", "POST", "/api/v1/token",
+                   bob_sess, 422, body={"name": self.prefix + "-guest-self-admin-scope",
+                                        "scopes": ["admin"], "expires": "1h"},
+                   predicate=lambda r: ((r.json or {}).get("error", {}).get("code") == "invalid_token",
+                                        "code=%s" % (r.json or {}).get("error", {}).get("code")))
         self.check(G, "guest session cannot use the node proxy", "GET",
                    "/api/v1/nodes/%s/proxy/api/v1/node/facts" % self.node, bob_sess, 403)
         self.check(G, "guest session cannot proxy a collection", "GET",
@@ -611,6 +653,70 @@ class Suite:
             for desc, method, path, expected, body in items:
                 self.check(P, desc, method, path, actor, expected, body=body)
 
+        # Guest tokens manage only their own account's tokens. A guest token
+        # may only mint a subset of its own scopes; a password guest session
+        # may mint any guest-allowed preset. Cross-account and admin-only
+        # grants stay refused. (The session case is covered in the guest area.)
+        own_bob_tokens = lambda r: (
+            all((t.get("user") == u_bob) for t in r.items()),
+            "users=%s" % sorted(set(t.get("user") for t in r.items())))
+        def forbidden_code(r):
+            return ((r.json or {}).get("error", {}).get("code") == "forbidden",
+                    "code=%s" % (r.json or {}).get("error", {}).get("code"))
+
+        for actor, who in (("bob_oa", "owner-admin"), ("bob_ea", "env-automation"),
+                           ("bob_cr", "cluster-read")):
+            self.check(P, "%s token lists only its own account's tokens" % who, "GET",
+                       "/api/v1/token", actor, 200, predicate=own_bob_tokens)
+            self.check(P, "%s token cannot list the admin's tokens" % who, "GET",
+                       "/api/v1/token?user=admin", actor, 403, sensitive=True)
+
+        self.check(P, "env-automation token cannot clear an admin token", "DELETE",
+                   "/api/v1/token/" + self.tokens["admin_admin"]["id"], "bob_ea", 403, sensitive=True)
+        r = self.check(P, "owner-admin token creates a subset token", "POST", "/api/v1/token", "bob_oa",
+                       201, body={"name": self.prefix + "-owner-self", "scopes": ["owner-admin"],
+                                  "expires": "1h"},
+                       predicate=lambda r: ((r.json or {}).get("user") == u_bob and
+                                            "owner-admin" in ((r.json or {}).get("groups") or []),
+                                            "user=%s groups=%s" % ((r.json or {}).get("user"),
+                                                                   (r.json or {}).get("groups"))),
+                       sensitive=True)
+        owner_self_id = (r.json or {}).get("id") if r.status == 201 else ""
+        if owner_self_id:
+            self.token_ids.append(owner_self_id)
+            self.check(P, "owner-admin token revokes its own subset token", "DELETE",
+                       "/api/v1/token/" + owner_self_id, "bob_oa", 200)
+        r = self.check(P, "env-automation token creates a subset token", "POST", "/api/v1/token", "bob_ea",
+                       201, body={"name": self.prefix + "-env-self", "scopes": ["env-automation"],
+                                  "expires": "1h"},
+                       predicate=lambda r: ((r.json or {}).get("user") == u_bob and
+                                            set((r.json or {}).get("scopes") or []) == {"catalog:r", "env:rw"},
+                                            "scopes=%s" % ((r.json or {}).get("scopes"),)),
+                       sensitive=True)
+        env_self_id = (r.json or {}).get("id") if r.status == 201 else ""
+        if env_self_id:
+            self.token_ids.append(env_self_id)
+            self.check(P, "env-automation token revokes its own subset token", "DELETE",
+                       "/api/v1/token/" + env_self_id, "bob_ea", 200)
+        self.check(P, "env-automation token cannot mint a cluster-read token outside its scopes", "POST",
+                   "/api/v1/token", "bob_ea", 403,
+                   body={"name": self.prefix + "-env-escalate", "scopes": ["cluster-read"],
+                         "expires": "1h"}, predicate=forbidden_code, sensitive=True)
+        self.check(P, "owner-admin token cannot mint an env-automation token outside its scopes", "POST",
+                   "/api/v1/token", "bob_oa", 403,
+                   body={"name": self.prefix + "-owner-escalate", "scopes": ["env-automation"],
+                         "expires": "1h"}, predicate=forbidden_code, sensitive=True)
+        self.check(P, "guest token cannot create a token for another account", "POST",
+                   "/api/v1/token", "bob_ea", 403,
+                   body={"name": self.prefix + "-env-other", "user": "admin",
+                         "scopes": ["env-automation"], "expires": "1h"}, sensitive=True)
+        self.check(P, "guest token cannot create an admin-scope token", "POST",
+                   "/api/v1/token", "bob_ea", 422,
+                   body={"name": self.prefix + "-env-admin", "scopes": ["admin"],
+                         "expires": "1h"}, predicate=lambda r: (
+                       (r.json or {}).get("error", {}).get("code") == "invalid_token",
+                       "code=%s" % (r.json or {}).get("error", {}).get("code")), sensitive=True)
+
         # owner-admin is owner-scoped and lacks cluster/env/datastore-admin access.
         admin_private_secret = ""
         for item in self.admin_list("secrets"):
@@ -632,7 +738,6 @@ class Suite:
             ("owner-admin cannot read environments", "GET", "/api/v1/cluster/environments?limit=500&fresh=true", 403, None),
             ("owner-admin cannot manage users", "GET", "/api/user", 403, None),
             ("owner-admin cannot read audit", "GET", "/api/audit", 403, None),
-            ("owner-admin cannot manage tokens", "GET", "/api/v1/token", 403, None),
             ("owner-admin cannot create nodes", "POST", "/api/v1/nodes", 403, {}),
             ("owner-admin cannot create environments", "POST", "/api/v1/cluster/environments", 403, {}),
             ("owner-admin proxy collection GET is forbidden", "GET",
@@ -659,7 +764,6 @@ class Suite:
             ("env-automation cannot read node tasks", "GET", "/api/v1/cluster/node-tasks", 403, None),
             ("env-automation cannot read health", "GET", "/api/v1/cluster/health", 403, None),
             ("env-automation cannot manage users", "GET", "/api/user", 403, None),
-            ("env-automation cannot manage tokens", "GET", "/api/v1/token", 403, None),
             ("env-automation proxy collection GET is forbidden", "GET",
              "/api/v1/nodes/%s/proxy/api/v1/template" % self.node, 403, None),
             ("env-automation proxy legacy GET is forbidden", "GET",
@@ -692,7 +796,6 @@ class Suite:
             ("cluster-read reads tasks", "GET", "/api/v1/cluster/tasks", 200, None),
             ("cluster-read reads node tasks", "GET", "/api/v1/cluster/node-tasks", 200, None),
             ("cluster-read reads health", "GET", "/api/v1/cluster/health", 200, None),
-            ("cluster-read cannot manage tokens", "GET", "/api/v1/token", 403, None),
             ("cluster-read cannot create nodes", "POST", "/api/v1/nodes", 403, {}),
             ("cluster-read cannot create guests", "POST", "/api/v1/cluster/instances", 403, {}),
             ("cluster-read cannot create networks", "POST", "/api/v1/cluster/networks", 403, {}),

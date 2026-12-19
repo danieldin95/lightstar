@@ -191,7 +191,8 @@ Web Dashboard 管理客户机生命周期与设备、快照、存储、虚拟网
 
 Dashboard 还包含 **自动化中心**（实例模板、镜像库、项目环境、部署密钥、任务中心），
 每个客户机详情页也提供 SSH 接入面板。API 访问令牌归入用户管理：**用户** 页面的
-**访问令牌** 标签页可以为任意账号签发、筛选和吊销带 scope 的 Token。
+**访问令牌** 标签页可以为任意账号签发、筛选和吊销带 scope 的 Token；PolarStar 管理面上
+的 guest 另有仅来宾可见的 **访问令牌** 页，可管理自己账号的令牌。
 
 ## 自动化与项目环境
 
@@ -207,7 +208,7 @@ Dashboard。
 | --- | --- | --- |
 | 镜像库 | 把数据存储中已有的 qcow2/raw 文件注册为镜像，或把关机客户机的系统盘导出为独立镜像；识别格式并记录 sha256 | `starctl image ...`、`/api/v1/image`、`/api/v1/instance/{id}/export` |
 | 实例模板 | 固化镜像、CPU/内存、网卡与初始用户；被实例或环境引用时自动受保护 | `starctl template ...`、`/api/v1/template` |
-| 限权 API 令牌 | 管理员签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write`/`node-service` 以及管理面专用的 `cluster-read`、`cluster-write`、`env-automation` 等权限组；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`、`starctl token ...`、`/api/v1/token` |
+| 限权 API 令牌 | 管理员可签发，可限定资源 scope、过期时间并随时吊销，创建时可用 `instance-read`/`instance-write`/`catalog-read`/`catalog-write`/`node-service` 以及管理面专用的 `cluster-read`、`cluster-write`、`env-automation` 等权限组；PolarStar 管理面上的 guest 也可在访问令牌页自助管理自己账号的 Token（仅自己账号；guest token 只能签发自身 scope 子集）；令牌所有者也可以用它登录 Dashboard | `用户 → 访问令牌`（管理员）/ **访问令牌**（guest）、`starctl token ...`、`/api/v1/token` |
 | 客户机生命周期 | 按模板或镜像建机、标签、批量创建、幂等重试（进程内缓存）与等待 SSH | `starctl guest ...`、`/api/v1/instance` |
 | SSH 与端口映射 | SSH 接入信息、无 cloud-init 镜像的手工地址、宿主端口转发（默认监听 `0.0.0.0`，可用 `--bind` 收窄）与 WebSSH | `starctl guest ssh`、`starctl guest portmap`、`/api/v1/instance/{id}/ssh` |
 | 项目环境 | Deploy Key、访问预检、首启克隆、创建后钩子与引导日志 | `starctl environment ...`、`/api/v1/environment` |
@@ -242,8 +243,10 @@ AI 原生测试与交付平台设计见
 
 ### Token 与 scope
 
-Token 由管理员创建（在 **用户 → 访问令牌** 标签页为任意账号签发，或使用
-`starctl token ...`），明文只在创建时返回一次。`--expires` 接受 Go duration
+Token 通常由管理员创建（在 **用户 → 访问令牌** 标签页为任意账号签发，或使用
+`starctl token ...`）；PolarStar 管理面上的 guest 也可在侧栏 **访问令牌** 页
+（`#/tokens`）管理自己账号的 Token（仅自己账号；guest token 只能签发 scope 不超过
+自身的 Token）。明文只在创建时返回一次。`--expires` 接受 Go duration
 （`24h`）或 RFC3339 时间；不指定 scope 时默认为 `instance:rw`。令牌所有者还可以
 用 Token 登录 Dashboard：登录页的 **访问令牌** 模式、把 Token 粘贴到密码框，
 或 HTTP Basic `用户名:令牌`。这样建立的会话携带该 Token 的 scope，并在 Token
@@ -270,7 +273,10 @@ Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 **集群 · 只读**、**环境自动化**、**所属资源 · 读写** 三组及其细粒度子集；
 `cluster-write`（`cluster:rw`）与 `admin` scope 只允许 admin 账号名下的 token（guest
 签发返回 422，Dashboard 对 guest 隐藏 **集群 · 读写**）；节点 listener 的节点侧 scope
-不受这三组限制，但 guest token 不得携带 `admin`。
+不受这三组限制，但 guest token 不得携带 `admin`。PolarStar 管理面上 guest 密码会话和
+guest-owned token 还可以在 **访问令牌** 页自助管理自己账号的 token（列表/创建/吊销，
+不能指向其他账号；guest token 只能创建自身 scope 子集，否则 403）；节点 listener 与
+legacy `/api/user/{name}/token` 仍仅管理员可用。
 
 凡接受 scope 的地方都可以直接使用权限组名：`starctl token create ci
 --scope instance-write --scope catalog-read ...`，或 Dashboard 创建对话框里的复选

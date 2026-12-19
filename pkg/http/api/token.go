@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -74,6 +75,49 @@ func tokenStoreReady(w http.ResponseWriter) bool {
 	return true
 }
 
+// tokenCaller classifies the caller's token-management authority. An
+// administrator identity (admin session, or an admin-owned token with the admin
+// scope) may manage every token. On the PolarStar manager only, a guest account
+// (password session or guest-owned token) may manage tokens owned by itself.
+// The node listener keeps token management administrator-only. The returned
+// bools are admin, guestSelf and ok; ok=false means an error envelope was
+// written.
+func tokenCaller(w http.ResponseWriter, r *http.Request, manager bool) (user schema.User, admin, guestSelf, ok bool) {
+	user, ok = GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return schema.User{}, false, false, false
+	}
+	if IsAdmin(user) && HasScope(user, service.ScopeAdmin) {
+		return user, true, false, true
+	}
+	if manager && !IsAdmin(user) && user.Type == "guest" {
+		return user, false, true, true
+	}
+	ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role and admin scope required")
+	return schema.User{}, false, false, false
+}
+
+// validateGuestTokenSubset keeps a guest token from minting a token with scopes
+// it does not already hold. A guest password session (user.Token == "") may
+// still mint any scope allowed for a guest-owned token; ValidateTokenScopesForOwner
+// rejects admin and cluster:rw for the guest account.
+func validateGuestTokenSubset(caller schema.User, requested []string) error {
+	if caller.Token == "" {
+		return nil
+	}
+	held := make(map[string]struct{}, len(caller.Scopes))
+	for _, scope := range caller.Scopes {
+		held[scope] = struct{}{}
+	}
+	for _, scope := range requested {
+		if _, ok := held[scope]; !ok {
+			return fmt.Errorf("guest tokens may only create tokens whose scopes are a subset of the caller's scopes (missing %s)", scope)
+		}
+	}
+	return nil
+}
+
 // createAPIToken creates a token owned by owner and writes the 201 response. The
 // plaintext value is returned exactly once; a v1 error envelope is written on
 // failure.
@@ -120,13 +164,8 @@ func writeTokenList(w http.ResponseWriter, items []schema.ListToken) {
 
 // Post creates a token. The plaintext value is returned exactly once.
 func (t Token) Post(w http.ResponseWriter, r *http.Request) {
-	user, ok := GetUser(r)
+	user, admin, guestSelf, ok := tokenCaller(w, r, t.Manager)
 	if !ok {
-		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
-		return
-	}
-	if !IsAdmin(user) || !HasScope(user, service.ScopeAdmin) {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role and admin scope required")
 		return
 	}
 	body, expires, ok := decodeTokenRequest(w, r, t.Manager)
@@ -136,38 +175,58 @@ func (t Token) Post(w http.ResponseWriter, r *http.Request) {
 	owner := user.Name
 	ownerType := user.Type
 	if requested := strings.TrimSpace(body.User); requested != "" {
-		target, exists := service.SERVICE.Users.Get(requested)
-		if !exists {
-			ErrorJson(w, http.StatusUnprocessableEntity, "unknown_user", "token owner does not exist")
-			return
+		if !admin {
+			if requested != user.Name {
+				ErrorJson(w, http.StatusForbidden, "forbidden",
+					"guests may only create tokens for their own account")
+				return
+			}
+		} else {
+			target, exists := service.SERVICE.Users.Get(requested)
+			if !exists {
+				ErrorJson(w, http.StatusUnprocessableEntity, "unknown_user", "token owner does not exist")
+				return
+			}
+			owner = requested
+			ownerType = target.Type
 		}
-		owner = requested
-		ownerType = target.Type
 	}
 	if err := service.ValidateTokenScopesForOwner(ownerType, body.Scopes); err != nil {
 		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_token", err.Error())
 		return
 	}
+	if guestSelf {
+		if err := validateGuestTokenSubset(user, body.Scopes); err != nil {
+			ErrorJson(w, http.StatusForbidden, "forbidden", err.Error())
+			return
+		}
+	}
 	_ = createAPIToken(w, body, owner, expires)
 }
 
-// List returns token metadata. Administrators see every token, other users
-// only their own. An optional ?user= filter narrows the result to one owner.
+// List returns token metadata. Administrators see every token (an optional
+// ?user= filter narrows the result to one owner). On the PolarStar manager a
+// guest password session or guest-owned token sees only its own tokens; a guest
+// cannot select another account with ?user=.
 func (t Token) List(w http.ResponseWriter, r *http.Request) {
-	user, ok := GetUser(r)
+	user, admin, guestSelf, ok := tokenCaller(w, r, t.Manager)
 	if !ok {
-		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
-		return
-	}
-	if !IsAdmin(user) || !HasScope(user, service.ScopeAdmin) {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role and admin scope required")
 		return
 	}
 	if !tokenStoreReady(w) {
 		return
 	}
-	owner := strings.TrimSpace(GetQueryOne(r, "user"))
-	writeTokenList(w, service.SERVICE.Tokens.List(owner))
+	requested := strings.TrimSpace(GetQueryOne(r, "user"))
+	if !admin && guestSelf {
+		if requested != "" && requested != user.Name {
+			ErrorJson(w, http.StatusForbidden, "forbidden",
+				"guests may only list tokens for their own account")
+			return
+		}
+		writeTokenList(w, service.SERVICE.Tokens.List(user.Name))
+		return
+	}
+	writeTokenList(w, service.SERVICE.Tokens.List(requested))
 }
 
 // Self describes the calling API token: name, owner, scopes and expiry. It is
@@ -213,11 +272,11 @@ func (t Token) Self(w http.ResponseWriter, r *http.Request) {
 	ResponseJson(w, token)
 }
 
-// Delete revokes a token by id.
+// Delete revokes a token by id. A guest self-service caller may only revoke a
+// token owned by its own account.
 func (t Token) Delete(w http.ResponseWriter, r *http.Request) {
-	user, ok := GetUser(r)
+	user, admin, guestSelf, ok := tokenCaller(w, r, t.Manager)
 	if !ok {
-		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
 	id, ok := GetArg(r, "id")
@@ -225,9 +284,27 @@ func (t Token) Delete(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusBadRequest, "invalid_id", "token id is required")
 		return
 	}
-	if !IsAdmin(user) || !HasScope(user, service.ScopeAdmin) {
-		ErrorJson(w, http.StatusForbidden, "forbidden", "administrator role and admin scope required")
+	if !tokenStoreReady(w) {
 		return
+	}
+	if !admin && guestSelf {
+		owned := false
+		for _, item := range service.SERVICE.Tokens.List("") {
+			if item.Id != id {
+				continue
+			}
+			if item.User != user.Name {
+				ErrorJson(w, http.StatusForbidden, "forbidden",
+					"guests may only revoke tokens for their own account")
+				return
+			}
+			owned = true
+			break
+		}
+		if !owned {
+			ErrorJson(w, http.StatusNotFound, "not_found", "token not found")
+			return
+		}
 	}
 	deleted, err := service.SERVICE.Tokens.Del(id)
 	if err != nil {

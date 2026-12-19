@@ -266,6 +266,27 @@ export class Permission {
         return isManagerShell() && this.isAdmin() && this.has("admin");
     }
 
+    // Guest self-service access tokens: only the PolarStar manager exposes this
+    // page, and only to guest identities (password session or guest-owned
+    // token). An admin-owned resource token without the admin scope stays
+    // denied, matching /api/v1/token. A password guest session can mint any
+    // guest-allowed preset; a guest token can only mint presets whose complete
+    // scope set it already holds (the server enforces the same subset rule).
+    static canManageOwnTokens() {
+        return isManagerShell() && !this.isAdmin();
+    }
+
+    static ownTokenGroups() {
+        if (!this.canManageOwnTokens()) {
+            return [];
+        }
+        if (!this.isToken()) {
+            return GUEST_MANAGER_GROUPS.slice();
+        }
+        return GUEST_MANAGER_GROUPS.filter((name) =>
+            GROUP_SCOPE_MAP[name].every((scope) => this.has(scope)));
+    }
+
     static canWriteEnvironments(owner) {
         return this.canWriteCluster() ||
             (this.has("env:rw") && (owner === undefined || owner === $("hyper").attr("user")));
