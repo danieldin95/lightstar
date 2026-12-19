@@ -1729,3 +1729,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 实现：guest / network / datastore / environment 详情页浏览器标签页标题为 `<名称> · <节点> - PolarStar`；页面头部展示不变。
 - 验证：浏览器 `dashboard-polarstar.mjs` 363 PASS（新增 document.title 断言），live 四区 **385 PASS / 0 FAIL / 1 SKIP**（最终镜像，`residual=[]`）；五份静态文件容器内 sha256 与工作区一致；报告 `docs/report/polar-guest-vm-254-20261219-092829/`。
 - 部署/回滚：254/250 最终镜像 `20261219-092829`，`ROLLBACK.txt` 回 T16 `20261219-092133`；两机 healthy，health `e8298d63`；tokens 最终 `cc`/`tt`/既有 `k8s-env-setup`，catalog v2 仅 admin。
+
+### 11.142 2026-12-19 左侧导航显示用户信息（T18）
+
+- 需求：「左侧导航没有显示用户信息」。
+- 提交：`e4eafd20`（`Show signed-in user in PolarStar sidebar`）；镜像 `lightstar:2.1.0-polarstar-20261219-094340`（image id `c656006fbed3beea11e32b9b2192302a8aae14c0b0d5eb0fca1c92d2038862a6`）。
+- 实现：导航底部（版本/退出登录上方）新增当前登录身份块：首字母头像（admin 蓝色/guest 琥珀色）、用户名、翻译后的 Administrator/Guest 角色；完整 “Signed in as” 身份放在悬停/aria-label；折叠导航保留头像。`polarstar.js` 从 `<hyper>` 填充，服务端 username/type 作为首屏回退。
+- 验证：浏览器 `dashboard-polarstar.mjs` **365 PASS**（admin/guest 身份块断言）；`polarstar.html`/`polarstar.js` 容器内 sha256 一致；无 API 变更，T17 live 385 PASS / 0 FAIL / 1 SKIP 继续适用；报告 `docs/report/polar-sidebar-user-254-20261219-094340/`。
+- 部署/回滚：254/250 镜像 `20261219-094340`，`ROLLBACK.txt` 回 T17 `20261219-092829`；两机 healthy，health `e4eafd20`；tokens 保持 `cc`/`tt`/既有 `k8s-env-setup`。
