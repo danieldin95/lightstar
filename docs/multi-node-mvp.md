@@ -1713,3 +1713,19 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 实现：`modal.css` 将 Node details 纳入与 catalog/environment details 相同的固定弹窗宽度 `min(800px, 94vw)`；`polarstar.html` 的 `.detail-kv-only dl.row` 从 `fit-content` 改为固定 `min(720px, 100%)` 并继续居中；成员表、操作栏、任务列表保持全宽。
 - 验证：浏览器 `dashboard-polarstar.mjs` **363 PASS**；无 API 变更，T12 live 379 PASS / 0 FAIL / 1 SKIP 继续适用；`modal.css`/`polarstar.html` 容器内 sha256 一致；报告 `docs/report/polar-node-detail-width-254-20261219-090347/`。
 - 部署/回滚：254/250 最终镜像 `20261219-090347`，`ROLLBACK.txt` 回 T14 `20261219-085740`；两机 healthy，health `b6db5410`；tokens 保持 `tt`/`cc`。
+
+### 11.140 2026-12-19 Guest 操作自己名下的客户机（T16）
+
+- 需求：「guest 不能操作 guest vm」（guest 查看自己的 t3 时除 Console/SSH 外全部禁用）。
+- 提交：`b3b5b657`（`Allow guests to operate their own VMs`）；镜像 `lightstar:2.1.0-polarstar-20261219-092133`（image id `08aeb839e1690622bf0e5c3813773276bc5a571a75b6fe5d0631722f9cf11e86`）。
+- 权限：manager guest 密码会话可对自己的客户机做 action（start/shutdown/reset/destroy）、delete、owner/visibility（owner 只能自己）、实例导出/诊断/日志/diff/bundle 及按 instanceUUID 校验的 bundle 读写；public 他人客户机仍只读（操作/导出/诊断 404）。guest token 仍按 scope；节点 listener 仍只读。UI 自己名下客户机按钮按状态启用，其他客户机可见但禁用。
+- 验证：Go 全量 19 ok / 0 FAIL；浏览器 `dashboard-polarstar.mjs` 363 PASS；live 四区 **385 PASS / 0 FAIL / 1 SKIP**（`residual=[]`，新增 6 项 guest-owner 操作/权限/诊断），报告 `docs/report/polar-guest-vm-254-20261219-092133/`。
+- 部署/回滚：254/250 镜像 `20261219-092133`，`ROLLBACK.txt` 回 T15 `20261219-090347`；临时 token 已吊销；保留既有 `k8s-env-setup` admin token。
+
+### 11.141 2026-12-19 详情页 title 带 node 信息（T17）
+
+- 需求：「guest vm / network / datatore 等的 node 信息在 title 中展示」。
+- 提交：`e8298d63`（`Include node in detail page titles`）；最终镜像 `lightstar:2.1.0-polarstar-20261219-092829`（image id `e5c24f2f1de443725e19cc878245b2b026a5cae91dbd62cbdcc15968a6d62747`）。
+- 实现：guest / network / datastore / environment 详情页浏览器标签页标题为 `<名称> · <节点> - PolarStar`；页面头部展示不变。
+- 验证：浏览器 `dashboard-polarstar.mjs` 363 PASS（新增 document.title 断言），live 四区 **385 PASS / 0 FAIL / 1 SKIP**（最终镜像，`residual=[]`）；五份静态文件容器内 sha256 与工作区一致；报告 `docs/report/polar-guest-vm-254-20261219-092829/`。
+- 部署/回滚：254/250 最终镜像 `20261219-092829`，`ROLLBACK.txt` 回 T16 `20261219-092133`；两机 healthy，health `e8298d63`；tokens 最终 `cc`/`tt`/既有 `k8s-env-setup`，catalog v2 仅 admin。
