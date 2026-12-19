@@ -734,18 +734,19 @@ including guest password sessions: registry metadata (status/message, URL, node
 ID, owner/visibility, auth, username, insecure, role, tenant, version/commit,
 last seen), labels, capabilities, and the facts snapshot (architecture/model,
 cores/threads and utilisation, memory, instances/allocation and datastore
-capacity). The dialog uses the same detail-dialog style as **Environment
-details** (one `dt`/`dd` definition list, a state badge and a **Refresh** /
-**Close** footer). Because the dialog is entirely label/value pairs, the
-definition block is centered in the modal with labels right-aligned and values
-left-aligned; environment and catalog resource/task details use the same
-centered `detail-kv-only` treatment for their label/value facts (their member
-tables, action bars and lists keep their normal full-width layout). The node,
-catalog and environment detail dialogs keep the same fixed width at the
-`modal-lg` cap (800px, shrinking to 94vw on narrow viewports), and their
-label/value blocks have a fixed `min(720px, 100%)` width, so switching nodes,
-resource types or environments no longer resizes the frame. The service-token
-metadata is not part of this dialog.
+capacity). The dialog uses the detail-dialog frame (a state badge and a
+**Refresh** / **Close** footer). Because node details are entirely label/value
+pairs, the definition block is centered in the modal with labels right-aligned
+and values left-aligned; catalog resource/task details use the same centered
+`detail-kv-only` treatment for their label/value facts (their member tables,
+action bars and lists keep their normal full-width layout). **Environment
+details** instead organizes its label/value facts as overview-style `.res-facts`
+rows, full width and aligned with the **Members** table below. The node, catalog
+and environment detail dialogs keep the same fixed width at the `modal-lg` cap
+(800px, shrinking to 94vw on narrow viewports), and the node/catalog label/value
+blocks have a fixed `min(720px, 100%)` width, so switching nodes, resource types
+or environments no longer resizes the frame. The service-token metadata is not
+part of this dialog.
 
 | Column | Content |
 | --- | --- |

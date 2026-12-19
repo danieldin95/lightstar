@@ -878,46 +878,54 @@ export class Environments extends EnvironmentPage {
                         <button type="button" class="close" data-dismiss="modal"
                                 aria-label="{{'close' | i}}"><span aria-hidden="true">&times;</span></button>
                     </div>
-                    <div class="modal-body detail-kv-only" id="environment-detail-body">
+                    <div class="modal-body" id="environment-detail-body">
                         <div class="alert alert-danger d-none" data-detail-refresh-error role="alert"></div>
                         {{if error}}<div class="alert alert-danger" role="alert">{{error}}</div>{{/if}}
-                        <dl class="row mb-0">
-                            {{each facts fact}}
-                            <dt class="col-sm-4">{{fact.label | i}}</dt>
-                            <dd class="col-sm-8" style="overflow-wrap:anywhere">
-                                {{if fact.instances}}
-                                {{each fact.instances inst idx}}
-                                {{if idx > 0}}, {{/if}}
-                                {{if inst.href}}
-                                <a href="{{inst.href}}" title="{{inst.title}}">{{inst.text}}</a>
-                                {{else}}{{inst.text || '—'}}{{/if}}
-                                {{if inst.log}}
-                                <button type="button" class="btn btn-link btn-sm p-0 ml-1"
-                                        data-member-log="{{inst.member}}" title="{{'view bootstrap log' | i}}"
-                                        aria-label="{{'view bootstrap log' | i}}">
-                                    <i class="bi bi-file-text" aria-hidden="true"></i>
-                                </button>
-                                {{/if}}
+                        <div class="res-overview">
+                            <dl class="res-facts">
+                                {{each facts fact}}
+                                <div class="res-fact">
+                                    <dt>{{fact.label | i}}</dt>
+                                    <dd>
+                                        {{if fact.instances}}
+                                        {{each fact.instances inst idx}}
+                                        {{if idx > 0}}, {{/if}}
+                                        {{if inst.href}}
+                                        <a href="{{inst.href}}" title="{{inst.title}}">{{inst.text}}</a>
+                                        {{else}}{{inst.text || '—'}}{{/if}}
+                                        {{if inst.log}}
+                                        <button type="button" class="btn btn-link btn-sm p-0 ml-1"
+                                                data-member-log="{{inst.member}}" title="{{'view bootstrap log' | i}}"
+                                                aria-label="{{'view bootstrap log' | i}}">
+                                            <i class="bi bi-file-text" aria-hidden="true"></i>
+                                        </button>
+                                        {{/if}}
+                                        {{/each}}
+                                        {{else if fact.href}}
+                                        <a href="{{fact.href}}" {{if fact.external}}target="_blank" rel="noopener noreferrer"{{/if}}>{{fact.value}}</a>
+                                        {{else if fact.state}}
+                                        <span class="{{fact.stateClass}}" data-state="{{fact.state}}">{{fact.value}}</span>
+                                        {{else}}{{fact.value || '—'}}{{/if}}
+                                    </dd>
+                                </div>
                                 {{/each}}
-                                {{else if fact.href}}
-                                <a href="{{fact.href}}" {{if fact.external}}target="_blank" rel="noopener noreferrer"{{/if}}>{{fact.value}}</a>
-                                {{else if fact.state}}
-                                <span class="{{fact.stateClass}}" data-state="{{fact.state}}">{{fact.value}}</span>
-                                {{else}}{{fact.value || '—'}}{{/if}}
-                            </dd>
-                            {{/each}}
-                            {{if taskID}}
-                            <dt class="col-sm-4">{{'task' | i}}</dt>
-                            <dd class="col-sm-8">
-                                <code>{{taskID}}</code>
-                                <span class="text-muted small ml-2" data-environment-task-state></span>
-                            </dd>
-                            {{/if}}
-                            {{if postCreate}}
-                            <dt class="col-sm-4">{{'post create command' | i}}</dt>
-                            <dd class="col-sm-8"><pre class="res-code small mb-0">{{postCreate}}</pre></dd>
-                            {{/if}}
-                        </dl>
+                                {{if taskID}}
+                                <div class="res-fact">
+                                    <dt>{{'task' | i}}</dt>
+                                    <dd>
+                                        <code>{{taskID}}</code>
+                                        <span class="text-muted small ml-2" data-environment-task-state></span>
+                                    </dd>
+                                </div>
+                                {{/if}}
+                                {{if postCreate}}
+                                <div class="res-fact">
+                                    <dt>{{'post create command' | i}}</dt>
+                                    <dd><pre class="res-code small mb-0">{{postCreate}}</pre></dd>
+                                </div>
+                                {{/if}}
+                            </dl>
+                        </div>
                         {{if managed}}
                         ${ENVIRONMENT_MEMBERS_TEMPLATE}
                         {{/if}}

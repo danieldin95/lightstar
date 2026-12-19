@@ -2170,13 +2170,15 @@ try {
     await click('#table-body tr[data-name="env-1"] .js-environment-detail');
     await waitFor("$('#environment-detail-modal').hasClass('show') && " +
         "$('[data-environment-task-state]').text() === 'Completed (100%)'");
-    await check("managed environment details show centered label/value facts and members in place", `
+    await check("managed environment details show overview-style facts and members in place", `
         location.hash === '#/environments' &&
         $('#environment-detail-title').text() === 'Environment details' &&
-        $('#environment-detail-body').hasClass('detail-kv-only') &&
+        !$('#environment-detail-body').hasClass('detail-kv-only') &&
         getComputedStyle(document.querySelector('#environment-detail-modal .modal-dialog')).width === '800px' &&
-        getComputedStyle(document.querySelector('#environment-detail-body dl')).display === 'grid' &&
-        getComputedStyle(document.querySelector('#environment-detail-body dl')).justifyContent === 'center' &&
+        $('#environment-detail-body .res-overview .res-facts').length === 1 &&
+        getComputedStyle(document.querySelector('#environment-detail-body .res-facts')).display === 'flex' &&
+        getComputedStyle(document.querySelector('#environment-detail-body .res-facts')).flexDirection === 'column' &&
+        $('#environment-detail-body .res-fact').length >= 12 &&
         $('#environment-detail-body').text().includes('/srv/app') &&
         $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
         $('#environment-detail-body table a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
