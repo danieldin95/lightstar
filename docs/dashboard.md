@@ -186,7 +186,10 @@ administrator-only sections and instance management actions.
 
 The Users page lists every account with its role and assigned instances. The
 instance picker loads the instances of the node, so an administrator can grant
-a guest access to specific guests. An explicit assignment list grants nothing
+a guest access to specific guests. On PolarStar, assignments store guest UUIDs;
+the Users page resolves them against the aggregated guest list and shows the
+guest names (the full name plus UUID is in the tooltip; an unresolved UUID
+falls back to the raw id). An explicit assignment list grants nothing
 when empty. Accounts
 migrated from older configuration keep the legacy `<username>.*` name ownership
 until an administrator edits them; the edit dialog can replace that legacy

@@ -3874,6 +3874,13 @@ try {
     await waitFor("$('#users-content').length === 1 && $('#users-content').text().includes('bob')");
     await check("manager users page lists accounts", `
         $('#users-content').text().includes('admin') && $('#users-content').text().includes('bob')`);
+    await waitFor("$('#display-table tr.js-user-row').filter((i, el) => " +
+        "$(el).find('.cell-user-name').text().trim().startsWith('bob'))" +
+        ".find('.user-instance-preview').text() === 'db-1'");
+    await check("manager users page shows assigned guest names instead of UUIDs", `
+        $('#display-table tr.js-user-row').filter((i, el) =>
+            $(el).find('.cell-user-name').text().trim().startsWith('bob'))
+            .find('.user-instance-preview').attr('title') === 'db-1 (g-1)'`);
     await check("users sidebar counter reflects the manager user count", `
         $('[data-tab-count=users]').text() === '2'`);
     await evaluate("location.hash = '#/users?tab=tokens'");

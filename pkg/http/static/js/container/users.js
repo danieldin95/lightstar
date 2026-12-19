@@ -3,6 +3,7 @@ import {Role} from "../lib/role.js";
 import {Location} from "../lib/location.js";
 import {I18N} from "../lib/i18n.js";
 import {UsersApi} from "../api/usersapi.js";
+import {ClusterApi} from "../api/clusterapi.js";
 import {UserCreateWid} from "../widget/user/usercreate.js";
 import {UserEditWid} from "../widget/user/useredit.js";
 import {PasswordResetWid} from "../widget/user/passwordreset.js";
@@ -43,6 +44,11 @@ export class Users extends Container {
         }
         this.current = '#index';
         this.api = new UsersApi();
+        this.manager = document.documentElement.getAttribute("data-manager") === "true";
+        // Manager users carry guest UUIDs; resolve them to the aggregated guest
+        // names for the Assigned instances column. Node users keep the legacy
+        // name/assignment display and never call the manager-only endpoint.
+        this.instanceNames = new Map();
         this.users = [];
         this.signedIn = $("hyper").attr('user') || '';
         const query = (Location.query('tab') || '').trim();
@@ -254,10 +260,18 @@ export class Users extends Container {
         }
         return items.map((user) => {
             let instances = Array.isArray(user.instances) ? user.instances.slice() : [];
-            let preview = instances.slice(0, 2).join(", ");
-            if (instances.length > 2) {
+            // Manager assignments are guest UUIDs; show the guest name.
+            // Unresolvable/deleted UUIDs keep the raw id rather than vanishing.
+            const labels = instances.map((id) => {
+                const key = String(id || "");
+                return this.instanceNames.get(key) || key;
+            });
+            let preview = labels.slice(0, 2).join(", ");
+            if (labels.length > 2) {
                 preview += "…";
             }
+            const titles = labels.map((label, index) =>
+                label !== instances[index] ? `${label} (${instances[index]})` : label);
             return {
                 name: user.name || "",
                 type: user.type === "admin" ? "admin" : "guest",
@@ -266,8 +280,9 @@ export class Users extends Container {
                 legacy: !Array.isArray(user.instances),
                 instancesCount: instances.length,
                 instancesPreview: preview,
-                instancesText: instances.join(", "),
-                search: [user.name, user.type, instances.join(" ")].join(" ").toLowerCase(),
+                instancesText: titles.join(", "),
+                search: [user.name, user.type, instances.join(" "), labels.join(" ")]
+                    .join(" ").toLowerCase(),
             };
         });
     }
@@ -278,13 +293,29 @@ export class Users extends Container {
         }
         $(this.id('#display-table')).html(`
             <tr><td colspan="4" class="text-center text-muted">Loading...</td></tr>`);
-        this.api.list(this, (e) => {
+        const loadUsers = () => this.api.list(this, (e) => {
             this.users = this.normalize(e && e.resp);
             this.renderTable(this.users);
             this.selection.refresh();
             this.filter($(this.id('#filter')).val() || '');
         }, (err) => {
             this.renderError(err);
+        });
+        if (!this.manager) {
+            loadUsers();
+            return;
+        }
+        // Resolve guest UUIDs before rendering the table. A failed/partial list
+        // falls back to the raw UUIDs so the account list still loads.
+        new ClusterApi({silent: true}).instances((resp) => {
+            const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+            this.instanceNames = new Map(items
+                .filter((item) => item && item.uuid)
+                .map((item) => [String(item.uuid), String(item.name || item.uuid)]));
+            loadUsers();
+        }, () => {
+            this.instanceNames = new Map();
+            loadUsers();
         });
     }
 
