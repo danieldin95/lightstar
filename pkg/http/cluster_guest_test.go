@@ -128,6 +128,51 @@ func TestClusterGuestReadOnlyDashboard(t *testing.T) {
 		}
 	}
 
+	// The middleware must let a guest password session reach the manager's
+	// token self-service endpoints (its writes are otherwise rejected) so the
+	// handler can enforce own-account access and guest scopes.
+	tokenReq := func(method, body, target string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	w = tokenReq(http.MethodPost, `{"name":"guest-session-token","scopes":["env-automation"],"expires":"1h"}`,
+		"http://polarstar/api/v1/token")
+	if w.Code != http.StatusCreated {
+		t.Fatalf("guest session creates own token = %d %s", w.Code, w.Body.String())
+	}
+	var createdToken struct {
+		Id     string   `json:"id"`
+		User   string   `json:"user"`
+		Scopes []string `json:"scopes"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &createdToken); err != nil {
+		t.Fatalf("decode guest-created token: %v", err)
+	}
+	if createdToken.User != "bob" || createdToken.Id == "" ||
+		len(createdToken.Scopes) != 2 || createdToken.Scopes[0] != service.ScopeCatalogR ||
+		createdToken.Scopes[1] != service.ScopeEnvRW {
+		t.Fatalf("guest session created token = %+v", createdToken)
+	}
+	if w = tokenReq(http.MethodPost, `{"name":"guest-session-admin","scopes":["admin"]}`,
+		"http://polarstar/api/v1/token"); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("guest session admin-scope token = %d %s", w.Code, w.Body.String())
+	}
+	if w = tokenReq(http.MethodPost, `{"name":"guest-session-other","user":"admin","scopes":["env-automation"]}`,
+		"http://polarstar/api/v1/token"); w.Code != http.StatusForbidden {
+		t.Fatalf("guest session token for admin = %d %s", w.Code, w.Body.String())
+	}
+	if w = tokenReq(http.MethodGet, "", "http://polarstar/api/v1/token?user=admin"); w.Code != http.StatusForbidden {
+		t.Fatalf("guest session lists admin tokens = %d %s", w.Code, w.Body.String())
+	}
+	if w = tokenReq(http.MethodDelete, "", "http://polarstar/api/v1/token/"+createdToken.Id); w.Code != http.StatusOK {
+		t.Fatalf("guest session revokes own token = %d %s", w.Code, w.Body.String())
+	}
+
 	// The generic node proxy reaches node APIs with the node service token, so
 	// a read-only guest must not use it, not even for a GET.
 	w = withSession(router, http.MethodGet,

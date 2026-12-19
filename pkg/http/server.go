@@ -312,6 +312,18 @@ func tokenMetadataRead(user schema.User, r *http.Request) bool {
 	}
 }
 
+// managerGuestTokenSelfService reports whether a guest password session may
+// enter the PolarStar manager's /api/v1/token endpoints. The handler still
+// restricts the session to tokens owned by the guest and to guest-allowed
+// scopes; the node listener and token identities are handled elsewhere.
+func managerGuestTokenSelfService(user schema.User, r *http.Request, clusterOnly bool) bool {
+	if !clusterOnly || user.Token != "" || user.Type != "guest" {
+		return false
+	}
+	path := r.URL.Path
+	return path == "/api/v1/token" || strings.HasPrefix(path, "/api/v1/token/")
+}
+
 func (h *Server) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.clusterOnly {
@@ -375,13 +387,19 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 			clusterRead := h.clusterOnly &&
 				(r.Method == http.MethodGet || r.Method == http.MethodHead)
 			legacyGuest := !h.clusterOnly && service.SERVICE.Permission.Has(r)
+			// A guest password session may reach the manager's token self-service
+			// endpoints even though its writes are otherwise rejected by the
+			// middleware. The token handler enforces own-account access,
+			// guest-allowed scopes and the subset rule; token identities already
+			// pass through tokenV1 and are checked by the same handler.
+			tokenSelf := managerGuestTokenSelfService(user, r, h.clusterOnly)
 			// On the node listener a token identity on the legacy API was
 			// already authorized by nodeLegacyTokenAllowed above; its owner
 			// role must not grant a second, broader legacy path. The manager
 			// keeps its existing role/cluster-read allow list after the legacy
 			// token write gate.
 			if (user.Type == "admin" && !(legacyToken && !h.clusterOnly)) ||
-				legacyTokenOK || clusterRead || tokenV1 || tokenMeta || public || legacyGuest {
+				legacyTokenOK || clusterRead || tokenV1 || tokenMeta || public || legacyGuest || tokenSelf {
 				api.UpdateCookie(w, r, user)
 				if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
 					// A write can change what any cached GET should return.
