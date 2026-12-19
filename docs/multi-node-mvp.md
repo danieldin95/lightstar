@@ -1697,3 +1697,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 变更：节点详情改为环境详情同款 modal：简单标题 `Node details`、单个 `dl.row.mb-0` + `dt.col-sm-4`/`dd.col-sm-8`、状态 `st-*` 徽标、**刷新**/**关闭** 页脚；Refresh 重新读取节点 registry 与 facts 并原地刷新。字段与服务端可见性不变，service-token 元数据仍隐藏。
 - 验证：浏览器 `dashboard-polarstar.mjs` **363 PASS**；live 四区 **379 PASS / 0 FAIL / 1 SKIP**（`residual=[]`）；`cluster.js` 容器内 sha256 一致；报告 `docs/report/polar-node-detail-style-254-20261219-084130/`。
 - 部署/回滚：254/250 镜像 `20261219-084130`，`ROLLBACK.txt` 回 T11 `20261219-082355`；两机 healthy，health `8a515e30`；tokens 仅 `tt`/`cc`，catalog v2 仅 admin，临时 token 已吊销。
+
+### 11.138 2026-12-19 详情 label/value 居中（node / env / catalog；T13+T14）
+
+- 需求：先要求 label/value-only 的 details 居中，随后补充「env 和 catalog 的 details 中 label/value 也要居中显示」。
+- 提交：`0a51b519`（`Center label/value-only detail dialogs`，T13 中间镜像 `20261219-085200`）+ `9bd0d8eb`（`Center env and catalog detail label/value blocks`，最终镜像 `lightstar:2.1.0-polarstar-20261219-085740`，image id `02a6f67b56659d48597650b415a21672dbd0b89c1bd5edd0a79fb9d95df68d97`）。
+- 实现：`polarstar.html` 的 `.detail-kv-only` 将 label/value 定义块改为 `fit-content` 两列 grid 居中（label 右对齐、value 左对齐）；Node details 始终使用；Environment details 与 catalog 资源/任务详情中的 label/value 也使用；成员表、操作栏、任务条目列表保持全宽原样。
+- 验证：浏览器 `dashboard-polarstar.mjs` **363 PASS**（computed style 校验覆盖 node/env/catalog 详情），`dashboard-tasks.mjs` 207 PASS；无 API 变更，T12 live 379 PASS / 0 FAIL / 1 SKIP 继续适用；四份静态文件容器内 sha256 与工作区一致；报告 `docs/report/polar-node-detail-style-254-20261219-085740/`。
+- 部署/回滚：254/250 最终镜像 `20261219-085740`，`ROLLBACK.txt` 回 T13 `20261219-085200`（再回 T12 `084130`）；两机 healthy，health `9bd0d8eb`；tokens 保持 `tt`/`cc`。
