@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/danieldin95/lightstar/pkg/schema"
+	"github.com/danieldin95/lightstar/pkg/task"
 )
 
 func guestEnvironmentReady(t *testing.T, name string) schema.ClusterEnvironmentRecord {
@@ -104,6 +106,8 @@ func TestManagerGuestPasswordCatalogSelfService(t *testing.T) {
 		"POST /api/v1/environment/preflight":      jsonReply(map[string]bool{"ok": true}),
 		"POST /api/v1/template":                   jsonReply(map[string]string{"name": "guest-tpl"}),
 		"DELETE /api/v1/template/guest-tpl":       statusReply(http.StatusOK, ""),
+		"POST /api/v1/image":                      jsonReply(map[string]string{"name": "guest-img-new"}),
+		"DELETE /api/v1/image/guest-img-new":      statusReply(http.StatusOK, ""),
 		"POST /api/v1/secret":                     jsonReply(map[string]string{"name": "guest-key"}),
 		"DELETE /api/v1/secret/guest-key":         statusReply(http.StatusOK, ""),
 		"GET /api/v1/secret/guest-key/public-key": statusReply(http.StatusOK, "ssh-ed25519 AAAA"),
@@ -138,6 +142,14 @@ func TestManagerGuestPasswordCatalogSelfService(t *testing.T) {
 	}
 	if w := call("bob", "POST", proxy+"/api/v1/node/instances", `{"name":"x"}`); w.Code != http.StatusForbidden {
 		t.Fatalf("guest instance proxy = %d %s", w.Code, w.Body.String())
+	}
+
+	// Placement metadata is visible read-only to the guest password session,
+	// even though the injected node is admin-owned/private. This is what lets
+	// the wizard and catalog pickers select a target node.
+	guestNodes := call("bob", "GET", "/api/v1/nodes", "")
+	if guestNodes.Code != http.StatusOK || !strings.Contains(guestNodes.Body.String(), `"name":"node-a"`) {
+		t.Fatalf("guest node placement list = %d %s", guestNodes.Code, guestNodes.Body.String())
 	}
 
 	// A guest creates a template owned by itself; assigning another owner is
@@ -204,6 +216,21 @@ func TestManagerGuestPasswordCatalogSelfService(t *testing.T) {
 		t.Fatalf("guest deletes own secret = %d %s", w.Code, w.Body.String())
 	}
 
+	// Image registration through the manager proxy creates an owned image.
+	if w := call("bob", "POST", proxy+"/api/v1/image",
+		`{"name":"guest-img-new","datastore":"ds","file":"x.img"}`); w.Code != http.StatusOK {
+		t.Fatalf("guest image create = %d %s", w.Code, w.Body.String())
+	}
+	if owner := clusterResourceOwner(clusterResourceImage, "node-a", "guest-img-new", ""); owner != "bob" {
+		t.Fatalf("guest image owner = %q, want bob", owner)
+	}
+	if w := call("bob", "DELETE", proxy+"/api/v1/image/guest-img-new", ""); w.Code != http.StatusOK {
+		t.Fatalf("guest deletes own image = %d %s", w.Code, w.Body.String())
+	}
+	if owner := clusterResourceOwner(clusterResourceImage, "node-a", "guest-img-new", ""); owner == "bob" {
+		t.Fatal("guest image ownership survived delete")
+	}
+
 	// Image data downloads use the image owner ledger (and the node/images
 	// path mapping); own images download and other owners stay hidden.
 	setClusterResourceOwner(clusterResourceImage, "node-a", "guest-img", "guest-img", "bob", "bob")
@@ -241,5 +268,75 @@ func TestManagerGuestPasswordCatalogSelfService(t *testing.T) {
 	if w := call("bob", "POST", "/api/v1/cluster/catalog/copy", `{}`); w.Code != http.StatusUnprocessableEntity ||
 		!strings.Contains(w.Body.String(), "invalid_node") {
 		t.Fatalf("guest catalog copy validation = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestManagerGuestPasswordCatalogCopyOwnSecret(t *testing.T) {
+	v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	clusterOwnersFixture(t)
+	task.Reset()
+
+	source, _ := fakeFederationNode(t, map[string]http.HandlerFunc{
+		"GET /api/v1/secret": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, schema.ListSecret{Items: []schema.Secret{{
+				Name: "guest-copy", Type: "ssh_deploy_key", PublicKey: "ssh-ed25519 AAAA guest-copy",
+			}, {
+				Name: "admin-copy", Type: "ssh_deploy_key", PublicKey: "ssh-ed25519 AAAA admin-copy",
+			}}, Total: 2})
+		},
+		"GET /api/v1/secret/guest-copy/private-key": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, map[string]interface{}{
+				"name": "guest-copy", "type": "ssh_deploy_key",
+				"publicKey":  "ssh-ed25519 AAAA guest-copy",
+				"privateKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nfa\n-----END OPENSSH PRIVATE KEY-----",
+			})
+		},
+		"GET /api/v1/template": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, schema.ListTemplate{})
+		},
+	})
+	target, _ := fakeFederationNode(t, map[string]http.HandlerFunc{
+		"GET /api/v1/secret": func(w http.ResponseWriter, r *http.Request) {
+			writeTestJSON(t, w, schema.ListSecret{})
+		},
+		"POST /api/v1/secret/import": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+			writeTestJSON(t, w, schema.Secret{})
+		},
+	})
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-a", URL: source.URL, Token: "lst_a",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-b", URL: target.URL, Token: "lst_b",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	setClusterResourceOwner(clusterResourceSecret, "node-a", "guest-copy", "guest-copy", "bob", "bob")
+	setClusterResourceOwner(clusterResourceSecret, "node-a", "admin-copy", "admin-copy", "admin", "admin")
+	router := federationRouter()
+	req := basicRequest("POST", "http://lightstar/api/v1/cluster/catalog/copy", "bob", "bob-secret",
+		`{"source":"node-a","target":"node-b","resources":["secrets"],"names":{"secrets":["guest-copy"]}}`)
+	req.Header.Set("Content-Type", "application/json")
+	w := serveAPI(router, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("guest catalog copy = %d %s", w.Code, w.Body.String())
+	}
+	var accepted struct {
+		TaskID string `json:"taskId"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &accepted); err != nil {
+		t.Fatal(err)
+	}
+	item := catalogCopyTaskWait(t, accepted.TaskID)
+	if item.State != task.StateDone {
+		t.Fatalf("guest catalog copy task = %+v", item)
+	}
+	if owner := clusterResourceOwner(clusterResourceSecret, "node-b", "guest-copy", ""); owner != "bob" {
+		t.Fatalf("guest copy target owner = %q, want bob", owner)
+	}
+	if owner := clusterResourceOwner(clusterResourceSecret, "node-b", "admin-copy", ""); owner == "bob" {
+		t.Fatal("guest copied an admin-owned secret")
 	}
 }

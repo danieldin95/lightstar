@@ -281,8 +281,8 @@ func TestClusterCatalogCopyValidation(t *testing.T) {
 		{"missing source", "admin", password, `{"source":"nope","target":"node-dst"}`, http.StatusNotFound, "node_not_found"},
 		{"bad resource", "admin", password, `{"source":"node-src","target":"node-dst","resources":["volumes"]}`, http.StatusUnprocessableEntity, "invalid_resources"},
 		// A manager guest password session now reaches owner-scoped catalog
-		// copy; validation rejects the empty selection (node lookup follows).
-		{"guest", "bob", "bob-secret", `{"source":"node-src","target":"node-dst"}`, http.StatusNotFound, "node_not_found"},
+		// copy validation; an unknown resource kind is rejected by the handler.
+		{"guest", "bob", "bob-secret", `{"source":"node-src","target":"node-dst","resources":["volumes"]}`, http.StatusUnprocessableEntity, "invalid_resources"},
 	}
 	for _, c := range cases {
 		w := serveAPI(router, basicRequest(http.MethodPost,

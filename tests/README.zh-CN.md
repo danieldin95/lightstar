@@ -345,7 +345,7 @@ cookie）或 `POLARSTAR_USER`/`POLARSTAR_PASSWORD`。成功后自动删除测试
 | 区域 | 覆盖内容 |
 | --- | --- |
 | `admin` | 管理员会话与 admin scope token：用户/token/审计访问、节点可见性、节点代理与 service token 元数据 |
-| `guest` | 口令 guest 会话：可读聚合视图、可自助管理自己的 token/Codex 认证/环境/目录资源、其他写/管理接口/非目录代理被拒、owner/public 可见性过滤、节点可见性 |
+| `guest` | 口令 guest 会话：可读聚合视图、可自助管理自己的 token/Codex 认证/环境/目录资源、节点放置元数据只读可见、其他写/管理接口/非目录代理被拒、owner/public 资源可见性过滤 |
 | `groups` | token 权限组：guest 所属 token 的 `owner-admin`、`env-automation`、`cluster-read` 展开，以及 admin 所属 token 的 `cluster-write` 展开；默认 scope；拒绝 node-only 组/scope，以及两个签发入口对 guest 所有的 `cluster-write`/`cluster:rw`/`admin` 的拒绝；各组的接口与代理边界 |
 | `owner` | 密钥、模板与一次性客户机的 owner/public 规则；owner 转移与自分配限制；公开资源只读；网络/数据存储 owner 只读检查；代理 `?name=` 集合检查 |
 

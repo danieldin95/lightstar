@@ -42,7 +42,7 @@ default all):
 | Area | Coverage |
 | --- | --- |
 | `admin` | administrator session and admin-scope token: user/token/audit access, node visibility, node proxy and service-token metadata |
-| `guest` | password guest session: readable cluster views, own token, Codex auth, environment and catalog self-service, denied other writes/admin APIs/non-catalog proxy, owner/public visibility filtering, node visibility |
+| `guest` | password guest session: readable cluster views, own token, Codex auth, environment and catalog self-service, read-only node placement metadata, denied other writes/admin APIs/non-catalog proxy, owner/public resource visibility filtering |
 | `groups` | token permission groups: `owner-admin`, `env-automation`, `cluster-read` expansion, plus `cluster-write` expansion for the admin-owned token; default scopes; rejection of node-only groups/scopes and of guest-owned `cluster-write`/`cluster:rw`/`admin` on both token-creation endpoints; each group's effective endpoint and proxy gates |
 | `owner` | owner/public rules for secrets, templates and a disposable guest; owner transfer and self-assignment restrictions; public read-only writes; read-only network/datastore ownership checks; proxy `?name=` collection checks |
 
@@ -80,10 +80,12 @@ manages only its own record (the node listener guest-password denial is covered
 by the Go tests); admin's own auth is unchanged after guest/cross-account
 attempts. Manager guest owner self-service (2026-12-19) is covered in the guest
 area for deploy-key create/public-key download/self owner-visibility/delete,
-environment create and catalog-copy authorization validation, and denial of
-another owner's secret; full environment/template/image create/manage/delete and
-the guest-owned catalog UI are covered by the Go tests and
-`dashboard-polarstar.mjs`. The node listener keeps guest password sessions out
+environment create and catalog-copy authorization validation, read-only node
+placement metadata, and denial of another owner's secret/private key; Go tests
+cover guest environment create/clone/delete, template/image/secret create/delete,
+image data/public-key download, owner/visibility, actual catalog-copy ownership,
+private-key proxy denial and middleware allow-lists; `dashboard-polarstar.mjs`
+covers the guest environment/template create and owner-scoped catalog UI. The node listener keeps guest password sessions out
 of these manager surfaces. Backend
 probe calls, unknown-account 422 responses and legacy-catalog migration are
 covered by the Go tests and independent live verification (the suite has no
@@ -344,7 +346,7 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-polarstar
 | Network detail | The create dialog posts a NAT definition (address, prefix, DHCP range) or a bridge definition (bridge only); the row menu and the detail page send start/stop/delete to the owning node, and the detail page renders the configuration, ports, DHCP leases and traffic counters |
 | Volumes | The datastore detail volume tab has its own select-all and batch bar; delete asks first, forwards one request per volume with the owning node, and a referenced volume fails without blocking the rest |
 | Datastore detail | The datastores page has no create entry; the detail page renders capacity/used/available facts and the usage-trend placeholder and reloads them on refresh |
-| Catalog | Templates, images, deploy keys and tasks aggregate per node; the Add dialogs post through the manager's node proxy (template JSON, image multipart upload or datastore registration, deploy key generation/import) and their node-scoped dropdowns follow the selected node; the detail dialog renders every resource; writer-only Actions download the image data or public key and delete with a forced retry on 409; every tab has a selection column and batch bar (distribute/delete, download for images and keys, delete for finished tasks), and a batch distribute posts one copy task per source node; a guest gets the aggregate and detail without any selection, batch or write entry |
+| Catalog | Templates, images, deploy keys and tasks aggregate per node; the Add dialogs post through the manager's node proxy (template JSON, image multipart upload or datastore registration, deploy key generation/import) and their node-scoped dropdowns follow the selected node; the detail dialog renders every resource; writer-only Actions download the image data or public key and delete with a forced retry on 409; every tab has a selection column and batch bar (distribute/delete, download for images and keys, delete for finished tasks), and a batch distribute posts one copy task per source node; a guest password session gets owner-scoped actions on its own rows (create template/image/secret, distribute, owner/visibility, download, delete) while admin-owned rows are actionless and task history stays read-only; a read-only guest token still gets the aggregate and detail without actions |
 | Environments | Managed rows link to the detail page; the create dialog offers auto placement or a node-scoped template list and posts the project, deploy-key and SSH-key definition; the detail page shows the ct- task (including a failed task and record error), renders the members and deletes with confirmation, and a delete while the task is still running is refused on the page |
 | Partial failure | Successful items still apply, the table refreshes, and the toast reports the succeeded/failed counts with the first error message |
 | Audit trail | The Audit rail entry sits between Catalog and Users; the guest-style toolbar has a live debounced search (no Apply button) and the table adds a trailing Actions menu (view details / copy request ID) after the Node column; rows per page (5/10/20/50) and Next/Prev page the server trail, the node filter and CSV link carry the active query, the row menu opens the node/request-ID detail or copies the id with a toast; a guest shell hides the entry and `#/audit` falls back to `#/cluster` |

@@ -1945,12 +1945,11 @@ export class Catalog extends Container {
             return;
         }
         select.append(new Option(I18N.i("loading"), ""));
-        this.api.getJSON(this.proxyPath(node, "api/datastore"), (resp) => {
+        const apply = (items) => {
             if (!this.alive) {
                 return;
             }
-            const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
-            const names = items.filter((item) => item && item.name &&
+            const names = (Array.isArray(items) ? items : []).filter((item) => item && item.name &&
                 ["running", "active"].indexOf(String(item.state || "").toLowerCase()) >= 0)
                 .map((item) => String(item.name));
             select.empty();
@@ -1962,14 +1961,31 @@ export class Catalog extends Container {
                 }
             }
             this.updateAddImageSubmit();
-        }, (err) => {
+        };
+        const fail = (err) => {
             if (!this.alive) {
                 return;
             }
             select.empty().append(new Option(I18N.i("select datastore"), ""));
             this.addError("image", ClusterApi.reason(err || {}));
             this.updateAddImageSubmit();
-        });
+        };
+        // A guest password session sees only its own/public datastores. The
+        // node-local legacy datastore list is not exposed through its proxy
+        // (and would include private pools); use the filtered aggregate instead.
+        if (Permission.isManagerGuestSession()) {
+            this.api.datastores((resp) => {
+                const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+                apply(items.filter((item) => item && String(item.node || "") === node));
+            }, fail);
+            return;
+        }
+        this.api.getJSON(this.proxyPath(node, "api/datastore"), (resp) => {
+            if (!this.alive) {
+                return;
+            }
+            apply((resp && Array.isArray(resp.items)) ? resp.items : []);
+        }, fail);
     }
 
     submitAddImage() {

@@ -533,6 +533,15 @@ func clusterNodeVisible(user schema.User, node schema.ClusterNode) bool {
 	return clusterResourceVisibleWithPublic(user, node.Owner, node.Public)
 }
 
+// clusterNodePlacementVisible is the read-only node list used by placement
+// pickers (environment wizard, catalog add/distribute, catalog copy targets).
+// A manager guest password session needs node names/state to choose a target
+// for its own resources even when the node is admin-owned/private; node detail,
+// token metadata and node writes keep the stricter clusterNodeVisible rule.
+func clusterNodePlacementVisible(user schema.User, node schema.ClusterNode) bool {
+	return clusterNodeVisible(user, node) || isManagerGuestSession(user)
+}
+
 func clusterNodeAllowed(w http.ResponseWriter, r *http.Request, name string) bool {
 	user, ok := GetUser(r)
 	if !ok {
@@ -665,12 +674,12 @@ func (Cluster) ListNodes(w http.ResponseWriter, r *http.Request) {
 	items := make([]schema.ClusterNode, 0, 8)
 	if localNodeEnabled {
 		local := localNodeView()
-		if clusterNodeVisible(user, local) {
+		if clusterNodePlacementVisible(user, local) {
 			items = append(items, local)
 		}
 	}
 	for _, node := range service.SERVICE.Cluster.List() {
-		if clusterNodeVisible(user, node) {
+		if clusterNodePlacementVisible(user, node) {
 			items = append(items, sanitizeNode(node))
 		}
 	}
@@ -1044,12 +1053,12 @@ func (Cluster) Health(w http.ResponseWriter, r *http.Request) {
 	items := make([]schema.ClusterNode, 0, 8)
 	if localNodeEnabled {
 		local := localNodeView()
-		if clusterNodeVisible(user, local) {
+		if clusterNodePlacementVisible(user, local) {
 			items = append(items, local)
 		}
 	}
 	for _, node := range service.SERVICE.Cluster.List() {
-		if clusterNodeVisible(user, node) {
+		if clusterNodePlacementVisible(user, node) {
 			items = append(items, sanitizeNode(node))
 		}
 	}

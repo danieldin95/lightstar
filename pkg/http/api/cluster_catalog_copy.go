@@ -310,7 +310,7 @@ func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "node_not_found", "target node "+req.Target+" is not registered")
 		return
 	}
-	if !clusterNodeVisible(user, target) {
+	if !clusterNodePlacementVisible(user, target) {
 		ErrorJson(w, http.StatusNotFound, "node_not_found", "target node not found")
 		return
 	}
@@ -322,7 +322,7 @@ func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
 			ErrorJson(w, http.StatusNotFound, "node_not_found", "source node "+group.Source+" is not registered")
 			return
 		}
-		if !clusterNodeVisible(user, source) {
+		if !clusterNodePlacementVisible(user, source) {
 			ErrorJson(w, http.StatusNotFound, "node_not_found", "source node not found")
 			return
 		}

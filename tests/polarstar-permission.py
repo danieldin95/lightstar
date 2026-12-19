@@ -430,7 +430,10 @@ class Suite:
             ("tasks", "/api/v1/cluster/tasks"),
         ]
         for kind, path in reads:
-            self.check(G, "guest session can read %s" % kind, "GET", path, bob_sess, 200)
+            self.check(G, "guest session can read %s" % kind, "GET", path, bob_sess, 200,
+                       **({"predicate": lambda r: (
+                           any(i.get("name") == self.node for i in r.items()),
+                           "nodes=%s" % [i.get("name") for i in r.items()])} if kind == "nodes" else {}))
         writes = [
             ("nodes create", "POST", "/api/v1/nodes", {"name": self.prefix + "-denied"}),
             ("guest create", "POST", "/api/v1/cluster/instances", {"node": self.node}),

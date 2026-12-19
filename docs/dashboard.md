@@ -1162,8 +1162,10 @@ cannot write nodes, networks, datastores or guests, use node proxies outside
 catalog/preflight, delete task history, or manage users and other accounts'
 resources. Because it can write owned resources, it no longer shows the
 **Read only** chip; other pages remain read-only. Node-listener guest password
-sessions remain read-only. Networks, datastores and catalog rows stay
-owner/public filtered. Administrator sessions and tokens with cluster-wide
+sessions remain read-only. It can read node placement metadata (names, status,
+labels and capacity summaries) even for admin-private nodes so the environment
+wizard and catalog/distribute pickers work; node writes stay denied. Networks,
+datastores and catalog rows stay owner/public filtered. Administrator sessions and tokens with cluster-wide
 read access see all environments. **Audit** and **Users** require an
 administrator account. Tokens also need cluster-wide read access to open those
 pages. An administrator's `cluster:r` token can still open both, while a token
