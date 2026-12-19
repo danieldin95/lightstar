@@ -191,7 +191,7 @@ export class DataStoreDetail extends PolarStarPage {
             usedPctText: capacity > 0 ? `${pct.toFixed(1)}%` : "—",
             usedTone: tone,
         });
-        this.title(name);
+        this.title(`${name} · ${this.node}`);
         $(this.id("#ds-title")).text(name);
         $(this.id("#ds-subtitle")).text(`${view.typeText} · ${this.node}`);
         $(this.id("#ds-state")).attr("class", `res-state ${view.stateClass}`)

@@ -2029,7 +2029,7 @@ export class EnvironmentDetail extends EnvironmentPage {
 
     apply(view) {
         const name = view.name || this.name;
-        this.title(name);
+        this.title(`${name} · ${view.node || this.node || ""}`.replace(/ · $/, ""));
         $(this.id("#env-title")).text(name);
         $(this.id("#env-subtitle")).text(`${view.owner} · ${view.node}`);
         $(this.id("#env-state")).attr("class", `res-state ${view.stateClass}`)

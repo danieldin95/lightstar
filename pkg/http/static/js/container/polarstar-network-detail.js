@@ -147,7 +147,7 @@ export class NetworkDetail extends PolarStarPage {
             canStart: state !== "active",
             canStop: state === "active",
         });
-        this.title(name);
+        this.title(`${name} · ${this.node}`);
         $(this.id("#net-title")).text(name);
         $(this.id("#net-subtitle")).text(`${view.bridgeText} · ${view.modeText}`);
         $(this.id("#net-state")).attr("class", `res-state ${view.stateClass}`)

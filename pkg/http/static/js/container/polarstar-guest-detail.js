@@ -248,7 +248,7 @@ export class GuestDetail extends PolarStarPage {
         // cannot perform stay visibly disabled instead of disappearing.
         view.showAllActions = Permission.isManagerGuestSession();
         this.guestOwner = guestOwner;
-        this.title(name);
+        this.title(`${name} · ${this.node}`);
         $(this.id("#guest-title")).text(name);
         $(this.id("#guest-subtitle")).text(view.titleText === "—" ? this.node : view.titleText);
         $(this.id("#guest-state")).attr("class", `res-state ${view.stateClass}`)

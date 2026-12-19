@@ -1599,6 +1599,7 @@ try {
     await evaluate("location.hash = '#/guests/node-a/g-1'");
     await waitFor("$('#guest-title').text() === 'db-1' && $('#guest-cpu-usage').text() === '12.5%'");
     await check("guest detail shows the instance facts and usage meters", `
+        document.title.includes('db-1 · node-a') &&
         $('#guest-subtitle').text() === 'database' &&
         $('#guest-cpu-usage').text() === '12.5%' &&
         $('#guest-mem-usage').text() === '0.50 GiB / 1.00 GiB' &&
@@ -1914,6 +1915,7 @@ try {
         "$('[data-net-rx]').text() === '1.00 KiB/s' && " +
         "$('[data-net-spark-plot] .line-spark').length === 1");
     await check("network detail renders the configuration and live counters", `
+        document.title.includes('net-a · node-a') &&
         $('#net-subtitle').text() === 'virbr0 · nat' &&
         $('#net-state').attr('data-state') === 'active' &&
         $('#net-body').text().includes('192.168.122.1/24') &&
@@ -2023,6 +2025,7 @@ try {
         "$('#ds-body').text().includes('Usage trend') && " +
         "$('[data-ds-spark-plot] .line-spark').length === 1");
     await check("datastore detail shows capacity, usage and the trend placeholder", `
+        document.title.includes('store-a · node-a') &&
         $('#ds-subtitle').text() === 'dir · node-a' &&
         $('#ds-state').attr('data-state') === 'running' &&
         $('#ds-overview').text().includes('1000.00B') &&
@@ -2339,6 +2342,7 @@ try {
     await waitFor("$('#env-title').text() === 'env-1' && " +
         "$('#env-task-state').text().includes('Completed')");
     await check("environment detail renders the task, project and members", `
+        document.title.includes('env-1 · node-a') &&
         $('#env-subtitle').text() === 'alice · node-a' &&
         $('#env-state').attr('data-state') === 'ready' &&
         $('#env-task-state').text() === 'Completed (100%)' &&
