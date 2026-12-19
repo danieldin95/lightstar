@@ -234,11 +234,16 @@ export class Permission {
 
     // Catalog-backed Codex credentials (Codex auth.json plus the DeepSeek and
     // codex-lb backend API keys). Auth is per account: a token can read its own
-    // status with any catalog read scope or env:rw; a password guest is still
-    // denied (the tab stays hidden). The node endpoint uses the secret:* scopes.
+    // status with the backend's read scopes (catalog:*, cluster:*, env:rw or
+    // admin); image:rw alone is not a read scope even though canReadCatalog()
+    // includes it for image listings. A password guest is still denied (the tab
+    // stays hidden). The node endpoint uses the secret:* scopes.
     static canReadCodexAuth() {
         if (isManagerShell()) {
-            return this.isToken() ? (this.canReadCatalog() || this.has("env:rw")) : this.isAdmin();
+            if (!this.isToken()) {
+                return this.isAdmin();
+            }
+            return this.hasAny("catalog:r", "catalog:rw", "cluster:r", "cluster:rw", "env:rw", "admin");
         }
         return this.hasAny("secret:r", "secret:rw");
     }

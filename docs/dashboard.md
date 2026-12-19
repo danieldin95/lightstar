@@ -992,8 +992,10 @@ streaming Responses API request using the current form values (a blank
 credential uses the stored key and a blank URL uses the stored/default address),
 reports provider/model/think mode/URL/latency or the backend HTTP error, and
 does not save or change the catalog; it is hidden for Codex auth.json mode.
-The node listener exposes the same API under `secret:r`/`secret:rw` on the node
-for the caller's own node account (the owner selector is manager-only). The
+The node listener exposes the same API under `secret:r`/`secret:rw` on the node:
+it targets the caller's own node account by default, and an administrator
+identity can still select another account with `?user=` (the owner selector is
+manager-only). The
 equivalent CLI is `starctl catalog auth
 show|set-codex|set-deepseek|set-codex-lb|use|clear` (see [CLI](cli.md)); it
 operates on the caller's own record, so an administrator uses the Dashboard

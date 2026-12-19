@@ -70,13 +70,16 @@ follows node visibility, proxy collection GET (even with `?name=`) is rejected,
 public guests are read-only for non-owners and guest-owned `catalog:rw` tokens
 cannot write resources they do not own. Per-account Codex auth (2026-12-19) is
 covered in the manager area: a fresh guest has no Codex auth of its own (no
-admin fallback); guest tokens with `env:rw`/`catalog:rw` can save, clear, test,
+admin fallback); guest tokens with `env:rw`/`catalog:rw` can save, clear,
 export and download their own record while `cluster:r`/`catalog:r` tokens read
 their own status only; guest tokens never target admin or another account via
 `?user=`; an administrator session or an admin-scope token can manage a guest's
 record through `?user=<name>` (including export/download), while an admin-owned
-`catalog:rw` token without the admin scope cannot; password guest sessions stay
-403; admin's own auth is unchanged after guest/cross-account attempts. The 2026-12-19 guest-token
+`cluster:r` token cannot target another account; password guest sessions stay
+403; admin's own auth is unchanged after guest/cross-account attempts. Backend
+probe calls, unknown-account 422 responses and legacy-catalog migration are
+covered by the Go tests and independent live verification (the suite has no
+probe or admin-owned `catalog:rw` token). The 2026-12-19 guest-token
 policy is covered too: manager guest-owned tokens are limited to the
 `env-automation`, `owner-admin` and `cluster-read` presets (or fine scopes drawn
 from them), and creating a guest-owned token with the `cluster-write` group or

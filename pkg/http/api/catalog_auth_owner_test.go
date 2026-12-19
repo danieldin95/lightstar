@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -163,7 +164,9 @@ func TestProxyRerunCatalogAuthUsesEnvironmentOwner(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost,
 			"http://lightstar/api/v1/nodes/node-a/proxy"+target, strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")
-		injectProxyRerunCatalogAuth(req, "node-a", target)
+		if err := injectProxyRerunCatalogAuth(req, "node-a", target); err != nil {
+			t.Fatalf("inject rerun auth: %v", err)
+		}
 		body, err := io.ReadAll(req.Body)
 		if err != nil {
 			t.Fatal(err)
@@ -197,7 +200,9 @@ func TestProxyRerunCatalogAuthUsesEnvironmentOwner(t *testing.T) {
 	other := httptest.NewRequest(http.MethodPost,
 		"http://lightstar/api/v1/nodes/node-a/proxy/api/v1/instance/uuid-other/bootstrap/rerun",
 		strings.NewReader("{}"))
-	injectProxyRerunCatalogAuth(other, "node-a", "/api/v1/instance/uuid-other/bootstrap/rerun")
+	if err := injectProxyRerunCatalogAuth(other, "node-a", "/api/v1/instance/uuid-other/bootstrap/rerun"); err != nil {
+		t.Fatalf("node-local rerun should not be touched: %v", err)
+	}
 	body, err := io.ReadAll(other.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -283,5 +288,80 @@ func TestNodeEnvironmentUsesOwnerCatalogAuth(t *testing.T) {
 		if strings.Contains(emptyData, unwanted) {
 			t.Fatalf("bob environment without auth contains %q:\n%s", unwanted, emptyData)
 		}
+	}
+}
+
+// TestProxyRerunCatalogAuthFailsClosedOnSnapshotError verifies that a
+// manager-managed environment never reruns with the node's catalog when the
+// owner's manager snapshot cannot be read (corrupt payload or unavailable
+// store). The proxy must fail instead of forwarding the request unchanged.
+func TestProxyRerunCatalogAuthFailsClosedOnSnapshotError(t *testing.T) {
+	catalogAuthAPIFixture(t)
+	store := service.SERVICE.CatalogAuths
+	if err := store.SetDeepSeekConfigFor("bob", "sk-bob-rerun", service.CatalogAuthOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	oldEnvs := service.SERVICE.ClusterEnvs
+	envStore := &service.ClusterEnvironments{}
+	if err := envStore.Load(filepath.Join(t.TempDir(), "environments.json")); err != nil {
+		t.Fatal(err)
+	}
+	service.SERVICE.ClusterEnvs = envStore
+	t.Cleanup(func() { service.SERVICE.ClusterEnvs = oldEnvs })
+	if err := envStore.Add(schema.ClusterEnvironmentRecord{
+		Name: "bob-app", Owner: "bob", State: "ready",
+		Members: []schema.ClusterEnvironmentMember{{
+			Name: "bob-app", Node: "node-a", Instance: "uuid-bob", InstanceName: "bob-app-1", State: "ready",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt bob's sealed payload while keeping a loadable document.
+	data, err := os.ReadFile(store.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]interface{}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	owners := doc["owners"].(map[string]interface{})
+	bob := owners["bob"].(map[string]interface{})
+	deepseek := bob["deepseek"].(map[string]interface{})
+	deepseek["payload"] = "not-valid-base64"
+	data, err = json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store.File, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	corrupted := &service.CatalogAuths{}
+	if err := corrupted.Load(store.File, store.KeyFile); err != nil {
+		t.Fatalf("load corrupted store: %v", err)
+	}
+	service.SERVICE.CatalogAuths = corrupted
+	const target = "/api/v1/instance/uuid-bob/bootstrap/rerun"
+	req := httptest.NewRequest(http.MethodPost,
+		"http://lightstar/api/v1/nodes/node-a/proxy"+target, strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	if err := injectProxyRerunCatalogAuth(req, "node-a", target); err == nil {
+		t.Fatal("corrupt owner snapshot was silently ignored; rerun would fall back to the node catalog")
+	}
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "{}" {
+		t.Fatalf("failed injection still rewrote the rerun body: %s", body)
+	}
+	// An unavailable manager store is also a fail-closed error for a
+	// manager-managed environment.
+	service.SERVICE.CatalogAuths = nil
+	req = httptest.NewRequest(http.MethodPost,
+		"http://lightstar/api/v1/nodes/node-a/proxy"+target, strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	if err := injectProxyRerunCatalogAuth(req, "node-a", target); err == nil {
+		t.Fatal("missing manager catalog store was silently ignored")
 	}
 }

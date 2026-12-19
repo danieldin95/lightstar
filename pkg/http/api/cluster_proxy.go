@@ -317,7 +317,13 @@ func (Cluster) Proxy(w http.ResponseWriter, r *http.Request) {
 			"legacy_basic nodes only expose the node API")
 		return
 	}
-	injectProxyRerunCatalogAuth(r, name, target)
+	if err := injectProxyRerunCatalogAuth(r, name, target); err != nil {
+		// A manager-managed environment must never rerun with the node's own
+		// catalog when the owner's snapshot cannot be read: fail closed rather
+		// than fall back to another account's credentials.
+		ErrorJson(w, http.StatusInternalServerError, "catalog_auth", err.Error())
+		return
+	}
 	base, err := url.Parse(strings.TrimRight(node.URL, "/"))
 	if err != nil {
 		ErrorJson(w, http.StatusBadGateway, "node_error", err.Error())
@@ -432,23 +438,22 @@ func proxyCreatedResourceID(kind, requested string, body []byte) string {
 	return requested
 }
 
-// proxyRerunCatalogAuth returns the environment owner's manager catalog
+// proxyRerunCatalogAuth resolves the environment owner's manager catalog
 // snapshot when the proxy target is a bootstrap rerun for a manager-managed
 // environment member. An empty snapshot is returned as well so a manager-owned
-// environment never falls back to the node catalog. Node local environments
-// keep using the node's own per-owner catalog.
-func proxyRerunCatalogAuth(nodeName, target string) *schema.CatalogAuthExport {
+// environment never falls back to the node catalog. managed reports whether the
+// target belongs to a manager-managed environment; a snapshot error is returned
+// to the caller so the rerun fails closed instead of falling back to the node's
+// per-owner catalog. Node-local environments return managed=false.
+func proxyRerunCatalogAuth(nodeName, target string) (auth *schema.CatalogAuthExport, managed bool, err error) {
 	parts := strings.Split(strings.Trim(target, "/"), "/")
 	if len(parts) != 6 || parts[0] != "api" || parts[1] != "v1" ||
 		parts[4] != "bootstrap" || parts[5] != "rerun" {
-		return nil
+		return nil, false, nil
 	}
 	kind, key := parts[2], parts[3]
 	if kind != "instance" && kind != "environment" {
-		return nil
-	}
-	if service.SERVICE.CatalogAuths == nil {
-		return nil
+		return nil, false, nil
 	}
 	for _, record := range clusterEnvironmentStore().List("") {
 		for _, member := range record.Members {
@@ -464,32 +469,46 @@ func proxyRerunCatalogAuth(nodeName, target string) *schema.CatalogAuthExport {
 			if !matched {
 				continue
 			}
-			auth, err := service.SERVICE.CatalogAuths.SnapshotFor(record.Owner)
-			if err != nil {
-				return nil
+			if service.SERVICE.CatalogAuths == nil {
+				return nil, true, fmt.Errorf("catalog auth store is not available for environment %q", record.Name)
 			}
-			return &auth
+			snapshot, snapshotErr := service.SERVICE.CatalogAuths.SnapshotFor(record.Owner)
+			if snapshotErr != nil {
+				return nil, true, fmt.Errorf("catalog auth for environment %q owner %q: %w",
+					record.Name, record.Owner, snapshotErr)
+			}
+			return &snapshot, true, nil
 		}
 	}
-	return nil
+	return nil, false, nil
 }
 
 // injectProxyRerunCatalogAuth adds the manager's catalog credentials to a
 // proxied bootstrap rerun request. Requests for node-local environments are
-// left untouched.
-func injectProxyRerunCatalogAuth(r *http.Request, nodeName, target string) {
+// left untouched. A matched manager environment whose snapshot cannot be read
+// returns an error so the caller fails the rerun instead of forwarding it
+// without auth (which would make the node fall back to its own catalog).
+func injectProxyRerunCatalogAuth(r *http.Request, nodeName, target string) error {
 	if r.Method != http.MethodPost || !strings.HasSuffix(strings.TrimSuffix(target, "/"), "/bootstrap/rerun") {
-		return
+		return nil
 	}
-	auth := proxyRerunCatalogAuth(nodeName, target)
-	if auth == nil {
-		return
+	auth, managed, err := proxyRerunCatalogAuth(nodeName, target)
+	if err != nil {
+		return err
+	}
+	if !managed {
+		return nil
 	}
 	payload := map[string]interface{}{}
 	if r.Body != nil {
-		data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		if err == nil && strings.TrimSpace(string(data)) != "" {
-			_ = json.Unmarshal(data, &payload)
+		data, readErr := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if readErr != nil {
+			return fmt.Errorf("read rerun body: %w", readErr)
+		}
+		if strings.TrimSpace(string(data)) != "" {
+			if decodeErr := json.Unmarshal(data, &payload); decodeErr != nil {
+				return fmt.Errorf("invalid rerun body: %w", decodeErr)
+			}
 		}
 	}
 	if payload == nil {
@@ -498,11 +517,12 @@ func injectProxyRerunCatalogAuth(r *http.Request, nodeName, target string) {
 	payload["catalogAuth"] = auth
 	data, err := json.Marshal(payload)
 	if err != nil {
-		return
+		return fmt.Errorf("encode rerun body: %w", err)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(data))
 	r.ContentLength = int64(len(data))
 	r.Header.Set("Content-Type", "application/json")
+	return nil
 }
 
 // proxyTargetPath strips /api/v1/nodes/{node}/proxy from the request path and

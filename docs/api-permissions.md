@@ -177,8 +177,10 @@ manager 的 `/api/v1/catalog/auth*` 按账号保存 Codex/DeepSeek/codex-lb 认�
 - **目标账号**：所有 endpoint 默认操作调用者自己的记录；`?user=<账号>` 选择其他账号，只有管理员身份（管理员会话，或 admin 角色 + `admin` scope 的 token）可用，且目标账号必须存在（否则 422 `unknown_user`）。guest 不能读取、写入、清除、导出或下载其他账号（含 admin）的认证。
 - **读取状态**（`GET /api/v1/catalog/auth`）：自己的记录允许 `catalog:r/rw`、`cluster:r/rw`、`secret:r/rw`、`env:rw` 或 admin scope；管理员会话通过。读取其他账号需要管理员身份。密码 guest 会话仍返回 403。
 - **写入/清除/默认切换/后端测试/`/export`/`/download`**：操作自己的记录需要 `env:rw`（环境自动化）、`catalog:rw`（所属资源 · 读写）、节点上的 `secret:rw`，或 admin scope/管理员会话；操作其他账号需要管理员身份。admin-owned 但缺写 scope 的 `cluster:r` token 只能读自己的状态；admin-owned `catalog:rw`/`env:rw` token 可以管理自己的记录但不能选择其他账号。
-- **环境注入**：PolarStar 创建集群环境与代理 rerun 时传递 owner 的快照（即使为空也显式传递，节点不回到自己的 catalog 或 admin 的记录）；节点本地环境创建与 rerun 读取节点 catalog 中 `environment.Owner` 的记录。owner 未配置时不会注入 Codex 认证（并清理本功能写入的托管文件）。删除账号会同时删除其认证记录。
-- **Dashboard**：管理员可在 Codex 认证页通过所属账号选择器查看/保存/清除/测试/下载任意账号的认证；拥有 `env:rw` 或 `catalog:rw` 的 guest token 管理自己的认证但没有该选择器；`cluster:r`/`catalog:r` 等只读 token 只显示自己的状态摘要；密码 guest 不显示该页签。
+- **环境注入**：PolarStar 创建集群环境与代理 rerun 时传递 owner 的快照（即使为空也显式传递，节点不回到自己的 catalog 或 admin 的记录）；owner 快照读取失败时创建/代理 rerun 直接失败（`catalog_auth`），不会继续转发或回退。节点本地环境创建与 rerun 读取节点 catalog 中 `environment.Owner` 的记录。owner 未配置时不会注入 Codex 认证（并清理本功能写入的托管文件）。删除账号会同时删除其认证记录。
+- **Dashboard**：管理员可在 Codex 认证页通过所属账号选择器查看/保存/清除/测试/下载任意账号的认证；拥有 `env:rw` 或 `catalog:rw` 的 guest token 管理自己的认证但没有该选择器；`cluster:r`/`catalog:r` 等只读 token 只显示自己的状态摘要；密码 guest 不显示该页签。节点 listener 默认操作调用者自己的账号，管理员身份同样可以用 `?user=` 指定其他账号（节点 UI 没有账号选择器）。
+- **升级与回滚**：旧单账号 `catalog.json` 加载为 admin 的记录。升级前依赖全局认证的 guest 属主环境，在 guest 配置自己的认证前不会获得 Codex 认证（可让 guest 配置认证或把环境改为 admin 属主）。v2 格式旧版二进制不可读，回滚旧镜像前必须同时恢复升级备份中的 `catalog.json`（会丢失升级后新增的按账号认证），否则旧版会在下次写入时覆盖按账号记录。
+- **后端探测**：`*/test` 允许请求任意绝对 http(s) 地址（含内网/回环），现在具备自身写权限的 guest token 也能探测自己的后端；该操作不保存配置，错误详情最多 500 字符。
 
 ### 3.4 node-service 的当前范围
 

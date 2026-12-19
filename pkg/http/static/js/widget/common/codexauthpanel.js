@@ -794,9 +794,16 @@ export class CodexAuthPanel {
         if (!this.confirmation) {
             this.confirmation = new ConfirmActionWid({id: `${this.parent} #codex-auth-confirm`});
         }
+        const owner = this.owner;
         this.confirmation.setAction("remove", I18N.i(item.label));
         this.confirmation.onsubmit(() => {
-            modal.off("hidden.bs.modal.codexauth").one("hidden.bs.modal.codexauth", () => this.clear(id));
+            modal.off("hidden.bs.modal.codexauth").one("hidden.bs.modal.codexauth", () => {
+                // The owner selector is behind the modal; still refuse to clear
+                // if the account changed before the confirmation completed.
+                if (this.alive && owner === this.owner) {
+                    this.clear(id);
+                }
+            });
         });
         modal.modal("show");
     }
@@ -865,15 +872,18 @@ export class CodexAuthPanel {
         if (!file) {
             return;
         }
+        const owner = this.owner;
         const reader = new FileReader();
         reader.onload = () => {
-            if (!this.alive) {
+            // A slow file read must not populate a form that was reset for a
+            // different account in the meantime.
+            if (!this.alive || owner !== this.owner) {
                 return;
             }
             this.q('[data-auth-json="codex"]').val(String(reader.result || ""));
         };
         reader.onerror = () => {
-            if (this.alive) {
+            if (this.alive && owner === this.owner) {
                 Toast.show("danger", I18N.i("codex auth file read failed"));
             }
         };

@@ -547,6 +547,11 @@ func runClusterEnvironmentCreate(taskID, name, owner string) {
 			return
 		}
 		catalogAuth = &auth
+	} else {
+		// Even an unavailable manager store sends an explicit empty snapshot:
+		// a manager-managed environment never falls back to the node catalog.
+		empty := schema.CatalogAuthExport{}
+		catalogAuth = &empty
 	}
 	firstCreated := schema.Environment{}
 	for index, member := range record.Members {

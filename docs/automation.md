@@ -218,9 +218,11 @@ Dashboard 的 **Codex 认证** 卡片可按提供方 **下载配置**：把该�
 `catalog:rw`，节点为 `secret:rw`，或 admin scope/管理员会话；其他账号：管理员身份），
 默认认证方式不影响可下载的提供方。环境使用 owner 自己的认证：节点本地环境创建与 rerun
 读取节点 catalog 中 `environment.Owner` 的记录；PolarStar 托管环境创建与 rerun 把 owner
-的凭据/设置与默认项随请求显式下发（即使为空也不回退到其他账号或节点 catalog）。切换
-提供方、清除认证或 owner 未配置时，会清理本功能写入的旧 `auth.json`、`config.toml` 和
-`models.json`。
+的凭据/设置与默认项随请求显式下发（即使为空也不回退到其他账号或节点 catalog）；owner
+快照读取失败时创建或代理 rerun 直接失败，不会回退。切换提供方、清除认证或 owner 未配置
+时，会清理本功能写入的旧 `auth.json`、`config.toml` 和 `models.json`。升级前所有环境
+实际使用全局认证（加载为 admin 的记录）；升级后属主为 guest 的环境在 guest 配置自己的
+认证前不会获得 Codex 认证。
 
 默认 postCreate 在 `case` 阶段结束、`post` 收尾执行后，会用 `codex exec` 复核引导和
 测试日志，并把 Markdown 报告写到项目仓库的 `.star/ai-report.md`。默认认证为 Codex（API Key/auth.json）、DeepSeek 或 codex-lb 时，Codex 自动使用对应配置的模型和思考模式。Codex 以最高权限

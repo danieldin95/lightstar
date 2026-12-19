@@ -770,8 +770,8 @@ API Key 模式使用）、可输入自定义模型名的模型输入框和思考
 `authMode`。**测试后端** 按钮使用当前表单值（凭据留空用已保存 key，地址留空用保存值/
 默认地址）发送最小流式 Responses API 请求，显示提供方/模型/思考模式/地址/耗时或后端
 HTTP 错误，不保存也不修改 catalog；Codex auth.json 模式不显示该按钮。节点 listener 在
-节点上以 `secret:r`/`secret:rw` 暴露同一 API，操作调用者自己的节点账号（账号选择器仅在
-管理面）。等价 CLI 为 `starctl catalog auth show|set-codex|set-deepseek|set-codex-lb|use|clear`
+节点上以 `secret:r`/`secret:rw` 暴露同一 API，默认操作调用者自己的节点账号；管理员身份
+仍可用 `?user=` 指定其他账号（账号选择器仅在管理面）。等价 CLI 为 `starctl catalog auth show|set-codex|set-deepseek|set-codex-lb|use|clear`
 （见 [CLI](cli.md)），操作调用者自己的记录；管理员管理来宾认证请用 Dashboard 的账号
 选择器或 API 的 `?user=<账号>`。
 

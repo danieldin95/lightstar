@@ -90,7 +90,7 @@ func catalogAuthOwner(w http.ResponseWriter, r *http.Request, user schema.User) 
 	}
 	if service.SERVICE.Users != nil {
 		if _, exists := service.SERVICE.Users.Get(requested); !exists {
-			ErrorJson(w, http.StatusUnprocessableEntity, "unknown_user", "token owner does not exist")
+			ErrorJson(w, http.StatusUnprocessableEntity, "unknown_user", "account does not exist")
 			return "", false
 		}
 	}
