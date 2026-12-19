@@ -2179,10 +2179,11 @@ try {
         getComputedStyle(document.querySelector('#environment-detail-body dl')).justifyContent === 'center' &&
         $('#environment-detail-body').text().includes('/srv/app') &&
         $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
-        $('#environment-detail-body dl a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
-        $('#environment-detail-body dl a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
-        $('#environment-detail-body dl [data-member-log="env-1"]').length === 1 &&
-        $('#environment-detail-body dl [data-member-log="env-1-b"]').length === 1 &&
+        $('#environment-detail-body table a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
+        $('#environment-detail-body table [data-member-log="env-1"]').length === 1 &&
+        $('#environment-detail-body table [data-member-log="env-1-b"]').length === 1 &&
+        $('#environment-detail-body dl a[href^="#/guests/"]').length === 0 &&
+        $('#environment-detail-body dl [data-member-log]').length === 0 &&
         $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
     {
         const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
@@ -2198,8 +2199,9 @@ try {
         $('#environment-detail-modal').hasClass('show') &&
         $('#environment-detail-title').text() === 'Environment details' &&
         $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
-        $('#environment-detail-body dl a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
-        $('#environment-detail-body dl [data-member-log="env-1-b"]').length === 1 &&
+        $('#environment-detail-body table a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
+        $('#environment-detail-body table [data-member-log="env-1-b"]').length === 1 &&
+        $('#environment-detail-body dl a[href^="#/guests/"]').length === 0 &&
         $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
     await click("#environment-detail-close");
     await waitFor("$('#environment-detail-modal').length === 0");
@@ -2472,8 +2474,10 @@ try {
         $('#env-body').text().includes('https://github.com/acme/repo') &&
         $('#env-body').text().includes('/srv/app') &&
         $('#env-body').text().includes('db-1') &&
-        $('#env-body .res-metrics a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
-        $('#env-body .res-metrics a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
+        $('#env-body .res-metrics a[href^="#/guests/"]').length === 0 &&
+        !$('#env-body .res-metrics').text().includes('Instance') &&
+        $('#env-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
+        $('#env-body table a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
         $('#env-actions [data-action=delete]').length === 1`);
     await evaluate("location.hash = '#/environments'");
     await waitFor("$('#table-body .js-environment-detail').length === 2");

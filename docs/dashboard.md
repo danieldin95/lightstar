@@ -975,11 +975,13 @@ the edited definition as a new manager `ct-` task. The source-copy API
 name-only clones.
 
 The detail dialog shows the state and owner, the cluster task, template and
-clone mode, the instance links (every member instance, each with the same
-bootstrap-log button as the table), the project definition, the shared network
-(name, VNI, subnet and MTU) and a **Members** table for managed environments.
-The list row and the deep-linked detail page also list every member instance
-rather than only the first.
+clone mode, the project definition, the shared network (name, VNI, subnet and
+MTU) and a **Members** table for managed environments. Member instances (guest
+links and bootstrap-log buttons) live in that table only; managed dialogs omit
+the duplicate **Instance** fact row. The list row and the deep-linked detail
+page also list every member instance: managed pages show them in the **Members**
+table and omit the duplicate **Instance** metric tile, while node-local
+environments keep their single instance field/metric.
 **Refresh** reloads the definition, task state and members in place (for a
 node-local environment it reloads the aggregated list entry) without closing
 the dialog. Users can select **Delete** for a managed environment

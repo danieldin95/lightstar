@@ -862,9 +862,15 @@ export class Environments extends EnvironmentPage {
             {label: "git ref", value: item.projectRef},
             {label: "guest path", value: item.projectPath},
             {label: "deploy key", value: item.secretRef},
-            {label: "instance", value: item.instanceText, href: item.instanceHref, instances: item.instances},
-            {label: "created at", value: item.createdAt},
         ];
+        // Managed environments list every member (links, state and bootstrap
+        // log) in the Members table below; an extra Instance row would repeat
+        // the same names. Node-local environments have no member table, so the
+        // single instance link stays in the facts.
+        if (!item.managed) {
+            facts.push({label: "instance", value: item.instanceText, href: item.instanceHref, instances: item.instances});
+        }
+        facts.push({label: "created at", value: item.createdAt});
         return this.compile(`
                 <div class="modal-content">
                     <div class="modal-header">
@@ -2117,7 +2123,7 @@ export class EnvironmentDetail extends EnvironmentPage {
                 <span class="res-name">{{name}}</span>
                 <span class="res-state {{stateClass}}" data-state="{{state}}">{{stateLabel}}</span>
             </div>
-            <div class="res-metrics res-metrics-4">
+            <div class="res-metrics{{if !managed}} res-metrics-4{{/if}}">
                 <div class="res-metric">
                     <span class="res-metric-label">{{'state' | i}}</span>
                     <span class="res-metric-value">{{stateLabel}}</span>
@@ -2133,6 +2139,7 @@ export class EnvironmentDetail extends EnvironmentPage {
                     <span class="res-metric-value">{{template}}</span>
                     <span class="res-metric-sub">{{clone !== '' ? clone : '—'}}</span>
                 </div>
+                {{if !managed}}
                 <div class="res-metric">
                     <span class="res-metric-label">{{'instance' | i}}</span>
                     <span class="res-metric-value">
@@ -2150,6 +2157,7 @@ export class EnvironmentDetail extends EnvironmentPage {
                     </span>
                     <span class="res-metric-sub">{{createdText}}</span>
                 </div>
+                {{/if}}
             </div>
             {{if error}}
             <div class="alert alert-danger mt-2 mb-0" role="alert">
