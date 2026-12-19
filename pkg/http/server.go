@@ -346,6 +346,15 @@ func managerGuestOwnerSelfService(user schema.User, r *http.Request, clusterOnly
 		return true
 	case r.Method == http.MethodPut && managerCatalogOwnerPath(path):
 		return true
+	case r.Method == http.MethodPut && strings.HasPrefix(path, "/api/v1/cluster/instances/") &&
+		strings.HasSuffix(path, "/owner"):
+		return true
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/api/v1/cluster/instances/") &&
+		strings.HasSuffix(path, "/action"):
+		return true
+	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/api/v1/cluster/instances/") &&
+		strings.Count(strings.Trim(path, "/"), "/") == 4:
+		return true
 	case managerGuestCatalogProxyPath(path):
 		return true
 	}
@@ -370,6 +379,10 @@ func managerGuestCatalogProxyPath(path string) bool {
 	case strings.HasPrefix(target, "/api/v1/secret"):
 		return true
 	case strings.HasPrefix(target, "/api/v1/node/images/"):
+		return true
+	case strings.HasPrefix(target, "/api/v1/instance/"):
+		return true
+	case strings.HasPrefix(target, "/api/v1/bundle/"):
 		return true
 	case strings.TrimSuffix(target, "/") == "/api/v1/environment/preflight":
 		return true

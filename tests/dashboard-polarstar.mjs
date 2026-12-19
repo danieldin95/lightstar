@@ -796,7 +796,14 @@ const server = createServer(async (req, res) => {
         return;
     }
     case "/api/v1/cluster/instances":
-        reply(res, {metadata: meta(), items: guests});
+        reply(res, {
+            metadata: meta(),
+            // The guest password shell sees one of its own guests; the admin
+            // shell keeps the same row owned by another account.
+            items: role === "guest"
+                ? guests.map((g) => g.uuid === "g-3" ? Object.assign({}, g, {owner: "guest"}) : g)
+                : guests,
+        });
         return;
     case "/api/v1/cluster/networks": {
         const node = url.searchParams.get("node");
@@ -2073,6 +2080,7 @@ try {
         location.hash === '#/environments' &&
         $('#environment-detail-title').text() === 'Environment details' &&
         $('#environment-detail-body').hasClass('detail-kv-only') &&
+        getComputedStyle(document.querySelector('#environment-detail-modal .modal-dialog')).width === '800px' &&
         getComputedStyle(document.querySelector('#environment-detail-body dl')).display === 'grid' &&
         getComputedStyle(document.querySelector('#environment-detail-body dl')).justifyContent === 'center' &&
         $('#environment-detail-body').text().includes('/srv/app') &&
@@ -3395,6 +3403,7 @@ try {
         "$('#catalog-detail-body').text().includes('cluster.catalog.copy')");
     await check("task detail shows the full manager task record", `
         $('#catalog-detail-title').text() === 'Task details' &&
+        getComputedStyle(document.querySelector('#catalog-detail-modal .modal-dialog')).width === '800px' &&
         $('#catalog-detail-body').text().includes('Task ID') &&
         $('#catalog-detail-body').text().includes('ct-copy-1') &&
         $('#catalog-detail-body').text().includes('admin') &&
@@ -3675,6 +3684,7 @@ try {
     await check("template detail renders centered label/value facts and interfaces", `
         $('#catalog-detail-title').text() === 'Template details' &&
         $('#catalog-detail-modal .modal-body').hasClass('detail-kv-only') &&
+        getComputedStyle(document.querySelector('#catalog-detail-modal .modal-dialog')).width === '800px' &&
         getComputedStyle(document.querySelector('#catalog-detail-body dl')).display === 'grid' &&
         getComputedStyle(document.querySelector('#catalog-detail-body dl')).justifyContent === 'center' &&
         $('#catalog-detail-body').text().includes('ubuntu-24.04') &&
@@ -3692,6 +3702,7 @@ try {
     await waitFor("$('#catalog-detail-modal').hasClass('show')");
     await check("image detail renders metadata with download and delete", `
         $('#catalog-detail-title').text() === 'Image details' &&
+        getComputedStyle(document.querySelector('#catalog-detail-modal .modal-dialog')).width === '800px' &&
         $('#catalog-detail-body').text().includes('abc123') &&
         $('#catalog-detail-body').text().includes('100.0 MiB') &&
         $('#catalog-detail-body').text().includes('qcow2') &&
@@ -3713,6 +3724,7 @@ try {
     await waitFor("$('#catalog-detail-modal').hasClass('show')");
     await check("deploy key detail renders the key and fingerprint", `
         $('#catalog-detail-title').text() === 'Deploy key details' &&
+        getComputedStyle(document.querySelector('#catalog-detail-modal .modal-dialog')).width === '800px' &&
         $('#catalog-detail-body').text().includes('SHA256:abc') &&
         $('#catalog-detail-body').text().includes('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA ci-key') &&
         $('#catalog-detail-actions [data-detail-action=download-public-key]').attr('href') ===
@@ -4335,12 +4347,16 @@ try {
         $('#polarstar-readonly').length === 0 &&
         !document.documentElement.classList.contains('polarstar-readonly') &&
         $('#polarstar-tabs .polarstar-tab[data-tab=users]').length === 0`);
-    await check("guest guests page shows all VM actions without create or batch permission", `
+    await check("guest guests page shows all VM actions and enables only its own guest", `
         $('#create').length === 0 && $('#batch-bar').length === 0 &&
         $('#table-body .js-select').length === 0 &&
         $('#table-body .table-row-more').length === 3 &&
         $('#table-body [data-action]').length === 18 &&
-        $('#table-body [data-action]:not(:disabled)').length === 0`);
+        $('#table-body [data-action]:not(:disabled)').length === 4 &&
+        $('#table-body tr[data-uuid=g-3] [data-action=shutdown]').prop('disabled') === false &&
+        $('#table-body tr[data-uuid=g-3] [data-action=owner]').prop('disabled') === false &&
+        $('#table-body tr[data-uuid=g-3] [data-action=start]').prop('disabled') === true &&
+        $('#table-body tr[data-uuid=g-1] [data-action=start]').prop('disabled') === true`);
     await check("guest guests page still renders the list and all action buttons", `
         $('#table-body .js-row').length === 3 &&
         $('#table-body').closest('table').find('thead th').eq(2).text().trim() === 'Architecture' &&
@@ -4523,22 +4539,34 @@ try {
         $('#guest-body').text().includes('192.168.122.10')`);
     console.log("PASS guest guest detail shows all VM actions (disabled without permission)");
 
-    // A guest account owns one client: it gets that client's console and SSH
-    // enabled while every other VM action stays visible but disabled.
+    // A guest password session owns one client: lifecycle, owner/visibility,
+    // export and diagnostics are enabled for it; state still gates start/delete.
     await evaluate("location.hash = '#/guests/node-a/g-9'");
     await waitFor("$('#guest-title').text() === 'owned-1'");
-    await check("guest owner gets enabled console and SSH with the other actions disabled", `
+    await check("guest owner can operate its own VM", `
         $('#guest-actions').length === 1 &&
         $('#guest-actions button').length === 10 &&
-        $('#guest-actions [data-action=console]').length === 1 &&
-        $('#guest-actions [data-action=ssh]').length === 1 &&
+        $('#guest-actions [data-action=shutdown]').prop('disabled') === false &&
+        $('#guest-actions [data-action=reset]').prop('disabled') === false &&
+        $('#guest-actions [data-action=owner]').prop('disabled') === false &&
+        $('#guest-actions [data-action=destroy]').prop('disabled') === false &&
+        $('#guest-actions [data-action=export]').prop('disabled') === false &&
+        $('#guest-actions [data-action=diagnostics]').prop('disabled') === false &&
         $('#guest-actions [data-action=console]').prop('disabled') === false &&
         $('#guest-actions [data-action=ssh]').prop('disabled') === false &&
         $('#guest-actions [data-action=start]').prop('disabled') === true &&
-        $('#guest-actions [data-action=delete]').prop('disabled') === true &&
-        $('#guest-actions [data-action=owner]').prop('disabled') === true &&
-        $('#guest-actions [data-action=diagnostics]').prop('disabled') === true`);
-    console.log("PASS guest owner console/SSH stays enabled while other actions are visible and disabled");
+        $('#guest-actions [data-action=delete]').prop('disabled') === true`);
+    {
+        const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "POST", "/api/v1/cluster/instances/g-9/action");
+        await click("#guest-actions [data-action=shutdown]");
+        const tally = await waitRequests((items) => count(items, "POST",
+            "/api/v1/cluster/instances/g-9/action") > before, "guest owner VM shutdown");
+        const action = tally.filter((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/instances/g-9/action").at(-1);
+        assert.equal(JSON.parse(action.body).action, "shutdown");
+    }
+    console.log("PASS guest owner can operate its own VM (shutdown action)");
 
     await evaluate("location.hash = '#/catalog'");
     await waitFor("$('#catalog-body tr').length > 0 && $('#catalog-body').text().includes('ubuntu-24.04')");

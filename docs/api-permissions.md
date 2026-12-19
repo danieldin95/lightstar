@@ -212,15 +212,16 @@ secret:r/rw
 注意：**已签发的旧 token 不会自动获得新增 scope**，升级后需重新签发并更新 manager 登记。Phase C 的 VXLAN 网络创建（`POST /api/v1/cluster/networks`，`provider=vxlan-mesh`）与段节点调用使用 `node:networks:r/rw`、`node:instances:r/rw` 和 `node:catalog:r`，已在 `node-service` 范围内。
 
 
-### 3.3.3 Guest 管理自己的环境与 catalog 资源（manager，2026-12-19）
+### 3.3.3 Guest 管理自己的环境、catalog 资源与客户机（manager，2026-12-19）
 
 - **范围**：仅 PolarStar 管理面（10011）的 guest 密码会话；节点 listener 的 guest 密码会话仍只读（节点 Codex/目录管理仍由 admin 或带 scope 的 token 负责）。guest-owned token 的权限不变，仍按显式 scope（`env:rw`、`catalog:rw`、`image:rw` 等）控制。
 - **环境**：manager guest 密码会话可以 `GET /api/v1/cluster/environments`（只看到自己的环境）、创建（`POST /api/v1/cluster/environments`，owner 固定为自己）、查看/日志、重命名式克隆（`POST .../{name}/clone`）和删除（`DELETE .../{name}`，包括批量删除）自己名下的环境；其他 owner 的记录返回 404。创建向导的 `*/proxy/api/v1/environment/preflight` 也对该会话放行；环境创建仍只允许引用自己可见（自己或 public）的模板/镜像/密钥。
 - **Catalog**：manager guest 密码会话可以在节点代理上创建自己的模板/镜像/部署密钥（`POST /api/v1/nodes/{node}/proxy/api/v1/{template,image,secret,...}`）、读取/下载自己的镜像数据与部署密钥公钥、删除自己的资源、对自己资源执行 `catalog/copy`（分发）和 `PUT /api/v1/cluster/{resource}/{id}/owner`（owner 只能为自己，可切换 public/private）；manager 用所有权账本记录 owner=guest，节点侧仍由 manager service token 执行。他人资源在列表/详情中不可见或只读；guest 资源行显示行内操作，公开/他人资源不显示操作；catalog 任务历史对 guest 保持只读（不显示选择框/删除）。**私钥材料不经通用节点代理暴露**：`/proxy/api/v1/secret/{name}/private-key` 对非管理员会话/令牌统一 403（即使是 owner 或 public secret）；catalog copy 在 manager 内部直接用节点 service token 读取私钥，不经过该代理。**datastore 策略**：镜像是跨 owner 共享的基础设施写入目标，image 创建/上传与 catalog copy 的目标 datastore 仍按调用者可选择的 datastore 名称执行（与既有 `image:rw` token 行为一致，不额外按 datastore owner 拒绝）；guest UI 的 Add image 使用过滤后的聚合 datastore 列表（只显示 guest 可见的 datastore，不调用节点本地 legacy 列表），模板/镜像/密钥的引用仍按 owner/public 校验。
+- **客户机**：manager guest 密码会话可以对**自己名下**的客户机执行生命周期操作（`POST /api/v1/cluster/instances/{id}/action`：start/shutdown/reset/destroy）、删除（`DELETE /api/v1/cluster/instances/{id}`）、设置 owner/可见性（`PUT /api/v1/cluster/instances/{id}/owner`，owner 只能为自己，可切换 public/private；不能转给其他账号），以及通过节点代理访问自己的客户机数据：镜像导出（`/proxy/api/v1/instance/{id}/export`）、诊断/日志/diff/bundle（`/proxy/api/v1/instance/{id}/...`）和 `GET/DELETE /proxy/api/v1/bundle/{id}`（按 bundle 的 `instanceUUID` 归属校验；`/api/v1/bundle` 集合仍不可用）。其他 owner 的客户机（即使是 public）对这些写操作、导出和诊断均返回 404；console/SSH 仍只对自己名下的客户机启用。guest-owned token 的权限不变，仍按 `guest:rw` 等显式 scope 控制。
 - **节点可见性**：guest 密码会话可读取节点信息（`GET /api/v1/nodes`、`/api/v1/nodes/{node}`、`/api/v1/nodes/{node}/facts` 与 `/api/v1/cluster/health` 的节点摘要；名称/状态/标签/容量/事实概要，即使节点是 admin-owned/private），用于展示与选择环境/目录目标；**节点 service-token 元数据**（`/api/v1/nodes/{node}/token`）仍对 guest 密码会话返回 404，节点写操作仍拒绝。模板/镜像/密钥/网络/存储/客户机资源仍按 owner/public 过滤，默认 admin-owned 私有资源不会因节点可见而暴露。
-- **仍拒绝**：节点/网络/存储/客户机写、guest 写、通用节点代理（`node/facts`、`node/instances`、`instance/...` 等）、任务记录删除、管理用户/其他账号 token/Codex 认证、`?user=<其他账号>`；`POST /api/v1/nodes` 等管理员接口仍 403。manager middleware 只放行环境创建/克隆/删除、catalog copy、catalog 资源的 owner 端点、catalog 节点代理路径与环境预检；handler 再按对象归属校验，节点 listener 不挂载这些 manager 路由。
-- **Dashboard**：guest 密码会话的环境页出现 **Create environment**（只对自己环境显示克隆/删除/批量选择）；Catalog 页出现各资源页签的 Add 按钮，且只对自己拥有的 catalog 行显示 Distribute / Set owner / Download / Delete 操作；模板/镜像/密钥创建/访问走同一 manager 节点代理。原来的「只读」侧栏徽章不再显示（其他页面仍保持只读），节点壳不变。
-- **验证**：Go 测试覆盖 manager guest 密码会话的环境创建/克隆/删除、catalog 代理创建/下载/删除、owner/visibility、catalog copy 校验、非目录代理拒绝与 middleware allow-list；浏览器覆盖 guest 创建环境、创建模板、分发/设置 owner/删除自己的资源、他人行无操作、任务页只读；live 权限套件覆盖 guest 密码会话的 deploy key 创建/公钥下载/设置 owner/删除、环境/目录授权校验与 admin-owned 资源拒绝。节点 listener 的 guest 密码拒绝仍由 Go 测试覆盖。
+- **仍拒绝**：节点/网络/存储写、创建客户机、其他 owner 客户机的写/导出/诊断、`node/instances` 与 `node/facts` 等节点管理代理、`/api/v1/bundle` 集合、任务记录删除、管理用户/其他账号 token/Codex 认证、`?user=<其他账号>`；`POST /api/v1/nodes` 等管理员接口仍 403。manager middleware 放行环境创建/克隆/删除、catalog copy、catalog 资源 owner 端点、catalog 节点代理路径、环境预检、自己客户机的 action/delete/owner 与实例/证据包代理；handler 再按对象归属校验，节点 listener 不挂载这些 manager 路由。
+- **Dashboard**：guest 密码会话的环境页出现 **Create environment**（只对自己环境显示克隆/删除/批量选择）；Catalog 页出现各资源页签的 Add 按钮，且只对自己拥有的 catalog 行显示 Distribute / Set owner / Download / Delete 操作；模板/镜像/密钥创建/访问走同一 manager 节点代理。客户机列表/详情显示全部 VM 操作，自己名下的 start/shutdown/reset/force off/delete/set owner/export image/diagnostics/console/SSH 按状态启用，其他人的按钮可见但禁用。原来的「只读」侧栏徽章不再显示（其他页面仍保持只读），节点壳不变。
+- **验证**：Go 测试覆盖 manager guest 密码会话的环境创建/克隆/删除、catalog 代理创建/下载/删除、owner/visibility、catalog copy 校验、自己客户机的 action/delete/owner/export/diagnostics 与非 owner 拒绝、middleware allow-list；浏览器覆盖 guest 创建环境、创建模板、分发/设置 owner/删除自己的资源、自己客户机操作、他人操作禁用、任务页只读；live 权限套件覆盖 guest 密码会话的 deploy key 创建/公钥下载/设置 owner/删除、环境/目录授权校验、自己客户机电源操作/owner/诊断与 admin-owned 资源拒绝。节点 listener 的 guest 密码拒绝仍由 Go 测试覆盖。
 
 ## 4. LightStar 节点 API
 
@@ -362,7 +363,7 @@ token 在 legacy `/api/*` 上不再靠 owner 角色 `admin` 放行（§10.1 已�
 | 聚合读/typed 写 | `/api/v1/cluster/*` | 实例、网络、存储、模板、镜像、环境、任务、健康 | 集群权限或对应资源权限（见 §5.2） |
 | Manager 用户/token | `/api/user`、`/api/v1/token` | PolarStar 自己的用户与 token | 管理员会话；token 访问 `/api/user*` 还须 admin owner 角色 + `admin` scope；`/api/v1/token` 另外允许 guest 密码会话/guest token 自助管理自己的 token（§3.3.1）；`/api/me` 任意 token |
 | Manager 审计 | `/api/audit`、`/api/audit/meta`、`/api/audit/export` | 管理面自己的写操作审计（含归属到节点的转发写） | admin 会话或具备集群读取权限的管理员令牌（见 §5.7） |
-| 通用代理 | `/api/v1/nodes/{node}/proxy/api/...`、`.../proxy/ext/...` | 请求原样转给节点 | admin 会话或资源/cluster token（token 只能代理自己可见/有权限的资源项，集合 GET/HEAD 一律 403）；manager guest 密码会话仅限 catalog 资源路径与环境预检，且只操作自己的资源（§3.3.3）；私钥材料对非管理员一律 403（§5.5） |
+| 通用代理 | `/api/v1/nodes/{node}/proxy/api/...`、`.../proxy/ext/...` | 请求原样转给节点 | admin 会话或资源/cluster token（token 只能代理自己可见/有权限的资源项，集合 GET/HEAD 一律 403）；manager guest 密码会话仅限 catalog 资源、环境预检、自己客户机的实例路径（export/diagnostics/logs/diff/bundle 等）与归属自己的证据包条目，且只操作自己的资源（§3.3.3）；私钥材料对非管理员一律 403（§5.5） |
 | 代理 WS | `/api/v1/nodes/{node}/proxy/ext/ws/graphics`、`.../ws/proxy/{target}` | 跨节点 noVNC / WebSSH | 同控制台（见 §5.6） |
 
 ### 5.2 clusterAccessAllowed

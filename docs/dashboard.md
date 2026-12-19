@@ -1180,19 +1180,23 @@ does not own returns `instance_not_found`. It can open the **Access Tokens**
 page, manage its own **Codex Auth** tab, create/manage/delete its own
 environments, and create/manage/delete its own catalog resources (templates,
 images, deploy keys); its environment page shows **Create environment** and
-the catalog page shows Add buttons and actions only on rows it owns. It still
-cannot write nodes, networks, datastores or guests, use node proxies outside
-catalog/preflight, delete task history, or manage users and other accounts'
-resources. Because it can write owned resources, it no longer shows the
-**Read only** chip; other pages remain read-only. Node-listener guest password
+the catalog page shows Add buttons and actions only on rows it owns. It can
+also operate and delete its own guests (start/shutdown/reset/force off/delete),
+change their owner/visibility (owner stays itself), export an image from its
+own guest, and read its own diagnostics/evidence through the node proxy. Other
+owners' guests (even public ones) keep every VM action visible but disabled.
+It still cannot write nodes, networks, datastores or create guests, use node
+proxies for other resources, delete task history, or manage users and other
+accounts' resources. Because it can write owned resources, it no longer shows
+the **Read only** chip; other pages remain read-only. Node-listener guest password
 sessions remain read-only. It can read node information (list, detail and
 facts; names, status, labels, capacity and fact summaries) even for
 admin-private nodes so the environment wizard, catalog pickers and cluster
 views work; node writes and node service-token metadata stay denied. Networks,
 datastores and catalog rows stay owner/public filtered. In the guest list and
-detail, a guest password session sees every VM action button; actions it cannot
-perform are visible but disabled (console/SSH stay enabled only for guests it
-owns). The environment create wizard keeps the repository **Test access**
+detail, a guest password session sees every VM action button; actions for
+guests it owns are enabled when the state allows, while other guests' actions
+stay visible but disabled. The environment create wizard keeps the repository **Test access**
 buttons for administrators and guest password sessions, and read-only Codex
 Auth summaries show a disabled **Test backend** button. Administrator sessions and tokens with cluster-wide
 read access see all environments. **Audit** and **Users** require an

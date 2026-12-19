@@ -42,9 +42,9 @@ default all):
 | Area | Coverage |
 | --- | --- |
 | `admin` | administrator session and admin-scope token: user/token/audit access, node visibility, node proxy and service-token metadata |
-| `guest` | password guest session: readable cluster views, own token, Codex auth, environment and catalog self-service, read-only node list/detail/facts (service-token metadata hidden), denied other writes/admin APIs/non-catalog proxy, owner/public resource visibility filtering |
+| `guest` | password guest session: readable cluster views, own token, Codex auth, environment and catalog self-service, own-guest VM operations (power action, owner/visibility, diagnostics proxy, denial on others), read-only node list/detail/facts (service-token metadata hidden), denied other writes/admin APIs/foreign proxy, owner/public resource visibility filtering |
 | `groups` | token permission groups: `owner-admin`, `env-automation`, `cluster-read` expansion, plus `cluster-write` expansion for the admin-owned token; default scopes; rejection of node-only groups/scopes and of guest-owned `cluster-write`/`cluster:rw`/`admin` on both token-creation endpoints; each group's effective endpoint and proxy gates |
-| `owner` | owner/public rules for secrets, templates and a disposable guest; owner transfer and self-assignment restrictions; public read-only writes; read-only network/datastore ownership checks; proxy `?name=` collection checks |
+| `owner` | owner/public rules for secrets, templates and a disposable guest; owner transfer and self-assignment restrictions; public read-only writes; password guest owner power action, visibility self-service and diagnostics; read-only network/datastore ownership checks; proxy `?name=` collection checks |
 
 It creates uniquely prefixed temporary manager users/tokens and, on the target
 node, a deploy key, a template and one tiny guest, then removes them (and
@@ -80,12 +80,16 @@ manages only its own record (the node listener guest-password denial is covered
 by the Go tests); admin's own auth is unchanged after guest/cross-account
 attempts. Manager guest owner self-service (2026-12-19) is covered in the guest
 area for deploy-key create/public-key download/self owner-visibility/delete,
-environment create and catalog-copy authorization validation, read-only node
-placement metadata, and denial of another owner's secret/private key (node detail/facts are readable; node service-token metadata is not); Go tests
-cover guest environment create/clone/delete, template/image/secret create/delete,
+environment create and catalog-copy authorization validation, own-guest power
+action, owner/visibility and diagnostics, read-only node placement metadata,
+and denial of another owner's secret/private key or guest operations (node
+detail/facts are readable; node service-token metadata is not); Go tests cover
+guest environment create/clone/delete, template/image/secret create/delete,
 image data/public-key download, owner/visibility, actual catalog-copy ownership,
-private-key proxy denial and middleware allow-lists; `dashboard-polarstar.mjs`
-covers the guest environment/template create and owner-scoped catalog UI. The node listener keeps guest password sessions out
+own-guest action/delete/owner/export/diagnostics, private-key proxy denial and
+middleware allow-lists; `dashboard-polarstar.mjs` covers the guest
+environment/template create, owner-scoped catalog UI, own-guest enabled actions
+and disabled foreign actions. The node listener keeps guest password sessions out
 of these manager surfaces. Backend
 probe calls, unknown-account 422 responses and legacy-catalog migration are
 covered by the Go tests and independent live verification (the suite has no
@@ -343,6 +347,7 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-polarstar
 | Guests | Power on/shutdown/reset only target rows in the matching state; force off and delete ask first; the batch sends one action per selected guest and shows the result summary |
 | Guest create and owner | The create dialog lists only ready nodes, reloads that node's template list and its CPU/memory defaults, and posts the definition with the owner and memory converted to KiB; the owner dialog offers the manager accounts and PUTs the cluster owner |
 | Guest detail | The detail page renders the usage meters, disks, interfaces and snapshots from the manager federation; the lifecycle buttons follow the state, and a running guest with graphics opens the shared Console (proxied WebSocket path) and SSH (node-computed target) pages |
+| Guest owner VM operations | A guest password session sees all VM actions on every guest; for its own guest lifecycle/owner/export/diagnostics are enabled (state still gates start/delete) and a shutdown POST is sent, while another account's guest stays fully disabled; the guest list enables only its own row's actions |
 | Networks and datastores | Start/stop follow the state; delete asks first and is forwarded per owning node; the datastore batch lists every selected pool |
 | Network detail | The create dialog posts a NAT definition (address, prefix, DHCP range) or a bridge definition (bridge only); the row menu and the detail page send start/stop/delete to the owning node, and the detail page renders the configuration, ports, DHCP leases and traffic counters |
 | Volumes | The datastore detail volume tab has its own select-all and batch bar; delete asks first, forwards one request per volume with the owning node, and a referenced volume fails without blocking the rest |

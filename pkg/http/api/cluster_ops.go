@@ -391,7 +391,7 @@ func localCreateInstance(conf *schema.Instance, owner string) (schema.Instance, 
 // confirm the guest exists, never written, so the action works with every node
 // version. An empty owner clears the assignment.
 func (Cluster) SetInstanceOwner(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizeCluster(w, r, service.ScopeGuestRW); !ok {
+	if _, ok := authorizeClusterOwnerWrite(w, r, service.ScopeGuestRW); !ok {
 		return
 	}
 	id, _ := GetArg(r, "id")

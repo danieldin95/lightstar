@@ -176,6 +176,16 @@ func proxyOwnerGuard(w http.ResponseWriter, r *http.Request, node string, target
 		ErrorJson(w, http.StatusForbidden, "forbidden", "node proxy requires an API token or administrator session")
 		return ref, schema.User{}, false
 	}
+	if guest && strings.HasPrefix(target, "/api/v1/bundle/") {
+		// Evidence-bundle IDs are node-local; only the owner of the bundle's
+		// instance may read/delete it through this proxy. The collection
+		// /api/v1/bundle stays unavailable.
+		if !guestBundleOwnerAllowed(node, target, user.Name) {
+			ErrorJson(w, http.StatusNotFound, "not_found", "bundle not found")
+			return ref, schema.User{}, false
+		}
+		return ref, user, true
+	}
 	if ref.kind == "" {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "resource ownership is required")
 		return ref, schema.User{}, false
@@ -183,9 +193,17 @@ func proxyOwnerGuard(w http.ResponseWriter, r *http.Request, node string, target
 	if guest {
 		switch ref.kind {
 		case clusterResourceTemplate, clusterResourceImage, clusterResourceSecret:
+		case clusterResourceInstance:
+			// Own VM material only (export image, diagnostics, logs, ...).
+			// Public visibility does not grant another guest's private
+			// diagnostics or console data.
+			if clusterResourceOwner(clusterResourceInstance, node, ref.id, "") != user.Name {
+				ErrorJson(w, http.StatusNotFound, "instance_not_found", "instance not found")
+				return ref, schema.User{}, false
+			}
 		default:
 			ErrorJson(w, http.StatusForbidden, "forbidden",
-				"guest sessions may only manage their own catalog resources")
+				"guest sessions may only manage their own catalog resources and guests")
 			return ref, schema.User{}, false
 		}
 	}
@@ -280,10 +298,39 @@ func isGuestCatalogProxyURL(path string) bool {
 		return true
 	case strings.HasPrefix(target, "/api/v1/node/images/"):
 		return true
+	case strings.HasPrefix(target, "/api/v1/instance/"):
+		return true
+	case strings.HasPrefix(target, "/api/v1/bundle/"):
+		return true
 	case strings.TrimSuffix(target, "/") == "/api/v1/environment/preflight":
 		return true
 	}
 	return false
+}
+
+// guestBundleOwnerAllowed checks an evidence bundle's instance ownership before
+// a guest password session may read or delete it through the proxy. Bundle IDs
+// are random and node-local; ownership is resolved through the bundle's
+// instance UUID and the manager ownership ledger.
+func guestBundleOwnerAllowed(node, target, user string) bool {
+	parts := strings.Split(strings.Trim(target, "/"), "/")
+	if len(parts) < 4 || parts[0] != "api" || parts[1] != "v1" || parts[2] != "bundle" || parts[3] == "" {
+		return false
+	}
+	clusterNode, ok := service.SERVICE.Cluster.Get(node)
+	if !ok {
+		return false
+	}
+	bundle := struct {
+		InstanceUUID string `json:"instanceUUID"`
+	}{}
+	if err := nodeGetJSON(clusterNode, "/api/v1/bundle/"+url.PathEscape(parts[3]), &bundle); err != nil {
+		return false
+	}
+	if bundle.InstanceUUID == "" {
+		return false
+	}
+	return clusterResourceOwner(clusterResourceInstance, node, bundle.InstanceUUID, "") == user
 }
 
 // isEnvironmentPreflight recognizes the manager proxy path used by the create

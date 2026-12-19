@@ -1433,6 +1433,32 @@ class Suite:
                 probe = self.request("GET", detail)
                 if probe.status == 404:
                     self.created["guest_deleted"] = True
+                if uuid and not self.created.get("guest_deleted"):
+                    # A password guest owner operates its own VM: power action,
+                    # visibility/owner self-service and no transfer to another
+                    # account. Another guest keeps the same public row read-only.
+                    state_probe = self.request("GET", detail)
+                    state = str((state_probe.json or {}).get("state") or "").lower() if state_probe.status == 200 else ""
+                    action = "shutdown" if state in ("running", "paused") else (
+                        "start" if state in ("shutoff", "crashed") else "")
+                    if action:
+                        self.check(O, "password guest bob powers its own guest", "POST",
+                                   "/api/v1/cluster/instances/%s/action" % uuid, "bob_sess", 200,
+                                   body={"node": self.node, "action": action})
+                    self.check(O, "password guest carol cannot power bob's public guest", "POST",
+                               "/api/v1/cluster/instances/%s/action" % uuid, "carol_sess", 404,
+                               body={"node": self.node, "action": "shutdown"})
+                    self.check(O, "password guest bob keeps its own guest public", "PUT",
+                               "/api/v1/cluster/instances/%s/owner?node=%s" % (uuid, self.node), "bob_sess", 200,
+                               body={"owner": u_bob, "public": True})
+                    self.check(O, "password guest bob cannot assign its guest to carol", "PUT",
+                               "/api/v1/cluster/instances/%s/owner?node=%s" % (uuid, self.node), "bob_sess", 404,
+                               body={"owner": u_carol, "public": False})
+                    self.check(O, "password guest bob restores its guest private", "PUT",
+                               "/api/v1/cluster/instances/%s/owner?node=%s" % (uuid, self.node), "bob_sess", 200,
+                               body={"owner": u_bob, "public": False})
+                    self.check(O, "password guest bob reads its own guest diagnostics", "GET",
+                               proxy + "/api/v1/instance/%s/diagnostics" % uuid, "bob_sess", 200)
 
         # ---- read-only ownership checks for shared resources ------------
         networks = self.admin_list("networks")

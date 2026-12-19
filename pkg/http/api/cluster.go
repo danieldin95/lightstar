@@ -2070,7 +2070,7 @@ func writeInstanceLookupError(w http.ResponseWriter, err error) {
 
 // InstanceAction runs a power action on the guest's owning node.
 func (Cluster) InstanceAction(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW, service.ScopeGuestRW)
+	user, ok := authorizeClusterOwnerWrite(w, r, service.ScopeEnvRW, service.ScopeGuestRW)
 	if !ok {
 		return
 	}
@@ -2124,7 +2124,7 @@ func (Cluster) InstanceAction(w http.ResponseWriter, r *http.Request) {
 
 // DeleteInstance removes an inactive guest from its owning node.
 func (Cluster) DeleteInstance(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW, service.ScopeGuestRW)
+	user, ok := authorizeClusterOwnerWrite(w, r, service.ScopeEnvRW, service.ScopeGuestRW)
 	if !ok {
 		return
 	}

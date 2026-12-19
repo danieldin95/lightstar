@@ -1140,7 +1140,13 @@ export class Guests extends PolarStarPage {
             const state = item.state ? String(item.state).toLowerCase() : "unknown";
             const owner = item.owner ? String(item.owner) : "";
             const title = item.title ? String(item.title) : "";
+            const me = String($("hyper").attr("user") || "").trim();
+            // A guest password session may operate its own guests; other guests
+            // stay visible with disabled actions. Guest tokens keep scope rules.
+            const canOperate = this.writer ||
+                (Permission.isManagerGuestSession() && me !== "" && owner === me);
             return {
+                canOperate,
                 node,
                 local: node === "localhost",
                 uuid: item.uuid ? String(item.uuid) : "",
@@ -1206,28 +1212,28 @@ export class Guests extends PolarStarPage {
                         </button>
                         <div class="table-row-menu" hidden>
                             <button type="button" class="dropdown-item" data-action="start"
-                                    {{if !v.canStart}}disabled{{/if}} ${this.writer ? "" : "disabled"}>
+                                    {{if !v.canStart}}disabled{{/if}} {{if !v.canOperate}}disabled{{/if}}>
                                 <i class="bi bi-play-fill" aria-hidden="true"></i>{{'power on' | i}}
                             </button>
                             <button type="button" class="dropdown-item" data-action="shutdown"
-                                    {{if !v.canShutdown}}disabled{{/if}} ${this.writer ? "" : "disabled"}>
+                                    {{if !v.canShutdown}}disabled{{/if}} {{if !v.canOperate}}disabled{{/if}}>
                                 <i class="bi bi-stop-fill" aria-hidden="true"></i>{{'shutdown guest' | i}}
                             </button>
                             <button type="button" class="dropdown-item" data-action="reset"
-                                    {{if !v.canReset}}disabled{{/if}} ${this.writer ? "" : "disabled"}>
+                                    {{if !v.canReset}}disabled{{/if}} {{if !v.canOperate}}disabled{{/if}}>
                                 <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'reset' | i}}
                             </button>
                             <button type="button" class="dropdown-item" data-action="owner"
-                                    ${this.writer ? "" : "disabled"}>
+                                    {{if !v.canOperate}}disabled{{/if}}>
                                 <i class="bi bi-person-badge" aria-hidden="true"></i>{{'set owner' | i}}
                             </button>
                             <div class="dropdown-divider"></div>
                             <button type="button" class="dropdown-item text-danger" data-action="destroy"
-                                    {{if !v.canDestroy}}disabled{{/if}} ${this.writer ? "" : "disabled"}>
+                                    {{if !v.canDestroy}}disabled{{/if}} {{if !v.canOperate}}disabled{{/if}}>
                                 <i class="bi bi-x-octagon" aria-hidden="true"></i>{{'force off' | i}}
                             </button>
                             <button type="button" class="dropdown-item text-danger" data-action="delete"
-                                    {{if !v.canDelete}}disabled{{/if}} ${this.writer ? "" : "disabled"}>
+                                    {{if !v.canDelete}}disabled{{/if}} {{if !v.canOperate}}disabled{{/if}}>
                                 <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
                             </button>
                         </div>

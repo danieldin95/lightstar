@@ -340,3 +340,98 @@ func TestManagerGuestPasswordCatalogCopyOwnSecret(t *testing.T) {
 		t.Fatal("guest copied an admin-owned secret")
 	}
 }
+
+func TestManagerGuestPasswordOwnGuestOperations(t *testing.T) {
+	v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	clusterOwnersFixture(t)
+	own := schema.Instance{UUID: "uuid-own", Name: "own-vm", Owner: "bob", State: "shutoff"}
+	admin := schema.Instance{UUID: "uuid-admin", Name: "admin-vm", Owner: "admin", State: "shutoff"}
+	node, _ := fakeFederationNode(t, map[string]http.HandlerFunc{
+		"GET /api/v1/node/instances/uuid-own":           jsonReply(own),
+		"GET /api/v1/node/instances/uuid-admin":         jsonReply(admin),
+		"POST /api/v1/node/instances/uuid-own/action":   jsonReply(map[string]string{"message": "success"}),
+		"POST /api/v1/node/instances/uuid-admin/action": jsonReply(map[string]string{"message": "success"}),
+		"DELETE /api/v1/node/instances/uuid-own":        statusReply(http.StatusOK, ""),
+		"POST /api/v1/instance/uuid-own/export":         jsonReply(map[string]string{"name": "exported-img"}),
+		"GET /api/v1/instance/uuid-own/diagnostics":     jsonReply(map[string]string{"verdict": "ok"}),
+		"GET /api/v1/bundle/b-own":                      jsonReply(map[string]string{"instanceUUID": "uuid-own"}),
+		"GET /api/v1/bundle/b-admin":                    jsonReply(map[string]string{"instanceUUID": "uuid-admin"}),
+	})
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-a", URL: node.URL, Token: "node-secret",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	setClusterResourceOwner(clusterResourceInstance, "node-a", "uuid-own", "own-vm", "bob", "bob")
+	setClusterResourceOwner(clusterResourceInstance, "node-a", "uuid-admin", "admin-vm", "admin", "admin")
+	router := federationRouter()
+	call := func(user, method, target, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := basicRequest(method, "http://lightstar"+target, user, "bob-secret", body)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		return serveAPI(router, req)
+	}
+
+	// A guest password owner can operate/delete its own VM and manage its
+	// visibility; it cannot act on another account's guest.
+	if w := call("bob", "POST", "/api/v1/cluster/instances/uuid-own/action",
+		`{"node":"node-a","action":"shutdown"}`); w.Code != http.StatusOK {
+		t.Fatalf("guest own action = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "POST", "/api/v1/cluster/instances/uuid-admin/action",
+		`{"node":"node-a","action":"shutdown"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("guest admin action = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "PUT", "/api/v1/cluster/instances/uuid-own/owner?node=node-a",
+		`{"owner":"bob","public":true}`); w.Code != http.StatusOK {
+		t.Fatalf("guest own visibility = %d %s", w.Code, w.Body.String())
+	}
+	if !clusterResourcePublic(clusterResourceInstance, "node-a", "uuid-own", false) {
+		t.Fatal("guest VM visibility change was not stored")
+	}
+	if w := call("bob", "PUT", "/api/v1/cluster/instances/uuid-own/owner?node=node-a",
+		`{"owner":"admin","public":false}`); w.Code != http.StatusNotFound {
+		t.Fatalf("guest assigns own VM to admin = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "DELETE", "/api/v1/cluster/instances/uuid-admin?node=node-a", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("guest deletes admin VM = %d %s", w.Code, w.Body.String())
+	}
+	// The node proxy also allows own-VM diagnostics and image export, while
+	// another owner's guest stays hidden.
+	if w := call("bob", "GET",
+		"/api/v1/nodes/node-a/proxy/api/v1/instance/uuid-own/diagnostics", ""); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `"verdict":"ok"`) {
+		t.Fatalf("guest own diagnostics = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "GET",
+		"/api/v1/nodes/node-a/proxy/api/v1/instance/uuid-admin/diagnostics", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("guest admin diagnostics = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "POST",
+		"/api/v1/nodes/node-a/proxy/api/v1/instance/uuid-own/export",
+		`{"name":"exported-img","datastore":"ds"}`); w.Code != http.StatusOK {
+		t.Fatalf("guest own export = %d %s", w.Code, w.Body.String())
+	}
+	if owner := clusterResourceOwner(clusterResourceImage, "node-a", "exported-img", ""); owner != "bob" {
+		t.Fatalf("guest exported image owner = %q, want bob", owner)
+	}
+	// Evidence bundles are readable only when their instance belongs to the
+	// guest; the all-bundles collection is never exposed to guest sessions.
+	if w := call("bob", "GET",
+		"/api/v1/nodes/node-a/proxy/api/v1/bundle/b-own", ""); w.Code != http.StatusOK {
+		t.Fatalf("guest own bundle = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "GET",
+		"/api/v1/nodes/node-a/proxy/api/v1/bundle/b-admin", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("guest admin bundle = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "GET",
+		"/api/v1/nodes/node-a/proxy/api/v1/bundle", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("guest bundle collection = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "DELETE", "/api/v1/cluster/instances/uuid-own?node=node-a", ""); w.Code != http.StatusOK {
+		t.Fatalf("guest deletes own VM = %d %s", w.Code, w.Body.String())
+	}
+}

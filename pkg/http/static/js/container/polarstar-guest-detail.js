@@ -206,6 +206,11 @@ export class GuestDetail extends PolarStarPage {
             .map(([key, value]) => `${key}=${value}`).join(", ") : "";
         const disks = Array.isArray(inst.disks) ? inst.disks : [];
         const interfaces = Array.isArray(inst.interfaces) ? inst.interfaces : [];
+        const me = String($("hyper").attr("user") || "").trim();
+        const guestOwner = !Permission.isToken() && !Role.isAdmin() && me !== "" && String(inst.owner || "") === me;
+        // A guest password owner may operate its own VM (lifecycle, delete,
+        // owner/visibility, export and diagnostics); guest tokens keep scopes.
+        const guestOperator = Permission.isManagerGuestSession() && guestOwner;
         const view = Object.assign({}, inst, {
             node: inst.node || this.node,
             name,
@@ -231,20 +236,18 @@ export class GuestDetail extends PolarStarPage {
             canDelete: state === "shutoff",
             canConsole: state === "running" && Array.isArray(inst.graphics) && inst.graphics.length > 0,
         });
-        // Environment tokens can operate the verified member. Only cluster
-        // writers can change its assignment or export an image.
-        const me = String($("hyper").attr("user") || "").trim();
-        const guestOwner = !Permission.isToken() && !Role.isAdmin() && me !== "" && String(inst.owner || "") === me;
-        view.canOperate = this.writer || this.environmentOnly;
-        view.clusterWriter = this.writer;
+        // Environment tokens can operate the verified member. A guest password
+        // owner can change its assignment/visibility, export an image and read
+        // diagnostics; other guest owners keep only console/SSH.
+        view.canOperate = this.writer || this.environmentOnly || guestOperator;
+        view.clusterWriter = this.writer || guestOperator;
         view.showConsole = this.writer || (guestOwner && view.canConsole);
         view.showSSH = this.writer || guestOwner || this.environmentOnly;
-        // The node proxy accepts an administrator session or a cluster token;
-        // a password guest owner cannot read node-local diagnostics yet.
-        view.showDiagnostics = this.writer || Permission.has("cluster:r");
+        view.showDiagnostics = this.writer || Permission.has("cluster:r") || guestOperator;
         // A manager guest password session sees every VM action; actions it
         // cannot perform stay visibly disabled instead of disappearing.
         view.showAllActions = Permission.isManagerGuestSession();
+        this.guestOwner = guestOwner;
         this.title(name);
         $(this.id("#guest-title")).text(name);
         $(this.id("#guest-subtitle")).text(view.titleText === "—" ? this.node : view.titleText);
@@ -958,7 +961,8 @@ export class GuestDetail extends PolarStarPage {
         if (this.environmentOnly && !["start", "shutdown", "reset", "destroy", "delete", "ssh"].includes(action)) {
             return;
         }
-        if (!this.writer && !this.environmentOnly && !["console", "ssh", "diagnostics"].includes(action)) {
+        if (!this.writer && !this.environmentOnly && !this.guestOwner &&
+            !["console", "ssh", "diagnostics"].includes(action)) {
             return;
         }
         const name = this.instance && this.instance.name ? String(this.instance.name) : this.uuid;
