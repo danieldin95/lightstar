@@ -653,8 +653,8 @@ separate from node accounts — or with a manager access token through the same
 password / access-token switch. A `cluster:r` token opens the read-only shell.
 Administrator sessions and `cluster:rw` tokens can manage the cluster.
 An `env-automation` token opens **Environments** and can also browse **Catalog**.
-In an environment owned by your account, use the log icon to follow a member's
-bootstrap output. Open the member to inspect usage, snapshots and the SSH
+In an environment owned by your account, use the log icon to follow an instance's
+bootstrap output. Open the instance to inspect usage, snapshots and the SSH
 command, control power or delete a stopped guest. The cluster guest list and
 WebSSH remain unavailable to this token.
 The manager rejects node-specific tokens.
@@ -738,10 +738,10 @@ capacity). The dialog uses the detail-dialog frame (a state badge and a
 **Refresh** / **Close** footer). Because node details are entirely label/value
 pairs, the definition block is centered in the modal with labels right-aligned
 and values left-aligned; catalog resource/task details use the same centered
-`detail-kv-only` treatment for their label/value facts (their member tables,
+`detail-kv-only` treatment for their label/value facts (their instance tables,
 action bars and lists keep their normal full-width layout). **Environment
 details** instead organizes its label/value facts as overview-style `.res-facts`
-rows, full width and aligned with the **Members** table below. The node, catalog
+rows, full width and aligned with the **Instances** table below. The node, catalog
 and environment detail dialogs keep the same fixed width at the `modal-lg` cap
 (800px, shrinking to 94vw on narrow viewports), and the node/catalog label/value
 blocks have a fixed `min(720px, 100%)` width, so switching nodes, resource types
@@ -881,7 +881,7 @@ requires an existing bridge; the bridge field suggests bridges already seen on
 the selected node. A NAT network may also leave the bridge empty so the node
 creates one. The **VXLAN** mode creates a manager-owned cross-node network:
 VXLAN networks have no DHCP (the dialog shows a disabled no-DHCP declaration and
-submits `dhcp: false`; members use static IPAM). Select the participating nodes, enter the IPv4 subnet (default
+submits `dhcp: false`; instances use static IPAM). Select the participating nodes, enter the IPv4 subnet (default
 `10.77.0.0/24`), MTU (default 1450) and optional VNI (0 lets the manager
 allocate one). Selected nodes automatically become each other's remotes: the
 manager uses the node `vxlan-under` label when present, otherwise the
@@ -925,7 +925,7 @@ The Environments page aggregates project environments — a guest template plus 
 git project — across nodes: **Node**, **Name**, **State** (with the cluster
 task ID underneath while the environment is being created), **Owner**,
 **Template**, **Project** (URL and ref; only http(s) URLs become links),
-**Instance** (every member instance links to its guest, separated by commas)
+**Instance** (every instance links to its guest, separated by commas)
 and **Created at**. Click an environment name to open its details in a dialog.
 Node-local environment details are read-only.
 
@@ -936,29 +936,29 @@ environment copy), project URL, git ref, guest path, deploy key name,
 post-create commands and SSH public keys. The manager queues a cluster task and
 returns its ID, so creation continues in the background; the list shows the
 task ID under the state, and the detail dialog shows the task's state, stage,
-progress and error. **Add member** creates additional VMs in the same
-environment: every extra row supplies a member name, node, template and clone
+progress and error. **Add instance** creates additional VMs in the same
+environment: every extra row supplies an instance name, node, template and clone
 mode in one full-width, wrapping row (the name input stays wide enough to read
 and type, and the selects and remove button share the row or wrap on narrow
-screens), while the first member uses the template and clone mode above the
+screens), while the first instance uses the template and clone mode above the
 list.
-All members share the project, deploy key, automation repository, post-create
+All instances share the project, deploy key, automation repository, post-create
 commands and SSH keys. The manager creates one single-VM node environment per
-member (named `<environment>-<member>`), creates them sequentially in one `ct-`
-task, cleans up already-created members when a later member fails, and deletes
-all member environments together. The request without extra members keeps the
+instance (named `<environment>-<instance name>`), creates them sequentially in one `ct-`
+task, cleans up already-created instances when a later instance fails, and deletes
+all instance environments together. The request without extra instances keeps the
 original flat single-VM shape.
 
 A VXLAN network is not configured in the environment wizard. Create it once in
 **Networks → Create network** (VXLAN mode) and select it as a network interface
-when adding a template in **Catalog**. When an environment member uses that
+when adding a template in **Catalog**. When an environment instance uses that
 template, PolarStar resolves the selected VXLAN network, allocates a static
-private IP for the member and passes the attachment to the node; the node
+private IP for the instance and passes the attachment to the node; the node
 attaches the overlay NIC (reusing the template's VXLAN interface when present)
-and writes cloud-init network-config. Members can then choose their own node;
-without a template-selected VXLAN network all members must share one node. The
+and writes cloud-init network-config. Instances can then choose their own node;
+without a template-selected VXLAN network all instances must share one node. The
 detail dialog shows the network name, VNI, subnet and MTU and lists each
-member's private IP. Deleting an environment releases its member IPs but keeps
+instance's private IP. Deleting an environment releases its instance IPs but keeps
 the shared VXLAN network; deleting a network reclaims the node segments.
 
 Users with environment write access get a selection column, a per-page select-all and a batch bar
@@ -969,7 +969,7 @@ skipped / failed counts and clearing the selection afterwards. A read-only
 session sees the same rows without selection or batch controls. Managed
 environments also offer **Clone environment** in the detail dialog and on the
 detail page: it opens the create wizard pre-filled from the source with every
-field editable (name, node, template, members, project URL/ref/path, deploy
+field editable (name, node, template, instances, project URL/ref/path, deploy
 keys, automation repository, post-create commands and SSH keys), then submits
 the edited definition as a new manager `ct-` task. The source-copy API
 (`POST /api/v1/cluster/environments/{name}/clone`) remains available for
@@ -977,16 +977,16 @@ name-only clones.
 
 The detail dialog shows the state and owner, the cluster task, template and
 clone mode, the project definition, the shared network (name, VNI, subnet and
-MTU) and a **Members** table for managed environments. Member instances (guest
+MTU) and an **Instances** table for managed environments. Instance rows (guest
 links and bootstrap-log buttons) live in that table only; managed dialogs omit
 the duplicate **Instance** fact row. The list row and the deep-linked detail
-page also list every member instance: managed pages show them in the **Members**
+page also list every instance: managed pages show them in the **Instances**
 table and omit the duplicate **Instance** metric tile, while node-local
 environments keep their single instance field/metric.
-**Refresh** reloads the definition, task state and members in place (for a
+**Refresh** reloads the definition, task state and instances in place (for a
 node-local environment it reloads the aggregated list entry) without closing
 the dialog. Users can select **Delete** for a managed environment
-they can write and confirm removal of the record and its member
+they can write and confirm removal of the record and its instance
 guests. If the creation task is still running, PolarStar explains why deletion
 is blocked. Direct links to `#/environments/<name>` still open the detail page.
 

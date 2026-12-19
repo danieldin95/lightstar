@@ -2180,6 +2180,9 @@ try {
         getComputedStyle(document.querySelector('#environment-detail-body .res-facts')).flexDirection === 'column' &&
         $('#environment-detail-body .res-fact').length >= 12 &&
         $('#environment-detail-body').text().includes('/srv/app') &&
+        $('#environment-detail-body h3').first().text() === 'Instances' &&
+        $('#environment-detail-body table thead th').map((i, el) => $(el).text()).get().join('|') ===
+            'Name|Node|Template|Clone mode|State|Instance|Error' &&
         $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
         $('#environment-detail-body table a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
         $('#environment-detail-body table [data-member-log="env-1"]').length === 1 &&
@@ -2380,14 +2383,21 @@ try {
         $('#create-env-node').val('node-a').trigger('change')`);
     await waitFor("$('#create-env-template option').length === 2 && " +
         "$('#create-env-template').val() === 'ubuntu-24.04'");
+    await check("environment create uses instance wording for additional rows", `
+        $('#create-env-instances-label').text() === 'Instances' &&
+        $('#create-env-add-member').text().trim().includes('Add instance') &&
+        $('#create-env-instances-hint').text().includes('Additional instances') &&
+        $('#create-env-instances-hint').text().includes('first instance')`);
     await click("#create-env-add-member");
     await evaluate("$('#create-env-members [data-env-member-row] input[name=memberName]').val('vm2')");
-    await check("the create dialog adds a member row with node templates", `
+    await check("the create dialog adds an instance row with node templates", `
         $('#create-env-members [data-env-member-row]').length === 1 &&
+        $('#create-env-members input[name=memberName]').attr('aria-label') === 'Instance name' &&
+        $('#create-env-members [data-remove-member]').attr('title') === 'Remove instance' &&
         $('#create-env-members select[name=memberTemplate]').val() === 'ubuntu-24.04' &&
         $('#create-env-members select[name=memberTemplate] option').map((i, el) => el.value).get().join(',') ===
             'ubuntu-24.04,ubuntu-24.10'`);
-    await check("member rows keep the name input and selects readable on one line", `
+    await check("instance rows keep the name input and selects readable on one line", `
         (() => {
             const host = document.querySelector('#create-env-members');
             const row = host.querySelector('[data-env-member-row]');

@@ -206,20 +206,20 @@ func prepareClusterEnvironment(req schema.ClusterEnvironmentCreate, user schema.
 		member.Name = strings.TrimSpace(member.Name)
 		if member.Name == "" {
 			return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "invalid_member",
-				fmt.Errorf("member %d requires a name", index)
+				fmt.Errorf("instance %d requires a name", index)
 		}
 		if !service.ValidCatalogName(member.Name) {
 			return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "invalid_member",
-				fmt.Errorf("member %q is not a valid name", member.Name)
+				fmt.Errorf("instance %q is not a valid name", member.Name)
 		}
 		if seen[member.Name] {
 			return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "invalid_member",
-				fmt.Errorf("duplicate member %q", member.Name)
+				fmt.Errorf("duplicate instance %q", member.Name)
 		}
 		seen[member.Name] = true
 		if !service.ValidCatalogName(clusterMemberEnvironmentName(req.Name, member.Name)) {
 			return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "invalid_member",
-				fmt.Errorf("member %q produces an invalid environment name", member.Name)
+				fmt.Errorf("instance %q produces an invalid environment name", member.Name)
 		}
 		member.Node = strings.TrimSpace(member.Node)
 		member.IP = ""
@@ -243,7 +243,7 @@ func prepareClusterEnvironment(req schema.ClusterEnvironmentCreate, user schema.
 		}
 		if memberTemplate == "" && memberImage == "" {
 			return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "invalid_template",
-				fmt.Errorf("member %q requires a template or image", member.Name)
+				fmt.Errorf("instance %q requires a template or image", member.Name)
 		}
 		if memberTemplate != "" {
 			memberImage = ""
@@ -335,7 +335,7 @@ func prepareClusterEnvironment(req schema.ClusterEnvironmentCreate, user schema.
 		for _, member := range members[1:] {
 			if member.Node != members[0].Node {
 				return schema.ClusterEnvironmentRecord{}, http.StatusUnprocessableEntity, "unsupported_topology",
-					fmt.Errorf("all members must share one node unless their template selects a shared VXLAN network")
+					fmt.Errorf("all instances must share one node unless their template selects a shared VXLAN network")
 			}
 		}
 	}
@@ -683,7 +683,7 @@ func (Cluster) ClusterEnvironment(w http.ResponseWriter, r *http.Request) {
 // the shared removal onto stable error codes.
 var (
 	errEnvironmentBusy        = errors.New("environment operation is still running")
-	errEnvironmentNodeMissing = errors.New("member node is not registered; re-register it or clean the guest manually")
+	errEnvironmentNodeMissing = errors.New("instance node is not registered; re-register it or clean the guest manually")
 )
 
 var clusterEnvironmentDeletes sync.Map
@@ -736,7 +736,7 @@ func reclaimEnvironmentResources(record schema.ClusterEnvironmentRecord) error {
 		}
 		if assigned := clusterOwnerFor(member.Node, member.Instance); assigned != "" && assigned != normalizeResourceOwner(record.Owner) {
 			if overlay {
-				return errors.New("member ownership has changed")
+				return errors.New("instance ownership has changed")
 			}
 			continue
 		}

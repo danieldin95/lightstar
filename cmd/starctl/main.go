@@ -229,20 +229,21 @@ Commands:
   cluster environments [--node <name>] [--limit N] [--offset N]
                                  aggregated automation environments across nodes
   cluster environment create --name <n> --template <t> --project-url <url>
-        [--member <name[@node]> ...] [--vxlan <IPv4-CIDR>]
+        [--instance <name[@node]> ...] [--vxlan <IPv4-CIDR>]
         [--node <name>] [--image <img>] [--clone linked|full]
         [--project-ref <ref>] [--project-path <path>]
         [--post-create <cmd>] [--secret <deploy-key>]
         [--ssh-key <path|key>] [--cpu N] [--mem MiB]
                                  create a manager-owned environment and print
                                  the cluster task id (ct-...); when --node is
-                                 omitted the manager places a ready node
+                                 omitted the manager places a ready node;
+                                 --member is a deprecated alias for --instance
   cluster environment list [--node <name>] [--limit N] [--offset N]
                                  manager environments with state and task
   cluster environment show <name>
-                                 one environment, its members and task state
+                                 one environment, its instances and task state
   cluster environment delete <name>
-                                 remove an environment and its member guest
+                                 remove an environment and its instance guest
   cluster environment clone <source> --name <new-name>
                                  clone an environment definition as a new task
   cluster health                 cluster-wide node health summary

@@ -608,7 +608,7 @@ func (c *commands) clusterEnvironmentCreate(args []string) int {
 	node := fs.String("node", "", "target node (default: manager placement)")
 	vxlan := fs.String("vxlan", "", "shared VXLAN subnet (IPv4 CIDR)")
 	var members []map[string]string
-	fs.Func("member", "member name[@node] (repeatable, replaces the implicit member)", func(value string) error {
+	addInstance := func(value string) error {
 		name, node, explicit := strings.Cut(strings.TrimSpace(value), "@")
 		if name == "" || (explicit && (node == "" || strings.Contains(node, "@"))) {
 			return fmt.Errorf("expected name[@node]")
@@ -619,7 +619,11 @@ func (c *commands) clusterEnvironmentCreate(args []string) int {
 		}
 		members = append(members, m)
 		return nil
-	})
+	}
+	fs.Func("instance", "instance name[@node] (repeatable, replaces the implicit instance)", addInstance)
+	// Retained as a compatibility alias for scripts written before the
+	// environment terminology switched from member to instance.
+	fs.Func("member", "deprecated alias for --instance", addInstance)
 	templateName := fs.String("template", "", "guest template")
 	image := fs.String("image", "", "library image (legacy alternative to --template)")
 	clone := fs.String("clone", "", "clone mode: linked or full")
@@ -962,7 +966,7 @@ func (c *commands) renderClusterEnvironment(item clusterEnvironmentItem) {
 	}
 	fmt.Println()
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "MEMBER\tNODE\tTEMPLATE\tSTATE\tINSTANCE\tPRIVATE-IP")
+	fmt.Fprintln(w, "INSTANCE\tNODE\tTEMPLATE\tSTATE\tGUEST\tPRIVATE-IP")
 	for _, member := range item.Members {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
 			dash(member.Name), dash(member.Node),

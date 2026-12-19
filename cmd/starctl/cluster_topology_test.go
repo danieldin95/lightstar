@@ -20,7 +20,7 @@ func TestClusterEnvironmentVXLAN(t *testing.T) {
 		_, _ = w.Write([]byte(`{"taskId":"ct-test","state":"pending"}`))
 	}))
 	defer srv.Close()
-	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "cluster", "environment", "create", "--name", "mesh", "--template", "linux", "--project-url", "https://example.org/demo.git", "--member", "client@a", "--member", "server@b", "--vxlan", "10.88.0.0/24"}); code != 0 {
+	if code := run([]string{"--url", srv.URL, "--token", "lst_test", "cluster", "environment", "create", "--name", "mesh", "--template", "linux", "--project-url", "https://example.org/demo.git", "--instance", "client@a", "--member", "server@b", "--vxlan", "10.88.0.0/24"}); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
 }

@@ -21,7 +21,7 @@ func prepareEnvironmentNetwork(req schema.ClusterEnvironmentCreate, members []sc
 	if len(req.Networks) == 0 {
 		for _, m := range members {
 			if len(m.Networks) != 0 {
-				return nil, errors.New("member references an undeclared network")
+				return nil, errors.New("instance references an undeclared network")
 			}
 		}
 		return nil, nil
@@ -56,11 +56,11 @@ func prepareEnvironmentNetwork(req schema.ClusterEnvironmentCreate, members []sc
 	for i := range members {
 		m := &members[i]
 		if len(m.Networks) > 1 || (len(m.Networks) == 1 && m.Networks[0] != n.Name) {
-			return nil, fmt.Errorf("member %q references an unknown network", m.Name)
+			return nil, fmt.Errorf("instance %q references an unknown network", m.Name)
 		}
 		addr = addr.Next()
 		if !prefix.Contains(addr.Next()) {
-			return nil, fmt.Errorf("not enough member IPs in %s", prefix)
+			return nil, fmt.Errorf("not enough instance IPs in %s", prefix)
 		}
 		m.IP = addr.String()
 		m.Networks = []string{n.Name}

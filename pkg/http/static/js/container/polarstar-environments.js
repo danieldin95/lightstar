@@ -205,7 +205,7 @@ function normalizeEnvironment(item) {
 }
 
 const ENVIRONMENT_MEMBERS_TEMPLATE = `
-        <h3 class="h6 text-uppercase text-muted mt-4 mb-2">{{'environment members' | i}}</h3>
+        <h3 class="h6 text-uppercase text-muted mt-4 mb-2">{{'environment instances' | i}}</h3>
         {{if network}}
         <p class="small mb-2">{{network.name}} · VXLAN {{network.vni}} · {{network.prefix}} · MTU {{network.mtu}}</p>
         {{/if}}
@@ -213,7 +213,7 @@ const ENVIRONMENT_MEMBERS_TEMPLATE = `
             <table class="table table-striped">
                 <thead>
                 <tr>
-                    <th>{{'member' | i}}</th>
+                    <th>{{'name' | i}}</th>
                     <th>{{'node' | i}}</th>
                     <th>{{'template' | i}}</th>
                     <th>{{'clone mode' | i}}</th>
@@ -224,7 +224,7 @@ const ENVIRONMENT_MEMBERS_TEMPLATE = `
                 </thead>
                 <tbody>
                 {{if members.length === 0}}
-                <tr><td colspan="7" class="text-center text-muted">{{'no environment members' | i}}</td></tr>
+                <tr><td colspan="7" class="text-center text-muted">{{'no environment instances' | i}}</td></tr>
                 {{/if}}
                 {{each members member}}
                 <tr>
@@ -1023,14 +1023,14 @@ export class Environments extends EnvironmentPage {
                                     </div>
                                     <div class="form-group mb-0 mt-3">
                                         <div class="d-flex align-items-center justify-content-between mb-1">
-                                            <label class="mb-0">{{'environment members' | i}}</label>
+                                            <label id="create-env-instances-label" class="mb-0">{{'environment instances' | i}}</label>
                                             <button id="create-env-add-member" type="button"
                                                     class="btn btn-outline-info btn-sm">
-                                                <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'add member' | i}}
+                                                <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'add environment instance' | i}}
                                             </button>
                                         </div>
                                         <div id="create-env-members" class="form-row"></div>
-                                        <small class="form-text text-muted mb-0">{{'environment members hint' | i}}</small>
+                                        <small id="create-env-instances-hint" class="form-text text-muted mb-0">{{'environment instances hint' | i}}</small>
                                     </div>
                                 </div>
                             </section>
@@ -1333,7 +1333,7 @@ export class Environments extends EnvironmentPage {
                 <div class="env-member-row">
                     <input type="text" class="form-control form-control-sm env-member-name"
                            name="memberName" autocomplete="off"
-                           placeholder="vm${seq}" aria-label="${I18N.i("member")}">
+                           placeholder="vm${seq}" aria-label="${I18N.i("instance name")}">
                     <select class="form-control form-control-sm env-member-node" name="memberNode"
                             aria-label="${I18N.i("node")}"></select>
                     <select class="form-control form-control-sm env-member-template" name="memberTemplate"
@@ -1345,7 +1345,7 @@ export class Environments extends EnvironmentPage {
                     </select>
                     <button type="button" class="btn btn-outline-danger btn-sm env-member-remove"
                             data-remove-member
-                            title="${I18N.i("remove member")}" aria-label="${I18N.i("remove member")}">
+                            title="${I18N.i("remove environment instance")}" aria-label="${I18N.i("remove environment instance")}">
                         <i class="bi bi-x-lg" aria-hidden="true"></i>
                     </button>
                 </div>
@@ -1406,11 +1406,11 @@ export class Environments extends EnvironmentPage {
         const seen = new Set([name]);
         for (const member of members) {
             if (member.name === "") {
-                this.showCreateError(I18N.i("member name required"));
+                this.showCreateError(I18N.i("instance name required"));
                 return false;
             }
             if (seen.has(member.name)) {
-                this.showCreateError(I18N.i("duplicate member name"));
+                this.showCreateError(I18N.i("duplicate instance name"));
                 return false;
             }
             seen.add(member.name);
