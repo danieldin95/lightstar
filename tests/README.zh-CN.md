@@ -378,10 +378,11 @@ manager 区域覆盖：新 guest 没有自己的 Codex 认证（不回退到 adm
 与旧 catalog 迁移由 Go 测试和独立 live 验证覆盖（live 套件不含探测请求或 admin-owned
 `catalog:rw` token）。管理面 guest token 自助管理（2026-12-19）在 guest 与 groups
 区域覆盖：guest 密码会话只列出自己的 token、创建并吊销自己的 env-automation token；
-owner-admin/env-automation/cluster-read token 只列出自己账号的 token，且只能签发自身
-scope 的子集；跨账号目标与 scope 提权返回 403，guest 签发 admin scope 返回 422；节点
-listener 仍只有管理员可管理 token，缺少 admin scope 的 admin-owned token 仍返回 403
-（由 Go 测试覆盖）。用例同时覆盖 2026-12-19
+owner-admin/env-automation/cluster-read token 只列出自己账号的 token；owner-admin 与
+env-automation token 可签发自身 scope 子集、越界 scope 返回 403，跨账号目标与 guest
+签发 admin scope 分别返回 403/422；cluster-read 的子集签发、节点 listener 仅管理员
+以及缺少 admin scope 的 admin-owned token 拒绝（live 也通过 `admin_cr` 验证）由
+Go 测试覆盖。用例同时覆盖 2026-12-19
 的管理面 guest token 策略：管理面 guest 所属 token 只能使用 `env-automation`、
 `owner-admin`、`cluster-read` 三组或其细粒度子集；以 guest 为 owner 签发带
 `cluster-write` 组或 `cluster:rw`/`admin` scope 的 token，在 `POST /api/v1/token` 与

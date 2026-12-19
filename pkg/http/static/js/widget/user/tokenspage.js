@@ -121,6 +121,12 @@ class TokenCreateWid extends FormModalWid {
         this.view.find("[data-token-guest-hint]").toggleClass("d-none", !guest);
         this.view.find("[data-token-self-hint]").toggleClass("d-none", !self);
         this.view.find("[data-token-self-empty]").toggleClass("d-none", !(self && !this.groups.length));
+        if (self) {
+            // A fine-scope token with no fully held preset cannot clone its
+            // scopes through this group-based dialog; it would send an empty
+            // scope list, which the server defaults to cluster:r and rejects.
+            this.view.find("[name=finish-btn]").prop("disabled", this.groups.length === 0);
+        }
     }
 
     defaultOwner(names) {

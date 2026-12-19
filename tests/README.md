@@ -82,11 +82,12 @@ covered by the Go tests and independent live verification (the suite has no
 probe or admin-owned `catalog:rw` token). Manager guest self-service tokens
 (2026-12-19) are covered in the guest and groups areas: a guest password session
 lists only its own tokens, creates its own env-automation token and revokes it;
-owner-admin/env-automation/cluster-read tokens list only their own account and
-mint only a subset of their own scopes, while cross-account targets and scope
-escalation return 403 and guest admin-scope grants return 422; the node listener
-stays administrator-only and admin-owned tokens without the admin scope stay
-403 (covered by the Go tests). The 2026-12-19 guest-token
+owner-admin/env-automation/cluster-read tokens list only their own account;
+owner-admin and env-automation tokens mint subset tokens and reject outside
+scopes with 403, while cross-account targets and guest admin-scope grants
+return 403/422; cluster-read subset minting, the manager-only node listener and
+the admin-owned token gap (also checked live via `admin_cr`) are covered by the
+Go tests. The 2026-12-19 guest-token
 policy is covered too: manager guest-owned tokens are limited to the
 `env-automation`, `owner-admin` and `cluster-read` presets (or fine scopes drawn
 from them), and creating a guest-owned token with the `cluster-write` group or

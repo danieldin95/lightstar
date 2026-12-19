@@ -307,7 +307,8 @@ Tokens** tab for any account or with `starctl token ...`; on the PolarStar
 manager a guest can also manage its own account's tokens from the **Access
 Tokens** page (only its own account; a guest token can only mint a subset of its
 own scopes). The plaintext value is returned only once. `--expires` accepts a Go duration (`24h`) or an RFC3339
-timestamp, and a token without a scope defaults to `instance:rw`. The token owner
+timestamp, and a token without a scope defaults to the listener default
+(`instance:rw` on a node, `cluster:r` on the manager). The token owner
 can also sign in to the Dashboard with it: use the login page's **access token**
 mode, paste the token into the password box, or pass HTTP Basic
 `username:token`. Such a session carries the token's scopes and is invalidated

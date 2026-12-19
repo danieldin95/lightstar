@@ -313,15 +313,26 @@ func tokenMetadataRead(user schema.User, r *http.Request) bool {
 }
 
 // managerGuestTokenSelfService reports whether a guest password session may
-// enter the PolarStar manager's /api/v1/token endpoints. The handler still
-// restricts the session to tokens owned by the guest and to guest-allowed
-// scopes; the node listener and token identities are handled elsewhere.
+// enter the PolarStar manager's token self-service endpoints. Only the two
+// write routes are opened here (GET is already allowed by clusterRead): POST
+// /api/v1/token and DELETE /api/v1/token/{id}. The handler still restricts the
+// session to tokens owned by the guest and to guest-allowed scopes; the node
+// listener and token identities are handled elsewhere. Keeping the allow list
+// this narrow means a future route under /api/v1/token/ cannot silently inherit
+// guest-password write access.
 func managerGuestTokenSelfService(user schema.User, r *http.Request, clusterOnly bool) bool {
 	if !clusterOnly || user.Token != "" || user.Type != "guest" {
 		return false
 	}
-	path := r.URL.Path
-	return path == "/api/v1/token" || strings.HasPrefix(path, "/api/v1/token/")
+	switch {
+	case r.URL.Path == "/api/v1/token":
+		return r.Method == http.MethodPost
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/token/"):
+		id := strings.TrimPrefix(r.URL.Path, "/api/v1/token/")
+		return id != "" && !strings.Contains(id, "/")
+	default:
+		return false
+	}
 }
 
 func (h *Server) Middleware(next http.Handler) http.Handler {

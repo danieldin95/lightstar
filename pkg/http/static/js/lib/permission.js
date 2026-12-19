@@ -283,8 +283,12 @@ export class Permission {
         if (!this.isToken()) {
             return GUEST_MANAGER_GROUPS.slice();
         }
+        // The server's subset rule is literal (it does not treat catalog:rw as
+        // covering catalog:r), so compare the exact expanded scopes rather than
+        // using has(), which applies the rw-implies-r authorization rule.
+        const held = this.scopes();
         return GUEST_MANAGER_GROUPS.filter((name) =>
-            GROUP_SCOPE_MAP[name].every((scope) => this.has(scope)));
+            GROUP_SCOPE_MAP[name].every((scope) => held.indexOf(scope) >= 0));
     }
 
     static canWriteEnvironments(owner) {

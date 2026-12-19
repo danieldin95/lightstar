@@ -268,8 +268,10 @@ on the manager (the node shell has no such page). It lists only the signed-in
 account's tokens and has no owner selector or owner filter. The create dialog
 offers only manager presets the caller may mint: all three guest presets for a
 password guest session, and only presets whose complete scope set the guest
-token already holds for a token login; each created token is also limited to a
-subset of the caller's scopes. A guest may revoke only its own account's tokens.
+token literally holds for a token login; a guest token's created token is also
+limited to a literal subset of its own expanded scopes (a `catalog:rw` scope
+does not stand in for `catalog:r`). A password guest session may mint any
+guest-allowed manager preset. A guest may revoke only its own account's tokens.
 A guest token can never target another account; the manager API enforces the
 same rules. Administrators keep using **Users → Access Tokens** for every
 account.

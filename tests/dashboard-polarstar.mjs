@@ -228,6 +228,10 @@ const server = createServer(async (req, res) => {
     // A guest-owned read-only token session (cluster:r): the Codex auth tab
     // stays a summary with no writer controls, download or owner selector.
     const readerShell = pathname === "/reader";
+    // A guest-owned mixed fine-scope token (catalog:rw + env:rw): no complete
+    // guest preset is literally held, so the self-service dialog cannot mint
+    // one (the server's subset rule is literal, not rw-implies-r).
+    const mixedShell = pathname === "/mixed-token";
     if (pathname === "/__requests") {
         reply(res, requests);
         return;
@@ -932,14 +936,15 @@ const server = createServer(async (req, res) => {
         return;
     }
     const headers = {"Content-Type": "text/html; charset=utf-8"};
-    if (guestShell || ownerAdminShell || readerShell) {
+    if (guestShell || ownerAdminShell || readerShell || mixedShell) {
         headers["Set-Cookie"] = "polarstar-role=guest; Path=/";
     }
     res.writeHead(200, headers);
-    res.end(renderShell(guestShell || ownerAdminShell || readerShell ? "guest" : role,
+    res.end(renderShell(guestShell || ownerAdminShell || readerShell || mixedShell ? "guest" : role,
         pathname === "/runner" ? "catalog:r env:rw"
             : ownerAdminShell ? "catalog:rw image:rw guest:rw network:rw"
-                : readerShell ? "cluster:r" : ""));
+                : readerShell ? "cluster:r"
+                    : mixedShell ? "catalog:rw env:rw" : ""));
 });
 
 const profile = await mkdtemp(resolve(tmpdir(), "polarstar-batch-"));
@@ -4518,6 +4523,24 @@ try {
     await click("#createDialogModal [name=cancel-btn]");
     await waitFor("!$('#createDialogModal').hasClass('show') && $('.modal-backdrop').length === 0");
     console.log("PASS guest token self-service only offers scope subsets");
+
+    // A mixed fine-scope token holds no complete guest preset under the
+    // literal subset rule; the dialog must offer nothing and refuse Create
+    // rather than send an empty scope list.
+    await send("Page.navigate", {url: new URL("/mixed-token#/tokens", url).href}, sessionId);
+    await waitFor("$('#access-tokens').length === 1 && $('#access-tokens').text().includes('guest-own')");
+    await evaluate("$('#access-tokens #create').click()");
+    await waitFor("$('#createDialogModal').hasClass('show') && " +
+        "!($('#createDialogModal').data('bs.modal') || {})._isTransitioning && " +
+        "$('#createDialogModal [data-token-self-empty]').hasClass('d-none') === false");
+    await check("mixed fine-scope guest token cannot mint a preset outside its literal scopes", `
+        $('#createDialogModal input[name=scopes]').length === 0 &&
+        $('[data-token-self-empty]').hasClass('d-none') === false &&
+        $('[data-token-self-hint]').hasClass('d-none') === false &&
+        $('#createDialogModal [name=finish-btn]').prop('disabled') === true`);
+    await click("#createDialogModal [name=cancel-btn]");
+    await waitFor("!$('#createDialogModal').hasClass('show') && $('.modal-backdrop').length === 0");
+    console.log("PASS mixed fine-scope guest token cannot mint an unsupported preset");
 
     {
         const audit = await evaluate("fetch('/__requests').then((r) => r.json())");
