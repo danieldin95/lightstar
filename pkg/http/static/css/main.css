@@ -1612,7 +1612,8 @@ select {
    the global 340px card-body cap would clip them, so let these grow. */
 #guest-detail .card-body,
 #network-detail .card-body,
-#datastore-detail .card-body {
+#datastore-detail .card-body,
+#environment-detail .card-body {
     max-height: none;
     overflow: visible;
 }

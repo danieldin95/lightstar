@@ -1001,7 +1001,9 @@ field. **Refresh** reloads the definition, task state and instances in place (a
 node-local dialog reloads the aggregated list entry). Users with write access
 can **Delete** a managed environment and confirm removal of the record and its
 instance guests; a running creation task explains why deletion is blocked.
-Direct links to `#/environments/<name>` open the detail page.
+Direct links to `#/environments/<name>` open the detail page. The environment
+detail card grows with its content (it is not capped at the list tables' 340px
+card height).
 
 ### Catalog
 

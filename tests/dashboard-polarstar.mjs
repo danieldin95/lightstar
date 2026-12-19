@@ -2185,6 +2185,8 @@ try {
         $('#env-subtitle').text() === 'alice' &&
         !$('#env-body').hasClass('detail-kv-only') &&
         $('#env-body .res-overview .res-facts').length >= 1 &&
+        getComputedStyle(document.querySelector('#environment-detail .card-body')).maxHeight === 'none' &&
+        getComputedStyle(document.querySelector('#environment-detail .card-body')).overflow === 'visible' &&
         getComputedStyle(document.querySelector('#env-body .res-facts')).display === 'flex' &&
         getComputedStyle(document.querySelector('#env-body .res-facts')).flexDirection === 'column' &&
         $('#env-body .res-fact').length >= 9 &&
