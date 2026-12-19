@@ -85,7 +85,9 @@ const environments = [
             auth: {type: "ssh_deploy_key", secretRef: "ci-key"}},
         instance: "g-1", instanceName: "db-1", createdAt: "2026-12-13T10:00:00+08:00",
         members: [{name: "env-1", node: "node-a", template: "ubuntu-24.04",
-            clone: "linked", state: "shutoff", instance: "g-1", instanceName: "db-1"}]},
+            clone: "linked", state: "shutoff", instance: "g-1", instanceName: "db-1"},
+        {name: "env-1-b", node: "node-a", template: "ubuntu-24.04",
+            clone: "linked", state: "running", instance: "g-4", instanceName: "db-2"}]},
     {node: "node-b", name: "env-2", owner: "bob", template: "rocky-9",
         project: {url: "git@github.com:acme/repo.git"}, instance: "", instanceName: "",
         createdAt: "2026-12-13T11:00:00+08:00"},
@@ -1252,6 +1254,10 @@ try {
     await check("environment instance links to the guest detail route", `
         $('#table-body .js-row').eq(0).find('a[href="#/guests/node-a/g-1"]').length === 1 &&
         $('#table-body .js-row').eq(1).find('a[href^="#/guests/"]').length === 0`);
+    await check("environment rows list every member instance", `
+        $('#table-body .js-row').eq(0).find('a[href="#/guests/node-a/g-4"]').length === 1 &&
+        $('#table-body .js-row').eq(0).text().includes('db-2') &&
+        $('#table-body .js-row').eq(0).find('a[href^="#/guests/"]').length === 2`);
     await check("environments tab counts the aggregated rows", `
         $('[data-tab-count=environments]').text() === '2'`);
     await check("Environments is back in the rail", `
@@ -2117,6 +2123,10 @@ try {
         getComputedStyle(document.querySelector('#environment-detail-body dl')).justifyContent === 'center' &&
         $('#environment-detail-body').text().includes('/srv/app') &&
         $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
+        $('#environment-detail-body dl a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
+        $('#environment-detail-body dl a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
+        $('#environment-detail-body dl [data-member-log="env-1"]').length === 1 &&
+        $('#environment-detail-body dl [data-member-log="env-1-b"]').length === 1 &&
         $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
     {
         const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
@@ -2132,6 +2142,8 @@ try {
         $('#environment-detail-modal').hasClass('show') &&
         $('#environment-detail-title').text() === 'Environment details' &&
         $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
+        $('#environment-detail-body dl a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
+        $('#environment-detail-body dl [data-member-log="env-1-b"]').length === 1 &&
         $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
     await click("#environment-detail-close");
     await waitFor("$('#environment-detail-modal').length === 0");
@@ -2315,6 +2327,30 @@ try {
         $('#create-env-members select[name=memberTemplate]').val() === 'ubuntu-24.04' &&
         $('#create-env-members select[name=memberTemplate] option').map((i, el) => el.value).get().join(',') ===
             'ubuntu-24.04,ubuntu-24.10'`);
+    await check("member rows keep the name input and selects readable on one line", `
+        (() => {
+            const host = document.querySelector('#create-env-members');
+            const row = host.querySelector('[data-env-member-row]');
+            const name = row.querySelector('input[name=memberName]');
+            const controls = [
+                name,
+                row.querySelector('select[name=memberNode]'),
+                row.querySelector('select[name=memberTemplate]'),
+                row.querySelector('select[name=memberClone]'),
+                row.querySelector('[data-remove-member]'),
+            ];
+            const box = (el) => el.getBoundingClientRect();
+            const hostBox = box(host);
+            const nameBox = box(name);
+            const center = nameBox.top + nameBox.height / 2;
+            return nameBox.width >= 110 &&
+                controls.slice(1, 4).every((el) => box(el).width >= 85) &&
+                controls.every((el) => box(el).left >= hostBox.left - 1 &&
+                    box(el).right <= hostBox.right + 1 &&
+                    Math.abs(box(el).top + box(el).height / 2 - center) <= 8) &&
+                row.scrollWidth <= row.clientWidth + 1 &&
+                host.scrollWidth <= host.clientWidth + 1;
+        })()`);
     await click("#env-wizard-next");
     await waitFor("!$('#create-env-pane-repository').hasClass('d-none')");
     await evaluate("$('#create-env-project').val('https://github.com/acme/app.git')");
@@ -2380,6 +2416,8 @@ try {
         $('#env-body').text().includes('https://github.com/acme/repo') &&
         $('#env-body').text().includes('/srv/app') &&
         $('#env-body').text().includes('db-1') &&
+        $('#env-body .res-metrics a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
+        $('#env-body .res-metrics a[href="#/guests/node-a/g-4"]').text().trim() === 'db-2' &&
         $('#env-actions [data-action=delete]').length === 1`);
     await evaluate("location.hash = '#/environments'");
     await waitFor("$('#table-body .js-environment-detail').length === 2");
@@ -2429,6 +2467,10 @@ try {
             name: "env-1-copy2", node: "node-a", template: "ubuntu-24.04", clone: "full",
             project: {url: "https://github.com/acme/repo2", ref: "main", path: "/srv/app2",
                 auth: {type: "ssh_deploy_key", secretRef: "ci-key"}},
+            members: [
+                {name: "env-1-copy2", template: "ubuntu-24.04", clone: "full"},
+                {name: "env-1-b", template: "ubuntu-24.04", clone: "linked", node: "node-a"},
+            ],
         });
     }
     await waitFor("$('#create-modal').hasClass('show') === false");

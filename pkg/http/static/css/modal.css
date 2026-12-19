@@ -144,6 +144,40 @@
     text-decoration: none;
 }
 
+/* Environment member rows: one member per full-width row. The wizard used to
+   put a half-width input-group on each row, which let the node, template and
+   clone selects squeeze the member name down to a few characters. A wrapping
+   flex row gives the name room to read and type while the selects stay
+   legible; on narrow dialogs the controls wrap instead of collapsing. */
+.environment-create-modal #create-env-members .env-member-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+}
+
+.environment-create-modal #create-env-members .env-member-row .form-control {
+    flex: 1 1 6.5rem;
+    width: auto;
+    min-width: 6rem;
+}
+
+.environment-create-modal #create-env-members .env-member-row .env-member-name {
+    flex: 2 1 11rem;
+    min-width: 9rem;
+}
+
+.environment-create-modal #create-env-members .env-member-row .env-member-node,
+.environment-create-modal #create-env-members .env-member-row .env-member-template {
+    flex: 1 1 7rem;
+    min-width: 6rem;
+}
+
+.environment-create-modal #create-env-members .env-member-row .env-member-remove {
+    flex: 0 0 auto;
+    margin-left: auto;
+}
+
 .modal-body form {
     padding: .25rem 1rem;
 }

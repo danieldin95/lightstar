@@ -123,6 +123,33 @@ function normalizeEnvironment(item) {
     const instance = item.instance ? String(item.instance) : (first.instance || "");
     const instanceName = item.instanceName ? String(item.instanceName) : (first.instanceName || "");
     const instanceNode = first.node || node;
+    const instanceHref = instance && first.state !== "deleted" && canReadGuest
+        ? `#/guests/${encodeURIComponent(instanceNode)}/${encodeURIComponent(instance)}`
+        : "";
+    const instanceText = instanceName || instance || "—";
+    // One entry per member instance so every view can link each guest. The
+    // old single instanceText/instanceHref stay for callers that only need the
+    // primary record. A node-local environment has no members, so its
+    // record-level guest is the whole list; an environment with neither still
+    // gets a placeholder entry so templates never need a separate branch.
+    const instances = members
+        .filter((member) => member.instance !== "" || member.instanceName !== "")
+        .map((member) => ({
+            member: member.name,
+            text: member.instanceText || member.instance || "—",
+            href: member.instanceHref,
+            title: member.instance,
+            log: managed && Boolean(member.instanceHref),
+        }));
+    if (instances.length === 0) {
+        instances.push({
+            member: "",
+            text: instanceText,
+            href: instanceHref,
+            title: instance,
+            log: false,
+        });
+    }
     const createdAt = item.createdAt ? String(item.createdAt) : "";
     const state = (item.state ? String(item.state) : (first.state || "")).toLowerCase();
     const taskID = item.taskId ? String(item.taskId) : "";
@@ -158,10 +185,9 @@ function normalizeEnvironment(item) {
         projectTitle: projectURL,
         instance,
         instanceName,
-        instanceHref: instance && first.state !== "deleted" && canReadGuest
-            ? `#/guests/${encodeURIComponent(instanceNode)}/${encodeURIComponent(instance)}`
-            : "",
-        instanceText: instanceName || instance || "—",
+        instances,
+        instanceHref,
+        instanceText,
         instanceTitle: instance,
         state,
         stateClass: environmentStateClass(state),
@@ -170,7 +196,10 @@ function normalizeEnvironment(item) {
         error,
         createdAt,
         createdText: createdAt ? formatShortTime(createdAt) : "—",
-        search: [node, name, owner, template, projectURL, projectRef, instanceName, instance, state, taskID]
+        // Filter the list by any member's guest name/UUID, not only the
+        // primary record-level instance.
+        search: [node, name, owner, template, projectURL, projectRef, instanceName, instance, state, taskID,
+            ...instances.flatMap((entry) => [entry.text, entry.title])]
             .join(" ").toLowerCase(),
     };
 }
@@ -672,11 +701,12 @@ export class Environments extends EnvironmentPage {
                     {{/if}}
                 </td>
                 <td>
-                    {{if v.instanceHref}}
-                    <a href="{{v.instanceHref}}" title="{{v.instanceTitle}}">{{v.instanceText}}</a>
-                    {{else}}
-                    {{v.instanceText}}
-                    {{/if}}
+                    {{each v.instances inst idx}}
+                    {{if idx > 0}}, {{/if}}
+                    {{if inst.href}}
+                    <a href="{{inst.href}}" title="{{inst.title}}">{{inst.text}}</a>
+                    {{else}}{{inst.text}}{{/if}}
+                    {{/each}}
                 </td>
                 <td class="text-nowrap" title="{{v.createdAt}}">{{v.createdText}}</td>
             </tr>
@@ -832,7 +862,7 @@ export class Environments extends EnvironmentPage {
             {label: "git ref", value: item.projectRef},
             {label: "guest path", value: item.projectPath},
             {label: "deploy key", value: item.secretRef},
-            {label: "instance", value: item.instanceText, href: item.instanceHref},
+            {label: "instance", value: item.instanceText, href: item.instanceHref, instances: item.instances},
             {label: "created at", value: item.createdAt},
         ];
         return this.compile(`
@@ -849,7 +879,21 @@ export class Environments extends EnvironmentPage {
                             {{each facts fact}}
                             <dt class="col-sm-4">{{fact.label | i}}</dt>
                             <dd class="col-sm-8" style="overflow-wrap:anywhere">
-                                {{if fact.href}}
+                                {{if fact.instances}}
+                                {{each fact.instances inst idx}}
+                                {{if idx > 0}}, {{/if}}
+                                {{if inst.href}}
+                                <a href="{{inst.href}}" title="{{inst.title}}">{{inst.text}}</a>
+                                {{else}}{{inst.text || '—'}}{{/if}}
+                                {{if inst.log}}
+                                <button type="button" class="btn btn-link btn-sm p-0 ml-1"
+                                        data-member-log="{{inst.member}}" title="{{'view bootstrap log' | i}}"
+                                        aria-label="{{'view bootstrap log' | i}}">
+                                    <i class="bi bi-file-text" aria-hidden="true"></i>
+                                </button>
+                                {{/if}}
+                                {{/each}}
+                                {{else if fact.href}}
                                 <a href="{{fact.href}}" {{if fact.external}}target="_blank" rel="noopener noreferrer"{{/if}}>{{fact.value}}</a>
                                 {{else if fact.state}}
                                 <span class="{{fact.stateClass}}" data-state="{{fact.state}}">{{fact.value}}</span>
@@ -1267,25 +1311,29 @@ export class Environments extends EnvironmentPage {
         const modal = this.formModal("#create-modal");
         const rows = modal.find("#create-env-members");
         const seq = rows.children().length + 2;
-        const row = $(`<div class="col-12 col-md-6 mb-2" data-env-member-row>
-                <div class="input-group input-group-sm">
-                    <input type="text" class="form-control" name="memberName" autocomplete="off"
+        // One member per full-width row. The old half-width input-group let
+        // the node/template/clone selects squeeze the name input to a few
+        // pixels; the flex row keeps the name readable and wraps on narrow
+        // dialogs.
+        const row = $(`<div class="col-12 mb-2" data-env-member-row>
+                <div class="env-member-row">
+                    <input type="text" class="form-control form-control-sm env-member-name"
+                           name="memberName" autocomplete="off"
                            placeholder="vm${seq}" aria-label="${I18N.i("member")}">
-                    <select class="form-control" name="memberNode"
+                    <select class="form-control form-control-sm env-member-node" name="memberNode"
                             aria-label="${I18N.i("node")}"></select>
-                    <select class="select-twice-md" name="memberTemplate"
+                    <select class="form-control form-control-sm env-member-template" name="memberTemplate"
                             aria-label="${I18N.i("template")}"></select>
-                    <select class="select-twice-md" name="memberClone"
+                    <select class="form-control form-control-sm env-member-clone" name="memberClone"
                             aria-label="${I18N.i("clone mode")}">
                         <option value="linked" selected>${I18N.i("linked clone")}</option>
                         <option value="full">${I18N.i("full clone")}</option>
                     </select>
-                    <div class="input-group-append">
-                        <button type="button" class="btn btn-outline-danger" data-remove-member
-                                title="${I18N.i("remove member")}" aria-label="${I18N.i("remove member")}">
-                            <i class="bi bi-x-lg" aria-hidden="true"></i>
-                        </button>
-                    </div>
+                    <button type="button" class="btn btn-outline-danger btn-sm env-member-remove"
+                            data-remove-member
+                            title="${I18N.i("remove member")}" aria-label="${I18N.i("remove member")}">
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
+                    </button>
                 </div>
             </div>`);
         row.find("select[name=memberClone]").val(String(modal.find("select[name=clone]").val() || "linked"));
@@ -2088,7 +2136,17 @@ export class EnvironmentDetail extends EnvironmentPage {
                 <div class="res-metric">
                     <span class="res-metric-label">{{'instance' | i}}</span>
                     <span class="res-metric-value">
-                        {{if instanceHref}}<a href="{{instanceHref}}">{{instanceText}}</a>{{else}}{{instanceText}}{{/if}}
+                        {{each instances inst idx}}
+                        {{if idx > 0}}, {{/if}}
+                        {{if inst.href}}<a href="{{inst.href}}" title="{{inst.title}}">{{inst.text}}</a>{{else}}{{inst.text}}{{/if}}
+                        {{if inst.log}}
+                        <button type="button" class="btn btn-link btn-sm p-0 ml-1"
+                                data-member-log="{{inst.member}}" title="{{'view bootstrap log' | i}}"
+                                aria-label="{{'view bootstrap log' | i}}">
+                            <i class="bi bi-file-text" aria-hidden="true"></i>
+                        </button>
+                        {{/if}}
+                        {{/each}}
                     </span>
                     <span class="res-metric-sub">{{createdText}}</span>
                 </div>

@@ -916,8 +916,9 @@ The Environments page aggregates project environments — a guest template plus 
 git project — across nodes: **Node**, **Name**, **State** (with the cluster
 task ID underneath while the environment is being created), **Owner**,
 **Template**, **Project** (URL and ref; only http(s) URLs become links),
-**Instance** (links to the guest) and **Created at**. Click an environment name
-to open its details in a dialog. Node-local environment details are read-only.
+**Instance** (every member instance links to its guest, separated by commas)
+and **Created at**. Click an environment name to open its details in a dialog.
+Node-local environment details are read-only.
 
 **Create environment** asks for the name, an optional node (**Auto-select
 node** lets the manager place it on a ready node that has the template),
@@ -928,7 +929,10 @@ returns its ID, so creation continues in the background; the list shows the
 task ID under the state, and the detail dialog shows the task's state, stage,
 progress and error. **Add member** creates additional VMs in the same
 environment: every extra row supplies a member name, node, template and clone
-mode, while the first member uses the template and clone mode above the list.
+mode in one full-width, wrapping row (the name input stays wide enough to read
+and type, and the selects and remove button share the row or wrap on narrow
+screens), while the first member uses the template and clone mode above the
+list.
 All members share the project, deploy key, automation repository, post-create
 commands and SSH keys. The manager creates one single-VM node environment per
 member (named `<environment>-<member>`), creates them sequentially in one `ct-`
@@ -963,8 +967,11 @@ the edited definition as a new manager `ct-` task. The source-copy API
 name-only clones.
 
 The detail dialog shows the state and owner, the cluster task, template and
-clone mode, the instance link, the project definition, the shared network
+clone mode, the instance links (every member instance, each with the same
+bootstrap-log button as the table), the project definition, the shared network
 (name, VNI, subnet and MTU) and a **Members** table for managed environments.
+The list row and the deep-linked detail page also list every member instance
+rather than only the first.
 **Refresh** reloads the definition, task state and members in place (for a
 node-local environment it reloads the aggregated list entry) without closing
 the dialog. Users can select **Delete** for a managed environment
