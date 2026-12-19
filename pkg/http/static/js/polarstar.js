@@ -13,7 +13,7 @@ import {Permission} from "./lib/permission.js";
 import {Role} from "./lib/role.js";
 import {Container} from "./container/container.js";
 import {Dashboard} from "./container/polarstar-dashboard.js";
-import {Cluster} from "./container/cluster.js";
+import {Cluster, NodeDetail} from "./container/cluster.js";
 import {Guests} from "./container/polarstar-guests.js";
 import {GuestDetail} from "./container/polarstar-guest-detail.js";
 import {NetworkDetail} from "./container/polarstar-network-detail.js";
@@ -121,6 +121,9 @@ function resolveRoute(route) {
     }
     if (parts.length === 1 && parts[0] && page === "environments") {
         return {page, view: "environment-detail", parts};
+    }
+    if (parts.length === 1 && parts[0] && page === "cluster") {
+        return {page, view: "node-detail", parts};
     }
     if (parts.length === 2 && parts[0] && parts[1]) {
         if (page === "guests") {
@@ -255,6 +258,11 @@ export class PolarStarRouter {
             });
         } else if (resolved.view === "environment-detail") {
             this.page = new EnvironmentDetail({
+                parent: this.parent,
+                name: resolved.parts[0],
+            });
+        } else if (resolved.view === "node-detail") {
+            this.page = new NodeDetail({
                 parent: this.parent,
                 name: resolved.parts[0],
             });

@@ -49,6 +49,66 @@ const NODE_ACTION_DONE = {
     enable: "node enabled",
 };
 
+export function normalizeNode(node) {
+            node = node || {};
+            const status = node.status || {};
+            const version = node.version || {};
+            const stats = node.instances || {};
+            const name = node.name ? String(node.name) : "";
+            const url = node.url ? String(node.url) : "";
+            const local = name === "localhost" || url === "";
+            const legacy = node.legacy === true || node.authType === "legacy_basic";
+            const authType = legacy ? "legacy_basic" : "service_token";
+            // The manager may keep the probe state in status.state and carry
+            // the lifecycle flags separately; the lifecycle flag wins.
+            let state = String(status.state || "unknown").toLowerCase();
+            if (status.quarantined === true) {
+                state = "quarantined";
+            } else if (status.maintenance === true) {
+                state = "maintenance";
+            } else if (status.drain === true) {
+                state = "draining";
+            }
+            const key = `node state ${state}`;
+            const label = I18N.i(key);
+            const lastSeen = status.lastSeenAt ? formatShortTime(status.lastSeenAt) : "";
+            return {
+                name,
+                url,
+                local,
+                owner: node.owner ? String(node.owner) : "",
+                public: node.public === true,
+                capabilities: Array.isArray(node.capabilities) ? node.capabilities.map(String) : [],
+                state,
+                stateClass: nodeStateClass(state),
+                // Keep unknown future states readable instead of showing the key.
+                stateLabel: label === key ? state : label,
+                stateMessage: status.message ? String(status.message) : "",
+                nodeId: node.nodeId ? String(node.nodeId) : "",
+                disabled: node.disabled === true,
+                legacy,
+                authType,
+                authLabel: local ? "—" : (legacy ? I18N.i("auth legacy basic") : I18N.i("auth service token")),
+                insecure: node.insecure === true,
+                // legacy Basic user name is readable; the password never is.
+                username: node.username ? String(node.username) : "",
+                drain: status.drain === true,
+                maintenance: status.maintenance === true,
+                quarantined: status.quarantined === true,
+                role: node.role ? String(node.role) : "",
+                tenant: node.tenant ? String(node.tenant) : "",
+                labels: node.labels || {},
+                labelsText: Object.entries(node.labels || {}).sort().map(([k, v]) => `${k}=${v}`).join("\n"),
+                version: version.version ? String(version.version) : "",
+                versionDetail: [version.commitShort, version.date].filter(Boolean).join(" · "),
+                running: Number(stats.running) || 0,
+                total: Number(stats.total) || 0,
+                lastSeen: lastSeen || "—",
+                lastSeenRaw: status.lastSeenAt ? String(status.lastSeenAt) : "",
+                detailHref: name ? `#/cluster/${encodeURIComponent(name)}` : "",
+            };
+}
+
 // The Cluster page is the node registry and health view. Guest details live on
 // the Guests page, so this page intentionally does not aggregate instances.
 export class Cluster extends Container {
@@ -113,6 +173,12 @@ export class Cluster extends Container {
             })
             .off("click.polarstar", ".js-node-detail")
             .on("click.polarstar", ".js-node-detail", (e) => {
+                // Node names link to the dedicated detail page (like
+                // environments/guests/datastores); keep the dialog methods for
+                // compatibility with any existing openNodeDetail() callers.
+                if ($(e.currentTarget).is("a")) {
+                    return;
+                }
                 e.preventDefault();
                 this.openNodeDetail(String($(e.currentTarget).closest("tr").attr("data-name") || ""));
             });
@@ -277,64 +343,7 @@ export class Cluster extends Container {
 
     normalizeNodes(resp) {
         const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
-        return items.map((node) => {
-            node = node || {};
-            const status = node.status || {};
-            const version = node.version || {};
-            const stats = node.instances || {};
-            const name = node.name ? String(node.name) : "";
-            const url = node.url ? String(node.url) : "";
-            const local = name === "localhost" || url === "";
-            const legacy = node.legacy === true || node.authType === "legacy_basic";
-            const authType = legacy ? "legacy_basic" : "service_token";
-            // The manager may keep the probe state in status.state and carry
-            // the lifecycle flags separately; the lifecycle flag wins.
-            let state = String(status.state || "unknown").toLowerCase();
-            if (status.quarantined === true) {
-                state = "quarantined";
-            } else if (status.maintenance === true) {
-                state = "maintenance";
-            } else if (status.drain === true) {
-                state = "draining";
-            }
-            const key = `node state ${state}`;
-            const label = I18N.i(key);
-            const lastSeen = status.lastSeenAt ? formatShortTime(status.lastSeenAt) : "";
-            return {
-                name,
-                url,
-                local,
-                owner: node.owner ? String(node.owner) : "",
-                public: node.public === true,
-                capabilities: Array.isArray(node.capabilities) ? node.capabilities.map(String) : [],
-                state,
-                stateClass: nodeStateClass(state),
-                // Keep unknown future states readable instead of showing the key.
-                stateLabel: label === key ? state : label,
-                stateMessage: status.message ? String(status.message) : "",
-                nodeId: node.nodeId ? String(node.nodeId) : "",
-                disabled: node.disabled === true,
-                legacy,
-                authType,
-                authLabel: local ? "—" : (legacy ? I18N.i("auth legacy basic") : I18N.i("auth service token")),
-                insecure: node.insecure === true,
-                // legacy Basic user name is readable; the password never is.
-                username: node.username ? String(node.username) : "",
-                drain: status.drain === true,
-                maintenance: status.maintenance === true,
-                quarantined: status.quarantined === true,
-                role: node.role ? String(node.role) : "",
-                tenant: node.tenant ? String(node.tenant) : "",
-                labels: node.labels || {},
-                labelsText: Object.entries(node.labels || {}).sort().map(([k, v]) => `${k}=${v}`).join("\n"),
-                version: version.version ? String(version.version) : "",
-                versionDetail: [version.commitShort, version.date].filter(Boolean).join(" · "),
-                running: Number(stats.running) || 0,
-                total: Number(stats.total) || 0,
-                lastSeen: lastSeen || "—",
-                lastSeenRaw: status.lastSeenAt ? String(status.lastSeenAt) : "",
-            };
-        });
+        return items.map(normalizeNode);
     }
 
     // Facts are per node; fetch them after the registry is visible so a slow
@@ -636,10 +645,10 @@ export class Cluster extends Container {
                 ${this.writer ? `<td class="cell-select"><input type="checkbox" class="js-select"
                         data-name="{{v.name}}" aria-label="{{'select row' | i}}"></td>` : ""}
                 <td class="cell-node-name">
-                    <button type="button" class="btn btn-link btn-sm p-0 js-node-detail"
-                            title="{{'node details' | i}}">
+                    <a class="btn btn-link btn-sm p-0 js-node-detail"
+                       href="{{v.detailHref}}" title="{{'node details' | i}}">
                         <span class="node-name">{{v.name}}</span>
-                    </button>
+                    </a>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                     {{if v.arch}}<span class="node-role-badge node-arch" title="{{'arch' | i}}">{{v.arch}}</span>{{/if}}
                     {{if v.url}}<span class="node-url" title="{{v.url}}">{{v.url}}</span>{{/if}}
@@ -940,7 +949,7 @@ export class Cluster extends Container {
         const action = String(button.attr("data-action") || "");
         switch (action) {
         case "details":
-            this.openNodeDetail(name);
+            window.location.hash = `#/cluster/${encodeURIComponent(name)}`;
             break;
         case "edit":
             this.openEditNode(name);
@@ -1576,5 +1585,236 @@ export class Cluster extends Container {
             </div>
         </div>
         </div>`);
+    }
+}
+
+// NodeDetail is the dedicated node page (#/cluster/<name>), mirroring the
+// environment detail page: a page head with status/refresh, overview metric
+// cards, and label/value facts as a multi-column card grid.
+export class NodeDetail extends Container {
+    // {
+    //    parent: "#container",
+    //    name: "node-a",
+    // }
+    constructor(props) {
+        super(props);
+        this.name = String(props.name || "");
+        this.current = "#index";
+        this.api = new ClusterApi({silent: true});
+        this.alive = true;
+        this.seq = 0;
+        this.node = null;
+        this.facts = {};
+        this.render();
+        this.loading();
+    }
+
+    render() {
+        $(this.parent).html(this.compile(`
+        <div id="index">
+        <div id="node-detail-page" class="card shadow">
+            <div class="card-header">
+                <div class="row align-items-center">
+                    <div class="col-auto mr-2">
+                        <a class="btn btn-outline-dark btn-sm" href="#/cluster">
+                            <i class="bi bi-arrow-left" aria-hidden="true"></i>{{'cluster' | i}}
+                        </a>
+                    </div>
+                    <div class="col-auto mr-auto">
+                        <div class="page-head">
+                            <span class="page-mark tone-sky"><i class="bi bi-hdd-rack" aria-hidden="true"></i></span>
+                            <span class="page-head-text">
+                                <span class="page-head-title" id="node-page-title">{{name}}</span>
+                                <span class="page-head-desc" id="node-page-subtitle">{{'node details' | i}}</span>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="col-auto">
+                        <span id="node-page-state" class="res-state st-unknown">—</span>
+                        <button id="refresh" type="button" class="btn btn-outline-dark btn-sm">
+                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div id="node-page-body" class="card-body"></div>
+        </div>
+        </div>`, {name: this.name}));
+    }
+
+    loading() {
+        this.title(I18N.i("node details"));
+        $(this.id("#refresh")).off("click").on("click", () => this.refresh());
+        this.refresh();
+    }
+
+    refresh() {
+        const seq = ++this.seq;
+        $(this.id("#node-page-state")).attr("class", "res-state st-unknown").text("—");
+        $(this.id("#node-page-body")).html(`<div class="text-center text-muted py-4">
+            <span class="spinner-border spinner-border-sm mr-2" role="status" aria-hidden="true"></span>
+            ${I18N.i("loading")}</div>`);
+        this.api.nodes((resp) => {
+            if (!this.alive || seq !== this.seq) {
+                return;
+            }
+            const node = this.normalizeNodes(resp).find((item) => item.name === this.name);
+            if (!node) {
+                this.renderError("node not found");
+                return;
+            }
+            this.node = node;
+            this.api.nodeFacts(node.name, (facts) => {
+                if (!this.alive || seq !== this.seq) {
+                    return;
+                }
+                this.facts = facts || {};
+                this.apply(node, this.facts);
+            }, () => {
+                if (!this.alive || seq !== this.seq) {
+                    return;
+                }
+                this.facts = {};
+                this.apply(node, {});
+            });
+        }, (err) => {
+            if (!this.alive || seq !== this.seq) {
+                return;
+            }
+            this.renderError(ClusterApi.reason(err || {}));
+        });
+    }
+
+    normalizeNodes(resp) {
+        const items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+        return items.map(normalizeNode);
+    }
+
+    apply(node, facts) {
+        this.node = node;
+        this.facts = facts || {};
+        this.title(node.name);
+        $(this.id("#node-page-title")).text(node.name);
+        const subtitle = node.role || (node.local ? I18N.i("local") : node.url) || I18N.i("node details");
+        $(this.id("#node-page-subtitle")).text(subtitle);
+        $(this.id("#node-page-state")).attr("class", `res-state ${node.stateClass}`)
+            .attr("data-state", node.state).text(node.stateLabel);
+        const cpu = this.facts.cpu || {};
+        const mem = this.facts.memory || {};
+        const alloc = this.facts.instances || {};
+        const storage = Array.isArray(this.facts.storage) ? this.facts.storage : [];
+        const cores = Number(cpu.cores) || Number(cpu.threads) || 0;
+        const threads = Number(cpu.threads) || 0;
+        const cpuBits = [];
+        if (cpu.arch) {
+            cpuBits.push(String(cpu.arch));
+        }
+        if (threads) {
+            cpuBits.push(`${threads} ${I18N.i("threads")}`);
+        }
+        if (cpu.utilPercent != null) {
+            cpuBits.push(`${cpu.utilPercent}%`);
+        }
+        const memBits = [];
+        if (mem.totalMiB) {
+            memBits.push(`${Number(mem.availableMiB) || 0} ${I18N.i("available")} / ${Number(mem.totalMiB)} MiB`);
+        }
+        const allocBits = [];
+        if (alloc.allocCpu != null) {
+            allocBits.push(`${alloc.allocCpu} ${I18N.i("cpu")}`);
+        }
+        if (alloc.allocMemMiB != null) {
+            allocBits.push(`${alloc.allocMemMiB} MiB ${I18N.i("memory")}`);
+        }
+        const labelItems = Object.entries(node.labels || {}).sort().map(([key, value]) => `${key}=${value}`);
+        const storageText = storage.map((store) => {
+            const name = String(store.name || "—");
+            const free = Number(store.freeGiB) || 0;
+            const total = Number(store.totalGiB) || 0;
+            return `${name}: ${free} / ${total} GiB`;
+        }).join("; ");
+        const view = Object.assign({}, node, {
+            cpuValue: cores ? `${cores} ${I18N.i("cores")}` : "—",
+            cpuSub: cpuBits.join(" · "),
+            memValue: mem.usedPercent != null ? `${mem.usedPercent}%` : "—",
+            memSub: memBits.join(" · "),
+            allocSub: allocBits.join(" · "),
+            labelsValue: labelItems.join(", "),
+            capabilitiesValue: (Array.isArray(node.capabilities) ? node.capabilities : []).join(", "),
+            storageValue: storageText,
+            urlHref: /^https?:\/\//i.test(node.url) ? node.url : "",
+            visibilityText: node.public ? I18N.i("public") : I18N.i("private"),
+            insecureText: I18N.i(node.insecure ? "yes" : "no"),
+            subtitle,
+        });
+        $(this.id("#node-page-body")).html(this.compile(this.detailTemplate, view));
+    }
+
+    renderError(message) {
+        $(this.id("#node-page-state")).attr("class", "res-state st-crashed").text(I18N.i("failed"));
+        $(this.id("#node-page-body")).html(this.compile(`
+            <div class="alert alert-danger mb-0" role="alert">
+                <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                {{'failed to load cluster nodes' | i}}
+                <span class="text-muted small d-block mt-1">{{reason}}</span>
+            </div>`, {reason: String(message || "")}));
+    }
+
+    get detailTemplate() {
+        return `
+        <div class="res-overview">
+            <div class="res-head">
+                <span class="res-name">{{name}}</span>
+                <span class="res-state {{stateClass}}" data-state="{{state}}">{{stateLabel}}</span>
+                {{if stateMessage}}<span class="small text-muted">{{stateMessage}}</span>{{/if}}
+            </div>
+            <div class="res-metrics res-metrics-4">
+                <div class="res-metric">
+                    <span class="res-metric-label">{{'state' | i}}</span>
+                    <span class="res-metric-value">{{stateLabel}}</span>
+                    <span class="res-metric-sub">{{role || subtitle}}</span>
+                </div>
+                <div class="res-metric">
+                    <span class="res-metric-label">{{'instances' | i}}</span>
+                    <span class="res-metric-value">{{running}} / {{total}}</span>
+                    <span class="res-metric-sub">{{allocSub}}</span>
+                </div>
+                <div class="res-metric">
+                    <span class="res-metric-label">{{'cpu' | i}}</span>
+                    <span class="res-metric-value">{{cpuValue}}</span>
+                    <span class="res-metric-sub">{{cpuSub}}</span>
+                </div>
+                <div class="res-metric">
+                    <span class="res-metric-label">{{'memory' | i}}</span>
+                    <span class="res-metric-value">{{memValue}}</span>
+                    <span class="res-metric-sub">{{memSub}}</span>
+                </div>
+            </div>
+            <dl class="res-facts">
+                <div class="res-fact"><dt>{{'node id' | i}}</dt><dd>{{nodeId || '—'}}</dd></div>
+                <div class="res-fact">
+                    <dt>{{'url' | i}}</dt>
+                    <dd>{{if urlHref}}<a href="{{urlHref}}" target="_blank" rel="noopener noreferrer">{{url}}</a>{{else}}{{url || '—'}}{{/if}}</dd>
+                </div>
+                <div class="res-fact"><dt>{{'owner' | i}}</dt><dd>{{owner || '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'visibility' | i}}</dt><dd>{{visibilityText}}</dd></div>
+                <div class="res-fact"><dt>{{'auth type' | i}}</dt><dd>{{authLabel}}</dd></div>
+                <div class="res-fact"><dt>{{'username' | i}}</dt><dd>{{username || '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'insecure' | i}}</dt><dd>{{insecureText}}</dd></div>
+                <div class="res-fact"><dt>{{'role' | i}}</dt><dd>{{role || '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'tenant' | i}}</dt><dd>{{tenant || '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'version' | i}}</dt><dd>{{version || '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'commit' | i}}</dt><dd>{{versionDetail || '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'last seen' | i}}</dt><dd>{{lastSeen || '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'labels' | i}}</dt><dd>{{labelsValue || '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'capabilities' | i}}</dt><dd>{{capabilitiesValue || '—'}}</dd></div>
+                <div class="res-fact"><dt>{{'storage' | i}}</dt><dd>{{storageValue || '—'}}</dd></div>
+            </dl>
+        </div>`;
+    }
+
+    destroy() {
+        this.alive = false;
+        this.seq = 0;
     }
 }

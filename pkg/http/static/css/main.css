@@ -1613,7 +1613,8 @@ select {
 #guest-detail .card-body,
 #network-detail .card-body,
 #datastore-detail .card-body,
-#environment-detail .card-body {
+#environment-detail .card-body,
+#node-detail-page .card-body {
     max-height: none;
     overflow: visible;
 }
@@ -1944,7 +1945,8 @@ select {
    same visual language as the overview metric tiles (instead of a plain
    definition list). Page and node-local dialog share this treatment. */
 #environment-detail .res-facts,
-#environment-detail-body .res-facts {
+#environment-detail-body .res-facts,
+#node-detail-page .res-facts {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: .6rem;
@@ -1952,7 +1954,8 @@ select {
 }
 
 #environment-detail .res-facts .res-fact,
-#environment-detail-body .res-facts .res-fact {
+#environment-detail-body .res-facts .res-fact,
+#node-detail-page .res-facts .res-fact {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -1964,12 +1967,14 @@ select {
 }
 
 #environment-detail .res-facts .res-fact.res-fact-wide,
-#environment-detail-body .res-facts .res-fact.res-fact-wide {
+#environment-detail-body .res-facts .res-fact.res-fact-wide,
+#node-detail-page .res-facts .res-fact.res-fact-wide {
     grid-column: 1 / -1;
 }
 
 #environment-detail .res-facts .res-fact dt,
-#environment-detail-body .res-facts .res-fact dt {
+#environment-detail-body .res-facts .res-fact dt,
+#node-detail-page .res-facts .res-fact dt {
     flex: none;
     width: auto;
     font-size: .66rem;
@@ -1979,7 +1984,8 @@ select {
 }
 
 #environment-detail .res-facts .res-fact dd,
-#environment-detail-body .res-facts .res-fact dd {
+#environment-detail-body .res-facts .res-fact dd,
+#node-detail-page .res-facts .res-fact dd {
     font-size: .86rem;
     font-weight: 500;
     color: #f0f0f0;
@@ -1988,14 +1994,16 @@ select {
 
 @media (max-width: 1200px) {
     #environment-detail .res-facts,
-    #environment-detail-body .res-facts {
+    #environment-detail-body .res-facts,
+    #node-detail-page .res-facts {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
 @media (max-width: 767.98px) {
     #environment-detail .res-facts,
-    #environment-detail-body .res-facts {
+    #environment-detail-body .res-facts,
+    #node-detail-page .res-facts {
         grid-template-columns: 1fr;
     }
 }

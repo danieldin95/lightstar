@@ -729,29 +729,23 @@ node (the built-in `localhost` row is marked **Local**). The toolbar has a
 metadata, state/version, URL, node ID and every `key=value` label; whitespace-
 separated terms are ANDed (for example `site=lab gpu=a100`), and unmatched input
 shows a no-matching-entries row. Clicking a node name (or **Details** in the
-actions menu) opens the **Node details** dialog for every signed-in viewer,
-including guest password sessions: registry metadata (status/message, URL, node
-ID, owner/visibility, auth, username, insecure, role, tenant, version/commit,
-last seen), labels, capabilities, and the facts snapshot (architecture/model,
-cores/threads and utilisation, memory, instances/allocation and datastore
-capacity). The dialog uses the detail-dialog frame (a state badge and a
-**Refresh** / **Close** footer). Because node details are entirely label/value
-pairs, the definition block is centered in the modal with labels right-aligned
-and values left-aligned; catalog resource/task details use the same centered
-`detail-kv-only` treatment for their label/value facts (their instance tables,
-action bars and lists keep their normal full-width layout). **Environment
-details** instead renders its label/value facts as a multi-column grid of
-`.res-fact` cards (the long post-create command spans the grid as
-`.res-fact-wide`), aligned with the **Instances** table below. The node, catalog
-and environment detail dialogs keep the same fixed width at the `modal-lg` cap
-(800px, shrinking to 94vw on narrow viewports), and the node/catalog label/value
-blocks have a fixed `min(720px, 100%)` width, so switching nodes, resource types
-or environments no longer resizes the frame. The service-token metadata is not
-part of this dialog.
+actions menu) opens the dedicated `#/cluster/<name>` node detail page for every
+signed-in viewer, including guest password sessions. The page mirrors the
+environment detail page: a header with the state badge and **Refresh**, an
+overview with four metric cards (state, instances, CPU and memory) and a
+multi-column grid of `.res-fact` cards for node ID, URL, owner, visibility, auth
+type, username, insecure, role, tenant, version, commit, last seen, labels,
+capabilities and datastore storage/capacity. The page grows with its content and
+is not capped by the list tables' 340px card height. Catalog resource/task
+details keep the centered `detail-kv-only` dialog for their label/value facts
+(their instance tables, action bars and lists keep their normal full-width
+layout); that catalog dialog keeps the fixed `modal-lg` 800px cap (shrinking to
+94vw on narrow viewports) and `min(720px, 100%)` label/value width. The
+service-token metadata is not part of the node detail page.
 
 | Column | Content |
 | --- | --- |
-| Node | Name (opens **Node details**) and URL. The CPU architecture (such as `x86_64` or `aarch64`) appears beside the name when the node reports it. |
+| Node | Name (links to the **Node details** page `#/cluster/<name>`) and URL. The CPU architecture (such as `x86_64` or `aarch64`) appears beside the name when the node reports it. |
 | Labels | `key=value` labels; also searchable from the toolbar filter. |
 | Auth | **Service token** or **Legacy basic**, plus an **Insecure** badge when TLS verification is skipped for that node |
 | Node ID | The node identity reported by the node |

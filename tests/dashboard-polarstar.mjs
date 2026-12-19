@@ -1450,42 +1450,45 @@ try {
         $('#node-body tr[data-name=node-a] .node-labels').text().includes('gpu=a100') &&
         $('#node-body tr[data-name=node-b] .node-labels').text().trim() === '—'`);
 
-    // A node name opens the detail dialog with registry metadata, labels,
-    // capabilities and the facts snapshot.
+    // A node name opens the dedicated detail page with the same overview +
+    // metric-card + fact-card layout as env detail.
     await click('#node-body tr[data-name=node-a] .js-node-detail');
-    await waitFor("$('#node-detail-modal').hasClass('show') && " +
-        "$('#node-detail-body').text().includes('site=lab')");
-    await check("node detail uses the env-detail layout with metadata, labels and facts", `
-        $('#node-detail-title').text().trim() === 'Node details' &&
-        $('#node-detail-body').hasClass('detail-kv-only') &&
-        getComputedStyle(document.querySelector('#node-detail-body dl')).display === 'grid' &&
-        getComputedStyle(document.querySelector('#node-detail-body dl')).justifyContent === 'center' &&
-        getComputedStyle(document.querySelector('#node-detail-body dt')).textAlign === 'right' &&
-        getComputedStyle(document.querySelector('#node-detail-body dd')).textAlign === 'left' &&
-        $('#node-detail-body > dl.row.mb-0').length === 1 &&
-        $('#node-detail-body dt.col-sm-4').length >= 15 &&
-        $('#node-detail-body dd.col-sm-8').length === $('#node-detail-body dt.col-sm-4').length &&
-        $('#node-detail-body').text().includes('node-a') &&
-        $('#node-detail-body').text().includes('site=lab') &&
-        $('#node-detail-body').text().includes('gpu=a100') &&
-        $('#node-detail-body').text().includes('aarch64') &&
-        $('#node-detail-body').text().includes('8 cores') &&
-        $('#node-detail-body').text().includes('16 threads') &&
-        $('#node-detail-body').text().includes('62.5%') &&
-        $('#node-detail-body').text().includes('datastore@01: 200 / 500 GiB') &&
-        $('#node-detail-refresh').length === 1 && $('#node-detail-close').length === 1`);
+    await waitFor("location.hash === '#/cluster/node-a' && " +
+        "$('#node-page-title').text() === 'node-a' && " +
+        "$('#node-page-body').text().includes('site=lab')");
+    await check("node detail page reuses the env-detail overview and cards", `
+        document.title.includes('node-a') &&
+        $('#node-detail-modal').length === 0 &&
+        $('#node-detail-page').length === 1 &&
+        $('#node-page-body .res-overview').length === 1 &&
+        $('#node-page-body .res-metrics .res-metric').length === 4 &&
+        getComputedStyle(document.querySelector('#node-detail-page .card-body')).maxHeight === 'none' &&
+        getComputedStyle(document.querySelector('#node-detail-page .res-facts')).display === 'grid' &&
+        getComputedStyle(document.querySelector('#node-detail-page .res-facts')).gridTemplateColumns.split(' ').length >= 2 &&
+        getComputedStyle(document.querySelector('#node-detail-page .res-facts .res-fact')).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+        $('#node-page-body .res-fact').length >= 15 &&
+        $('#node-page-body').text().includes('node-a') &&
+        $('#node-page-body').text().includes('site=lab') &&
+        $('#node-page-body').text().includes('gpu=a100') &&
+        $('#node-page-body').text().includes('aarch64') &&
+        $('#node-page-body').text().includes('8 cores') &&
+        $('#node-page-body').text().includes('16 threads') &&
+        $('#node-page-body').text().includes('62.5%') &&
+        $('#node-page-body').text().includes('datastore@01: 200 / 500 GiB') &&
+        $('#refresh').length === 1 &&
+        $('#node-detail-page a[href="#/cluster"]').length === 1`);
     {
         const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
             "GET", "/api/v1/nodes/node-a/facts");
-        await click("#node-detail-refresh");
+        await click("#refresh");
         await waitRequests((items) => count(items, "GET", "/api/v1/nodes/node-a/facts") > before,
             "node detail refresh");
-        await waitFor("$('#node-detail-refresh').prop('disabled') === false && " +
-            "$('#node-detail-body').text().includes('site=lab')");
+        await waitFor("location.hash === '#/cluster/node-a' && " +
+            "$('#node-page-body').text().includes('site=lab') && " +
+            "$('#node-page-body .res-facts').length === 1");
     }
-    await waitFor("!($('#node-detail-modal').data('bs.modal') || {})._isTransitioning");
-    await click('#node-detail-modal [data-dismiss=modal]');
-    await waitFor("$('#node-detail-modal').hasClass('show') === false");
+    await evaluate("location.hash = '#/cluster'");
+    await waitFor("$('#node-body .js-node-row').length === 2");
 
     // Node search matches labels (ANDed terms) and names, with an empty-state
     // row when nothing matches.
@@ -4620,22 +4623,24 @@ try {
         $('#node-filter').length === 1 &&
         $('#node-body tr[data-name=node-a] .js-node-detail').length === 1`);
     await click('#node-body tr[data-name=node-a] .js-node-detail');
-    await waitFor("$('#node-detail-modal').hasClass('show') && " +
-        "$('#node-detail-body').text().includes('site=lab')");
-    await check("guest can open env-style node detail with labels and facts", `
-        $('#node-detail-title').text().trim() === 'Node details' &&
-        $('#node-detail-body').hasClass('detail-kv-only') &&
-        $('#node-detail-body > dl.row.mb-0').length === 1 &&
-        $('#node-detail-body').text().includes('node-a') &&
-        $('#node-detail-body').text().includes('site=lab') &&
-        $('#node-detail-body').text().includes('gpu=a100') &&
-        $('#node-detail-body').text().includes('aarch64') &&
-        $('#node-detail-body').text().includes('62.5%') &&
-        $('#node-detail-refresh').length === 1 &&
-        $('#node-detail-close').length === 1`);
-    await waitFor("!($('#node-detail-modal').data('bs.modal') || {})._isTransitioning");
-    await click('#node-detail-modal [data-dismiss=modal]');
-    await waitFor("$('#node-detail-modal').hasClass('show') === false");
+    await waitFor("location.hash === '#/cluster/node-a' && " +
+        "$('#node-page-title').text() === 'node-a' && " +
+        "$('#node-page-body').text().includes('site=lab')");
+    await check("guest can open the env-style node detail page with labels and facts", `
+        $('#node-detail-page').length === 1 &&
+        $('#node-detail-modal').length === 0 &&
+        $('#node-page-body .res-overview').length === 1 &&
+        getComputedStyle(document.querySelector('#node-detail-page .res-facts')).display === 'grid' &&
+        $('#node-page-body .res-fact').length >= 15 &&
+        $('#node-page-body').text().includes('node-a') &&
+        $('#node-page-body').text().includes('site=lab') &&
+        $('#node-page-body').text().includes('gpu=a100') &&
+        $('#node-page-body').text().includes('aarch64') &&
+        $('#node-page-body').text().includes('62.5%') &&
+        $('#refresh').length === 1 &&
+        $('#node-detail-page a[href="#/cluster"]').length === 1`);
+    await evaluate("location.hash = '#/cluster'");
+    await waitFor("$('#node-body .js-node-row').length === 2");
     await evaluate("$('#node-filter').val('gpu=a100').trigger('input')");
     await waitFor("$('#node-body .js-node-row').length === 1 && " +
         "$('#node-body').text().includes('node-a') && !$('#node-body').text().includes('node-b')");
