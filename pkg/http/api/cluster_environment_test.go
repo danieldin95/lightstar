@@ -530,3 +530,47 @@ func TestClusterTaskDelete(t *testing.T) {
 		t.Fatalf("node task via cluster route = %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestEnrichEnvironmentInstanceIPFillsVXLANInterface(t *testing.T) {
+	old := service.SERVICE.ClusterEnvs
+	t.Cleanup(func() { service.SERVICE.ClusterEnvs = old })
+	store := &service.ClusterEnvironments{}
+	if err := store.Load(filepath.Join(t.TempDir(), "environments.json")); err != nil {
+		t.Fatalf("load cluster environments: %v", err)
+	}
+	service.SERVICE.ClusterEnvs = store
+	if err := store.Add(schema.ClusterEnvironmentRecord{
+		Name:  "k8s-dev",
+		Owner: "admin",
+		Members: []schema.ClusterEnvironmentMember{{
+			Name: "master", Node: "node-254", Instance: "uuid-master", InstanceName: "k8s-dev-master",
+			IP: "10.77.0.2", Networks: []string{"k8s-net"},
+		}},
+		Networks: []schema.EnvironmentNetwork{{
+			Name: "k8s-net", Provider: "vxlan-mesh", Prefix: "10.77.0.0/24", MTU: 1450, VNI: 10001,
+		}},
+	}); err != nil {
+		t.Fatalf("add environment: %v", err)
+	}
+	instance := schema.Instance{
+		UUID: "uuid-master", Name: "k8s-dev-master",
+		Interfaces: []schema.Interface{
+			{Source: "vr-10001", Network: "k8s-net"},
+			{Source: "virbr0", Network: "net-a"},
+		},
+	}
+	enrichEnvironmentInstanceIP("node-254", &instance)
+	if instance.Interfaces[0].IpAddr != "10.77.0.2" {
+		t.Fatalf("VXLAN interface IP = %q, want 10.77.0.2", instance.Interfaces[0].IpAddr)
+	}
+	if instance.Interfaces[1].IpAddr != "" {
+		t.Fatalf("unrelated interface IP = %q, want empty", instance.Interfaces[1].IpAddr)
+	}
+	// A node mismatch must not leak the allocation onto another node's guest.
+	other := schema.Instance{UUID: "uuid-master", Name: "k8s-dev-master",
+		Interfaces: []schema.Interface{{Source: "vr-10001"}}}
+	enrichEnvironmentInstanceIP("node-250", &other)
+	if other.Interfaces[0].IpAddr != "" {
+		t.Fatalf("node-mismatched interface IP = %q, want empty", other.Interfaces[0].IpAddr)
+	}
+}

@@ -1889,6 +1889,7 @@ func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
 	id, _ := GetArg(r, "id")
 	if needsEnvironmentGuest(user, r.Method) {
 		if target, ok := requestedEnvironmentGuest(w, r, user, "", id, false); ok {
+			enrichEnvironmentInstanceIP(target.node.Name, &target.guest)
 			ResponseJson(w, schema.ClusterInstance{Node: target.node.Name, Instance: target.guest})
 		}
 		return
@@ -1903,6 +1904,7 @@ func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
 			writeInstanceLookupError(w, err)
 			return
 		}
+		enrichEnvironmentInstanceIP(node.Name, &instance)
 		if !clusterResourceVisibleWithPublic(user, instance.Owner, instance.Public) {
 			ErrorJson(w, http.StatusNotFound, "instance_not_found", "instance not found")
 			return
@@ -1929,6 +1931,7 @@ func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
 			defer wg.Done()
 			value, err := localInstanceGet(id)
 			if err == nil {
+				enrichEnvironmentInstanceIP(localView.Name, &value)
 				mu.Lock()
 				hits = append(hits, hit{node: localView, instance: value})
 				mu.Unlock()
@@ -1956,6 +1959,7 @@ func (Cluster) Instance(w http.ResponseWriter, r *http.Request) {
 				}
 				return
 			}
+			enrichEnvironmentInstanceIP(node.Name, &instance)
 			mu.Lock()
 			hits = append(hits, hit{node: node, instance: instance})
 			mu.Unlock()
@@ -2000,6 +2004,7 @@ func (Cluster) InstanceByName(w http.ResponseWriter, r *http.Request) {
 	}
 	if needsEnvironmentGuest(user, r.Method) {
 		if target, ok := requestedEnvironmentGuest(w, r, user, "", id, true); ok {
+			enrichEnvironmentInstanceIP(target.node.Name, &target.guest)
 			ResponseJson(w, schema.ClusterInstance{Node: target.node.Name, Instance: target.guest})
 		}
 		return
@@ -2013,11 +2018,61 @@ func (Cluster) InstanceByName(w http.ResponseWriter, r *http.Request) {
 		writeInstanceLookupError(w, err)
 		return
 	}
+	enrichEnvironmentInstanceIP(node.Name, &instance)
 	if !clusterResourceVisibleWithPublic(user, instance.Owner, instance.Public) {
 		ErrorJson(w, http.StatusNotFound, "instance_not_found", "instance not found")
 		return
 	}
 	ResponseJson(w, schema.ClusterInstance{Node: node.Name, Instance: instance})
+}
+
+// enrichEnvironmentInstanceIP fills the VXLAN interface address from the
+// environment IP ledger. libvirt's interface XML carries the bridge but not the
+// static guest address, so the manager supplies the address on detail reads.
+func enrichEnvironmentInstanceIP(node string, instance *schema.Instance) {
+	if instance == nil {
+		return
+	}
+	for _, record := range clusterEnvironmentStore().List("") {
+		for _, member := range record.Members {
+			if member.IP == "" || (node != "" && member.Node != "" && member.Node != node) {
+				continue
+			}
+			byUUID := member.Instance != "" && member.Instance == instance.UUID
+			byName := member.InstanceName != "" && member.InstanceName == instance.Name
+			if !byUUID && !byName {
+				continue
+			}
+			bridges := make(map[string]bool)
+			for _, network := range record.Networks {
+				bridges[network.Bridge()] = true
+				if network.Name != "" {
+					bridges[network.Name] = true
+				}
+			}
+			if record.SharedNetwork != "" {
+				if shared, ok := clusterNetworkStore().Get(record.SharedNetwork); ok {
+					network := clusterNetworkEnvironment(shared)
+					bridges[network.Bridge()] = true
+					if network.Name != "" {
+						bridges[network.Name] = true
+					}
+				}
+			}
+			if len(bridges) == 0 {
+				continue
+			}
+			for i := range instance.Interfaces {
+				iface := &instance.Interfaces[i]
+				if iface.IpAddr != "" {
+					continue
+				}
+				if bridges[iface.Source] || bridges[iface.Network] {
+					iface.IpAddr = member.IP
+				}
+			}
+		}
+	}
 }
 
 // readNodeInstance reads one guest from the local node or a remote node.

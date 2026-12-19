@@ -695,8 +695,12 @@ const server = createServer(async (req, res) => {
                 bus: "virtio", device: "disk", format: "qcow2", addrType: "pci",
                 addrBus: 0, addrSlot: 4, addrFunc: 0,
                 volume: {capacity: 1073741824, allocation: 536870912}}],
-            interfaces: [{seq: "0", address: "52:54:00:00:00:01", network: "net-a",
-                type: "network", model: "virtio", ipaddr: "192.168.122.10"}],
+            interfaces: [
+                {seq: "0", address: "52:54:00:00:00:01", network: "net-a",
+                    type: "network", model: "virtio", ipaddr: "192.168.122.10"},
+                {seq: "1", address: "52:54:00:cf:c8:16", network: "k8s-net", source: "vr-10001",
+                    type: "bridge", model: "virtio", ipaddr: "10.77.0.2"},
+            ],
             graphics: [],
         });
         return;
@@ -1475,7 +1479,8 @@ try {
         $('#node-page-body').text().includes('aarch64') &&
         $('#node-page-body').text().includes('8 cores') &&
         $('#node-page-body').text().includes('16 threads') &&
-        $('#node-page-body').text().includes('62.5%') &&
+        $('#node-page-body').text().includes('28.70%') &&
+        $('#node-page-body').text().includes('62.50%') &&
         $('#node-page-body').text().includes('datastore@01: 200 / 500 GiB') &&
         $('#refresh').length === 1 &&
         $('#node-detail-page a[href="#/cluster"]').length === 1`);
@@ -1706,7 +1711,11 @@ try {
         $('#guest-interfaces').text().includes('52:54:00:00:00:01') &&
         $('#guest-interfaces').text().includes('192.168.122.10') &&
         $('#guest-interfaces').text().includes('net-a') &&
-        $('#guest-interfaces a[href="#/networks/node-a/net-a"]').length === 1`);
+        $('#guest-interfaces').text().includes('52:54:00:cf:c8:16') &&
+        $('#guest-interfaces').text().includes('10.77.0.2') &&
+        $('#guest-interfaces').text().includes('vr-10001') &&
+        $('#guest-interfaces a[href="#/networks/node-a/net-a"]').length === 1 &&
+        $('#guest-interfaces [data-copy-text="10.77.0.2"]').length === 1`);
     await evaluate(`Object.defineProperty(navigator, 'clipboard', {configurable: true,
             value: {writeText: (text) => { window.__addrCopied = String(text); return Promise.resolve(); }}});
         $('#guest-interfaces [data-copy-text="192.168.122.10"]').trigger('click')`);
@@ -4641,7 +4650,8 @@ try {
         $('#node-page-body').text().includes('site=lab') &&
         $('#node-page-body').text().includes('gpu=a100') &&
         $('#node-page-body').text().includes('aarch64') &&
-        $('#node-page-body').text().includes('62.5%') &&
+        $('#node-page-body').text().includes('28.70%') &&
+        $('#node-page-body').text().includes('62.50%') &&
         $('#refresh').length === 1 &&
         $('#node-detail-page a[href="#/cluster"]').length === 1`);
     await evaluate("location.hash = '#/cluster'");

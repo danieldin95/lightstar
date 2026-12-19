@@ -736,7 +736,8 @@ overview with four metric cards (state, instances, CPU and memory), then
 multi-column `.res-fact` cards grouped under **Registration** (node ID, URL,
 owner, visibility, auth type, username, insecure, role, tenant), **Runtime**
 (version, commit, last seen), **Labels & capabilities**, and **Storage**
-(datastore storage/capacity). The page grows with its content and
+(datastore storage/capacity). CPU and memory utilisation are shown to two
+decimal places. The page grows with its content and
 is not capped by the list tables' 340px card height. Catalog resource/task
 details keep the centered `detail-kv-only` dialog for their label/value facts
 (their instance tables, action bars and lists keep their normal full-width
@@ -836,7 +837,11 @@ current Private/Public state. Ownership drives what a guest-role account can see
 The guest detail page (`#/guests/<node>/<uuid>`) shows the newest sampled CPU
 and memory usage next to the vCPU and memory configuration, disk and interface
 counts, architecture, UUID, owner, creation time, title and labels, with tabs
-for **Virtual disk**, **Network interface** and **Snapshots**. The owning node is
+for **Virtual disk**, **Network interface** and **Snapshots**. The **Network
+interface** tab lists each interface's IP address; for an environment VXLAN
+interface, where libvirt reports only the bridge (for example `vr-10001`), the
+manager fills the missing address from the environment's member IP ledger, so
+the mesh network address is shown next to the MAC and bridge. The owning node is
 shown as a compact badge beside the page title (and in the browser tab title,
 `<name> · <node> - PolarStar`); the network, datastore and environment detail
 pages use the same title-row badge and tab-title format, instead of repeating a

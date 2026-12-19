@@ -49,6 +49,14 @@ const NODE_ACTION_DONE = {
     enable: "node enabled",
 };
 
+function formatPercent(value) {
+    if (value == null || String(value).trim() === "") {
+        return "—";
+    }
+    const pct = Number(value);
+    return Number.isFinite(pct) ? `${pct.toFixed(2)}%` : "—";
+}
+
 export function normalizeNode(node) {
             node = node || {};
             const status = node.status || {};
@@ -910,11 +918,11 @@ export class Cluster extends Container {
             cpuBits.push(`${cores} ${I18N.i("cores")}` + (threads ? ` / ${threads} ${I18N.i("threads")}` : ""));
         }
         if (cpu.utilPercent != null) {
-            cpuBits.push(`${cpu.utilPercent}%`);
+            cpuBits.push(formatPercent(cpu.utilPercent));
         }
         const memBits = [];
         if (mem.usedPercent != null) {
-            memBits.push(`${mem.usedPercent}%`);
+            memBits.push(formatPercent(mem.usedPercent));
         }
         if (mem.totalMiB) {
             memBits.push(`${Number(mem.availableMiB) || 0} ${I18N.i("available")} / ${Number(mem.totalMiB)} MiB`);
@@ -1713,7 +1721,7 @@ export class NodeDetail extends Container {
             cpuBits.push(`${threads} ${I18N.i("threads")}`);
         }
         if (cpu.utilPercent != null) {
-            cpuBits.push(`${cpu.utilPercent}%`);
+            cpuBits.push(formatPercent(cpu.utilPercent));
         }
         const memBits = [];
         if (mem.totalMiB) {
@@ -1736,7 +1744,7 @@ export class NodeDetail extends Container {
         const view = Object.assign({}, node, {
             cpuValue: cores ? `${cores} ${I18N.i("cores")}` : "—",
             cpuSub: cpuBits.join(" · "),
-            memValue: mem.usedPercent != null ? `${mem.usedPercent}%` : "—",
+            memValue: formatPercent(mem.usedPercent),
             memSub: memBits.join(" · "),
             allocSub: allocBits.join(" · "),
             labelsValue: labelItems.join(", "),
