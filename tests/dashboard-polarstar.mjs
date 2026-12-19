@@ -1372,16 +1372,29 @@ try {
     await click('#node-body tr[data-name=node-a] .js-node-detail');
     await waitFor("$('#node-detail-modal').hasClass('show') && " +
         "$('#node-detail-body').text().includes('site=lab')");
-    await check("node detail shows metadata, labels and facts", `
-        $('#node-detail-title').text().includes('Node details') &&
-        $('#node-detail-title').text().includes('node-a') &&
+    await check("node detail uses the env-detail layout with metadata, labels and facts", `
+        $('#node-detail-title').text().trim() === 'Node details' &&
+        $('#node-detail-body > dl.row.mb-0').length === 1 &&
+        $('#node-detail-body dt.col-sm-4').length >= 15 &&
+        $('#node-detail-body dd.col-sm-8').length === $('#node-detail-body dt.col-sm-4').length &&
+        $('#node-detail-body').text().includes('node-a') &&
         $('#node-detail-body').text().includes('site=lab') &&
         $('#node-detail-body').text().includes('gpu=a100') &&
         $('#node-detail-body').text().includes('aarch64') &&
         $('#node-detail-body').text().includes('8 cores') &&
         $('#node-detail-body').text().includes('16 threads') &&
         $('#node-detail-body').text().includes('62.5%') &&
-        $('#node-detail-body').text().includes('datastore@01: 200 / 500 GiB')`);
+        $('#node-detail-body').text().includes('datastore@01: 200 / 500 GiB') &&
+        $('#node-detail-refresh').length === 1 && $('#node-detail-close').length === 1`);
+    {
+        const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "GET", "/api/v1/nodes/node-a/facts");
+        await click("#node-detail-refresh");
+        await waitRequests((items) => count(items, "GET", "/api/v1/nodes/node-a/facts") > before,
+            "node detail refresh");
+        await waitFor("$('#node-detail-refresh').prop('disabled') === false && " +
+            "$('#node-detail-body').text().includes('site=lab')");
+    }
     await waitFor("!($('#node-detail-modal').data('bs.modal') || {})._isTransitioning");
     await click('#node-detail-modal [data-dismiss=modal]');
     await waitFor("$('#node-detail-modal').hasClass('show') === false");
@@ -4346,12 +4359,16 @@ try {
     await click('#node-body tr[data-name=node-a] .js-node-detail');
     await waitFor("$('#node-detail-modal').hasClass('show') && " +
         "$('#node-detail-body').text().includes('site=lab')");
-    await check("guest can open node detail with labels and facts", `
-        $('#node-detail-title').text().includes('node-a') &&
+    await check("guest can open env-style node detail with labels and facts", `
+        $('#node-detail-title').text().trim() === 'Node details' &&
+        $('#node-detail-body > dl.row.mb-0').length === 1 &&
+        $('#node-detail-body').text().includes('node-a') &&
         $('#node-detail-body').text().includes('site=lab') &&
         $('#node-detail-body').text().includes('gpu=a100') &&
         $('#node-detail-body').text().includes('aarch64') &&
-        $('#node-detail-body').text().includes('62.5%')`);
+        $('#node-detail-body').text().includes('62.5%') &&
+        $('#node-detail-refresh').length === 1 &&
+        $('#node-detail-close').length === 1`);
     await waitFor("!($('#node-detail-modal').data('bs.modal') || {})._isTransitioning");
     await click('#node-detail-modal [data-dismiss=modal]');
     await waitFor("$('#node-detail-modal').hasClass('show') === false");

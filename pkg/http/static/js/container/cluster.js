@@ -121,6 +121,10 @@ export class Cluster extends Container {
             this.clearSelection();
             this.renderNodes();
         });
+        $(this.id("#node-detail-refresh")).off("click.polarstar").on("click.polarstar", () => this.refreshNodeDetail());
+        $(this.id("#node-detail-modal")).off("hidden.bs.modal.polarstar").on("hidden.bs.modal.polarstar", () => {
+            this.detailNode = "";
+        });
         // Selection and the batch bar are delegated from the stable card: the
         // table head and body are replaced on every refresh.
         $(this.id("#cluster-nodes"))
@@ -807,9 +811,40 @@ export class Cluster extends Container {
         }
     }
 
+    // Refresh the open detail dialog from the registry and the node's latest
+    // facts, matching the environment detail dialog's Refresh/Close footer.
+    refreshNodeDetail() {
+        const name = this.detailNode;
+        if (!name) {
+            return;
+        }
+        const button = $(this.id("#node-detail-refresh"));
+        button.prop("disabled", true).find("i").attr("class", "spinner-border spinner-border-sm");
+        const finish = () => {
+            button.prop("disabled", false).find("i").attr("class", "bi bi-arrow-clockwise");
+        };
+        this.api.nodes((resp) => {
+            this.nodes = this.normalizeNodes(resp);
+            this.api.nodeFacts(name, (facts) => {
+                this.facts.set(name, facts || {});
+                const node = this.nodeByName(name);
+                if (node && this.detailNode === name) {
+                    this.renderNodeDetail(node);
+                }
+                this.renderNodes();
+                this.updateSummary();
+                finish();
+            }, () => {
+                this.renderNodes();
+                finish();
+            });
+        }, () => {
+            finish();
+        });
+    }
+
     renderNodeDetail(node) {
         const body = $(this.id("#node-detail-body")).empty();
-        $(this.id("#node-detail-title")).text(`${I18N.i("node details")} · ${node.name}`);
         const facts = this.facts.get(node.name) || {};
         const cpu = facts.cpu || {};
         const mem = facts.memory || {};
@@ -818,57 +853,41 @@ export class Cluster extends Container {
         const labelItems = Object.entries(node.labels || {}).sort()
             .map(([key, value]) => `${key}=${value}`);
         const capabilityItems = Array.isArray(node.capabilities) ? node.capabilities : [];
-        const stateText = node.stateLabel + (node.stateMessage ? ` · ${node.stateMessage}` : "");
-        const addRows = (rows) => {
-            const dl = $("<dl>").addClass("row small mb-0");
-            for (const [label, value] of rows) {
-                dl.append(
-                    $("<dt>").addClass("col-sm-4 text-muted").text(I18N.i(label)),
-                    $("<dd>").addClass("col-sm-8 mb-1").text(value == null || value === "" ? "—" : String(value))
-                );
+        const dl = $("<dl>").addClass("row mb-0");
+        body.append(dl);
+        const addRow = (label, value) => {
+            const dd = $("<dd>").addClass("col-sm-8").attr("style", "overflow-wrap:anywhere");
+            if (value && value.jquery) {
+                dd.append(value);
+            } else {
+                dd.text(value == null || value === "" ? "—" : String(value));
             }
-            body.append(dl);
+            dl.append($("<dt>").addClass("col-sm-4").text(I18N.i(label)), dd);
         };
-        const addBadgeRows = (rows) => {
-            const dl = $("<dl>").addClass("row small mb-0");
-            for (const [label, values] of rows) {
-                const dd = $("<dd>").addClass("col-sm-8 mb-1");
-                const list = Array.isArray(values) ? values : [];
-                if (list.length === 0) {
-                    dd.text("—");
-                } else {
-                    for (const value of list) {
-                        dd.append($("<span>").addClass("badge badge-secondary mr-1 mb-1").text(String(value)));
-                    }
-                }
-                dl.append($("<dt>").addClass("col-sm-4 text-muted").text(I18N.i(label)), dd);
-            }
-            body.append(dl);
-        };
-        const section = (label) => {
-            body.append($("<h6>").addClass("small text-muted text-uppercase mt-3 mb-2").text(I18N.i(label)));
-        };
-        addRows([
-            ["node", node.name],
-            ["node id", node.nodeId],
-            ["status", stateText],
-            ["url", node.url],
-            ["owner", node.owner || "—"],
-            ["visibility", I18N.i(node.public ? "public" : "private")],
-            ["auth type", node.authLabel],
-            ["username", node.username],
-            ["insecure", I18N.i(node.insecure ? "yes" : "no")],
-            ["role", node.role],
-            ["tenant", node.tenant],
-            ["version", node.version],
-            ["commit", node.versionDetail],
-            ["last seen", node.lastSeen],
-        ]);
-        addBadgeRows([
-            ["labels", labelItems],
-            ["capabilities", capabilityItems],
-        ]);
-        section("capacity");
+        const state = $("<span>").addClass(node.stateClass).attr("data-state", node.state).text(node.stateLabel);
+        if (node.stateMessage) {
+            state.append(document.createTextNode(` · ${node.stateMessage}`));
+        }
+        let url = "—";
+        if (node.url) {
+            url = $("<a>").attr({href: node.url, target: "_blank", rel: "noopener noreferrer"}).text(node.url);
+        }
+        addRow("node", node.name);
+        addRow("node id", node.nodeId);
+        addRow("status", state);
+        addRow("url", url);
+        addRow("owner", node.owner || "—");
+        addRow("visibility", I18N.i(node.public ? "public" : "private"));
+        addRow("auth type", node.authLabel);
+        addRow("username", node.username);
+        addRow("insecure", I18N.i(node.insecure ? "yes" : "no"));
+        addRow("role", node.role);
+        addRow("tenant", node.tenant);
+        addRow("version", node.version);
+        addRow("commit", node.versionDetail);
+        addRow("last seen", node.lastSeen);
+        addRow("labels", labelItems.join(", "));
+        addRow("capabilities", capabilityItems.join(", "));
         const cores = Number(cpu.cores) || Number(cpu.threads) || 0;
         const threads = Number(cpu.threads) || 0;
         const cpuBits = [];
@@ -904,12 +923,10 @@ export class Cluster extends Container {
             const total = Number(store.totalGiB) || 0;
             return `${name}: ${free} / ${total} GiB`;
         }).join("; ");
-        addRows([
-            ["cpu", cpuBits.join(" · ")],
-            ["memory", memBits.join(" · ")],
-            ["instances", instanceBits.join(" · ")],
-            ["storage", storageText],
-        ]);
+        addRow("cpu", cpuBits.join(" · "));
+        addRow("memory", memBits.join(" · "));
+        addRow("instances", instanceBits.join(" · "));
+        addRow("storage", storageText);
     }
 
     onNodeAction(button) {
@@ -1515,18 +1532,22 @@ export class Cluster extends Container {
                 </div>
             </div>
         </div>
-        <div id="node-detail-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
+        <div id="node-detail-modal" class="modal fade" tabindex="-1" role="dialog"
+             aria-hidden="true" aria-labelledby="node-detail-title">
             <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h5 class="modal-title"><i class="bi bi-hdd-rack mr-1" aria-hidden="true"></i><span id="node-detail-title"></span></h5>
-                        <button type="button" class="close" data-dismiss="modal" aria-label="{{'close' | i}}">
-                            <span aria-hidden="true">&times;</span>
-                        </button>
+                        <h5 class="modal-title" id="node-detail-title">{{'node details' | i}}</h5>
+                        <button type="button" class="close" data-dismiss="modal"
+                                aria-label="{{'close' | i}}"><span aria-hidden="true">&times;</span></button>
                     </div>
                     <div class="modal-body" id="node-detail-body"></div>
                     <div class="modal-footer">
-                        <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">{{'close' | i}}</button>
+                        <button id="node-detail-refresh" type="button" class="btn btn-outline-dark btn-sm">
+                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>{{'refresh' | i}}
+                        </button>
+                        <button id="node-detail-close" type="button" class="btn btn-outline-dark btn-sm"
+                                data-dismiss="modal">{{'close' | i}}</button>
                     </div>
                 </div>
             </div>
