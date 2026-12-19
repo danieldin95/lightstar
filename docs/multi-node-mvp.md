@@ -1761,3 +1761,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 实现：`normalizeEnvironment` 增加 `instances[]`（每成员 `{member, text, href, title, log}`；节点本地环境回退到记录级实例），列表 Instance 列、详情弹窗 Instance 事实、深链详情页 Instance 指标均列出全部成员实例；弹窗事实行与详情页指标为受管成员带上与 Members 表相同的 `data-member-log` bootstrap 日志按钮，搜索也覆盖全部成员实例名/UUID。Members 行改为整行可换行 flex（名称约 196px、下拉约 122px 同排 1440px；窄屏换行不溢出），移除半宽 `input-group`。
 - 验证：提交树干净浏览器 `dashboard-polarstar.mjs` **368 PASS / 0 FAIL**（新增成员实例列表/弹窗链接与日志按钮/刷新保留/成员行几何/克隆带两成员/详情页指标断言）；254/250 healthy，health 均 `2.1.0`/`6c2da4e3`；`polarstar-environments.js`、`modal.css` 在 254 两容器、250 容器与 HTTP 静态 sha256 一致；tokens/catalog/auth/environments 与备份一致，运行客户机未变化；报告 `docs/report/polar-env-instances-254-20261219-101240/`。
 - 部署/回滚：254/250 镜像 `20261219-101240`（`ROLLBACK.txt` 回 T20 `20261219-100812`）；250 版经 254→250 `docker save | gzip` 传入；未注入临时 token，tokens 保持 `cc`/`tt`/既有 `k8s-env-setup`，catalog v2 仅 admin。
+
+### 11.146 2026-12-19 PolarStar 侧栏身份块与底部布局优化（T22）
+
+- 需求：「这个布局你优化下」+ 截图：侧栏底部加载期间为空头像圆、`admin` 下方重复原始角色 `admin`，版本与 `Log out` 各自居中换行。
+- 提交：`5d39d3d1`（`Polish PolarStar sidebar identity and footer layout`）；镜像 `lightstar:2.1.0-polarstar-20261219-104216`（254 image id `sha256:941efe61fe76bdff7344b0d857767a8bf583d7d5f2b930a5cba22b3c9a99e838`，250 本地 id `sha256:6768536d1db53233932fff76510a56ea5043150ea3e4190578dfe2a107a29c17`），基于 T21 `6c2da4e3`。
+- 实现：`ClusterUI.Index` 预渲染身份字段 `Initial`/`RoleLabel`/`RoleClass`，侧栏首屏即有首字母头像、Administrator/Guest 角色、主题类与 `Signed in as` 提示（脚本仍按语言覆盖）；修复 `.polarstar-side-user.is-admin/.is-guest` 头像选择器（32px + inset 描边，管理员青蓝/来宾琥珀）；身份行下方版本与 `Log out` 合并为同一行两端对齐，移除 column 居中覆盖；只读 chip、折叠态与移动端保持可用。
+- 验证：浏览器 `dashboard-polarstar.mjs` **372 PASS / 0 FAIL**（新增 admin/guest 首屏身份、头像主题色、底栏同一行与顺序断言）；`go test ./pkg/http/...` 通过（增加 guest/admin 首屏身份断言）；254/250 healthy，health 均 `2.1.0`/`5d39d3d1`；`polarstar.html` 容器内 sha256 `c9385736…` 与工作区一致；tokens/catalog/environments 未变、运行客户机未变；Live 首屏 HTML 与无头 Chrome 登录态截图确认头像/角色/底栏布局；报告 `docs/report/polar-sidebar-layout-254-20261219-104216/`。
+- 部署/回滚：254/250 镜像 `20261219-104216`（`ROLLBACK.txt` 回 T21 `20261219-101240`）；250 镜像经 254→250 `docker save | gzip` 传入；未注入临时 token，tokens 保持 `cc`/`tt`/既有 `k8s-env-setup`，catalog v2 仅 admin。
