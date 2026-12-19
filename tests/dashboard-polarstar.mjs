@@ -2069,9 +2069,12 @@ try {
     await click('#table-body tr[data-name="env-1"] .js-environment-detail');
     await waitFor("$('#environment-detail-modal').hasClass('show') && " +
         "$('[data-environment-task-state]').text() === 'Completed (100%)'");
-    await check("managed environment details show the definition and members in place", `
+    await check("managed environment details show centered label/value facts and members in place", `
         location.hash === '#/environments' &&
         $('#environment-detail-title').text() === 'Environment details' &&
+        $('#environment-detail-body').hasClass('detail-kv-only') &&
+        getComputedStyle(document.querySelector('#environment-detail-body dl')).display === 'grid' &&
+        getComputedStyle(document.querySelector('#environment-detail-body dl')).justifyContent === 'center' &&
         $('#environment-detail-body').text().includes('/srv/app') &&
         $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').text().trim() === 'db-1' &&
         $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
@@ -3669,8 +3672,11 @@ try {
     await waitFor("$('#catalog-body').text().includes('ubuntu-24.04')");
     await click("#catalog-body tr:nth-child(1) .js-catalog-detail");
     await waitFor("$('#catalog-detail-modal').hasClass('show')");
-    await check("template detail renders the definition and interfaces", `
+    await check("template detail renders centered label/value facts and interfaces", `
         $('#catalog-detail-title').text() === 'Template details' &&
+        $('#catalog-detail-modal .modal-body').hasClass('detail-kv-only') &&
+        getComputedStyle(document.querySelector('#catalog-detail-body dl')).display === 'grid' &&
+        getComputedStyle(document.querySelector('#catalog-detail-body dl')).justifyContent === 'center' &&
         $('#catalog-detail-body').text().includes('ubuntu-24.04') &&
         $('#catalog-detail-body').text().includes('virbr0') &&
         $('#catalog-detail-body').text().includes('10GiB') &&

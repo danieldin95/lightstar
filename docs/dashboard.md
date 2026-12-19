@@ -727,9 +727,10 @@ capacity). The dialog uses the same detail-dialog style as **Environment
 details** (one `dt`/`dd` definition list, a state badge and a **Refresh** /
 **Close** footer). Because the dialog is entirely label/value pairs, the
 definition block is centered in the modal with labels right-aligned and values
-left-aligned; memberless environment details use the same centered
-`detail-kv-only` treatment. The service-token metadata is not part of this
-dialog.
+left-aligned; environment and catalog resource/task details use the same
+centered `detail-kv-only` treatment for their label/value facts (their member
+tables, action bars and lists keep their normal full-width layout). The
+service-token metadata is not part of this dialog.
 
 | Column | Content |
 | --- | --- |

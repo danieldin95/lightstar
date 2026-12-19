@@ -842,7 +842,7 @@ export class Environments extends EnvironmentPage {
                         <button type="button" class="close" data-dismiss="modal"
                                 aria-label="{{'close' | i}}"><span aria-hidden="true">&times;</span></button>
                     </div>
-                    <div class="modal-body{{if !managed}} detail-kv-only{{/if}}" id="environment-detail-body">
+                    <div class="modal-body detail-kv-only" id="environment-detail-body">
                         <div class="alert alert-danger d-none" data-detail-refresh-error role="alert"></div>
                         {{if error}}<div class="alert alert-danger" role="alert">{{error}}</div>{{/if}}
                         <dl class="row mb-0">

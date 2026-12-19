@@ -1583,7 +1583,7 @@ export class Catalog extends Container {
                         <button type="button" class="close" data-dismiss="modal"
                                 aria-label="${escapeAttr(I18N.i("close"))}"><span aria-hidden="true">&times;</span></button>
                     </div>
-                    <div class="modal-body">
+                    <div class="modal-body detail-kv-only">
                         <div id="catalog-detail-body">${this.detailHTML(item)}</div>
                     </div>
                     <div class="modal-footer">
