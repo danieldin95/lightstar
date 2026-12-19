@@ -729,8 +729,12 @@ details** (one `dt`/`dd` definition list, a state badge and a **Refresh** /
 definition block is centered in the modal with labels right-aligned and values
 left-aligned; environment and catalog resource/task details use the same
 centered `detail-kv-only` treatment for their label/value facts (their member
-tables, action bars and lists keep their normal full-width layout). The
-service-token metadata is not part of this dialog.
+tables, action bars and lists keep their normal full-width layout). The node,
+catalog and environment detail dialogs keep the same fixed width at the
+`modal-lg` cap (800px, shrinking to 94vw on narrow viewports), and their
+label/value blocks have a fixed `min(720px, 100%)` width, so switching nodes,
+resource types or environments no longer resizes the frame. The service-token
+metadata is not part of this dialog.
 
 | Column | Content |
 | --- | --- |

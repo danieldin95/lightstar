@@ -33,6 +33,17 @@
     min-height: 200px;
 }
 
+/* Catalog and environment detail dialogs pin the modal-lg cap as a fixed
+   width: resource types and environments have different facts, and a
+   content-sized frame jumped every time another row was opened. Narrow
+   viewports still shrink to 94vw. */
+#catalog-detail-modal .modal-dialog,
+#environment-detail-modal .modal-dialog,
+#node-detail-modal .modal-dialog {
+    width: min(800px, 94vw);
+    max-width: min(800px, 94vw);
+}
+
 /* The environment create wizard pairs a left step column with multi-column
    forms, so it needs a little more room than the plain modal-lg cap. */
 .modal-dialog.environment-create-modal {
