@@ -1681,3 +1681,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 安全修复（`9ac9a963`）：通用节点代理对非管理员拒绝 `secret/{name}/private-key`（即使 owner/public secret）；catalog copy 内部直接用 service token 读取私钥，不受影响。新增 Go/live 回归。
 - 测试：完整 Go **19 ok / 0 FAIL**；浏览器 **360 PASS**（`dashboard-polarstar.mjs`）、**207 PASS**（`dashboard-tasks.mjs`）；live 四区（admin,guest,groups,owner）**379 PASS / 0 FAIL / 1 SKIP**（SKIP 为 guest 节点可见时的 service-token 元数据检查），`residual=[]`。证据与中间报告说明见 `docs/report/polar-guest-owner-254-20261219-080930/`（T7/T9 报告已标注 superseded）。
 - 部署/回滚：254 `/root/polarstar-deploy/20261219-080930/`、250 `/root/lightstar-upgrade/20261219-080930/`，`ROLLBACK.txt` 第一步回 `20261219-042016`（a3466eea）；最终两机镜像 `20261219-080930`；健康 `2.1.0`/`3ab2b48f`；admin Codex 认证保持 active=deepseek 三提供方；`catalog.json` v2 仅 admin；临时 admin token 已吊销，`tokens.json` 仅 `tt`/`cc`；254 运行客户机 `dpdk-es9.01 ub24.2 openlan-r3 ovs-r12 t3`（t3 在 T10 前已存在），250 `ub01 lt-cli-env-1213132530 openlan-arm64-0cidljqo`；六份改动 JS 容器内 sha256 与工作区一致。
+
+### 11.136 2026-12-19 PolarStar 节点详情与按标签搜索（T11）
+
+- 需求：「polar 中 node 需要可以显示 detail 信息，并且 node 可以用 label search」。
+- 提交：`1de9c43b`（`Add PolarStar node details and label search`），镜像 `lightstar:2.1.0-polarstar-20261219-082355`（image id `b6508fb172f79971ae340e59cb125fc5a80c7dc485b72a0306bf0b7c637e71e4`），包含 T10 全部 guest owner 自助、private-key 修复、VM actions/node info/Test 功能。
+- 变更：Cluster 页新增 `#node-filter`（按名称或标签搜索节点；匹配名称/owner/role/tenant/URL/node ID/状态/版本/架构/`key=value` 标签，空格词 AND，空态行）；节点名称可点击打开 **节点详情** 对话框（`#node-detail-modal`），写权限菜单加 **详情**；详情展示登记元数据、标签、能力列表和 facts（CPU/内存/实例分配/存储容量），不显示 service-token 元数据。guest 密码会话可打开节点详情并搜索，节点写与操作菜单仍拒绝。中英文 i18n、Dashboard 文档与浏览器测试同步。
+- 验证：浏览器 `dashboard-polarstar.mjs` **363 PASS**、`dashboard-tasks.mjs` **207 PASS**；live 四区 **379 PASS / 0 FAIL / 1 SKIP**（`residual=[]`；SKIP 为 guest 可见节点时的 service-token 元数据检查）；Go 代码自 T10 未变（19 ok）。报告 `docs/report/polar-node-detail-254-20261219-082355/`。
+- 部署/回滚：254/250 镜像 `20261219-082355`，两机 healthy，health `1de9c43b`；`ROLLBACK.txt` 回 T10 `20261219-080930`；最终 tokens 仅 `tt`/`cc`，catalog v2 仅 admin，临时 token 已吊销；三份改动静态文件容器内 sha256 与工作区一致。
