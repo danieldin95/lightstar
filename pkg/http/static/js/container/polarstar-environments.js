@@ -1975,7 +1975,12 @@ export class EnvironmentDetail extends EnvironmentPage {
                         <div class="page-head">
                             <span class="page-mark tone-amber"><i class="bi bi-box-seam" aria-hidden="true"></i></span>
                             <span class="page-head-text">
-                                <span class="page-head-title" id="env-title">{{name}}</span>
+                                <span class="page-head-line">
+                                    <span class="page-head-title" id="env-title">{{name}}</span>
+                                    <span class="page-head-node" id="env-node" title="{{'node' | i}} {{node}}">
+                                        <i class="bi bi-hdd-rack" aria-hidden="true"></i>{{node}}
+                                    </span>
+                                </span>
                                 <span class="page-head-desc" id="env-subtitle">{{'environment details' | i}}</span>
                             </span>
                         </div>
@@ -1992,7 +1997,7 @@ export class EnvironmentDetail extends EnvironmentPage {
         </div>
         <div id="confirm-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
         ${this.writer ? this.cloneModalHTML() : ""}
-        </div>`, {name: this.name});
+        </div>`, {name: this.name, node: ""});
     }
 
     refresh() {
@@ -2029,9 +2034,13 @@ export class EnvironmentDetail extends EnvironmentPage {
 
     apply(view) {
         const name = view.name || this.name;
-        this.title(`${name} · ${view.node || this.node || ""}`.replace(/ · $/, ""));
+        this.node = String(view.node || "");
+        this.title(`${name} · ${this.node}`.replace(/ · $/, ""));
         $(this.id("#env-title")).text(name);
-        $(this.id("#env-subtitle")).text(`${view.owner} · ${view.node}`);
+        $(this.id("#env-node")).empty()
+            .attr("title", `${I18N.i("node")} ${this.node}`)
+            .append($("<i>", {"class": "bi bi-hdd-rack", "aria-hidden": "true"}), document.createTextNode(this.node));
+        $(this.id("#env-subtitle")).text(view.owner);
         $(this.id("#env-state")).attr("class", `res-state ${view.stateClass}`)
             .attr("data-state", view.state).text(view.stateLabel);
         $(this.id("#env-body")).html(this.compile(this.detailTemplate, view));
@@ -2053,10 +2062,6 @@ export class EnvironmentDetail extends EnvironmentPage {
                     <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
                 </button>
             </div>` : ""}
-            <div class="col-auto text-muted">
-                <i class="bi bi-hdd-rack" aria-hidden="true"></i>
-                {{'node' | i}} <span class="node-name">{{node}}</span>
-            </div>
         </div>
         <div id="env-error" class="alert alert-danger d-none" role="alert"></div>
         <div class="res-overview">

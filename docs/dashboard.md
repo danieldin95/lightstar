@@ -831,9 +831,12 @@ current Private/Public state. Ownership drives what a guest-role account can see
 The guest detail page (`#/guests/<node>/<uuid>`) shows the newest sampled CPU
 and memory usage next to the vCPU and memory configuration, disk and interface
 counts, architecture, UUID, owner, creation time, title and labels, with tabs
-for **Virtual disk**, **Network interface** and **Snapshots**. The browser tab
-title includes the owning node (`<name> · <node> - PolarStar`); the network,
-datastore and environment detail pages follow the same title format. Its action bar
+for **Virtual disk**, **Network interface** and **Snapshots**. The owning node is
+shown as a compact badge beside the page title (and in the browser tab title,
+`<name> · <node> - PolarStar`); the network, datastore and environment detail
+pages use the same title-row badge and tab-title format, instead of repeating a
+separate node line below the actions. The datastore subtitle carries the type
+and the environment subtitle the owner; the node is in the badge. Its action bar
 offers the same power actions and **Set owner**, plus **Console** and **SSH
 access**. Console opens the shared noVNC page through the manager's
 authenticated WebSocket proxy. **SSH access** opens a dialog with the target

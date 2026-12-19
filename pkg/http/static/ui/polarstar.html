@@ -108,6 +108,37 @@
             background: rgba(56, 189, 248, .13);
             border-color: rgba(56, 189, 248, .35);
         }
+        /* Resource detail headings: the owning node sits as a compact badge
+           beside the page title (not in a separate line under the actions). */
+        .page-head-line {
+            display: flex;
+            align-items: center;
+            gap: .45rem;
+            min-width: 0;
+        }
+        .page-head-line .page-head-title {
+            min-width: 0;
+        }
+        .page-head-node {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            flex: 0 0 auto;
+            max-width: 16rem;
+            padding: 1px 7px;
+            border: 1px solid rgba(127, 127, 127, .30);
+            border-radius: 999px;
+            background: rgba(127, 127, 127, .10);
+            color: #a8a8a8;
+            font-size: .66rem;
+            line-height: 1.5;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .page-head-node .bi {
+            font-size: 11px;
+        }
         /* Signed-in identity at the bottom of the rail, above the version and
            logout row. The collapsed rail keeps only the avatar (title carries
            the full "signed in as" identity). */

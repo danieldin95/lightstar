@@ -69,7 +69,12 @@ export class NetworkDetail extends PolarStarPage {
                         <div class="page-head">
                             <span class="page-mark tone-emerald"><i class="bi bi-diagram-3" aria-hidden="true"></i></span>
                             <span class="page-head-text">
-                                <span class="page-head-title" id="net-title">{{name}}</span>
+                                <span class="page-head-line">
+                                    <span class="page-head-title" id="net-title">{{name}}</span>
+                                    <span class="page-head-node" id="net-node" title="{{'node' | i}} {{node}}">
+                                        <i class="bi bi-hdd-rack" aria-hidden="true"></i>{{node}}
+                                    </span>
+                                </span>
                                 <span class="page-head-desc" id="net-subtitle">{{'network details' | i}}</span>
                             </span>
                         </div>
@@ -85,7 +90,7 @@ export class NetworkDetail extends PolarStarPage {
             <div id="net-body" class="card-body"></div>
         </div>
         <div id="confirm-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true"></div>
-        </div>`, {name: this.name});
+        </div>`, {name: this.name, node: this.node});
     }
 
     refresh() {
@@ -172,10 +177,6 @@ export class NetworkDetail extends PolarStarPage {
                     <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
                 </button>
             </div>` : ""}
-            <div class="col-auto text-muted">
-                <i class="bi bi-hdd-rack" aria-hidden="true"></i>
-                {{'node' | i}} <span class="node-name">{{node}}</span>
-            </div>
         </div>
         <div class="card-tab">
             <ul class="nav nav-pills justify-content-start pb-1 card-header" role="tablist">

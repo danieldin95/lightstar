@@ -93,7 +93,12 @@ export class GuestDetail extends PolarStarPage {
                         <div class="page-head">
                             <span class="page-mark tone-sky"><i class="bi bi-window" aria-hidden="true"></i></span>
                             <span class="page-head-text">
-                                <span class="page-head-title" id="guest-title">{{uuid}}</span>
+                                <span class="page-head-line">
+                                    <span class="page-head-title" id="guest-title">{{uuid}}</span>
+                                    <span class="page-head-node" id="guest-node" title="{{'node' | i}} {{node}}">
+                                        <i class="bi bi-hdd-rack" aria-hidden="true"></i>{{node}}
+                                    </span>
+                                </span>
                                 <span class="page-head-desc" id="guest-subtitle">{{'guest details' | i}}</span>
                             </span>
                         </div>
@@ -115,7 +120,8 @@ export class GuestDetail extends PolarStarPage {
              aria-hidden="true"></div>
         <div id="guest-ssh-modal" class="modal fade detail-modal" tabindex="-1" role="dialog"
              aria-hidden="true"></div>
-        </div>`, {uuid: this.uuid, backPage: this.environmentOnly ? "environments" : "guests"});
+        </div>`, {uuid: this.uuid, backPage: this.environmentOnly ? "environments" : "guests",
+            node: this.node});
     }
 
     refresh() {
@@ -501,10 +507,6 @@ export class GuestDetail extends PolarStarPage {
                 {{/if}}
             </div>
             {{/if}}
-            <div class="col-auto text-muted">
-                <i class="bi bi-hdd-rack" aria-hidden="true"></i>
-                {{'node' | i}} <span class="node-name">{{node}}</span>
-            </div>
         </div>
         <div class="card-tab">
             <ul class="nav nav-pills justify-content-start pb-1 card-header" id="guest-detail-tabs" role="tablist">
