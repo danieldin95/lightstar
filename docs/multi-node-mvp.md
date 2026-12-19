@@ -1802,3 +1802,11 @@ docker compose -f /opt/lightstar/docker-compose.yml up -d lightstar polarstar
 - 实现：`#environment-detail .card-body` 设置 `max-height:none; overflow:visible`，不再被全局 340px 卡片高度裁切；只保留内容自然高度。
 - 验证：浏览器 `dashboard-polarstar.mjs` 377 PASS（computed style 断言）；T25 Go 19 ok 与 T21 live 387 PASS / 0 FAIL / 1 SKIP 继续适用；`main.css` 容器内 sha256 一致；报告 `docs/report/polar-env-detail-height-254-20261219-125846/`。
 - 部署/回滚：254/250 最终镜像 `20261219-125846`，`ROLLBACK.txt` 回 T26 `20261219-124525`（再回 T25 `122654`）；两机 healthy，health `dc444af7`；tokens 保持 `cc`/`tt`。
+
+### 11.151 2026-12-19 Environment details 事实多列卡片（T28）
+
+- 需求：「Owner / Node / Clone mode / Image / Created at / Project ... 做成 card 吧」「可以 card 多列展示」。
+- 提交：`10014da0`（`Show environment facts as multi-column cards`）；镜像 `lightstar:2.1.0-polarstar-20261219-130935`（image id `0a49ca27c2ce6a38e2514cae7d384100db77390f0f06c0c4eed4277322b8d6c0`）。
+- 实现：环境详情页与节点本地弹窗的 facts 改为响应式多列 `.res-fact` 卡片（3/2/1 列）；Overview 与 Project 字段都卡片化，Post-create 命令 `.res-fact-wide` 跨整行；与顶部指标卡同一视觉语言。
+- 验证：浏览器 `dashboard-polarstar.mjs` 377 PASS（grid 多列/卡片背景/弹窗 grid 断言）；无 API 变更，Go 19 ok 与 live 387 PASS / 0 FAIL / 1 SKIP 继续适用；`main.css`/`polarstar-environments.js` 容器内 sha256 一致；报告 `docs/report/polar-env-fact-cards-254-20261219-130935/`。
+- 部署/回滚：254/250 镜像 `20261219-130935`，`ROLLBACK.txt` 回 T27 `125846`；两机 healthy，health `10014da0`；tokens 保持 `cc`/`tt`。
