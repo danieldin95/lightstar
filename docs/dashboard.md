@@ -679,10 +679,13 @@ and datastores, environments and users show their counts. Counts above 99 render
 tooltip. A failed load shows `—` instead of
 a fabricated count. The rail collapses to icons with a toggle that keeps its
 state in browser storage, and becomes a top bar on narrow screens. The footer
-shows the signed-in identity — an initial avatar, the username and the
+shows the signed-in identity — a tinted initial avatar, the username and the
 Administrator/Guest role; the full "Signed in as" identity is in the tooltip,
-and the collapsed rail keeps the avatar — followed by the manager version and a
-log-out link.
+and the collapsed rail keeps the avatar. The identity is rendered on the server
+(first initial, role label and rail tint) so the first paint already matches
+the hydrated shell instead of showing an empty avatar or the raw `admin`/`guest`
+account type while the scripts and locale catalog load. Below it, the manager
+version sits on the left and the log-out link on the right of one compact row.
 
 The aggregated list pages (Guests, Networks, Datastores, Environments) show an
 **updated** timestamp and warn when data is partial: a yellow banner lists each

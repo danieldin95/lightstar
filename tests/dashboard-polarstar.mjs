@@ -46,6 +46,9 @@ function renderShell(role, scopes = "") {
         .replaceAll("{{.User.Type}}", role)
         .replaceAll("{{.User.ScopeAttr}}", scopes)
         .replaceAll("{{.User.GroupAttr}}", "")
+        .replaceAll("{{.Initial}}", admin ? "A" : "G")
+        .replaceAll("{{.RoleLabel}}", admin ? "Administrator" : "Guest")
+        .replaceAll("{{.RoleClass}}", admin ? "is-admin" : "is-guest")
         .replaceAll("{{.Version.Version}}", "test");
 }
 let nodeBState = "ready";
@@ -1063,6 +1066,26 @@ try {
         $('#polarstar-user-role').text() === 'Administrator' &&
         $('#polarstar-user-avatar').text() === 'A' &&
         ($('#polarstar-user').attr('title') || '').includes('Signed in as: admin')`);
+    await check("server-rendered sidebar identity matches the hydrated admin shell", `
+        fetch('/').then((r) => r.text()).then((html) =>
+            html.includes('polarstar-side-user is-admin') &&
+            html.includes('id="polarstar-user-avatar" aria-hidden="true">A<') &&
+            html.includes('id="polarstar-user-role">Administrator<') &&
+            html.includes('Signed in as: admin (Administrator)'))`);
+    await check("sidebar avatar carries the admin tint and the footer is one aligned row", `
+        (() => {
+            const avatar = getComputedStyle(document.querySelector('#polarstar-user-avatar'));
+            const user = document.querySelector('#polarstar-user').getBoundingClientRect();
+            const foot = document.querySelector('.polarstar-side-foot').getBoundingClientRect();
+            const version = document.querySelector('.polarstar-foot-version').getBoundingClientRect();
+            const logout = document.querySelector('.polarstar-foot-logout').getBoundingClientRect();
+            return avatar.backgroundColor === 'rgba(56, 189, 248, 0.22)' &&
+                avatar.color === 'rgb(186, 230, 253)' &&
+                Math.abs((version.top + version.height / 2) - (logout.top + logout.height / 2)) <= 2 &&
+                version.left < logout.left &&
+                logout.right <= foot.right + 1 &&
+                user.bottom <= foot.top + 1;
+        })()`);
 
     await check("bulk bar is hidden until a row is selected", `
         $('#batch-bar').hasClass('d-none') && $('#batch-count').text() === '0 selected'`);
@@ -4426,6 +4449,22 @@ try {
         $('#polarstar-user-role').text() === 'Guest' &&
         $('#polarstar-user-avatar').text() === 'G' &&
         ($('#polarstar-user').attr('title') || '').includes('Signed in as: guest')`);
+    await check("server-rendered sidebar identity matches the hydrated guest shell", `
+        fetch('/guest/').then((r) => r.text()).then((html) =>
+            html.includes('polarstar-side-user is-guest') &&
+            html.includes('id="polarstar-user-avatar" aria-hidden="true">G<') &&
+            html.includes('id="polarstar-user-role">Guest<') &&
+            html.includes('Signed in as: guest (Guest)'))`);
+    await check("guest avatar carries the amber tint and the footer is one aligned row", `
+        (() => {
+            const avatar = getComputedStyle(document.querySelector('#polarstar-user-avatar'));
+            const version = document.querySelector('.polarstar-foot-version').getBoundingClientRect();
+            const logout = document.querySelector('.polarstar-foot-logout').getBoundingClientRect();
+            return avatar.backgroundColor === 'rgba(251, 191, 36, 0.2)' &&
+                avatar.color === 'rgb(253, 230, 138)' &&
+                Math.abs((version.top + version.height / 2) - (logout.top + logout.height / 2)) <= 2 &&
+                version.left < logout.left;
+        })()`);
     await check("guest shell exposes owner-scoped writes without the read-only chip", `
         $('#polarstar-readonly').length === 0 &&
         !document.documentElement.classList.contains('polarstar-readonly') &&

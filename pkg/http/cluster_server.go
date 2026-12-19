@@ -110,12 +110,32 @@ func (ClusterUI) Index(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/ui/login", http.StatusFound)
 		return
 	}
+	// Render the identity block's final shape on the server: the shell shows
+	// the signed-in avatar, role label and tooltip before polarstar.js and the
+	// i18n catalog finish loading, so the pre-JS frame does not flash an empty
+	// avatar or the raw account type ("admin") next to the username. The script
+	// still replaces the role and tooltip with the current locale.
+	public := service.PublicUser(user)
+	initial := "?"
+	if runes := []rune(public.Name); len(runes) > 0 {
+		initial = strings.ToUpper(string(runes[0]))
+	}
+	roleLabel, roleClass := "Guest", "is-guest"
+	if public.Type == "admin" {
+		roleLabel, roleClass = "Administrator", "is-admin"
+	}
 	data := struct {
-		User    schema.User
-		Version schema.Version
+		User      schema.User
+		Version   schema.Version
+		Initial   string
+		RoleLabel string
+		RoleClass string
 	}{
-		User:    service.PublicUser(user),
-		Version: schema.NewVersion(),
+		User:      public,
+		Version:   schema.NewVersion(),
+		Initial:   initial,
+		RoleLabel: roleLabel,
+		RoleClass: roleClass,
 	}
 	file := api.GetFile("ui/polarstar.html")
 	if err := api.ParseFiles(w, file, data); err != nil {

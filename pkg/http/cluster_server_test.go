@@ -207,6 +207,23 @@ func TestNodeAndClusterSessionCookiesCoexist(t *testing.T) {
 	if w := call(clusterServer.Router(), nodeCookie); w.Code != http.StatusUnauthorized {
 		t.Fatalf("manager accepted node cookie: %d", w.Code)
 	}
+
+	// The server-rendered shell already carries the signed-in identity so the
+	// rail does not flash an empty avatar or the raw account type while the
+	// module graph and i18n catalog load.
+	if w := withSession(clusterServer.Router(), http.MethodGet, "http://polarstar/ui", managerCookie); w.Code != http.StatusOK {
+		t.Fatalf("manager /ui = %d %s", w.Code, w.Body.String())
+	} else {
+		body := w.Body.String()
+		for _, want := range []string{`polarstar-side-user is-admin`,
+			`id="polarstar-user-avatar" aria-hidden="true">A<`,
+			`id="polarstar-user-role">Administrator<`,
+			`Signed in as: admin (Administrator)`} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("admin shell is missing %s", want)
+			}
+		}
+	}
 }
 
 // An administrator can issue an automation token to their own account.

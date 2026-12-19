@@ -94,7 +94,11 @@ func TestClusterGuestReadOnlyDashboard(t *testing.T) {
 		t.Fatalf("GET /ui = %d %s", w.Code, w.Body.String())
 	}
 	body := w.Body.String()
-	for _, want := range []string{`data-manager="true"`, `role="guest"`, `user="bob"`, "PolarStar"} {
+	for _, want := range []string{`data-manager="true"`, `role="guest"`, `user="bob"`, "PolarStar",
+		`polarstar-side-user is-guest`,
+		`id="polarstar-user-avatar" aria-hidden="true">B<`,
+		`id="polarstar-user-role">Guest<`,
+		`Signed in as: bob (Guest)`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("shell is missing %s", want)
 		}
