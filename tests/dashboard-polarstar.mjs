@@ -69,6 +69,15 @@ const datastores = [
     {node: "node-a", name: "store-a", type: "dir", state: "running", capacity: 1000, available: 400, allocation: 600},
     {node: "node-b", name: "store-b", type: "dir", state: "running", capacity: 2000, available: 1500, allocation: 500},
 ];
+const guestOwnedEnvironment = {
+    node: "node-a", name: "env-guest", managed: true, owner: "guest", template: "ubuntu-24.04",
+    state: "ready", taskId: "t-guest", clone: "linked",
+    project: {url: "https://github.com/acme/guest-app", ref: "main", path: "/srv/app",
+        auth: {type: "ssh_deploy_key", secretRef: "ci-key"}},
+    instance: "g-9", instanceName: "owned-1", createdAt: "2026-12-13T12:00:00+08:00",
+    members: [{name: "env-guest", node: "node-a", template: "ubuntu-24.04",
+        clone: "linked", state: "running", instance: "g-9", instanceName: "owned-1"}],
+};
 const environments = [
     {node: "node-a", name: "env-1", managed: true, owner: "alice", template: "ubuntu-24.04",
         state: "ready", taskId: "t-1", clone: "linked",
@@ -265,8 +274,7 @@ const server = createServer(async (req, res) => {
     // must never probe them. Guests get a self-service /api/v1/token surface
     // for their own account, handled below.
     if (role === "guest" && (pathname === "/api/user" ||
-            pathname === "/api/audit" || pathname.startsWith("/api/audit/") ||
-            pathname === "/api/v1/cluster/catalog/copy")) {
+            pathname === "/api/audit" || pathname.startsWith("/api/audit/"))) {
         reply(res, {error: {code: "forbidden", message: "administrator access required"}}, 403);
         return;
     }
@@ -805,7 +813,7 @@ const server = createServer(async (req, res) => {
         reply(res, {metadata: meta(), items: datastores});
         return;
     case "/api/v1/cluster/environments":
-        reply(res, {metadata: meta(), items: environments});
+        reply(res, {metadata: meta(), items: role === "guest" ? environments.concat([guestOwnedEnvironment]) : environments});
         return;
     case "/api/v1/nodes":
         reply(res, {items: [
@@ -819,16 +827,16 @@ const server = createServer(async (req, res) => {
     case "/api/v1/cluster/templates":
         reply(res, {items: [
             {node: "node-a", name: "ubuntu-24.04", image: "ubuntu", arch: "aarch64", version: "v1",
-                defaultCpu: 2, defaultMem: 2048, protected: false,
+                owner: "admin", defaultCpu: 2, defaultMem: 2048, protected: false,
                 osFamily: "ubuntu", defaultUser: "ubuntu", minDisk: "10GiB",
                 createdAt: "2026-12-13T10:00:00+08:00",
                 interfaces: [{source: "virbr0", model: "virtio"}]},
             {node: "node-b", name: "rocky-9", image: "rocky", arch: "x86_64", version: "v1",
-                defaultCpu: 4, defaultMem: 4096, protected: true,
+                owner: "admin", defaultCpu: 4, defaultMem: 4096, protected: true,
                 osFamily: "rocky", defaultUser: "root", createdAt: "2026-12-13T11:00:00+08:00",
                 interfaces: [{source: "virbr1", model: "virtio"}]},
             {node: "node-a", name: "ubuntu-24.10", image: "ubuntu", version: "v1",
-                defaultCpu: 2, defaultMem: 2048, protected: false,
+                owner: "guest", defaultCpu: 2, defaultMem: 2048, protected: false,
                 osFamily: "ubuntu", defaultUser: "ubuntu", minDisk: "10GiB",
                 createdAt: "2026-12-13T09:00:00+08:00",
                 interfaces: [{source: "virbr0", model: "virtio"}]},
@@ -837,7 +845,7 @@ const server = createServer(async (req, res) => {
     case "/api/v1/cluster/images":
         reply(res, {items: [
             {node: "node-a", name: "ubuntu", datastore: "datastore@01", file: "ubuntu.img", arch: "aarch64",
-                format: "qcow2", size: 104857600, sha256: "abc123", osFamily: "ubuntu",
+                owner: "guest", format: "qcow2", size: 104857600, sha256: "abc123", osFamily: "ubuntu",
                 defaultUser: "ubuntu", createdAt: "2026-12-13T10:00:00+08:00"},
         ]});
         return;
@@ -846,7 +854,7 @@ const server = createServer(async (req, res) => {
             {node: "node-a", name: "ci-key", type: "ssh_deploy_key", owner: "admin", public: false,
                 fingerprint: "SHA256:abc", createdAt: "2026-12-13T10:00:00+08:00",
                 publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA ci-key"},
-            {node: "node-a", name: "login-key", type: "ssh_public_key", owner: "admin", public: true,
+            {node: "node-a", name: "login-key", type: "ssh_public_key", owner: "guest", public: true,
                 fingerprint: "SHA256:login", createdAt: "2026-12-13T10:05:00+08:00",
                 publicKey: "ssh-ed25519 AAAALOGIN login@test"},
         ]});
@@ -4254,21 +4262,20 @@ try {
         $('#catalog-auth-panel').text().includes('Read-only identity cannot change credentials')`);
     console.log("PASS read-only guest token Codex auth tab stays a summary");
 
-    // ---- guest read-only shell -------------------------------------------
-    // A guest account can sign in to PolarStar but only browse: the Users tab
-    // and every write entry are gone, the data views still render, and the
-    // admin-only /api/user endpoint is never requested.
+    // ---- guest shell: owner-scoped env/catalog management, read-only elsewhere
+    // A guest account signs in to PolarStar: Users/audit stay hidden, the guest
+    // can create and manage its own environments and catalog resources, and
+    // other pages remain read-only.
     await send("Page.navigate", {url: guestUrl}, sessionId);
     await waitFor("$('#table-body .js-row').length === 3");
     await check("guest shell hides Users but exposes self-service Access Tokens", `
         $('#polarstar-tabs .polarstar-tab[data-tab=users]').length === 0 &&
         $('#polarstar-tabs .polarstar-tab[data-tab=tokens]').length === 1 &&
         $('#polarstar-tabs .polarstar-tab[data-tab=tokens]').text().trim().includes('Access Tokens')`);
-    await check("guest shell marks itself read-only", `
-        $('#polarstar-readonly').length === 1 &&
-        $('#polarstar-readonly').text().includes('Read only') &&
-        ($('#polarstar-readonly').attr('title') || '').length > 0 &&
-        document.documentElement.classList.contains('polarstar-readonly')`);
+    await check("guest shell exposes owner-scoped writes without the read-only chip", `
+        $('#polarstar-readonly').length === 0 &&
+        !document.documentElement.classList.contains('polarstar-readonly') &&
+        $('#polarstar-tabs .polarstar-tab[data-tab=users]').length === 0`);
     await check("guest guests page has no write entry", `
         $('#create').length === 0 && $('#batch-bar').length === 0 &&
         $('#table-body .js-select').length === 0 &&
@@ -4333,24 +4340,75 @@ try {
     console.log("PASS guest datastore/volume views stay browsable without deletes");
 
     await evaluate("location.hash = '#/environments'");
-    await waitFor("$('#table-body .js-row').length === 2");
-    await check("guest environments page hides create", `
-        $('#create').length === 0 && $('#table-body .js-row').length === 2 &&
-        $('#table-body').text().includes('env-1')`);
+    await waitFor("$('#table-body .js-row').length === 3");
+    await check("guest environments page offers create and own-row selection", `
+        $('#create').length === 1 && $('#create').text().includes('Create environment') &&
+        $('#table-body .js-row').length === 3 &&
+        $('#table-body').text().includes('env-guest') &&
+        $('#table-body tr[data-name="env-guest"] .js-select').length === 1 &&
+        $('#table-body tr[data-name="env-1"] .js-select').length === 0 &&
+        $('#table-body tr[data-name="env-1"] .js-environment-detail').length === 1`);
+    await click("#create");
+    await waitFor("$('#create-modal').hasClass('show') && " +
+        "$('#create-env-template option').length === 3 && " +
+        "$('#create-env-secret option').length === 2");
+    await evaluate("$('#create-env-name').val('env-guest-new'); " +
+        "$('#create-env-node').val('node-a').trigger('change')");
+    await waitFor("$('#create-env-template option').length === 2 && " +
+        "$('#create-env-template').val() === 'ubuntu-24.04'");
+    await click("#env-wizard-next");
+    await waitFor("!$('#create-env-pane-repository').hasClass('d-none')");
+    await evaluate("$('#create-env-project').val('https://github.com/acme/guest-app.git')");
+    await click("#env-wizard-next");
+    await waitFor("!$('#create-env-pane-automation').hasClass('d-none')");
+    await click("#env-wizard-next");
+    await waitFor("!$('#create-env-pane-guest').hasClass('d-none')");
+    {
+        const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "POST", "/api/v1/cluster/environments");
+        await click("#create-modal [name=finish-btn]");
+        const tally = await waitRequests((items) => count(items, "POST",
+            "/api/v1/cluster/environments") > before, "guest environment create");
+        const post = tally.filter((item) => item.method === "POST" &&
+            item.path === "/api/v1/cluster/environments").at(-1);
+        assert.equal(JSON.parse(post.body).name, "env-guest-new");
+        assert.equal(JSON.parse(post.body).node, "node-a");
+        assert.equal(JSON.parse(post.body).template, "ubuntu-24.04");
+    }
+    await waitFor("$('#create-modal').hasClass('show') === false");
+    console.log("PASS guest creates its own environment from the manager wizard");
     await click('#table-body tr[data-name="env-1"] .js-environment-detail');
     await waitFor("$('#environment-detail-modal').hasClass('show')");
-    await check("guest environment dialog shows members without delete", `
+    await check("guest environment dialog shows members without delete for another owner", `
         $('#environment-detail-modal [data-detail-action=delete]').length === 0 &&
         $('#environment-detail-body table a[href="#/guests/node-a/g-1"]').length === 1`);
     await click('#environment-detail-body table a[href="#/guests/node-a/g-1"]');
     await waitFor("$('#guest-title').text() === 'db-1' && $('.modal-backdrop').length === 0");
     await evaluate("location.hash = '#/environments/env-1'");
     await waitFor("$('#env-title').text() === 'env-1' && $('#env-body').text().includes('acme/repo')");
-    await check("guest environment detail hides delete but shows members", `
+    await check("guest environment detail hides delete for another owner but shows members", `
         $('#env-actions').length === 0 &&
         $('#env-body').text().includes('db-1') &&
         $('#env-body').text().includes('ubuntu-24.04')`);
-    console.log("PASS guest environment views are read-only");
+    await evaluate("location.hash = '#/environments'");
+    await waitFor("$('#table-body .js-row').length === 3");
+    await click('#table-body tr[data-name="env-guest"] .js-environment-detail');
+    await waitFor("$('#environment-detail-modal').hasClass('show') && " +
+        "$('#environment-detail-modal [data-detail-action=delete]').length === 1");
+    await check("guest can delete its own environment", `
+        $('#environment-detail-modal [data-detail-action=delete]').length === 1`);
+    await click('#environment-detail-modal [data-detail-action=delete]');
+    await waitFor("$('#confirm-modal').hasClass('show')");
+    {
+        const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "DELETE", "/api/v1/cluster/environments/env-guest");
+        await click("#confirm-modal [name=finish-btn]");
+        await waitRequests((items) => count(items, "DELETE",
+            "/api/v1/cluster/environments/env-guest") === before + 1, "guest environment delete");
+    }
+    await waitFor("$('#lightstar-toast').text().includes('Environment deleted')");
+    console.log("PASS guest deletes its own environment");
+    console.log("PASS guest environment views are owner-scoped");
 
     await evaluate("location.hash = '#/guests/node-a/g-1'");
     await waitFor("$('#guest-title').text() === 'db-1' && $('#guest-body').text().includes('db-1.img')");
@@ -4375,47 +4433,163 @@ try {
 
     await evaluate("location.hash = '#/catalog'");
     await waitFor("$('#catalog-body tr').length > 0 && $('#catalog-body').text().includes('ubuntu-24.04')");
-    await check("guest catalog still renders aggregated rows without Distribute", `
+    await check("guest catalog exposes create and owner-scoped actions", `
         $('#catalog-body tr').length > 0 &&
         $('#catalog-body').text().includes('node-a') &&
         $('#catalog-refresh').length === 1 &&
-        $('#catalog-distribute').length === 0 &&
-        $('#catalog-distribute-modal').length === 0 &&
-        $('#catalog-remove-modal').length === 0 &&
-        $('#catalog-add-button').length === 0 &&
-        $('#catalog-add-image-modal').length === 0 &&
-        $('#catalog-add-template-modal').length === 0 &&
-        $('#catalog-add-secret-modal').length === 0 &&
+        $('#catalog-add-button').length === 1 &&
+        $('#catalog-add-button').text().includes('Add template') &&
+        $('#catalog-distribute-modal').length === 1 &&
+        $('#catalog-remove-modal').length === 1 &&
+        $('#catalog-add-image-modal').length === 1 &&
+        $('#catalog-add-template-modal').length === 1 &&
+        $('#catalog-add-secret-modal').length === 1 &&
+        $('#catalog-body tr[data-name="ubuntu-24.04"] .table-row-more').length === 0 &&
+        $('#catalog-body tr[data-name="ubuntu-24.10"] .table-row-more').length === 1 &&
+        $('#catalog-body tr[data-name="ubuntu-24.10"] [data-action=delete]').length === 1 &&
         $('#catalog-batch-bar').length === 0 &&
-        $('#catalog-body .js-select').length === 0 &&
-        $('#catalog-head #catalog-select-all').length === 0`);
-    // Row actions are cluster writes: none of the three resource tabs may
-    // render the Actions column, the more menu or the row identity attributes.
-    for (const tab of ["templates", "images", "secrets"]) {
-        await evaluate(`$('#catalog-tabs .devices-tab[data-tab=${tab}]').click()`);
-        await waitFor(`$('#catalog-tabs .devices-tab[data-tab=${tab}]').hasClass('is-active') && ` +
-            `$('#catalog-body tr').length > 0`);
-        await check(`guest ${tab} catalog has no row actions`, `
-            $('#catalog-head th').last().text() !== 'Actions' &&
-            $('#catalog-body .table-row-more').length === 0 &&
-            $('#catalog-body .table-row-menu').length === 0 &&
-            $('#catalog-body [data-action]').length === 0`);
-    }
-    // A guest still gets the read-only detail from the resource name.
-    await evaluate("$('#catalog-tabs .devices-tab[data-tab=images]').click()");
-    await waitFor("$('#catalog-tabs .devices-tab[data-tab=images]').hasClass('is-active') && " +
-        "$('#catalog-body').text().includes('ubuntu.img')");
-    await check("guest catalog offers the detail link", `
-        $('#catalog-body .js-catalog-detail').length > 0`);
-    await click("#catalog-body tr:first-child .js-catalog-detail");
+        $('#catalog-body .js-select').length === 0`);
+    await check("guest catalog shows only owned rows' actions", `
+        $('#catalog-body tr[data-name="ubuntu-24.04"] [data-action]').length === 0 &&
+        $('#catalog-body tr[data-name="ubuntu-24.10"] [data-action=owner]').length === 1 &&
+        $('#catalog-body tr[data-name="ubuntu-24.10"] [data-action=distribute]').length === 1`);
+    // Owned template detail carries actions; the admin-owned template is
+    // readable but has no action buttons.
+    await click('#catalog-body tr[data-name="ubuntu-24.10"] .js-catalog-detail');
     await waitFor("$('#catalog-detail-modal').hasClass('show')");
-    await check("guest opens the read-only image detail without actions", `
-        $('#catalog-detail-title').text() === 'Image details' &&
-        $('#catalog-detail-body').text().includes('ubuntu.img') &&
+    await check("guest opens its own template detail with actions", `
+        $('#catalog-detail-title').text() === 'Template details' &&
+        $('#catalog-detail-body').text().includes('ubuntu') &&
+        $('#catalog-detail-actions [data-detail-action=owner]').length === 1 &&
+        $('#catalog-detail-actions [data-detail-action=distribute]').length === 1 &&
+        $('#catalog-detail-actions [data-detail-action=delete]').length === 1`);
+    await click("#catalog-detail-close");
+    await waitFor("$('#catalog-detail-modal').hasClass('show') === false");
+    await click('#catalog-body tr[data-name="ubuntu-24.04"] .js-catalog-detail');
+    await waitFor("$('#catalog-detail-modal').hasClass('show')");
+    await check("guest admin-owned template detail has no actions", `
+        $('#catalog-detail-title').text() === 'Template details' &&
+        $('#catalog-detail-body').text().includes('ubuntu') &&
         $('#catalog-detail-actions').children().length === 0`);
     await click("#catalog-detail-close");
     await waitFor("$('#catalog-detail-modal').hasClass('show') === false");
-    console.log("PASS guest catalog remains a read-only aggregate with detail");
+
+    // A guest creates a template through the manager proxy.
+    await click("#catalog-add-button");
+    await waitFor("$('#catalog-add-template-modal').hasClass('show') && " +
+        "$('#catalog-add-template-node option').length === 2");
+    await evaluate("$('#catalog-add-template-name').val('guest-tpl-new'); " +
+        "$('#catalog-add-template-node').val('node-a').trigger('change')");
+    await waitFor("$('#catalog-add-template-image option').length === 2");
+    await evaluate("$('#catalog-add-template-image').val('ubuntu')");
+    await click("#catalog-add-template-submit");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/template"), "guest template create");
+        const post = tally.filter((item) => item.method === "POST" &&
+            item.path === "/api/v1/nodes/node-a/proxy/api/v1/template").at(-1);
+        assert.equal(JSON.parse(post.body).name, "guest-tpl-new");
+        assert.equal(JSON.parse(post.body).image, "ubuntu");
+    }
+    await waitFor("$('#catalog-add-template-modal').hasClass('show') === false");
+    await waitFor(`${toastText}.includes('Template created')`);
+    console.log("PASS guest creates a template through the manager proxy");
+
+    // The owned row supports distribute, owner/visibility and delete.
+    await click('#catalog-body tr[data-name="ubuntu-24.10"] .table-row-more');
+    await waitFor(`$('#catalog-body tr[data-name="ubuntu-24.10"] .table-row-menu').hasClass('show')`);
+    await click('#catalog-body tr[data-name="ubuntu-24.10"] [data-action=distribute]');
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') && " +
+        "$('#catalog-distribute-target option').length >= 1");
+    await check("guest catalog distribute dialog lists another node", `
+        $('#catalog-distribute-target option').map((i, el) => el.value).get().includes('node-b')`);
+    await click("#catalog-distribute-close");
+    await waitFor("$('#catalog-distribute-modal').hasClass('show') === false");
+    await click('#catalog-body tr[data-name="ubuntu-24.10"] .table-row-more');
+    await waitFor(`$('#catalog-body tr[data-name="ubuntu-24.10"] .table-row-menu').hasClass('show')`);
+    await click('#catalog-body tr[data-name="ubuntu-24.10"] [data-action=owner]');
+    await waitFor("$('#owner-modal').hasClass('show')");
+    await check("guest owner dialog locks the owner to itself", `
+        $('#owner-input').val() === 'guest' &&
+        $('#owner-input').prop('readonly') === true &&
+        $('#owner-modal [data-owner-hint]').text().length > 0`);
+    await evaluate("$('#owner-visibility-public').prop('checked', true).trigger('change')");
+    await click("#owner-save");
+    {
+        const tally = await waitRequests((items) => items.some((item) => item.method === "PUT" &&
+            item.path === "/api/v1/cluster/template/ubuntu-24.10/owner?node=node-a"), "guest template owner");
+        const put = tally.filter((item) => item.method === "PUT" &&
+            item.path === "/api/v1/cluster/template/ubuntu-24.10/owner?node=node-a").at(-1);
+        assert.deepEqual(JSON.parse(put.body), {owner: "guest", public: true});
+    }
+    await waitFor("$('#owner-modal').hasClass('show') === false");
+    await click('#catalog-body tr[data-name="ubuntu-24.10"] .table-row-more');
+    await waitFor(`$('#catalog-body tr[data-name="ubuntu-24.10"] .table-row-menu').hasClass('show')`);
+    await click('#catalog-body tr[data-name="ubuntu-24.10"] [data-action=delete]');
+    await waitFor("$('#catalog-remove-modal').hasClass('show')");
+    {
+        const before = count(await evaluate("fetch('/__requests').then((r) => r.json())"),
+            "DELETE", "/api/v1/nodes/node-a/proxy/api/v1/template/ubuntu-24.10");
+        await click("#catalog-remove-submit");
+        await waitRequests((items) => count(items, "DELETE",
+            "/api/v1/nodes/node-a/proxy/api/v1/template/ubuntu-24.10") === before + 1, "guest template delete");
+    }
+    await waitFor("$('#catalog-remove-modal').hasClass('show') === false");
+    console.log("PASS guest distributes, owns and deletes its own template");
+
+    // Images: owned row has data actions; the detail carries the action set.
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=images]').click()");
+    await waitFor("$('#catalog-tabs .devices-tab[data-tab=images]').hasClass('is-active') && " +
+        "$('#catalog-body').text().includes('ubuntu.img')");
+    await check("guest image catalog offers data actions on its own image", `
+        $('#catalog-add-button').text().includes('Add image') &&
+        $('#catalog-body tr[data-name="ubuntu"] .table-row-more').length === 1 &&
+        $('#catalog-body tr[data-name="ubuntu"] [data-action=download]').attr('href') ===
+            '/api/v1/nodes/node-a/proxy/api/v1/node/images/ubuntu/data' &&
+        $('#catalog-body tr[data-name="ubuntu"] [data-action=download-public-key]').length === 0`);
+    await click('#catalog-body tr[data-name="ubuntu"] .js-catalog-detail');
+    await waitFor("$('#catalog-detail-modal').hasClass('show')");
+    await check("guest owns its image detail actions", `
+        $('#catalog-detail-title').text() === 'Image details' &&
+        $('#catalog-detail-body').text().includes('ubuntu.img') &&
+        $('#catalog-detail-actions [data-detail-action=download]').length === 1 &&
+        $('#catalog-detail-actions [data-detail-action=owner]').length === 1 &&
+        $('#catalog-detail-actions [data-detail-action=distribute]').length === 1 &&
+        $('#catalog-detail-actions [data-detail-action=delete]').length === 1`);
+    await click("#catalog-detail-close");
+    await waitFor("$('#catalog-detail-modal').hasClass('show') === false");
+
+    // Secrets: the admin-owned key has no actions; the guest-owned public key
+    // offers download, owner, distribute and delete.
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=secrets]').click()");
+    await waitFor("$('#catalog-tabs .devices-tab[data-tab=secrets]').hasClass('is-active') && " +
+        "$('#catalog-body').text().includes('ci-key')");
+    await check("guest secret catalog hides actions for admin-owned keys", `
+        $('#catalog-add-button').text().includes('Add deploy key') &&
+        $('#catalog-body tr[data-name="ci-key"] .table-row-more').length === 0 &&
+        $('#catalog-body tr[data-name="ci-key"] [data-action]').length === 0 &&
+        $('#catalog-body tr[data-name="login-key"] .table-row-more').length === 1 &&
+        $('#catalog-body tr[data-name="login-key"] [data-action=download-public-key]').length === 1`);
+    await click('#catalog-body tr[data-name="login-key"] .js-catalog-detail');
+    await waitFor("$('#catalog-detail-modal').hasClass('show')");
+    await check("guest owns its deploy key detail actions", `
+        $('#catalog-detail-title').text() === 'Deploy key details' &&
+        $('#catalog-detail-body').text().includes('login-key') &&
+        $('#catalog-detail-actions [data-detail-action=download-public-key]').length === 1 &&
+        $('#catalog-detail-actions [data-detail-action=delete]').length === 1`);
+    await click("#catalog-detail-close");
+    await waitFor("$('#catalog-detail-modal').hasClass('show') === false");
+
+    // Task history stays read-only for a guest password session.
+    await evaluate("$('#catalog-tabs .devices-tab[data-tab=tasks]').click()");
+    await waitFor("$('#catalog-tabs .devices-tab[data-tab=tasks]').hasClass('is-active')");
+    await check("guest catalog task tab has no create or delete entry", `
+        $('#catalog-add-button').length === 0 &&
+        $('#catalog-batch-bar').length === 0 &&
+        $('#catalog-body .js-select').length === 0 &&
+        $('#catalog-head #catalog-select-all').length === 0 &&
+        $('#catalog-body .table-row-more').length === 0`);
+    console.log("PASS guest catalog is owner-scoped and task history stays read-only");
 
     // A guest password session manages only its own Codex auth on the manager:
     // the auth tab appears without an owner selector and the guest's saved
@@ -4581,12 +4755,11 @@ try {
 
     {
         const audit = await evaluate("fetch('/__requests').then((r) => r.json())");
+        const allowedProxy = /\/proxy\/api\/v1\/(?:template|image|secret|node\/images\/|environment\/preflight)/;
         const forbidden = audit.filter((item) => item.role === "guest" &&
             (item.path.startsWith("/api/user") ||
                 item.path.startsWith("/api/audit") ||
-                item.path.startsWith("/api/v1/cluster/catalog/copy") ||
-                item.path.startsWith("/api/v1/cluster/tasks/ct-copy-1") ||
-                item.path.includes("/proxy/")));
+                (item.path.includes("/proxy/") && !allowedProxy.test(item.path))));
         assert.equal(forbidden.length, 0,
             "guest shell must not call admin-only endpoints: " + JSON.stringify(forbidden));
         assert.ok(audit.some((item) => item.role === "guest" &&

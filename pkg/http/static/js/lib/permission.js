@@ -297,9 +297,21 @@ export class Permission {
             GROUP_SCOPE_MAP[name].every((scope) => held.indexOf(scope) >= 0));
     }
 
+    // A manager guest password session manages its own environments and catalog
+    // resources; every other guest browse/write capability stays gated by the
+    // token scopes below. Owner-scoped tokens keep their explicit scope rules.
+    static isManagerGuestSession() {
+        return isManagerShell() && !this.isToken() && !this.isAdmin();
+    }
+
+    static canManageOwnCatalog() {
+        return this.isManagerGuestSession();
+    }
+
     static canWriteEnvironments(owner) {
+        const own = owner === undefined || owner === $("hyper").attr("user");
         return this.canWriteCluster() ||
-            (this.has("env:rw") && (owner === undefined || owner === $("hyper").attr("user")));
+            ((this.has("env:rw") || this.isManagerGuestSession()) && own);
     }
 
     static canReadEnvironments() {

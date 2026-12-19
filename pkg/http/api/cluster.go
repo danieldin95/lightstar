@@ -58,6 +58,28 @@ func isManagerAdmin(user schema.User) bool {
 	return IsAdmin(user)
 }
 
+// isManagerGuestSession reports a PolarStar guest password session. Manager
+// routes add owner-scoped self-service for these sessions (tokens keep their
+// explicit scopes; the node listener never mounts the manager routes).
+func isManagerGuestSession(user schema.User) bool {
+	return user.Token == "" && user.Type == "guest" && user.Name != "" && !isManagerAdmin(user)
+}
+
+// authorizeClusterOwnerWrite lets a manager guest password session reach an
+// owner-scoped handler. Callers must enforce that the target resource belongs
+// to the guest; tokens and administrator sessions keep authorizeCluster.
+func authorizeClusterOwnerWrite(w http.ResponseWriter, r *http.Request, scopes ...string) (schema.User, bool) {
+	user, ok := GetUser(r)
+	if !ok {
+		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return schema.User{}, false
+	}
+	if isManagerGuestSession(user) {
+		return user, true
+	}
+	return authorizeCluster(w, r, scopes...)
+}
+
 // hasManagerResourceScope reports whether a manager token carries one of the
 // owner-scoped resource permissions.
 func hasManagerResourceScope(user schema.User) bool {

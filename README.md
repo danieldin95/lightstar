@@ -148,8 +148,12 @@ docker compose -f docker/docker-compose.yml \
 （`starctl cluster node add`）；没有管理面时节点也能独立工作。
 自签名实验节点可用 `--insecure` 按节点跳过 TLS 校验；没有联邦面的 2.0.1 节点
 可用 `--auth legacy_basic --username … --password …` 只读接入。
-PolarStar 自己用户库里 `guest` 角色的账号也能登录，但只是**只读观察者**：
-能看到统一视图，看不到也不会执行写操作、用户/token 管理、通用代理与控制台。
+PolarStar 自己用户库里 `guest` 角色的账号也能登录；在管理面它是 **owner 自助** 身份：
+能浏览统一视图、管理自己账号的 token 与 Codex 认证、创建/管理/删除自己的环境与
+catalog 资源（模板/镜像/部署密钥，owner 固定为自己），并能对自己名下的客户机使用
+console/SSH；不能管理用户、其他账号资源、节点/网络/存储/客户机写操作，也不能使用
+目录以外的通用节点代理。节点 listener 的 guest 密码会话仍是只读；guest token 继续按
+显式 scope 授权。
 
 集群自动化（跨节点环境/拓扑编排）建立在同一控制面之上，范围与阶段见
 [多节点自动化与拓扑环境设计](docs/automation-multi-node.md)。Phase A 增加单成员集群

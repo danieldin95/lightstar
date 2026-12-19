@@ -34,7 +34,7 @@ func clusterEnvironmentStore() *service.ClusterEnvironments {
 // node-side worker runs the git preflight and guest creation; the manager only
 // owns placement, the cluster record and the ct- task.
 func (Cluster) CreateClusterEnvironment(w http.ResponseWriter, r *http.Request) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	user, ok := authorizeClusterOwnerWrite(w, r, service.ScopeEnvRW)
 	if !ok {
 		return
 	}
@@ -650,7 +650,7 @@ func runClusterEnvironmentCreate(taskID, name, owner string) {
 // An env:rw token acts on its owner's managed environments. Adding cluster:r
 // broadens reads only, even when the token belongs to an administrator.
 func requestedClusterEnvironment(w http.ResponseWriter, r *http.Request) (schema.User, schema.ClusterEnvironmentRecord, bool) {
-	user, ok := authorizeCluster(w, r, service.ScopeEnvRW)
+	user, ok := authorizeClusterOwnerWrite(w, r, service.ScopeEnvRW)
 	if !ok {
 		return schema.User{}, schema.ClusterEnvironmentRecord{}, false
 	}

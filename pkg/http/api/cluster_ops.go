@@ -472,8 +472,13 @@ func (Cluster) SetResourceOwner(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusNotFound, "not_found", "resource not found")
 		return
 	}
-	if _, ok := authorizeCluster(w, r, resourceWriteScopesForKind(kind)...); !ok {
-		return
+	user, _ := GetUser(r)
+	guestCatalogOwner := isManagerGuestSession(user) &&
+		(kind == clusterResourceTemplate || kind == clusterResourceImage || kind == clusterResourceSecret)
+	if !guestCatalogOwner {
+		if _, ok := authorizeCluster(w, r, resourceWriteScopesForKind(kind)...); !ok {
+			return
+		}
 	}
 	body := struct {
 		Owner  string `json:"owner"`
@@ -492,7 +497,6 @@ func (Cluster) SetResourceOwner(w http.ResponseWriter, r *http.Request) {
 		ErrorJson(w, http.StatusUnprocessableEntity, "unknown_owner", "owner must be a PolarStar user")
 		return
 	}
-	user, _ := GetUser(r)
 	if !isManagerAdmin(user) && owner != user.Name {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "only administrators can assign another owner")
 		return

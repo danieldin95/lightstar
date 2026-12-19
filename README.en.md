@@ -185,8 +185,14 @@ Self-signed lab nodes can be registered with `--insecure` (per node), and 2.0.1
 nodes without the federation API can be added read-only with
 `--auth legacy_basic --username … --password …`.
 Accounts with the `guest` role in PolarStar's own user store can sign in as
-**read-only observers**: they see the unified view but no write, user/token,
-proxy or console action can be shown or performed.
+**owner-scoped self-service** identities on the manager: they see the unified
+view, manage their own tokens and Codex auth, create/manage/delete their own
+environments and catalog resources (templates/images/deploy keys, owner fixed
+to themselves), and use console/SSH for guests they own. They cannot manage
+users, other accounts' resources, node/network/datastore/guest writes, or
+node proxies outside catalog and environment preflight. Guest password
+sessions remain read-only on the node listener; guest tokens keep their
+explicit scopes.
 
 Cluster automation (environment/topology orchestration across nodes) is built on
 the same control plane; see the

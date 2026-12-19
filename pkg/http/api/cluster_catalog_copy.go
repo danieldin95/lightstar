@@ -264,10 +264,10 @@ type catalogCopyPlan struct {
 // request never creates a task; the copy itself runs as a ct- cluster task and
 // the response carries its id for polling.
 func (Cluster) CatalogCopy(w http.ResponseWriter, r *http.Request) {
-	if _, ok := authorizeCluster(w, r, service.ScopeCatalogRW); !ok {
+	user, ok := authorizeClusterOwnerWrite(w, r, service.ScopeCatalogRW)
+	if !ok {
 		return
 	}
-	user, _ := GetUser(r)
 	req := clusterCatalogCopyRequest{}
 	if err := GetData(r, &req); err != nil {
 		ErrorJson(w, http.StatusBadRequest, "invalid_body", err.Error())

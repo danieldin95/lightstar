@@ -44,6 +44,12 @@ func proxyResourceRefFor(target string, r *http.Request) proxyResourceRef {
 		if parts[3] == "identity" || parts[3] == "facts" {
 			return proxyResourceRef{kind: clusterResourceNode, id: nodeNameFromProxy(r)}
 		}
+		// Image data is streamed by the node API under /node/images/{name}/data;
+		// map it to the image resource so owner-scoped callers (and manager
+		// guest self-service) can download only images visible to them.
+		if parts[3] == "images" && len(parts) >= 5 {
+			return proxyResourceRef{kind: clusterResourceImage, id: parts[4], name: parts[4]}
+		}
 		kindByPath := map[string]string{
 			"instances":    clusterResourceInstance,
 			"networks":     clusterResourceNetwork,
@@ -148,7 +154,15 @@ func proxyOwnerGuard(w http.ResponseWriter, r *http.Request, node string, target
 	if isManagerAdmin(user) {
 		return ref, user, true
 	}
-	if user.Token == "" {
+	// Environment preflight is a read-only POST probe for the create wizard.
+	// Manager guest password sessions and tokens carrying env:rw (or
+	// cluster:rw) may use it; it does not create or modify a resource.
+	if isEnvironmentPreflight(target, r) &&
+		(isManagerGuestSession(user) || (user.Token != "" && HasAnyScope(user, service.ScopeEnvRW, service.ScopeClusterRW))) {
+		return ref, user, true
+	}
+	guest := isManagerGuestSession(user)
+	if user.Token == "" && !guest {
 		ErrorJson(w, http.StatusForbidden, "forbidden", "node proxy requires an API token or administrator session")
 		return ref, schema.User{}, false
 	}
@@ -156,26 +170,37 @@ func proxyOwnerGuard(w http.ResponseWriter, r *http.Request, node string, target
 		ErrorJson(w, http.StatusForbidden, "forbidden", "resource ownership is required")
 		return ref, schema.User{}, false
 	}
-	read := r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
-	hasClusterAccess := (read && CanReadCluster(user)) || (!read && HasScope(user, service.ScopeClusterRW))
-	if !hasClusterAccess {
-		var allowedScopes []string
-		if read {
-			allowedScopes = resourceScopesForKind(ref.kind)
-		} else {
-			allowedScopes = resourceWriteScopesForKind(ref.kind)
-		}
-		if len(allowedScopes) == 0 || !HasAnyScope(user, allowedScopes...) {
+	if guest {
+		switch ref.kind {
+		case clusterResourceTemplate, clusterResourceImage, clusterResourceSecret:
+		default:
 			ErrorJson(w, http.StatusForbidden, "forbidden",
-				"the token scope does not allow this "+ref.kind+" operation")
+				"guest sessions may only manage their own catalog resources")
 			return ref, schema.User{}, false
 		}
-		if !read && ref.createdKind != "" {
-			createdScopes := resourceWriteScopesForKind(ref.createdKind)
-			if len(createdScopes) == 0 || !HasAnyScope(user, createdScopes...) {
+	}
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
+	if !guest {
+		hasClusterAccess := (read && CanReadCluster(user)) || (!read && HasScope(user, service.ScopeClusterRW))
+		if !hasClusterAccess {
+			var allowedScopes []string
+			if read {
+				allowedScopes = resourceScopesForKind(ref.kind)
+			} else {
+				allowedScopes = resourceWriteScopesForKind(ref.kind)
+			}
+			if len(allowedScopes) == 0 || !HasAnyScope(user, allowedScopes...) {
 				ErrorJson(w, http.StatusForbidden, "forbidden",
-					"the token scope does not allow creating "+ref.createdKind+" resources")
+					"the token scope does not allow this "+ref.kind+" operation")
 				return ref, schema.User{}, false
+			}
+			if !read && ref.createdKind != "" {
+				createdScopes := resourceWriteScopesForKind(ref.createdKind)
+				if len(createdScopes) == 0 || !HasAnyScope(user, createdScopes...) {
+					ErrorJson(w, http.StatusForbidden, "forbidden",
+						"the token scope does not allow creating "+ref.createdKind+" resources")
+					return ref, schema.User{}, false
+				}
 			}
 		}
 	}
@@ -226,6 +251,38 @@ func proxyOwnerGuard(w http.ResponseWriter, r *http.Request, node string, target
 	return ref, user, true
 }
 
+// isGuestCatalogProxyURL limits manager guest password sessions to the catalog
+// proxy paths (and environment preflight); all other proxy resources stay
+// administrator/token-only.
+func isGuestCatalogProxyURL(path string) bool {
+	const marker = "/proxy/"
+	index := strings.Index(path, marker)
+	if !strings.HasPrefix(path, "/api/v1/nodes/") || index < 0 {
+		return false
+	}
+	target := "/" + path[index+len(marker):]
+	switch {
+	case strings.HasPrefix(target, "/api/v1/template"):
+		return true
+	case strings.HasPrefix(target, "/api/v1/image"):
+		return true
+	case strings.HasPrefix(target, "/api/v1/secret"):
+		return true
+	case strings.HasPrefix(target, "/api/v1/node/images/"):
+		return true
+	case strings.TrimSuffix(target, "/") == "/api/v1/environment/preflight":
+		return true
+	}
+	return false
+}
+
+// isEnvironmentPreflight recognizes the manager proxy path used by the create
+// wizard's Test access action.
+func isEnvironmentPreflight(target string, r *http.Request) bool {
+	return r.Method == http.MethodPost &&
+		strings.TrimSuffix(target, "/") == "/api/v1/environment/preflight"
+}
+
 func proxyOwnerRequestAllowed(r *http.Request, user schema.User) bool {
 	if r.Body == nil || !strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "json") {
 		return true
@@ -255,9 +312,13 @@ func (Cluster) Proxy(w http.ResponseWriter, r *http.Request) {
 	if user, ok := GetUser(r); !ok {
 		ErrorJson(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
-	} else if user.Token == "" && !IsAdmin(user) {
+	} else if user.Token == "" && !IsAdmin(user) && !isManagerGuestSession(user) {
 		ErrorJson(w, http.StatusForbidden, "forbidden",
 			"node proxy requires an administrator session or an API token")
+		return
+	} else if isManagerGuestSession(user) && !isGuestCatalogProxyURL(r.URL.Path) {
+		ErrorJson(w, http.StatusForbidden, "forbidden",
+			"guest sessions may only manage their own catalog resources")
 		return
 	}
 	name := strings.TrimSpace(mux.Vars(r)["node"])

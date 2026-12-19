@@ -1142,30 +1142,36 @@ revocation takes effect immediately. The automation badge shows
 
 ### Read-only access
 
-A **Guest** password session or a token with only `cluster:r` can browse the
-cluster in read-only mode.
-The shell renders the same data views but hides every write entry — **Add
-node**, create dialogs, row action menus, batch bars, owner and lifecycle
-actions — with the role-gated Audit and Users pages, the guest self-service
-**Access Tokens** page (`#/tokens`) and the guest's own Codex auth management as
-the exceptions (see below), and shows a **Read only** chip in the rail footer. The manager API
-enforces the same rule: GET/HEAD are allowed and every mutation is rejected, so
-hiding the UI is not the only guard.
+A token with only `cluster:r` can browse the cluster in read-only mode; a
+**Guest** password session on the manager is an owner-scoped self-service
+identity (see below). For a `cluster:r` token the shell renders the same data
+views but hides every write entry — **Add node**, create dialogs, row action
+menus, batch bars, owner and lifecycle actions — and shows a **Read only** chip
+in the rail footer. The manager API enforces the same rule for that token:
+GET/HEAD are allowed and mutations are rejected.
 
-A Guest-role password session additionally sees only the guests and
+A guest password session on the manager additionally sees only guests and
 environments whose automation metadata owner is its PolarStar username:
 aggregated lists are filtered before pagination, and a direct read of a guest it
-does not own returns `instance_not_found`. Networks, datastores and catalog are
-not owner-filtered. Administrator sessions and tokens with cluster-wide read
-access see all environments. **Audit** and **Users** require an administrator
-account. Tokens also need cluster-wide read access to open those pages.
-An administrator's `cluster:r` token can still open both, while a token with
-only `env-automation` cannot open either page, the remote console or WebSSH.
-Guests signed in with a password can open the console and WebSSH for guests
-they own. A guest password session or guest-owned token can also open the
-self-service **Access Tokens** page; it manages only tokens owned by itself. A
-manager guest password session can additionally open the **Codex Auth** tab to
-manage its own account's Codex/DeepSeek/codex-lb record.
+does not own returns `instance_not_found`. It can open the **Access Tokens**
+page, manage its own **Codex Auth** tab, create/manage/delete its own
+environments, and create/manage/delete its own catalog resources (templates,
+images, deploy keys); its environment page shows **Create environment** and
+the catalog page shows Add buttons and actions only on rows it owns. It still
+cannot write nodes, networks, datastores or guests, use node proxies outside
+catalog/preflight, delete task history, or manage users and other accounts'
+resources. Because it can write owned resources, it no longer shows the
+**Read only** chip; other pages remain read-only. Node-listener guest password
+sessions remain read-only. Networks, datastores and catalog rows stay
+owner/public filtered. Administrator sessions and tokens with cluster-wide
+read access see all environments. **Audit** and **Users** require an
+administrator account. Tokens also need cluster-wide read access to open those
+pages. An administrator's `cluster:r` token can still open both, while a token
+with only `env-automation` cannot open either page, the remote console or
+WebSSH. Guests signed in with a password can open the console and WebSSH for
+guests they own. A guest password session or guest-owned token can also open
+the self-service **Access Tokens** page; it manages only tokens owned by
+itself.
 
 ### Manager API and refresh behaviour
 

@@ -5,8 +5,9 @@ Runs against a running PolarStar manager and exercises the permission model
 through the same HTTP API the dashboard and starctl use:
 
   admin       administrator session and admin-scope token surface
-  guest       password guest session: readable views, own token and Codex auth
-              self-service, denied other writes and admin APIs
+  guest       password guest session: readable views, own token, Codex auth,
+              environment and catalog self-service, denied other writes and
+              admin APIs
   groups      token permission groups: expansion, scope validation, per-account
               Codex auth rules and gates
   owner       resource ownership: owner/public visibility, transfer and write rules
@@ -64,10 +65,15 @@ guest password session and a guest token with env:rw or catalog:rw may
 read/write/clear/export/download their own record, cluster:r and catalog:r
 tokens read own status only, admin identities (admin session, or admin-owned
 token with the admin scope) may target another owner with ?user=<owner>, and a
-guest may never target another account. The node listener keeps Codex auth
-management to administrators and scoped tokens (guest password sessions are
-covered by the Go tests). The suite's cross-account checks only touch the
-temporary guest users' records and verify admin's own status is unchanged.
+guest may never target another account. On the manager, guest password sessions
+also create/manage/delete their own environments and catalog resources (the
+live suite covers deploy-key create/read/own/delete, environment-create and
+catalog-copy authorization, and the admin-only node proxy; full environment and
+template create/delete are covered by Go and browser tests); the node listener
+keeps Codex auth and catalog management to administrators and scoped tokens
+(guest password sessions are covered by the Go tests). The suite's
+cross-account checks only touch the temporary guest users' records and verify
+admin's own status is unchanged.
 The known-gap reporting machinery remains for future documented gaps
 (known_gap="..." marks a check as KNOWN-FAIL; POLARSTAR_STRICT=1 counts them).
 """
@@ -429,8 +435,6 @@ class Suite:
             ("nodes create", "POST", "/api/v1/nodes", {"name": self.prefix + "-denied"}),
             ("guest create", "POST", "/api/v1/cluster/instances", {"node": self.node}),
             ("network create", "POST", "/api/v1/cluster/networks", {}),
-            ("environment create", "POST", "/api/v1/cluster/environments", {}),
-            ("catalog copy", "POST", "/api/v1/cluster/catalog/copy", {}),
             ("user create", "POST", "/api/user", {"name": self.prefix + "-denied"}),
         ]
         for desc, method, path, body in writes:
@@ -494,6 +498,62 @@ class Suite:
                    "/api/v1/nodes/%s/proxy/api/v1/node/facts" % self.node, bob_sess, 403)
         self.check(G, "guest session cannot proxy a collection", "GET",
                    "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, bob_sess, 403)
+
+        # Manager guest password sessions now create and manage their own
+        # environments and catalog resources. Their request reaches validation
+        # (permission passes, the empty payload is rejected by the handler) and
+        # they can create/manage/delete their own deploy keys through the proxy;
+        # other owners' resources and non-catalog proxies stay denied.
+        proxy = "/api/v1/nodes/%s/proxy" % self.node
+        guest_secret = self.prefix + "-guest-secret"
+        self.check(G, "guest session reaches environment create validation", "POST",
+                   "/api/v1/cluster/environments", bob_sess, 400, body={})
+        self.check(G, "guest session gets not_found deleting a missing environment", "DELETE",
+                   "/api/v1/cluster/environments/%s-missing" % self.prefix, bob_sess, 404)
+        self.check(G, "guest session gets not_found cloning a missing environment", "POST",
+                   "/api/v1/cluster/environments/%s-missing/clone" % self.prefix, bob_sess, 404,
+                   body={"name": self.prefix + "-missing-copy"})
+        self.check(G, "guest session reaches catalog copy validation", "POST",
+                   "/api/v1/cluster/catalog/copy", bob_sess, 422, body={})
+        self.check(G, "guest session creates a deploy key through the proxy", "POST",
+                   proxy + "/api/v1/secret", bob_sess, 201,
+                   body={"name": guest_secret, "type": "ssh_deploy_key"}, sensitive=True)
+        self.check(G, "manager records the guest as the secret owner", "GET",
+                   "/api/v1/cluster/secrets?limit=500&fresh=true", bob_sess, 200,
+                   predicate=lambda r: (any(i.get("node") == self.node and
+                                            i.get("name") == guest_secret and
+                                            i.get("owner") == u_bob and not i.get("public")
+                                            for i in r.items()), "entry=%s" % guest_secret))
+        self.check(G, "guest session downloads its own deploy key public key", "GET",
+                   proxy + "/api/v1/secret/%s/public-key" % guest_secret, bob_sess, 200,
+                   predicate=lambda r: ("ssh-" in r.text, "body=%r" % r.text[:60]),
+                   sensitive=True)
+        self.check(G, "guest session sets its own secret public", "PUT",
+                   "/api/v1/cluster/secrets/%s/owner?node=%s" % (guest_secret, self.node),
+                   bob_sess, 200, body={"owner": u_bob, "public": True},
+                   predicate=lambda r: ((r.json or {}).get("owner") == u_bob and
+                                        (r.json or {}).get("public") is True,
+                                        "owner=%s public=%s" % ((r.json or {}).get("owner"),
+                                                                (r.json or {}).get("public"))))
+        self.check(G, "guest session cannot assign its secret to admin", "PUT",
+                   "/api/v1/cluster/secrets/%s/owner?node=%s" % (guest_secret, self.node),
+                   bob_sess, 403, body={"owner": "admin", "public": False})
+        self.check(G, "guest session restores its secret private", "PUT",
+                   "/api/v1/cluster/secrets/%s/owner?node=%s" % (guest_secret, self.node),
+                   bob_sess, 200, body={"owner": u_bob, "public": False})
+        admin_secret = next((str(i.get("name")) for i in self.admin_list("secrets")
+                             if isinstance(i, dict) and
+                             (i.get("owner") or "admin") not in ("", u_bob,
+                                                                  self.users["carol"]["name"])), "")
+        if admin_secret:
+            self.check(G, "guest session cannot delete an admin-owned secret", "DELETE",
+                       proxy + "/api/v1/secret/%s" % admin_secret, bob_sess, 404)
+        self.check(G, "guest session deletes its own deploy key", "DELETE",
+                   proxy + "/api/v1/secret/%s" % guest_secret, bob_sess, 200)
+        self.check(G, "the guest-created secret is gone", "GET",
+                   "/api/v1/cluster/secrets?limit=500&fresh=true", bob_sess, 200,
+                   predicate=lambda r: (guest_secret not in r.names(),
+                                        "secret=%s" % (guest_secret in r.names())))
 
         # Owner/public visibility: a guest never sees another account's private rows.
         for kind in ("templates", "images", "secrets", "networks", "datastores", "instances"):
@@ -1194,8 +1254,8 @@ class Suite:
                    proxy + "/api/v1/secret/%s/public-key" % secret, "carol_oa", 404)
         self.check(O, "admin-owned cluster-read cannot read bob's private secret", "GET",
                    proxy + "/api/v1/secret/%s/public-key" % secret, "admin_cr", 404)
-        self.check(O, "password guest cannot use the proxy for its own secret", "GET",
-                   proxy + "/api/v1/secret/%s/public-key" % secret, "bob_sess", 403)
+        self.check(O, "password guest uses the proxy for its own secret public key", "GET",
+                   proxy + "/api/v1/secret/%s/public-key" % secret, "bob_sess", 200)
         self.check(O, "owner-admin bob can assign the secret to himself", "PUT",
                    "/api/v1/cluster/secrets/%s/owner?node=%s" % (secret, self.node), "bob_oa", 200,
                    body={"owner": u_bob, "public": False},

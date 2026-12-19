@@ -211,6 +211,16 @@ secret:r/rw
 
 注意：**已签发的旧 token 不会自动获得新增 scope**，升级后需重新签发并更新 manager 登记。Phase C 的 VXLAN 网络创建（`POST /api/v1/cluster/networks`，`provider=vxlan-mesh`）与段节点调用使用 `node:networks:r/rw`、`node:instances:r/rw` 和 `node:catalog:r`，已在 `node-service` 范围内。
 
+
+### 3.3.3 Guest 管理自己的环境与 catalog 资源（manager，2026-12-19）
+
+- **范围**：仅 PolarStar 管理面（10011）的 guest 密码会话；节点 listener 的 guest 密码会话仍只读（节点 Codex/目录管理仍由 admin 或带 scope 的 token 负责）。guest-owned token 的权限不变，仍按显式 scope（`env:rw`、`catalog:rw`、`image:rw` 等）控制。
+- **环境**：manager guest 密码会话可以 `GET /api/v1/cluster/environments`（只看到自己的环境）、创建（`POST /api/v1/cluster/environments`，owner 固定为自己）、查看/日志、重命名式克隆（`POST .../{name}/clone`）和删除（`DELETE .../{name}`，包括批量删除）自己名下的环境；其他 owner 的记录返回 404。创建向导的 `*/proxy/api/v1/environment/preflight` 也对该会话放行；环境创建仍只允许引用自己可见（自己或 public）的模板/镜像/密钥。
+- **Catalog**：manager guest 密码会话可以在节点代理上创建自己的模板/镜像/部署密钥（`POST /api/v1/nodes/{node}/proxy/api/v1/{template,image,secret,...}`）、读取/下载自己的镜像数据与部署密钥公钥、删除自己的资源、对自己资源执行 `catalog/copy`（分发）和 `PUT /api/v1/cluster/{resource}/{id}/owner`（owner 只能为自己，可切换 public/private）；manager 用所有权账本记录 owner=guest，节点侧仍由 manager service token 执行。他人资源在列表/详情中不可见或只读；guest 资源行显示行内操作，公开/他人资源不显示操作；catalog 任务历史对 guest 保持只读（不显示选择框/删除）。
+- **仍拒绝**：节点/网络/存储/客户机写、guest 写、通用节点代理（`node/facts`、`node/instances`、`instance/...` 等）、任务记录删除、管理用户/其他账号 token/Codex 认证、`?user=<其他账号>`；`POST /api/v1/nodes` 等管理员接口仍 403。manager middleware 只放行环境创建/克隆/删除、catalog copy、catalog 资源的 owner 端点、catalog 节点代理路径与环境预检；handler 再按对象归属校验，节点 listener 不挂载这些 manager 路由。
+- **Dashboard**：guest 密码会话的环境页出现 **Create environment**（只对自己环境显示克隆/删除/批量选择）；Catalog 页出现各资源页签的 Add 按钮，且只对自己拥有的 catalog 行显示 Distribute / Set owner / Download / Delete 操作；模板/镜像/密钥创建/访问走同一 manager 节点代理。原来的「只读」侧栏徽章不再显示（其他页面仍保持只读），节点壳不变。
+- **验证**：Go 测试覆盖 manager guest 密码会话的环境创建/克隆/删除、catalog 代理创建/下载/删除、owner/visibility、catalog copy 校验、非目录代理拒绝与 middleware allow-list；浏览器覆盖 guest 创建环境、创建模板、分发/设置 owner/删除自己的资源、他人行无操作、任务页只读；live 权限套件覆盖 guest 密码会话的 deploy key 创建/公钥下载/设置 owner/删除、环境/目录授权校验与 admin-owned 资源拒绝。节点 listener 的 guest 密码拒绝仍由 Go 测试覆盖。
+
 ## 4. LightStar 节点 API
 
 ### 4.1 分层总览
@@ -572,7 +582,7 @@ manager listener 注册的是 `Manager: true` 版本（读管理面自己的记�
 - 矩阵中的 `cluster:rw` 与 `admin` 行只适用于 **admin 账号名下** 的 token；guest 账号名下只能有 `cluster:r`、`catalog:r/rw`、`env:rw`、`image:r/rw`、`guest:rw`、`network:rw`（即 `cluster-read`、`env-automation`、`owner-admin` 及其子集）。guest-owned `cluster:rw`/`admin` token 签发返回 422，存量 token 认证失败；UI 新建 token 选择 guest 所属账号时隐藏 **Cluster · read/write**。
 - manager 的 cluster token 只能访问 manager API；
 - manager 的 `/api/user*` 允许管理员会话以及 **admin owner 角色 + admin scope** 的令牌；仅有资源权限或 admin-owned 但缺 `admin` scope 的令牌返回 403。`/api/v1/token` 对 guest 另有自助例外（§3.3.1）；节点 listener 不开放。`/api/audit*` 保留“管理员角色 + 集群读取”例外（admin-owned `cluster:r` token 可只读）。
-- manager guest 会话是**只读观察者**：可以登入 PolarStar 看统一视图，并能对自己的客户机使用 console/SSH（见下条）；不能写、不能管理用户或其他账号的 token、不能用节点通用代理，但可以在侧栏 **访问令牌** 页管理自己账号的 token（§3.3.1），并在 Codex 认证页管理自己的认证（§3.3.2）；guest 和 environment 的列表/详情按 `owner == PolarStar 用户名` 过滤；节点、网络、存储、模板、镜像等资源按 `owner == 用户名` 或 public 过滤（因此默认 admin-owned 私有节点对 guest 不可见）。完整多租户隔离仍需后续的授权快照/身份断言。
+- manager guest 密码会话是 **owner 自助** 身份：可以登入 PolarStar 看统一视图，并能对自己的客户机使用 console/SSH（见下条）；管理自己账号的 token（§3.3.1）与 Codex 认证（§3.3.2）；创建/管理/删除自己的环境与 catalog 资源（§3.3.3）；不能管理用户或其他账号的 token/资源，不能写节点/网络/存储/客户机，不能使用目录与环境预检以外的节点通用代理。guest 和 environment 的列表/详情按 `owner == PolarStar 用户名` 过滤；节点、网络、存储、模板、镜像等资源按 `owner == 用户名` 或 public 过滤（因此默认 admin-owned 私有节点对 guest 不可见）。节点 listener 的 guest 密码会话仍是只读观察者。完整多租户隔离仍需后续的授权快照/身份断言。
 - manager 审计 `/api/audit*` 要求管理员身份，使用令牌时还须具备集群读取权限（见 §5.7）。
 
 ## 7. 双层授权与代理模型

@@ -42,7 +42,7 @@ default all):
 | Area | Coverage |
 | --- | --- |
 | `admin` | administrator session and admin-scope token: user/token/audit access, node visibility, node proxy and service-token metadata |
-| `guest` | password guest session: readable cluster views, own token and Codex auth self-service, denied other writes/admin APIs/proxy, owner/public visibility filtering, node visibility |
+| `guest` | password guest session: readable cluster views, own token, Codex auth, environment and catalog self-service, denied other writes/admin APIs/non-catalog proxy, owner/public visibility filtering, node visibility |
 | `groups` | token permission groups: `owner-admin`, `env-automation`, `cluster-read` expansion, plus `cluster-write` expansion for the admin-owned token; default scopes; rejection of node-only groups/scopes and of guest-owned `cluster-write`/`cluster:rw`/`admin` on both token-creation endpoints; each group's effective endpoint and proxy gates |
 | `owner` | owner/public rules for secrets, templates and a disposable guest; owner transfer and self-assignment restrictions; public read-only writes; read-only network/datastore ownership checks; proxy `?name=` collection checks |
 
@@ -78,7 +78,13 @@ record through `?user=<name>` (including export/download), while an admin-owned
 `cluster:r` token cannot target another account; a manager guest password session
 manages only its own record (the node listener guest-password denial is covered
 by the Go tests); admin's own auth is unchanged after guest/cross-account
-attempts. Backend
+attempts. Manager guest owner self-service (2026-12-19) is covered in the guest
+area for deploy-key create/public-key download/self owner-visibility/delete,
+environment create and catalog-copy authorization validation, and denial of
+another owner's secret; full environment/template/image create/manage/delete and
+the guest-owned catalog UI are covered by the Go tests and
+`dashboard-polarstar.mjs`. The node listener keeps guest password sessions out
+of these manager surfaces. Backend
 probe calls, unknown-account 422 responses and legacy-catalog migration are
 covered by the Go tests and independent live verification (the suite has no
 probe or admin-owned `catalog:rw` token). Manager guest self-service tokens

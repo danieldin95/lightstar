@@ -227,7 +227,7 @@ LIGHTSTAR_TEST_CHROME_NO_SANDBOX=1 make test-polarstar
 | Network 详情 | 创建弹窗可提交 NAT（地址/前缀/DHCP 范围）或 bridge（仅网桥）定义；行菜单与详情页的启停/删除按所属节点下发；详情页渲染配置、端口、DHCP 租约与流量计数 |
 | Volumes | 数据存储详情页的卷列表有独立的全选与批量栏；删除先确认，按所属节点逐个下发；被引用的卷失败不影响其余卷 |
 | Datastore 详情 | 数据存储页没有创建入口；详情页渲染容量/已用/可用与用量趋势占位，并在刷新时重新拉取 |
-| Catalog | 模板、镜像、部署密钥与任务按节点聚合；Add 弹窗经管理面节点代理提交（模板 JSON、镜像 multipart 上传或 datastore 登记、部署密钥生成/导入），节点级下拉跟随所选节点；详情弹窗渲染三类资源；writer 才有的 Actions 下载镜像数据或公钥，遇到 409 二次确认后带 force 删除；每个页签都有选择列与批量栏（分发/删除，镜像与密钥另有下载，任务只删已结束记录），批量分发按源节点各提交一个复制任务；guest 只读聚合与详情，没有选择、批量或任何写入口 |
+| Catalog | 模板、镜像、部署密钥与任务按节点聚合；Add 弹窗经管理面节点代理提交（模板 JSON、镜像 multipart 上传或 datastore 登记、部署密钥生成/导入），节点级下拉跟随所选节点；详情弹窗渲染三类资源；writer 才有的 Actions 下载镜像数据或公钥，遇到 409 二次确认后带 force 删除；每个页签都有选择列与批量栏（分发/删除，镜像与密钥另有下载，任务只删已结束记录），批量分发按源节点各提交一个复制任务；guest 密码会话见目录自助（创建、自己资源的操作与删除，他人行只读，任务页只读），只读 token 仍无写入口 |
 | Environments | 托管行链接到详情页；创建弹窗支持自动放置或按节点筛选模板，提交 project、部署密钥与 SSH key 定义；详情页展示 ct- 任务（含失败任务与记录错误）、渲染成员并确认删除，创建任务未结束时删除会被页面拒绝 |
 | 部分失败 | 成功的项照常生效，表格刷新，提示中给出成功/失败数量与首个错误信息 |
 
@@ -345,7 +345,7 @@ cookie）或 `POLARSTAR_USER`/`POLARSTAR_PASSWORD`。成功后自动删除测试
 | 区域 | 覆盖内容 |
 | --- | --- |
 | `admin` | 管理员会话与 admin scope token：用户/token/审计访问、节点可见性、节点代理与 service token 元数据 |
-| `guest` | 口令 guest 会话：可读聚合视图、写/管理接口/代理被拒、owner/public 可见性过滤、节点可见性 |
+| `guest` | 口令 guest 会话：可读聚合视图、可自助管理自己的 token/Codex 认证/环境/目录资源、其他写/管理接口/非目录代理被拒、owner/public 可见性过滤、节点可见性 |
 | `groups` | token 权限组：guest 所属 token 的 `owner-admin`、`env-automation`、`cluster-read` 展开，以及 admin 所属 token 的 `cluster-write` 展开；默认 scope；拒绝 node-only 组/scope，以及两个签发入口对 guest 所有的 `cluster-write`/`cluster:rw`/`admin` 的拒绝；各组的接口与代理边界 |
 | `owner` | 密钥、模板与一次性客户机的 owner/public 规则；owner 转移与自分配限制；公开资源只读；网络/数据存储 owner 只读检查；代理 `?name=` 集合检查 |
 
@@ -375,7 +375,10 @@ manager 区域覆盖：新 guest 没有自己的 Codex 认证（不回退到 adm
 账号；管理员会话或带 `admin` scope 的 token 可以用 `?user=<账号>` 管理 guest 的记录
 （含导出/下载），而 admin-owned 的 `cluster:r` token 不能指向其他账号；管理面的
 guest 密码会话也可管理自己的记录（节点 listener 的密码 guest 拒绝由 Go 测试覆盖）；
-guest/跨账号尝试后 admin 自己的认证保持不变。后端探测、未知账号 422
+guest/跨账号尝试后 admin 自己的认证保持不变。管理面 guest 自助（2026-12-19）在 guest
+区域覆盖 deploy key 创建/公钥下载/自己设置 owner-visible/删除、环境创建与 catalog copy 的
+授权校验、拒绝删除他人 secret；完整环境/模板/镜像创建管理删除与 guest 目录 UI 由 Go 测试和
+`dashboard-polarstar.mjs` 覆盖；节点 listener 不开放这些 manager 自助。后端探测、未知账号 422
 与旧 catalog 迁移由 Go 测试和独立 live 验证覆盖（live 套件不含探测请求或 admin-owned
 `catalog:rw` token）。管理面 guest token 自助管理（2026-12-19）在 guest 与 groups
 区域覆盖：guest 密码会话只列出自己的 token、创建并吊销自己的 env-automation token；

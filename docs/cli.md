@@ -525,6 +525,8 @@ starctl --url https://polarstar.example.com:10011 --token "$LIGHTSTAR_TOKEN" tok
 - `catalog:r` 允许查询聚合模板、镜像和密钥公开信息；`catalog:rw` 还允许管理自己的模板/密钥和本人账号的 Codex 认证；`guest:rw`/`network:rw` 只能管理 owner 为自己的客户机/网络，公开资源只读（非 owner 的 public 客户机 typed action/delete 也被拒绝）。`env:rw` 允许管理所属账号的托管环境，并查询该账号的环境任务。权限组可以叠加。只跑环境自动化时，单独指定 `--group env-automation`，等价于 `--scope catalog:r --scope env:rw`。
 - 镜像/模板的读接口对已认证身份开放；`template:r`、`image:r` 目前不改变读取权限，保留给未来的按资源读取隔离。secret 的读接口要求 `secret:r` 或 `secret:rw`。
 - **guest 自助 token（仅 PolarStar 管理面）**：guest 密码会话和 guest-owned token 可以 `GET/POST /api/v1/token` 与 `DELETE /api/v1/token/{id}`，但只能看到、签发和吊销 owner 为自己的 token；`?user=<其他账号>`、body `user` 为其他账号或删除其他账号的 token 返回 403。guest 密码会话可签发 guest 允许的三组及其子集；guest token 进一步只能签发 scope 不超过自身的新 token（否则 403 `forbidden`），`admin`/`cluster:rw` 仍返回 422 `invalid_token`。节点 listener 与 `/api/user/{name}/token` 仍只允许管理员；admin-owned 但缺 `admin` scope 的 token 仍不能管理 token。Dashboard 为 guest 提供侧栏 **访问令牌** 页（`#/tokens`，只列自己的 token，预设按当前身份可签发范围过滤）；管理员仍使用 **用户 → 访问令牌**。
+
+- **guest 自助环境/目录（仅 PolarStar 管理面）**：guest 密码会话可创建/查看/克隆/删除自己名下的环境（owner 固定为自己），可经管理面节点代理创建/删除自己的模板、镜像与部署密钥，下载自己的镜像数据/部署密钥公钥，对自己资源执行分发和设置 owner/public；他人资源不可写。仍不能写节点/网络/存储/客户机、使用目录与环境预检以外的节点代理、删除任务历史；节点 listener 的密码 guest 仍只读。
 - `token whoami` 读取当前 Token 的名称、owner、scope 与过期时间（`GET /api/v1/token/self`），非管理员 Token 也能用，便于 CI 自检。
 - `token list` 只显示元信息（不含明文与哈希）；`token delete <id>` 立即吊销，吊销后携带该 token 的请求返回 401。管理员会话/带 `admin` scope 的 token 仍可管理所有账号的 token；guest 身份受上一条自助范围限制。
 

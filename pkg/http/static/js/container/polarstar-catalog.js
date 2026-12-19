@@ -111,6 +111,10 @@ export class Catalog extends Container {
         // Catalog writes require a cluster write or an owner-scoped catalog /
         // image scope; the API limits owner-scoped tokens to their resources.
         this.writer = Permission.canWriteCatalog();
+        // A manager guest password session manages its own catalog resources
+        // (create/manage/delete), while task-history actions stay writer-only.
+        this.ownerSelf = Permission.canManageOwnCatalog();
+        this.manage = this.writer || this.ownerSelf;
         // Codex auth is per account: env:rw / catalog:rw / admin tokens manage
         // their own credentials, while switching the owner (and managing
         // another account's auth) needs an administrator identity.
@@ -225,7 +229,7 @@ export class Catalog extends Container {
                 e.preventDefault();
                 this.onDetailAction("owner");
             });
-        if (this.writer) {
+        if (this.manage) {
             // The per-tab Add button is re-rendered on every load, so the click
             // is delegated from its stable container.
             $(this.id("#catalog-add"))
@@ -493,7 +497,7 @@ export class Catalog extends Container {
     // openDistributeItems is also the reopen entry point: Bootstrap queues a
     // show behind a running hide transition, so the state is rebuilt first.
     openDistributeItems(items) {
-        if (!this.writer || !CATALOG_DISTRIBUTE[this.tab]) {
+        if (!this.manage || !CATALOG_DISTRIBUTE[this.tab]) {
             return;
         }
         const list = (Array.isArray(items) ? items : []).filter((item) => item && item.node && item.name);
@@ -733,7 +737,7 @@ export class Catalog extends Container {
     // its progress while the dialog is open.
     submitDistribute() {
         const target = this.distributeTarget;
-        if (!this.writer || !target || target.items.length === 0) {
+        if (!this.manage || !target || target.items.length === 0) {
             return;
         }
         const sources = uniqueValues(target.items.map((item) => item.node));
@@ -946,7 +950,22 @@ export class Catalog extends Container {
     // but only finished records can be deleted, matching the node task API.
 
     selectable() {
-        return this.writer;
+        // Guest self-service uses per-row actions on owned catalog resources;
+        // batch selection and task-history actions stay with explicit writers.
+        if (this.tab === "tasks") {
+            return this.writer;
+        }
+        return this.manage && !this.ownerSelf;
+    }
+
+    // A guest password session sees only actions on resources it owns; public
+    // or administrator-owned rows stay read-only. Administrator and token
+    // views keep their existing API-enforced action surface.
+    ownedByViewer(item) {
+        if (!this.ownerSelf) {
+            return true;
+        }
+        return !!item && String(item.owner || "") === String($("hyper").attr("user") || "");
     }
 
     batchDefinitions() {
@@ -976,10 +995,10 @@ export class Catalog extends Container {
                     `${item.name}.pub`, done),
             }, distribute, remove];
         case "tasks":
-            return [{
+            return this.writer ? [{
                 action: "delete", label: "delete", icon: "bi-trash", danger: true,
                 filter: (item) => ["done", "failed"].includes(item.state),
-            }];
+            }] : [];
         default:
             return [];
         }
@@ -1201,7 +1220,8 @@ export class Catalog extends Container {
     openRemoveBatch(items) {
         const resource = this.resourceName();
         const kind = this.tab === "tasks" ? "task" : "resource";
-        if (!this.writer || items.length === 0 || (kind === "resource" && !resource)) {
+        const allowed = kind === "tasks" ? this.writer : this.manage;
+        if (!allowed || items.length === 0 || (kind === "resource" && !resource)) {
             return;
         }
         this.removeTarget = {
@@ -1327,7 +1347,7 @@ export class Catalog extends Container {
     // service-token authority on the node.
 
     actionable() {
-        return this.writer && CATALOG_ACTIONS[this.tab] !== undefined;
+        return this.manage && CATALOG_ACTIONS[this.tab] !== undefined;
     }
 
     // The three resource tabs render a clickable name that opens the read-only
@@ -1358,7 +1378,7 @@ export class Catalog extends Container {
     rowActionsHTML(item) {
         const node = String((item && item.node) || "");
         const name = String((item && item.name) || "");
-        if (!node || !name) {
+        if (!node || !name || !this.ownedByViewer(item)) {
             return "—";
         }
         const items = [];
@@ -1407,7 +1427,7 @@ export class Catalog extends Container {
 
     openRemove(node, name) {
         const resource = this.resourceName();
-        if (!this.writer || !resource || !node || !name) {
+        if (!this.manage || !resource || !node || !name) {
             return;
         }
         this.removeTarget = {node: node, name: name, resource: resource, force: false};
@@ -1552,7 +1572,7 @@ export class Catalog extends Container {
 
     detailModalHTML(item) {
         const title = I18N.i(CATALOG_DETAIL[this.tab]);
-        const actions = this.writer ? this.detailActionsHTML(item) : "";
+        const actions = this.manage ? this.detailActionsHTML(item) : "";
         return `
         <div id="catalog-detail-modal" class="modal fade" tabindex="-1" role="dialog"
              aria-hidden="true" aria-labelledby="catalog-detail-title">
@@ -1699,7 +1719,7 @@ export class Catalog extends Container {
     }
 
     detailActionsHTML(item) {
-        if (this.tab === "tasks") {
+        if (this.tab === "tasks" || !this.ownedByViewer(item)) {
             return "";
         }
         const actions = [];
@@ -1745,7 +1765,7 @@ export class Catalog extends Container {
 
     onDetailAction(action) {
         const item = this.detailItem;
-        if (!this.writer || !item ||
+        if (!this.manage || !item ||
             (action !== "delete" && action !== "distribute" && action !== "owner")) {
             return;
         }
@@ -1774,7 +1794,7 @@ export class Catalog extends Container {
     }
 
     openAdd() {
-        const spec = this.writer ? CATALOG_ADD[this.tab] : null;
+        const spec = this.manage ? CATALOG_ADD[this.tab] : null;
         if (!spec) {
             return;
         }
@@ -2481,7 +2501,7 @@ export class Catalog extends Container {
         if (box.length === 0) {
             return;
         }
-        const spec = this.writer ? CATALOG_ADD[this.tab] : null;
+        const spec = this.manage ? CATALOG_ADD[this.tab] : null;
         if (!spec) {
             box.empty();
             return;
@@ -2703,7 +2723,7 @@ export class Catalog extends Container {
                 </div>
             </div>
         </div>
-        ${this.writer ? `<div id="catalog-distribute-modal" class="modal fade" tabindex="-1" role="dialog"
+        ${this.manage ? `<div id="catalog-distribute-modal" class="modal fade" tabindex="-1" role="dialog"
              aria-hidden="true" aria-labelledby="catalog-distribute-title">
             <div class="modal-dialog modal-dialog-centered" role="document">
                 <div class="modal-content">
@@ -2754,7 +2774,7 @@ export class Catalog extends Container {
                 </div>
             </div>
         </div>` : ""}
-        ${this.writer ? `<div id="catalog-remove-modal" class="modal fade" tabindex="-1" role="dialog"
+        ${this.manage ? `<div id="catalog-remove-modal" class="modal fade" tabindex="-1" role="dialog"
              aria-hidden="true" aria-labelledby="catalog-remove-title">
             <div class="modal-dialog modal-dialog-centered" role="document">
                 <div class="modal-content">
@@ -2780,7 +2800,7 @@ export class Catalog extends Container {
                 </div>
             </div>
         </div>` : ""}
-        ${this.writer ? `<div id="catalog-add-image-modal" class="modal fade" tabindex="-1" role="dialog"
+        ${this.manage ? `<div id="catalog-add-image-modal" class="modal fade" tabindex="-1" role="dialog"
              aria-hidden="true" aria-labelledby="catalog-add-image-title">
             <div class="modal-dialog modal-dialog-centered" role="document">
                 <div class="modal-content">

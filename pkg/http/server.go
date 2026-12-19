@@ -312,6 +312,71 @@ func tokenMetadataRead(user schema.User, r *http.Request) bool {
 	}
 }
 
+// managerCatalogOwnerPath recognizes /api/v1/cluster/{resource}/{id}/owner for
+// the catalog resources a manager guest password session may manage.
+func managerCatalogOwnerPath(path string) bool {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) != 6 || parts[0] != "api" || parts[1] != "v1" || parts[2] != "cluster" || parts[5] != "owner" {
+		return false
+	}
+	switch strings.TrimSuffix(parts[3], "s") {
+	case "template", "image", "secret":
+		return true
+	}
+	return false
+}
+
+// managerGuestOwnerSelfService reports whether a guest password session may
+// attempt an owner-scoped manager write. The handlers enforce ownership (and
+// the node proxy limits guest sessions to catalog resources and preflight).
+func managerGuestOwnerSelfService(user schema.User, r *http.Request, clusterOnly bool) bool {
+	if !clusterOnly || user.Token != "" || user.Type != "guest" {
+		return false
+	}
+	path := r.URL.Path
+	switch {
+	case r.Method == http.MethodPost && path == "/api/v1/cluster/environments":
+		return true
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/api/v1/cluster/environments/") &&
+		strings.HasSuffix(path, "/clone"):
+		return true
+	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/api/v1/cluster/environments/"):
+		return true
+	case r.Method == http.MethodPost && path == "/api/v1/cluster/catalog/copy":
+		return true
+	case r.Method == http.MethodPut && managerCatalogOwnerPath(path):
+		return true
+	case managerGuestCatalogProxyPath(path):
+		return true
+	}
+	return false
+}
+
+// managerGuestCatalogProxyPath limits the guest password session's proxy
+// writes to the catalog create/read paths and the environment preflight.
+// Other proxy resources stay administrator/token-only.
+func managerGuestCatalogProxyPath(path string) bool {
+	const marker = "/proxy/"
+	index := strings.Index(path, marker)
+	if !strings.HasPrefix(path, "/api/v1/nodes/") || index < 0 {
+		return false
+	}
+	target := "/" + path[index+len(marker):]
+	switch {
+	case strings.HasPrefix(target, "/api/v1/template"):
+		return true
+	case strings.HasPrefix(target, "/api/v1/image"):
+		return true
+	case strings.HasPrefix(target, "/api/v1/secret"):
+		return true
+	case strings.HasPrefix(target, "/api/v1/node/images/"):
+		return true
+	case strings.TrimSuffix(target, "/") == "/api/v1/environment/preflight":
+		return true
+	}
+	return false
+}
+
 // managerGuestTokenSelfService reports whether a guest password session may
 // enter the PolarStar manager's token self-service endpoints. Only the two
 // write routes are opened here (GET is already allowed by clusterRead): POST
@@ -420,13 +485,17 @@ func (h *Server) Middleware(next http.Handler) http.Handler {
 			// token self-service above) on the manager; the handlers enforce
 			// own-account access and the admin/cluster:rw exclusion.
 			catalogAuthSelf := managerGuestCatalogAuthSelfService(user, r, h.clusterOnly)
+			// A guest password session may also manage its own environments and
+			// catalog resources (and their preflight/owner/copy paths) on the
+			// manager; handlers and the node proxy enforce object ownership.
+			ownerSelf := managerGuestOwnerSelfService(user, r, h.clusterOnly)
 			// On the node listener a token identity on the legacy API was
 			// already authorized by nodeLegacyTokenAllowed above; its owner
 			// role must not grant a second, broader legacy path. The manager
 			// keeps its existing role/cluster-read allow list after the legacy
 			// token write gate.
 			if (user.Type == "admin" && !(legacyToken && !h.clusterOnly)) ||
-				legacyTokenOK || clusterRead || tokenV1 || tokenMeta || public || legacyGuest || tokenSelf || catalogAuthSelf {
+				legacyTokenOK || clusterRead || tokenV1 || tokenMeta || public || legacyGuest || tokenSelf || catalogAuthSelf || ownerSelf {
 				api.UpdateCookie(w, r, user)
 				if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/") {
 					// A write can change what any cached GET should return.

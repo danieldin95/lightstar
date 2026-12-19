@@ -1,0 +1,226 @@
+package api
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/danieldin95/lightstar/pkg/schema"
+)
+
+func guestEnvironmentReady(t *testing.T, name string) schema.ClusterEnvironmentRecord {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		record, ok := clusterEnvironmentStore().Get(name)
+		if ok && record.State == "ready" {
+			return record
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("environment %s did not become ready: %+v", name, record)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestManagerGuestPasswordEnvironmentSelfService(t *testing.T) {
+	password := v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	clusterOwnersFixture(t)
+	store, nodeServer, _, _ := clusterEnvironmentFixture(t)
+	router := federationRouter()
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-a", URL: nodeServer.URL, Token: "tok",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	call := func(user, pass, method, target, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		return serveAPI(router, basicRequest(method, "http://lightstar"+target, user, pass, body))
+	}
+	const project = `"project":{"url":"git@example.com:acme/app.git"}`
+	if w := call("admin", password, "POST", "/api/v1/cluster/environments",
+		`{"name":"admin-env","node":"node-a","template":"ubuntu",`+project+`}`); w.Code != http.StatusAccepted {
+		t.Fatalf("admin env create = %d %s", w.Code, w.Body.String())
+	}
+	guestEnvironmentReady(t, "admin-env")
+	// The node fixture has no catalog; make its ubuntu template public so the
+	// guest's create validates the same visibility rule as a real catalog.
+	setClusterResourceOwnerVisibility(clusterResourceTemplate, "node-a", "ubuntu", "ubuntu", "admin", true, "admin")
+
+	// A guest password session creates its own environment.
+	if w := call("bob", "bob-secret", "POST", "/api/v1/cluster/environments",
+		`{"name":"guest-env","node":"node-a","template":"ubuntu",`+project+`}`); w.Code != http.StatusAccepted {
+		t.Fatalf("guest env create = %d %s", w.Code, w.Body.String())
+	}
+	record := guestEnvironmentReady(t, "guest-env")
+	if record.Owner != "bob" {
+		t.Fatalf("guest env owner = %q, want bob", record.Owner)
+	}
+
+	// It can clone and delete its own environment, but never the admin's.
+	if w := call("bob", "bob-secret", "POST", "/api/v1/cluster/environments/guest-env/clone",
+		`{"name":"guest-env-copy"}`); w.Code != http.StatusAccepted {
+		t.Fatalf("guest env clone = %d %s", w.Code, w.Body.String())
+	}
+	guestEnvironmentReady(t, "guest-env-copy")
+	for _, target := range []string{
+		"/api/v1/cluster/environments",
+		"/api/v1/cluster/environments/admin-env",
+		"/api/v1/cluster/environments/admin-env/log",
+	} {
+		w := call("bob", "bob-secret", "GET", target, "")
+		if target == "/api/v1/cluster/environments" {
+			if w.Code != http.StatusOK {
+				t.Fatalf("guest env list = %d", w.Code)
+			}
+			continue
+		}
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("guest reads admin env %s = %d, want 404", target, w.Code)
+		}
+	}
+	if w := call("bob", "bob-secret", "DELETE", "/api/v1/cluster/environments/admin-env", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("guest deletes admin env = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "bob-secret", "POST", "/api/v1/cluster/environments/admin-env/clone",
+		`{"name":"stolen"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("guest clones admin env = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "bob-secret", "DELETE", "/api/v1/cluster/environments/guest-env-copy", ""); w.Code != http.StatusOK {
+		t.Fatalf("guest deletes own env = %d %s", w.Code, w.Body.String())
+	}
+	if _, found := store.Get("guest-env-copy"); found {
+		t.Fatal("guest env copy still present after delete")
+	}
+}
+
+func TestManagerGuestPasswordCatalogSelfService(t *testing.T) {
+	v1Fixture(t)
+	cluster := clusterApiFixture(t)
+	clusterOwnersFixture(t)
+	node, _ := fakeFederationNode(t, map[string]http.HandlerFunc{
+		"POST /api/v1/environment/preflight":      jsonReply(map[string]bool{"ok": true}),
+		"POST /api/v1/template":                   jsonReply(map[string]string{"name": "guest-tpl"}),
+		"DELETE /api/v1/template/guest-tpl":       statusReply(http.StatusOK, ""),
+		"POST /api/v1/secret":                     jsonReply(map[string]string{"name": "guest-key"}),
+		"DELETE /api/v1/secret/guest-key":         statusReply(http.StatusOK, ""),
+		"GET /api/v1/secret/guest-key/public-key": statusReply(http.StatusOK, "ssh-ed25519 AAAA"),
+		"GET /api/v1/secret/admin-key/public-key": statusReply(http.StatusOK, "ssh-ed25519 ADMIN"),
+		"GET /api/v1/node/images/guest-img/data":  statusReply(http.StatusOK, "image-bytes"),
+		"GET /api/v1/node/images/admin-img/data":  statusReply(http.StatusOK, "admin-bytes"),
+	})
+	injectNode(t, cluster, schema.ClusterNode{
+		Name: "node-a", URL: node.URL, Token: "node-secret",
+		Status: schema.NodeStatus{State: schema.NodeStateReady},
+	})
+	router := federationRouter()
+	call := func(user, method, target, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := basicRequest(method, "http://lightstar"+target, user, "bob-secret", body)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		return serveAPI(router, req)
+	}
+	const proxy = "/api/v1/nodes/node-a/proxy"
+
+	// The create wizard's Test access preflight is allowed for a guest session.
+	if w := call("bob", "POST", proxy+"/api/v1/environment/preflight",
+		`{"url":"ssh://example.com/app"}`); w.Code != http.StatusOK {
+		t.Fatalf("guest preflight = %d %s", w.Code, w.Body.String())
+	}
+	// Non-catalog proxy resources remain denied before the node lookup.
+	if w := call("bob", "GET", proxy+"/api/v1/node/identity", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("guest node identity proxy = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "POST", proxy+"/api/v1/node/instances", `{"name":"x"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("guest instance proxy = %d %s", w.Code, w.Body.String())
+	}
+
+	// A guest creates a template owned by itself; assigning another owner is
+	// rejected by the same owner guard as owner-admin tokens.
+	if w := call("bob", "POST", proxy+"/api/v1/template",
+		`{"name":"guest-tpl","image":"ubuntu","owner":"admin"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("guest template other owner = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "POST", proxy+"/api/v1/template",
+		`{"name":"guest-tpl","image":"ubuntu"}`); w.Code != http.StatusOK {
+		t.Fatalf("guest template create = %d %s", w.Code, w.Body.String())
+	}
+	if owner := clusterResourceOwner(clusterResourceTemplate, "node-a", "guest-tpl", ""); owner != "bob" {
+		t.Fatalf("guest template owner = %q, want bob", owner)
+	}
+
+	// Deleting an admin-owned template is not visible to the guest.
+	setClusterResourceOwner(clusterResourceTemplate, "node-a", "admin-tpl", "admin-tpl", "admin", "admin")
+	if w := call("bob", "DELETE", proxy+"/api/v1/template/admin-tpl", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("guest deletes admin template = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "DELETE", proxy+"/api/v1/template/guest-tpl", ""); w.Code != http.StatusOK {
+		t.Fatalf("guest deletes own template = %d %s", w.Code, w.Body.String())
+	}
+	if owner := clusterResourceOwner(clusterResourceTemplate, "node-a", "guest-tpl", ""); owner == "bob" {
+		t.Fatal("guest template ownership survived delete")
+	}
+
+	// Deploy keys: create, public-key download, own-only delete.
+	if w := call("bob", "POST", proxy+"/api/v1/secret",
+		`{"name":"guest-key","type":"ssh_deploy_key"}`); w.Code != http.StatusOK {
+		t.Fatalf("guest secret create = %d %s", w.Code, w.Body.String())
+	}
+	if owner := clusterResourceOwner(clusterResourceSecret, "node-a", "guest-key", ""); owner != "bob" {
+		t.Fatalf("guest secret owner = %q, want bob", owner)
+	}
+	if w := call("bob", "GET", proxy+"/api/v1/secret/guest-key/public-key", ""); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), "ssh-ed25519 AAAA") {
+		t.Fatalf("guest own public key = %d %s", w.Code, w.Body.String())
+	}
+	setClusterResourceOwner(clusterResourceSecret, "node-a", "admin-key", "admin-key", "admin", "admin")
+	if w := call("bob", "GET", proxy+"/api/v1/secret/admin-key/public-key", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("guest admin public key = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "DELETE", proxy+"/api/v1/secret/guest-key", ""); w.Code != http.StatusOK {
+		t.Fatalf("guest deletes own secret = %d %s", w.Code, w.Body.String())
+	}
+
+	// Image data downloads use the image owner ledger (and the node/images
+	// path mapping); own images download and other owners stay hidden.
+	setClusterResourceOwner(clusterResourceImage, "node-a", "guest-img", "guest-img", "bob", "bob")
+	setClusterResourceOwner(clusterResourceImage, "node-a", "admin-img", "admin-img", "admin", "admin")
+	if w := call("bob", "GET", proxy+"/api/v1/node/images/guest-img/data", ""); w.Code != http.StatusOK ||
+		w.Body.String() != "image-bytes" {
+		t.Fatalf("guest own image data = %d %s", w.Code, w.Body.String())
+	}
+	if w := call("bob", "GET", proxy+"/api/v1/node/images/admin-img/data", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("guest admin image data = %d %s", w.Code, w.Body.String())
+	}
+
+	// Set owner & visibility is owner-scoped: self/public is allowed, another
+	// account is rejected, and another owner's resource is hidden.
+	setClusterResourceOwner(clusterResourceTemplate, "node-a", "owned-tpl", "owned-tpl", "bob", "bob")
+	if w := call("bob", "PUT", "/api/v1/cluster/templates/owned-tpl/owner?node=node-a",
+		`{"owner":"bob","public":true}`); w.Code != http.StatusOK {
+		t.Fatalf("guest own visibility = %d %s", w.Code, w.Body.String())
+	}
+	if !clusterResourcePublic(clusterResourceTemplate, "node-a", "owned-tpl", false) {
+		t.Fatal("guest visibility change was not stored")
+	}
+	if w := call("bob", "PUT", "/api/v1/cluster/templates/owned-tpl/owner?node=node-a",
+		`{"owner":"admin","public":false}`); w.Code != http.StatusForbidden {
+		t.Fatalf("guest assigns another owner = %d %s", w.Code, w.Body.String())
+	}
+	setClusterResourceOwner(clusterResourceTemplate, "node-a", "owned-tpl", "owned-tpl", "admin", "admin")
+	if w := call("bob", "PUT", "/api/v1/cluster/templates/owned-tpl/owner?node=node-a",
+		`{"owner":"bob"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("guest takes admin template = %d %s", w.Code, w.Body.String())
+	}
+
+	// Catalog copy reaches validation for a guest session (authorization no
+	// longer stops it); guest ownership is enforced by the copy source checks.
+	if w := call("bob", "POST", "/api/v1/cluster/catalog/copy", `{}`); w.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(w.Body.String(), "invalid_node") {
+		t.Fatalf("guest catalog copy validation = %d %s", w.Code, w.Body.String())
+	}
+}
