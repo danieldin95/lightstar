@@ -70,6 +70,8 @@ export class Cluster extends Container {
         this.facts = new Map();
         this.updatedAt = "";
         this.nodesLoaded = false;
+        this.nodeFilter = "";
+        this.detailNode = "";
         this.editNodeName = "";
         this.removeNodeName = "";
         // Batch selection by node name; only a writer renders the column.
@@ -108,7 +110,17 @@ export class Cluster extends Container {
             .on("click.polarstar", "[data-action]", (e) => {
                 e.preventDefault();
                 this.onNodeAction($(e.currentTarget));
+            })
+            .off("click.polarstar", ".js-node-detail")
+            .on("click.polarstar", ".js-node-detail", (e) => {
+                e.preventDefault();
+                this.openNodeDetail(String($(e.currentTarget).closest("tr").attr("data-name") || ""));
             });
+        $(this.id("#node-filter")).off("input.polarstar").on("input.polarstar", (e) => {
+            this.nodeFilter = String($(e.currentTarget).val() || "");
+            this.clearSelection();
+            this.renderNodes();
+        });
         // Selection and the batch bar are delegated from the stable card: the
         // table head and body are replaced on every refresh.
         $(this.id("#cluster-nodes"))
@@ -288,6 +300,9 @@ export class Cluster extends Container {
                 name,
                 url,
                 local,
+                owner: node.owner ? String(node.owner) : "",
+                public: node.public === true,
+                capabilities: Array.isArray(node.capabilities) ? node.capabilities.map(String) : [],
                 state,
                 stateClass: nodeStateClass(state),
                 // Keep unknown future states readable instead of showing the key.
@@ -573,7 +588,27 @@ export class Cluster extends Container {
         next(0);
     }
 
+    // Node search matches node names, ownership/placement metadata and every
+    // label as key=value; whitespace-separated terms are ANDed so a label
+    // query such as "site=lab gpu=a100" narrows the table.
+    nodeFilterTerms() {
+        return String(this.nodeFilter || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    }
+
+    nodeMatchesFilter(node, terms) {
+        if (terms.length === 0) {
+            return true;
+        }
+        const labels = Object.entries(node.labels || {}).map(([key, value]) => `${key}=${value}`).join(" ");
+        const haystack = [node.name, node.owner, node.role, node.tenant, node.url, node.nodeId,
+            node.stateLabel, node.authLabel, node.version, node.arch, labels]
+            .filter(Boolean).join(" ").toLowerCase();
+        return terms.every((term) => haystack.indexOf(term) >= 0);
+    }
+
     renderNodes() {
+        const terms = this.nodeFilterTerms();
+        const visible = this.nodes.filter((node) => this.nodeMatchesFilter(node, terms));
         if (this.nodes.length === 0) {
             $(this.id("#node-body")).html(this.compile(`
                 <tr><td colspan="${this.columnCount()}" class="text-center text-muted">
@@ -582,14 +617,25 @@ export class Cluster extends Container {
                 </td></tr>`));
             return;
         }
-        const items = this.nodes.map((node) => Object.assign({}, node, this.nodeFactsView(node.name)));
+        if (visible.length === 0) {
+            $(this.id("#node-body")).html(this.compile(`
+                <tr id="node-filter-empty"><td colspan="${this.columnCount()}" class="text-center text-muted">
+                    {{'no matching entries' | i}}
+                </td></tr>`));
+            this.updateBatchBar();
+            return;
+        }
+        const items = visible.map((node) => Object.assign({}, node, this.nodeFactsView(node.name)));
         $(this.id("#node-body")).html(this.compile(`
             {{each items v}}
             <tr class="js-node-row" data-name="{{v.name}}">
                 ${this.writer ? `<td class="cell-select"><input type="checkbox" class="js-select"
                         data-name="{{v.name}}" aria-label="{{'select row' | i}}"></td>` : ""}
                 <td class="cell-node-name">
-                    <span class="node-name">{{v.name}}</span>
+                    <button type="button" class="btn btn-link btn-sm p-0 js-node-detail"
+                            title="{{'node details' | i}}">
+                        <span class="node-name">{{v.name}}</span>
+                    </button>
                     {{if v.local}}<span class="node-role-badge is-local">{{'local' | i}}</span>{{/if}}
                     {{if v.arch}}<span class="node-role-badge node-arch" title="{{'arch' | i}}">{{v.arch}}</span>{{/if}}
                     {{if v.url}}<span class="node-url" title="{{v.url}}">{{v.url}}</span>{{/if}}
@@ -630,6 +676,9 @@ export class Cluster extends Container {
                             <i class="bi bi-three-dots" aria-hidden="true"></i>
                         </button>
                         <div class="table-row-menu" hidden>
+                            <button type="button" class="dropdown-item" data-action="details">
+                                <i class="bi bi-info-circle" aria-hidden="true"></i>{{'details' | i}}
+                            </button>
                             <button type="button" class="dropdown-item" data-action="edit">
                                 <i class="bi bi-pencil" aria-hidden="true"></i>{{'edit' | i}}
                             </button>
@@ -734,6 +783,135 @@ export class Cluster extends Container {
         return this.nodes.find((node) => node.name === name) || null;
     }
 
+    openNodeDetail(name) {
+        const node = this.nodeByName(name);
+        if (!node) {
+            return;
+        }
+        this.detailNode = name;
+        this.renderNodeDetail(node);
+        $(this.id("#node-detail-modal")).modal("show");
+        // The table's capacity cells may arrive before facts; opening the detail
+        // fetches a missing snapshot so the modal is complete without blocking
+        // the registry table.
+        if (!this.facts.has(name)) {
+            this.api.nodeFacts(name, (resp) => {
+                this.facts.set(name, resp || {});
+                const current = this.nodeByName(name);
+                if (current && this.detailNode === name) {
+                    this.renderNodeDetail(current);
+                }
+                this.renderNodes();
+            }, () => {
+            });
+        }
+    }
+
+    renderNodeDetail(node) {
+        const body = $(this.id("#node-detail-body")).empty();
+        $(this.id("#node-detail-title")).text(`${I18N.i("node details")} · ${node.name}`);
+        const facts = this.facts.get(node.name) || {};
+        const cpu = facts.cpu || {};
+        const mem = facts.memory || {};
+        const alloc = facts.instances || {};
+        const storage = Array.isArray(facts.storage) ? facts.storage : [];
+        const labelItems = Object.entries(node.labels || {}).sort()
+            .map(([key, value]) => `${key}=${value}`);
+        const capabilityItems = Array.isArray(node.capabilities) ? node.capabilities : [];
+        const stateText = node.stateLabel + (node.stateMessage ? ` · ${node.stateMessage}` : "");
+        const addRows = (rows) => {
+            const dl = $("<dl>").addClass("row small mb-0");
+            for (const [label, value] of rows) {
+                dl.append(
+                    $("<dt>").addClass("col-sm-4 text-muted").text(I18N.i(label)),
+                    $("<dd>").addClass("col-sm-8 mb-1").text(value == null || value === "" ? "—" : String(value))
+                );
+            }
+            body.append(dl);
+        };
+        const addBadgeRows = (rows) => {
+            const dl = $("<dl>").addClass("row small mb-0");
+            for (const [label, values] of rows) {
+                const dd = $("<dd>").addClass("col-sm-8 mb-1");
+                const list = Array.isArray(values) ? values : [];
+                if (list.length === 0) {
+                    dd.text("—");
+                } else {
+                    for (const value of list) {
+                        dd.append($("<span>").addClass("badge badge-secondary mr-1 mb-1").text(String(value)));
+                    }
+                }
+                dl.append($("<dt>").addClass("col-sm-4 text-muted").text(I18N.i(label)), dd);
+            }
+            body.append(dl);
+        };
+        const section = (label) => {
+            body.append($("<h6>").addClass("small text-muted text-uppercase mt-3 mb-2").text(I18N.i(label)));
+        };
+        addRows([
+            ["node", node.name],
+            ["node id", node.nodeId],
+            ["status", stateText],
+            ["url", node.url],
+            ["owner", node.owner || "—"],
+            ["visibility", I18N.i(node.public ? "public" : "private")],
+            ["auth type", node.authLabel],
+            ["username", node.username],
+            ["insecure", I18N.i(node.insecure ? "yes" : "no")],
+            ["role", node.role],
+            ["tenant", node.tenant],
+            ["version", node.version],
+            ["commit", node.versionDetail],
+            ["last seen", node.lastSeen],
+        ]);
+        addBadgeRows([
+            ["labels", labelItems],
+            ["capabilities", capabilityItems],
+        ]);
+        section("capacity");
+        const cores = Number(cpu.cores) || Number(cpu.threads) || 0;
+        const threads = Number(cpu.threads) || 0;
+        const cpuBits = [];
+        if (cpu.arch) {
+            cpuBits.push(String(cpu.arch));
+        }
+        if (cpu.model) {
+            cpuBits.push(String(cpu.model));
+        }
+        if (cores) {
+            cpuBits.push(`${cores} ${I18N.i("cores")}` + (threads ? ` / ${threads} ${I18N.i("threads")}` : ""));
+        }
+        if (cpu.utilPercent != null) {
+            cpuBits.push(`${cpu.utilPercent}%`);
+        }
+        const memBits = [];
+        if (mem.usedPercent != null) {
+            memBits.push(`${mem.usedPercent}%`);
+        }
+        if (mem.totalMiB) {
+            memBits.push(`${Number(mem.availableMiB) || 0} ${I18N.i("available")} / ${Number(mem.totalMiB)} MiB`);
+        }
+        const instanceBits = [`${node.running} ${I18N.i("running")} / ${node.total} ${I18N.i("total")}`];
+        if (alloc.allocCpu != null) {
+            instanceBits.push(`${alloc.allocCpu} ${I18N.i("cpu")}`);
+        }
+        if (alloc.allocMemMiB != null) {
+            instanceBits.push(`${alloc.allocMemMiB} MiB ${I18N.i("memory")}`);
+        }
+        const storageText = storage.map((store) => {
+            const name = String(store.name || "—");
+            const free = Number(store.freeGiB) || 0;
+            const total = Number(store.totalGiB) || 0;
+            return `${name}: ${free} / ${total} GiB`;
+        }).join("; ");
+        addRows([
+            ["cpu", cpuBits.join(" · ")],
+            ["memory", memBits.join(" · ")],
+            ["instances", instanceBits.join(" · ")],
+            ["storage", storageText],
+        ]);
+    }
+
     onNodeAction(button) {
         if (!this.writer) {
             return;
@@ -744,6 +922,9 @@ export class Cluster extends Container {
         }
         const action = String(button.attr("data-action") || "");
         switch (action) {
+        case "details":
+            this.openNodeDetail(name);
+            break;
         case "edit":
             this.openEditNode(name);
             break;
@@ -1091,6 +1272,14 @@ export class Cluster extends Container {
                         <span id="cluster-summary" class="text-muted">—</span>
                     </div>
                     <div class="col-auto list-toolbar-right">
+                        <div class="input-group input-group-sm node-filter-group mr-2">
+                            <div class="input-group-prepend">
+                                <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+                            </div>
+                            <input id="node-filter" type="search" class="form-control form-control-sm"
+                                   autocomplete="off" placeholder="{{'filter cluster nodes' | i}}"
+                                   aria-label="{{'filter cluster nodes' | i}}">
+                        </div>
                         <span id="cluster-updated" class="text-muted mr-2"></span>
                         ${this.writer ? `<button id="add-node" type="button" class="btn btn-outline-info btn-sm mr-2">
                             <i class="bi bi-plus-lg" aria-hidden="true"></i>{{'add' | i}} {{'node' | i}}
@@ -1320,6 +1509,22 @@ export class Cluster extends Container {
                         </div>
                         <div id="node-token-error" class="alert alert-danger d-none py-2 mb-0" role="alert"></div>
                     </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">{{'close' | i}}</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="node-detail-modal" class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title"><i class="bi bi-hdd-rack mr-1" aria-hidden="true"></i><span id="node-detail-title"></span></h5>
+                        <button type="button" class="close" data-dismiss="modal" aria-label="{{'close' | i}}">
+                            <span aria-hidden="true">&times;</span>
+                        </button>
+                    </div>
+                    <div class="modal-body" id="node-detail-body"></div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-outline-dark btn-sm" data-dismiss="modal">{{'close' | i}}</button>
                     </div>

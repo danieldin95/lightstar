@@ -1367,6 +1367,40 @@ try {
         $('#node-body tr[data-name=node-a] .node-labels').text().includes('gpu=a100') &&
         $('#node-body tr[data-name=node-b] .node-labels').text().trim() === '—'`);
 
+    // A node name opens the detail dialog with registry metadata, labels,
+    // capabilities and the facts snapshot.
+    await click('#node-body tr[data-name=node-a] .js-node-detail');
+    await waitFor("$('#node-detail-modal').hasClass('show') && " +
+        "$('#node-detail-body').text().includes('site=lab')");
+    await check("node detail shows metadata, labels and facts", `
+        $('#node-detail-title').text().includes('Node details') &&
+        $('#node-detail-title').text().includes('node-a') &&
+        $('#node-detail-body').text().includes('site=lab') &&
+        $('#node-detail-body').text().includes('gpu=a100') &&
+        $('#node-detail-body').text().includes('aarch64') &&
+        $('#node-detail-body').text().includes('8 cores') &&
+        $('#node-detail-body').text().includes('16 threads') &&
+        $('#node-detail-body').text().includes('62.5%') &&
+        $('#node-detail-body').text().includes('datastore@01: 200 / 500 GiB')`);
+    await waitFor("!($('#node-detail-modal').data('bs.modal') || {})._isTransitioning");
+    await click('#node-detail-modal [data-dismiss=modal]');
+    await waitFor("$('#node-detail-modal').hasClass('show') === false");
+
+    // Node search matches labels (ANDed terms) and names, with an empty-state
+    // row when nothing matches.
+    await evaluate("$('#node-filter').val('gpu=a100').trigger('input')");
+    await waitFor("$('#node-body .js-node-row').length === 1 && " +
+        "$('#node-body').text().includes('node-a') && !$('#node-body').text().includes('node-b')");
+    await evaluate("$('#node-filter').val('site=lab gpu=a100').trigger('input')");
+    await waitFor("$('#node-body .js-node-row').length === 1");
+    await evaluate("$('#node-filter').val('no-such-label').trigger('input')");
+    await waitFor("$('#node-filter-empty').length === 1 && $('#node-body .js-node-row').length === 0");
+    await evaluate("$('#node-filter').val('site=lab').trigger('input')");
+    await waitFor("$('#node-body .js-node-row').length === 1");
+    await evaluate("$('#node-filter').val('').trigger('input')");
+    await waitFor("$('#node-body .js-node-row').length === 2");
+    console.log("PASS node detail dialog and label search work");
+
     // Node selection feeds a batch bar: lifecycle actions ask once, then run
     // sequentially; remove reuses the remove dialog with a batch name.
     await check("node batch bar starts hidden with all actions disabled", `
@@ -4306,8 +4340,27 @@ try {
         $('#node-body .js-node-row').length === 2 &&
         $('#node-body').text().includes('node-a') &&
         $('#node-body tr[data-name=node-a] .cell-node-name .node-arch').text() === 'aarch64' &&
-        $('#node-body').text().includes('4 / 8')`);
-    console.log("PASS guest cluster view hides add/lifecycle actions");
+        $('#node-body').text().includes('4 / 8') &&
+        $('#node-filter').length === 1 &&
+        $('#node-body tr[data-name=node-a] .js-node-detail').length === 1`);
+    await click('#node-body tr[data-name=node-a] .js-node-detail');
+    await waitFor("$('#node-detail-modal').hasClass('show') && " +
+        "$('#node-detail-body').text().includes('site=lab')");
+    await check("guest can open node detail with labels and facts", `
+        $('#node-detail-title').text().includes('node-a') &&
+        $('#node-detail-body').text().includes('site=lab') &&
+        $('#node-detail-body').text().includes('gpu=a100') &&
+        $('#node-detail-body').text().includes('aarch64') &&
+        $('#node-detail-body').text().includes('62.5%')`);
+    await waitFor("!($('#node-detail-modal').data('bs.modal') || {})._isTransitioning");
+    await click('#node-detail-modal [data-dismiss=modal]');
+    await waitFor("$('#node-detail-modal').hasClass('show') === false");
+    await evaluate("$('#node-filter').val('gpu=a100').trigger('input')");
+    await waitFor("$('#node-body .js-node-row').length === 1 && " +
+        "$('#node-body').text().includes('node-a') && !$('#node-body').text().includes('node-b')");
+    await evaluate("$('#node-filter').val('').trigger('input')");
+    await waitFor("$('#node-body .js-node-row').length === 2");
+    console.log("PASS guest cluster view shows node detail and label search without node writes");
 
     await evaluate("location.hash = '#/networks'");
     await waitFor("$('#table-body .js-row').length === 2");

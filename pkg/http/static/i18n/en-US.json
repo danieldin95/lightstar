@@ -1215,5 +1215,9 @@
   "codex auth model hint": "Pick a suggested model or enter a custom model name.",
   "codex auth think mode": "Think mode",
   "codex auth default switch failed": "Failed to switch the default authentication",
-  "codex provider": "Codex"
+  "codex provider": "Codex",
+  "filter cluster nodes": "Search nodes by name or label",
+  "node details": "Node details",
+  "capabilities": "Capabilities",
+  "threads": "threads"
 }

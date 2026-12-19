@@ -713,11 +713,22 @@ time is shown in the header.
 
 The Cluster page is the node registry and health view. The summary line reads
 `N nodes · running/total instances running`; the table lists every registered
-node (the built-in `localhost` row is marked **Local**):
+node (the built-in `localhost` row is marked **Local**). The toolbar has a
+**Search nodes by name or label** box: it matches node names, ownership/placement
+metadata, state/version, URL, node ID and every `key=value` label; whitespace-
+separated terms are ANDed (for example `site=lab gpu=a100`), and unmatched input
+shows a no-matching-entries row. Clicking a node name (or **Details** in the
+actions menu) opens the **Node details** dialog for every signed-in viewer,
+including guest password sessions: registry metadata (status/message, URL, node
+ID, owner/visibility, auth, username, insecure, role, tenant, version/commit,
+last seen), labels, capabilities, and the facts snapshot (architecture/model,
+cores/threads and utilisation, memory, instances/allocation and datastore
+capacity). The service-token metadata is not part of this dialog.
 
 | Column | Content |
 | --- | --- |
-| Node | Name and URL. The CPU architecture (such as `x86_64` or `aarch64`) appears beside the name when the node reports it. |
+| Node | Name (opens **Node details**) and URL. The CPU architecture (such as `x86_64` or `aarch64`) appears beside the name when the node reports it. |
+| Labels | `key=value` labels; also searchable from the toolbar filter. |
 | Auth | **Service token** or **Legacy basic**, plus an **Insecure** badge when TLS verification is skipped for that node |
 | Node ID | The node identity reported by the node |
 | Status | **Ready**, **Degraded**, **Unreachable**, **Legacy**, **Disabled**, **Draining**, **Maintenance**, **Quarantined** or **Unknown**, with the node's message in the tooltip |
@@ -733,8 +744,8 @@ optional **Insecure** TLS switch for self-signed lab nodes, and `key=value`
 labels, one per line. The credential is write-only: the manager seals it in its
 registry and never shows it again.
 
-The actions menu offers **Edit**, **Token permissions**, lifecycle actions,
-**Disable**/**Enable** and **Remove**:
+The actions menu offers **Details**, **Edit**, **Token permissions**, lifecycle
+actions, **Disable**/**Enable** and **Remove**:
 
 - **Edit** changes the URL, authentication, credential (leave the password or
   token blank to keep the stored one), **Insecure**, `role`, `tenant` and labels;

@@ -1215,5 +1215,9 @@
   "codex auth model hint": "可选择建议的模型，也可输入自定义模型名。",
   "codex auth think mode": "思考模式",
   "codex auth default switch failed": "切换默认认证失败",
-  "codex provider": "Codex"
+  "codex provider": "Codex",
+  "filter cluster nodes": "按名称或标签搜索节点",
+  "node details": "节点详情",
+  "capabilities": "能力",
+  "threads": "线程"
 }
