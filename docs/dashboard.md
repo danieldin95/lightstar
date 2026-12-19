@@ -723,7 +723,9 @@ including guest password sessions: registry metadata (status/message, URL, node
 ID, owner/visibility, auth, username, insecure, role, tenant, version/commit,
 last seen), labels, capabilities, and the facts snapshot (architecture/model,
 cores/threads and utilisation, memory, instances/allocation and datastore
-capacity). The service-token metadata is not part of this dialog.
+capacity). The dialog uses the same detail-dialog style as **Environment
+details** (one `dt`/`dd` definition list, a state badge and a **Refresh** /
+**Close** footer). The service-token metadata is not part of this dialog.
 
 | Column | Content |
 | --- | --- |
