@@ -18,6 +18,13 @@ class TokenCreateWid extends FormModalWid {
         this.loading();
     }
 
+    loading() {
+        super.loading();
+        // The selected owner decides whether the cluster write preset applies.
+        this.view.off("change.tokenowner").on("change.tokenowner", "select[name='user']",
+            () => this.applyOwnerGroups());
+    }
+
     setOwners(users, lockedUser) {
         this.users = Array.isArray(users) ? users : [];
         this.lockedUser = String(lockedUser || "").trim();
@@ -32,6 +39,9 @@ class TokenCreateWid extends FormModalWid {
         if (!this.users.length && !this.lockedUser) {
             group.addClass("d-none");
             select.empty().prop("disabled", true);
+            // The signed-in administrator is the implicit owner: keep every
+            // preset and drop the guest hint.
+            this.applyOwnerGroups();
             return;
         }
         group.removeClass("d-none");
@@ -58,6 +68,40 @@ class TokenCreateWid extends FormModalWid {
         // A page-level filter always locks the owner, even when the account
         // list later loads more names.
         select.prop("disabled", !!this.lockedUser || names.length < 2);
+        // The owner list may have loaded after the dialog rendered, so resolve
+        // the role here instead of only when the select changes.
+        this.applyOwnerGroups();
+    }
+
+    // The owner select (or the page-level filter) names the token owner.
+    ownerName() {
+        return this.lockedUser || String(this.view.find("select[name='user']").val() || "").trim();
+    }
+
+    // Account types are admin or guest. A named owner whose role is unknown
+    // (the account list has not loaded yet, failed to load, or lists a type
+    // other than admin) fails closed as a guest so Cluster · read/write is not
+    // offered; an empty owner means the signed-in administrator.
+    ownerType() {
+        const name = this.ownerName();
+        if (!name) {
+            return "";
+        }
+        const user = this.users.find((item) => item && item.name === name);
+        const type = user ? String(user.type || "").trim().toLowerCase() : "";
+        return type === "admin" ? "admin" : "guest";
+    }
+
+    // Guests may not hold Cluster · read/write: hide the preset row, clear a
+    // previously checked box so it cannot be submitted, and explain the limit.
+    applyOwnerGroups() {
+        const guest = Permission.isGuestTokenOwner(this.ownerType());
+        const row = this.view.find('[data-token-group-row="cluster-write"]');
+        row.toggleClass("d-none", guest);
+        if (guest) {
+            row.find("input[name='scopes'][value='cluster-write']").prop("checked", false);
+        }
+        this.view.find("[data-token-guest-hint]").toggleClass("d-none", !guest);
     }
 
     defaultOwner(names) {
@@ -87,10 +131,13 @@ class TokenCreateWid extends FormModalWid {
         this.view.find("input[name='scopes']:checked").each(function () {
             scopes.push($(this).val());
         });
+        // Defense in depth: a hidden preset must never travel in the create
+        // body even if a box was checked before the owner changed.
+        const allowed = Permission.tokenGroupsForOwner(this.ownerType());
         return {
             name: (this.view.find("input[name='name']").val() || "").trim(),
             user: (this.view.find("select[name='user']").val() || "").trim(),
-            scopes: scopes,
+            scopes: scopes.filter((scope) => allowed.indexOf(scope) >= 0),
             expires: (this.view.find("input[name='expires']").val() || "").trim(),
         };
     }
@@ -100,7 +147,7 @@ class TokenCreateWid extends FormModalWid {
         for (const group of Permission.GROUPS) {
             const scopes = Permission.groupScopes(group).join(", ");
             groupInputs += `
-            <div class="form-group col-12 col-md-6">
+            <div class="form-group col-12 col-md-6" data-token-group-row="${group}">
                 <label class="d-flex align-items-start mb-0" for="tokenGroup-${group}"
                        title="${Permission.groupDescription(group)}">
                     <input type="checkbox" class="mr-2 mt-1" name="scopes"
@@ -144,6 +191,8 @@ class TokenCreateWid extends FormModalWid {
                         <label class="col-form-label-sm">{{'permission groups' | i}}</label>
                         <div class="form-row">${groupInputs}</div>
                         <small class="form-text text-muted">{{'permission group hint' | i}}</small>
+                        <small class="form-text text-warning d-none" data-token-guest-hint
+                               role="note">{{'token guest group hint' | i}}</small>
                     </div>
                 </div>
                 </form>

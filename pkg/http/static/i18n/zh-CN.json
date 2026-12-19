@@ -924,6 +924,7 @@
   "permission groups": "权限组",
   "permissions": "权限",
   "permission group hint": "创建令牌时权限组会展开为细粒度 scope，令牌保存展开后的列表；标识符对 API/CLI 保持稳定，Dashboard 显示其实际能力名称。",
+  "token guest group hint": "来宾名下的令牌只能持有「环境自动化」「所属资源 · 读写」「集群 · 只读」；「集群 · 读写」仅限管理员名下的令牌。",
   "permission group instance-read": "客户机实例 · 只读",
   "permission group instance-write": "客户机实例 · 读写",
   "permission group catalog-read": "目录与部署密钥 · 只读",

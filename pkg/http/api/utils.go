@@ -159,13 +159,25 @@ func HasScope(user schema.User, scope string) bool {
 	if user.Token == "" {
 		return true
 	}
+	// A guest-owned token never gains the administrator or cluster-writer
+	// capabilities, even if an older token in the store carries those scopes;
+	// the admin scope grants nothing at all to a guest token.
+	guestToken := user.Type == "guest"
+	if guestToken && (scope == service.ScopeAdmin || scope == service.ScopeClusterRW) {
+		return false
+	}
 	readCounterpart := ""
 	if strings.HasSuffix(scope, ":r") {
 		readCounterpart = strings.TrimSuffix(scope, ":r") + ":rw"
 	}
 	for _, granted := range user.Scopes {
-		if granted == service.ScopeAdmin || granted == scope ||
-			(readCounterpart != "" && granted == readCounterpart) {
+		if granted == service.ScopeAdmin {
+			if guestToken {
+				continue
+			}
+			return true
+		}
+		if granted == scope || (readCounterpart != "" && granted == readCounterpart) {
 			return true
 		}
 	}
@@ -209,6 +221,11 @@ func AuthenticateTokenValue(plain string) (schema.User, schema.Token, bool) {
 	if !ok {
 		return schema.User{}, schema.Token{}, false
 	}
+	// Guest-owned tokens may not carry cluster:rw or admin; a token issued
+	// before that rule (or after a role change) is rejected at authentication.
+	if err := service.ValidateTokenScopesForOwner(user.Type, token.Scopes); err != nil {
+		return schema.User{}, schema.Token{}, false
+	}
 	user.Password, user.PasswordHash = "", ""
 	user.Token, user.TokenId = token.Name, token.Id
 	user.Scopes = append([]string{}, token.Scopes...)
@@ -230,6 +247,9 @@ func applySessionToken(user *schema.User, sess *schema.Session) bool {
 	}
 	token, ok := service.SERVICE.Tokens.GetByID(sess.TokenId)
 	if !ok || token.User != user.Name {
+		return false
+	}
+	if err := service.ValidateTokenScopesForOwner(user.Type, token.Scopes); err != nil {
 		return false
 	}
 	user.Token, user.TokenId = token.Name, token.Id

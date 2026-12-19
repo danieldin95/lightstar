@@ -346,7 +346,7 @@ cookie）或 `POLARSTAR_USER`/`POLARSTAR_PASSWORD`。成功后自动删除测试
 | --- | --- |
 | `admin` | 管理员会话与 admin scope token：用户/token/审计访问、节点可见性、节点代理与 service token 元数据 |
 | `guest` | 口令 guest 会话：可读聚合视图、写/管理接口/代理被拒、owner/public 可见性过滤、节点可见性 |
-| `groups` | token 权限组：`owner-admin`、`env-automation`、`cluster-read`、`cluster-write` 展开；默认 scope；拒绝 node-only 组/scope；各组的接口与代理边界 |
+| `groups` | token 权限组：guest 所属 token 的 `owner-admin`、`env-automation`、`cluster-read` 展开，以及 admin 所属 token 的 `cluster-write` 展开；默认 scope；拒绝 node-only 组/scope，以及两个签发入口对 guest 所有的 `cluster-write`/`cluster:rw`/`admin` 的拒绝；各组的接口与代理边界 |
 | `owner` | 密钥、模板与一次性客户机的 owner/public 规则；owner 转移与自分配限制；公开资源只读；网络/数据存储 owner 只读检查；代理 `?name=` 集合检查 |
 
 脚本自建唯一前缀的管理面临时用户/token，以及目标节点上的一个部署密钥、
@@ -368,7 +368,13 @@ POLARSTAR_TEST_IMAGE=jammy \
 用例已编码 2026-12-18 的修复：admin owner 的 cluster-read token 不能走 legacy
 `/api/user` 或签发 token；节点被隐藏时其 service token 元数据不可读；代理集合
 GET（即使带 `?name=`）被拒绝；public 客户机对非 owner 只读；guest 所有的
-`catalog:rw` token 不能导出/写入管理面 catalog 凭据。`known_gap` 机制保留给
+`catalog:rw` token 不能导出/写入管理面 catalog 凭据。用例同时覆盖 2026-12-19
+的管理面 guest token 策略：管理面 guest 所属 token 只能使用 `env-automation`、
+`owner-admin`、`cluster-read` 三组或其细粒度子集；以 guest 为 owner 签发带
+`cluster-write` 组或 `cluster:rw`/`admin` scope 的 token，在 `POST /api/v1/token` 与
+`POST /api/user/{name}/token` 均返回 422 `invalid_token`；cluster-write 的接口
+检查改用 admin 所属 token。存量违规 guest token 在认证阶段被拒绝由 Go 测试覆盖
+（live 套件无法通过 API 造出这类 token）。`known_gap` 机制保留给
 后续已知缺口（`KNOWN-FAIL` 默认不影响退出码，`POLARSTAR_STRICT=1` 时计为失败）。
 `POLARSTAR_RESULTS=/path/results.json` 可输出机器可读结果。
 

@@ -5,6 +5,9 @@ import {I18N} from "./i18n.js";
 // The mapping below must stay in sync with pkg/service/tokens.go.
 const NODE_GROUPS = ["instance-read", "instance-write", "catalog-read", "catalog-write", "node-service"];
 const MANAGER_GROUPS = ["cluster-read", "cluster-write", "env-automation", "owner-admin"];
+// Manager presets a guest-owned token may hold. Cluster write is reserved for
+// administrator-owned tokens; the API enforces the same rule on create.
+const GUEST_MANAGER_GROUPS = ["cluster-read", "env-automation", "owner-admin"];
 
 const GROUP_SCOPE_MAP = {
     "instance-read": ["instance:r"],
@@ -254,6 +257,27 @@ export class Permission {
 
     static canReadEnvironments() {
         return this.canReadCluster() || this.has("env:rw");
+    }
+
+    // Guest-owned tokens may only hold the three non-cluster-write manager
+    // presets. An unknown owner type (the account list has not loaded yet)
+    // keeps the full list so an administrator never loses the preset; the node
+    // shell has no manager presets and is unaffected.
+    static isGuestTokenOwner(ownerType) {
+        if (!isManagerShell()) {
+            return false;
+        }
+        const type = String(ownerType == null ? "" : ownerType).trim().toLowerCase();
+        return !!type && type !== "admin";
+    }
+
+    static tokenGroupsForOwner(ownerType) {
+        const groups = visibleGroups();
+        if (!this.isGuestTokenOwner(ownerType)) {
+            return groups;
+        }
+        return groups.filter((name) =>
+            MANAGER_GROUPS.indexOf(name) < 0 || GUEST_MANAGER_GROUPS.indexOf(name) >= 0);
     }
 
     // Scope check. Non-token identities fall back to the administrator role;

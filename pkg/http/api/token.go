@@ -134,12 +134,19 @@ func (t Token) Post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner := user.Name
+	ownerType := user.Type
 	if requested := strings.TrimSpace(body.User); requested != "" {
-		if _, exists := service.SERVICE.Users.Get(requested); !exists {
+		target, exists := service.SERVICE.Users.Get(requested)
+		if !exists {
 			ErrorJson(w, http.StatusUnprocessableEntity, "unknown_user", "token owner does not exist")
 			return
 		}
 		owner = requested
+		ownerType = target.Type
+	}
+	if err := service.ValidateTokenScopesForOwner(ownerType, body.Scopes); err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_token", err.Error())
+		return
 	}
 	_ = createAPIToken(w, body, owner, expires)
 }

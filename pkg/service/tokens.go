@@ -367,6 +367,28 @@ func NormalizeScopesForRole(scopes []string, manager bool) ([]string, error) {
 	return out, nil
 }
 
+// ValidateTokenScopesForOwner restricts an expanded token by the role of the
+// account that owns it. Guest accounts may hold only the manager presets
+// cluster-read (cluster:r), env-automation (catalog:r, env:rw) and owner-admin
+// (catalog:rw, image:rw, guest:rw, network:rw) plus their fine-grained
+// subsets; the cluster:rw and admin scopes are reserved for tokens owned by
+// administrator accounts. The check is listener independent: guest tokens can
+// never carry admin, and cluster:rw is manager-only anyway.
+func ValidateTokenScopesForOwner(ownerType string, scopes []string) error {
+	if strings.TrimSpace(ownerType) != "guest" {
+		return nil
+	}
+	for _, scope := range scopes {
+		switch strings.TrimSpace(scope) {
+		case ScopeAdmin:
+			return fmt.Errorf("guest-owned tokens cannot carry the admin scope")
+		case ScopeClusterRW:
+			return fmt.Errorf("guest-owned tokens cannot carry the cluster:rw scope; cluster-write is limited to administrator-owned tokens")
+		}
+	}
+	return nil
+}
+
 // ValidateTokenScopesForRole checks an expanded token against a listener.
 // The embedded manager and the node share a token and session store.
 func ValidateTokenScopesForRole(scopes []string, manager bool) error {

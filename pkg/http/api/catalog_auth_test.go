@@ -770,8 +770,9 @@ func TestCatalogAuthAPIDownloadUnconfiguredProvider(t *testing.T) {
 // home, so changing, testing, exporting or downloading them requires an
 // administrator identity: the owner account must be admin AND a token identity
 // must carry the admin scope. A guest-owned token keeps its status read and is
-// denied every sensitive operation, even with catalog:rw, owner-admin or the
-// admin scope. Admin-owned tokens without the admin scope are denied too.
+// denied every sensitive operation, even with catalog:rw or owner-admin (guest
+// tokens cannot carry the admin scope at all). Admin-owned tokens without the
+// admin scope are denied too.
 func TestCatalogAuthAPIAdminOnlyCredentials(t *testing.T) {
 	password := v1Fixture(t)
 	catalogAuthAPIFixture(t)
@@ -788,8 +789,6 @@ func TestCatalogAuthAPIAdminOnlyCredentials(t *testing.T) {
 		`{"name":"bob-owner-admin","user":"bob","scopes":["owner-admin"]}`)
 	bobCatalog := createTokenAsAdmin(t, router, password,
 		`{"name":"bob-catalog","user":"bob","scopes":["catalog:rw"]}`)
-	bobAdminScope := createTokenAsAdmin(t, router, password,
-		`{"name":"bob-admin-scope","user":"bob","scopes":["admin"]}`)
 	bobReader := createTokenAsAdmin(t, router, password,
 		`{"name":"bob-reader","user":"bob","scopes":["catalog:r"]}`)
 
@@ -862,13 +861,12 @@ func TestCatalogAuthAPIAdminOnlyCredentials(t *testing.T) {
 		http.StatusOK, "admin-scope token clear deepseek")
 
 	// Read-only scopes still expose the status metadata to guests and to
-	// admin-owned tokens, whatever their admin scope.
+	// admin-owned tokens.
 	beforeStatus := call(adminWriter.Token, "GET", "/api/v1/catalog/auth", "").Body.String()
 	for _, reader := range []struct{ name, token string }{
 		{"bob catalog:r", bobReader.Token},
 		{"bob catalog:rw", bobCatalog.Token},
 		{"bob owner-admin", bobOwnerAdmin.Token},
-		{"bob admin scope", bobAdminScope.Token},
 		{"admin-owned catalog:rw", adminCatalogOnly.Token},
 		{"admin-owned secret:rw", nodeWriter.Token},
 	} {
@@ -880,7 +878,7 @@ func TestCatalogAuthAPIAdminOnlyCredentials(t *testing.T) {
 	}
 
 	// Every sensitive operation is forbidden for guest-owned tokens carrying
-	// resource or admin scopes, and for admin-owned tokens lacking admin scope.
+	// resource scopes, and for admin-owned tokens lacking admin scope.
 	beforeStore, err := service.SERVICE.CatalogAuths.Snapshot()
 	if err != nil {
 		t.Fatal(err)
@@ -890,7 +888,6 @@ func TestCatalogAuthAPIAdminOnlyCredentials(t *testing.T) {
 		{"admin-owned secret:rw token", nodeWriter.Token},
 		{"guest-owned owner-admin token", bobOwnerAdmin.Token},
 		{"guest-owned catalog:rw token", bobCatalog.Token},
-		{"guest-owned admin-scope token", bobAdminScope.Token},
 	}
 	for _, actor := range denied {
 		for _, request := range []struct{ method, path, body string }{

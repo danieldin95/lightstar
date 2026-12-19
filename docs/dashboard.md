@@ -246,6 +246,15 @@ write/test/export/download operations, which need an administrator session or
 an admin-role token with the `admin` scope. The node API rejects these manager
 presets and their scopes. PolarStar rejects node presets and scopes.
 
+When the token owner is a **guest** account, the create dialog hides **Cluster ·
+read/write** (`cluster-write`) and clears it if it was checked: guest-owned
+tokens may hold only **Cluster · read only**, **Environment automation** and
+**Owner resources · read/write**, or fine scopes within their union. The
+manager API rejects guest-owned `cluster-write`/`cluster:rw` and `admin` scopes
+with 422 `invalid_token`, and guest tokens issued before this rule that carry
+them are rejected when they authenticate. Tokens owned by an administrator are
+unaffected.
+
 The create dialog offers one checkbox per group and defaults to
 `instance-write`; the token list and detail dialog show the groups as badges
 plus the expanded scopes the token stores. Fine scopes can still be passed

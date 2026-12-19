@@ -213,8 +213,10 @@ func TestManagerLegacyTokenAuthorization(t *testing.T) {
 		// A guest-owned token stays subject to the owner role in the handlers.
 		{"guest cluster token cannot read audit", http.MethodGet, "/api/audit", guestClusterToken, "", "", "", http.StatusForbidden, `"code":"forbidden"`},
 		{"guest cluster token cannot list users", http.MethodGet, "/api/user", guestClusterToken, "", "", "", http.StatusForbidden, "administrator access required"},
-		{"guest admin-scope token cannot list users", http.MethodGet, "/api/user", guestAdminToken, "", "", "", http.StatusForbidden, "administrator access required"},
-		{"guest admin-scope token cannot write users", http.MethodPost, "/api/user/bob/token", guestAdminToken, "", "", `{"name":"guest-escalate","scopes":["cluster:r"]}`, http.StatusForbidden, ""},
+		// A guest-owned token carrying the admin scope is rejected at
+		// authentication, before any handler can grant it the owner's role.
+		{"guest admin-scope token cannot list users", http.MethodGet, "/api/user", guestAdminToken, "", "", "", http.StatusUnauthorized, "Authorization Required"},
+		{"guest admin-scope token cannot write users", http.MethodPost, "/api/user/bob/token", guestAdminToken, "", "", `{"name":"guest-escalate","scopes":["cluster:r"]}`, http.StatusUnauthorized, "Authorization Required"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

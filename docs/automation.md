@@ -406,7 +406,11 @@ PolarStar 管理面另有 `cluster-read`（`cluster:r`）、`cluster-write`（`c
 `env-automation`（`catalog:r` + `env:rw`）与 `owner-admin`（`catalog:rw` + `image:rw` +
 `guest:rw` + `network:rw`）。`owner-admin` 对齐管理员的资源操作，但只能管理 owner
 为令牌所属账号的资源，公开资源只读；集群级 Codex/DeepSeek/codex-lb 凭据的修改/测试/
-导出/下载需要管理员会话或带 `admin` scope 的 admin 角色 token。
+导出/下载需要管理员会话或带 `admin` scope 的 admin 角色 token。PolarStar 管理面上
+guest 所属账号的 token 只能使用 `cluster-read`、`env-automation`、`owner-admin` 三组及其
+细粒度子集；`cluster-write`（`cluster:rw`）与 `admin` scope 仅供 admin 账号名下的 token
+（guest 签发返回 422，存量违规 token 认证失败）。节点 listener 的节点侧 scope 不受这三组
+限制，但 guest token 不得携带 `admin`。
 
 权限组可以和细粒度 scope 混用、会自动去重，顺序按组的定义展开；未知名称仍然报错。
 旧标识符 `ci-read`、`ci-write`、`admin-read`、`admin-write` 仍作为兼容别名接受，

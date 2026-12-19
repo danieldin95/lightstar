@@ -924,6 +924,7 @@
   "permission groups": "Permission groups",
   "permissions": "Permissions",
   "permission group hint": "Groups expand to fine-grained scopes when the token is created; the token stores the expanded list. Identifiers stay stable for the API and CLI; the dashboard shows the capability name.",
+  "token guest group hint": "Guest-owned tokens may hold only Environment automation, Owner resources · read/write and Cluster · read only. Cluster · read/write requires an administrator owner.",
   "permission group instance-read": "Guest instances · read only",
   "permission group instance-write": "Guest instances · read/write",
   "permission group catalog-read": "Catalog & deploy keys · read only",

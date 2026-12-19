@@ -211,12 +211,17 @@ func (u User) TokenPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := GetArg(r, "name")
-	if _, ok := service.SERVICE.Users.Get(name); !ok {
+	target, ok := service.SERVICE.Users.Get(name)
+	if !ok {
 		ErrorJson(w, http.StatusNotFound, "not_found", "user not found")
 		return
 	}
 	body, expires, ok := decodeTokenRequest(w, r, u.Manager)
 	if !ok {
+		return
+	}
+	if err := service.ValidateTokenScopesForOwner(target.Type, body.Scopes); err != nil {
+		ErrorJson(w, http.StatusUnprocessableEntity, "invalid_token", err.Error())
 		return
 	}
 	_ = createAPIToken(w, body, name, expires)

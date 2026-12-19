@@ -43,7 +43,7 @@ default all):
 | --- | --- |
 | `admin` | administrator session and admin-scope token: user/token/audit access, node visibility, node proxy and service-token metadata |
 | `guest` | password guest session: readable cluster views, denied writes/admin APIs/proxy, owner/public visibility filtering, node visibility |
-| `groups` | token permission groups: `owner-admin`, `env-automation`, `cluster-read`, `cluster-write` expansion; default scopes; rejection of node-only groups/scopes; each group's effective endpoint and proxy gates |
+| `groups` | token permission groups: `owner-admin`, `env-automation`, `cluster-read` expansion, plus `cluster-write` expansion for the admin-owned token; default scopes; rejection of node-only groups/scopes and of guest-owned `cluster-write`/`cluster:rw`/`admin` on both token-creation endpoints; each group's effective endpoint and proxy gates |
 | `owner` | owner/public rules for secrets, templates and a disposable guest; owner transfer and self-assignment restrictions; public read-only writes; read-only network/datastore ownership checks; proxy `?name=` collection checks |
 
 It creates uniquely prefixed temporary manager users/tokens and, on the target
@@ -68,7 +68,15 @@ The checks encode the 2026-12-18 fixes: an admin-owned cluster-read token
 cannot use legacy `/api/user` or mint tokens, node service-token metadata
 follows node visibility, proxy collection GET (even with `?name=`) is rejected,
 public guests are read-only for non-owners and guest-owned `catalog:rw` tokens
-cannot export/write manager catalog credentials. The `known_gap` mechanism
+cannot export/write manager catalog credentials. The 2026-12-19 guest-token
+policy is covered too: manager guest-owned tokens are limited to the
+`env-automation`, `owner-admin` and `cluster-read` presets (or fine scopes drawn
+from them), and creating a guest-owned token with the `cluster-write` group or
+`cluster:rw` / `admin` scope is rejected with 422 `invalid_token` on both
+`POST /api/v1/token` and `POST /api/user/{name}/token`; cluster-write endpoint
+checks use the admin-owned token. Auth-time rejection of pre-existing guest
+tokens carrying those scopes is covered by the Go tests (the live suite cannot
+mint them through the API). The `known_gap` mechanism
 remains for future documented gaps (`KNOWN-FAIL`; does not fail the exit status,
 or fails with `POLARSTAR_STRICT=1`). `POLARSTAR_RESULTS=/path/results.json`
 writes the machine-readable result to a file for a report.

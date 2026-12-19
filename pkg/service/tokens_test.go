@@ -490,3 +490,34 @@ func TestNormalizeScopesForRole(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateTokenScopesForOwner(t *testing.T) {
+	allowed := []string{
+		ScopeClusterR,
+		ScopeCatalogR, ScopeCatalogRW, ScopeEnvRW,
+		ScopeImageR, ScopeImageRW, ScopeGuestRW, ScopeNetworkRW,
+	}
+	for _, scope := range allowed {
+		if err := ValidateTokenScopesForOwner("guest", []string{scope}); err != nil {
+			t.Fatalf("guest scope %q rejected: %v", scope, err)
+		}
+	}
+	if err := ValidateTokenScopesForOwner("guest",
+		[]string{GroupEnvAutomation, GroupOwnerAdmin, GroupClusterRead}); err != nil {
+		t.Fatalf("guest allowed groups rejected: %v", err)
+	}
+	for _, scope := range []string{ScopeAdmin, ScopeClusterRW} {
+		if err := ValidateTokenScopesForOwner("guest", []string{scope}); err == nil {
+			t.Fatalf("guest scope %q was allowed", scope)
+		}
+		if err := ValidateTokenScopesForOwner("guest", []string{ScopeClusterR, scope}); err == nil {
+			t.Fatalf("guest scope set with %q was allowed", scope)
+		}
+		if err := ValidateTokenScopesForOwner("admin", []string{scope}); err != nil {
+			t.Fatalf("admin scope %q rejected: %v", scope, err)
+		}
+	}
+	if err := ValidateTokenScopesForOwner("", []string{ScopeAdmin, ScopeClusterRW}); err != nil {
+		t.Fatalf("non-guest owner restricted: %v", err)
+	}
+}

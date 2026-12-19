@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/danieldin95/lightstar/pkg/schema"
 	"github.com/danieldin95/lightstar/pkg/service"
 	"github.com/gorilla/mux"
 )
@@ -220,16 +222,31 @@ func TestUserTokenLifecycle(t *testing.T) {
 	}
 }
 
-// A guest's token must not reach the administrator-only per-user token API,
-// even when it carries the admin scope.
+// A guest's token must not reach the administrator-only per-user token API.
+// Guest-owned tokens may no longer carry the admin scope at all, and an allowed
+// guest token is still authorized by its owner role for these endpoints.
 func TestUserTokenEndpointsRequireAdmin(t *testing.T) {
 	password := v1Fixture(t)
 	router := tokenUserRouter()
 
+	// The admin scope is reserved for administrator-owned tokens: a guest-owned
+	// request is rejected before any token is stored.
 	req := httptest.NewRequest("POST", "http://lightstar/api/v1/token",
 		strings.NewReader(`{"name":"bob-admin-scope","user":"bob","scopes":["admin"]}`))
 	req.SetBasicAuth("admin", password)
 	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("guest admin-scope token = %d %s", w.Code, w.Body.String())
+	}
+	if envelope := decodeError(t, w.Body.String()); envelope.Error.Code != "invalid_token" {
+		t.Fatalf("guest admin-scope error = %+v", envelope.Error)
+	}
+
+	req = httptest.NewRequest("POST", "http://lightstar/api/v1/token",
+		strings.NewReader(`{"name":"bob-instance-read","user":"bob","scopes":["instance:r"]}`))
+	req.SetBasicAuth("admin", password)
+	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create bob token: %d %s", w.Code, w.Body.String())
@@ -290,6 +307,151 @@ func TestUserTokenEndpointsRequireAdmin(t *testing.T) {
 	}
 	if items := tokenItems(t, w.Body.String()); len(items) != 1 || items[0].Id != created.Id {
 		t.Fatalf("bob token list = %+v", items)
+	}
+}
+
+// Guest-owned tokens are limited to the three manager presets env-automation,
+// owner-admin and cluster-read (plus fine scopes inside their union). The
+// admin scope and cluster:rw are administrator-only: both token creation
+// endpoints reject them for a guest owner, and a pre-existing guest token that
+// carries them is rejected at authentication.
+func TestGuestTokenOwnerScopePolicy(t *testing.T) {
+	password := v1Fixture(t)
+	router := mux.NewRouter()
+	Token{Manager: true}.Router(router)
+	User{Manager: true}.Router(router)
+
+	call := func(token, method, target, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "http://lightstar"+target, strings.NewReader(body))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		} else {
+			req.SetBasicAuth("admin", password)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	expectInvalid := func(w *httptest.ResponseRecorder, what string) {
+		t.Helper()
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s = %d, want 422: %s", what, w.Code, w.Body.String())
+		}
+		envelope := decodeError(t, w.Body.String())
+		if envelope.Error.Code != "invalid_token" || !strings.Contains(envelope.Error.Message, "guest-owned") {
+			t.Fatalf("%s error = %+v", what, envelope.Error)
+		}
+	}
+
+	// Allowed guest groups still create tokens owned by the guest account.
+	for _, body := range []string{
+		`{"name":"bob-ea","user":"bob","scopes":["env-automation"]}`,
+		`{"name":"bob-oa","user":"bob","scopes":["owner-admin"]}`,
+		`{"name":"bob-cr","user":"bob","scopes":["cluster-read"]}`,
+		`{"name":"bob-fine","user":"bob","scopes":["catalog:r","catalog:rw","env:rw","image:r","image:rw","guest:rw","network:rw"]}`,
+	} {
+		w := call("", "POST", "/api/v1/token", body)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("allowed guest token %s = %d %s", body, w.Code, w.Body.String())
+		}
+		created := decodeCreatedTokenGroups(t, w.Body.String())
+		if created.User != "bob" {
+			t.Fatalf("guest token owner = %q, want bob (%s)", created.User, body)
+		}
+	}
+
+	// guest-owned cluster-write / cluster:rw / admin are rejected.
+	for _, body := range []string{
+		`{"name":"bob-cw","user":"bob","scopes":["cluster-write"]}`,
+		`{"name":"bob-crw","user":"bob","scopes":["cluster:rw"]}`,
+		`{"name":"bob-admin","user":"bob","scopes":["admin"]}`,
+		`{"name":"bob-cr-admin","user":"bob","scopes":["cluster-read","admin"]}`,
+		`{"name":"bob-cw-admin","user":"bob","scopes":["cluster-write","admin"]}`,
+	} {
+		expectInvalid(call("", "POST", "/api/v1/token", body), body)
+	}
+
+	// The per-user manager token endpoint applies the same owner policy.
+	expectInvalid(call("", "POST", "/api/user/bob/token",
+		`{"name":"bob-legacy-cw","scopes":["cluster-write"]}`), "per-user guest cluster-write")
+	expectInvalid(call("", "POST", "/api/user/bob/token",
+		`{"name":"bob-legacy-admin","scopes":["admin"]}`), "per-user guest admin scope")
+	if w := call("", "POST", "/api/user/bob/token",
+		`{"name":"bob-legacy-ok","scopes":["env-automation"]}`); w.Code != http.StatusCreated {
+		t.Fatalf("per-user allowed guest token = %d %s", w.Code, w.Body.String())
+	}
+
+	// Administrator-owned tokens keep cluster-write and the admin scope.
+	for _, body := range []string{
+		`{"name":"admin-cw","scopes":["cluster-write"]}`,
+		`{"name":"admin-admin","scopes":["admin"]}`,
+	} {
+		if w := call("", "POST", "/api/v1/token", body); w.Code != http.StatusCreated {
+			t.Fatalf("admin token %s = %d %s", body, w.Code, w.Body.String())
+		}
+	}
+
+	// A guest-owned token issued before the policy (or after a role change)
+	// fails authentication even though it exists in the token store.
+	for _, scopes := range [][]string{
+		{service.ScopeClusterR, service.ScopeClusterRW},
+		{service.ScopeAdmin},
+		{service.ScopeCatalogRW, service.ScopeAdmin},
+	} {
+		created, plain, err := service.SERVICE.Tokens.Create("bob-legacy", "bob", scopes, time.Time{})
+		if err != nil {
+			t.Fatalf("store legacy guest token %v: %v", scopes, err)
+		}
+		if w := call(plain, "GET", "/api/v1/token/self", ""); w.Code != http.StatusUnauthorized {
+			t.Fatalf("legacy guest token %v = %d, want 401: %s", scopes, w.Code, w.Body.String())
+		}
+		// A session derived from that token is invalidated as well.
+		guest, exists := service.SERVICE.Users.Get("bob")
+		if !exists {
+			t.Fatal("bob user missing")
+		}
+		sess := &schema.Session{Uuid: "legacy-session", User: "bob", TokenId: created.Id}
+		if applySessionToken(&guest, sess) {
+			t.Fatalf("legacy guest token %v session still applies", scopes)
+		}
+	}
+
+	// An allowed guest token still authenticates.
+	_, allowedPlain, err := service.SERVICE.Tokens.Create("bob-allowed", "bob",
+		[]string{service.ScopeClusterR, service.ScopeCatalogR, service.ScopeEnvRW}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := call(allowedPlain, "GET", "/api/v1/token/self", ""); w.Code != http.StatusOK {
+		t.Fatalf("allowed guest token = %d %s", w.Code, w.Body.String())
+	}
+
+	// HasScope defense in depth: a guest token never receives the admin or
+	// cluster-writer capabilities, and the admin scope grants nothing to it.
+	guestAdmin := schema.User{Name: "bob", Type: "guest", Token: "legacy",
+		Scopes: []string{service.ScopeAdmin}}
+	for _, scope := range []string{
+		service.ScopeAdmin, service.ScopeClusterRW, service.ScopeClusterR,
+		service.ScopeCatalogR, service.ScopeCatalogRW, service.ScopeEnvRW,
+		service.ScopeImageR, service.ScopeImageRW, service.ScopeGuestRW,
+		service.ScopeNetworkRW,
+	} {
+		if HasScope(guestAdmin, scope) {
+			t.Fatalf("guest admin-scope token granted %q", scope)
+		}
+	}
+	guestClusterWrite := schema.User{Name: "bob", Type: "guest", Token: "legacy",
+		Scopes: []string{service.ScopeClusterR, service.ScopeClusterRW}}
+	if HasScope(guestClusterWrite, service.ScopeClusterRW) {
+		t.Fatal("guest cluster-write token granted cluster:rw")
+	}
+	if !HasScope(guestClusterWrite, service.ScopeClusterR) {
+		t.Fatal("guest cluster-write token lost cluster:r")
+	}
+	adminToken := schema.User{Name: "admin", Type: "admin", Token: "admin",
+		Scopes: []string{service.ScopeAdmin}}
+	if !HasScope(adminToken, service.ScopeClusterRW) || !HasScope(adminToken, service.ScopeAdmin) {
+		t.Fatal("admin-owned admin token lost its grant")
 	}
 }
 

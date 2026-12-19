@@ -263,7 +263,11 @@ Dashboard 显示其实际能力名称，避免名称与授予的权限不符：
 
 最后三个预设仅在 PolarStar 管理面（`10011` 端口）提供。跑环境自动化时只勾选
 **环境自动化**，即可读取目录、管理令牌所属账号的托管环境并查看相关任务。
-该组不授予节点代理或集群级权限。
+该组不授予节点代理或集群级权限。PolarStar 管理面上 guest 所属账号的 token 只能拥有
+**集群 · 只读**、**环境自动化**、**所属资源 · 读写** 三组及其细粒度子集；
+`cluster-write`（`cluster:rw`）与 `admin` scope 只允许 admin 账号名下的 token（guest
+签发返回 422，Dashboard 对 guest 隐藏 **集群 · 读写**）；节点 listener 的节点侧 scope
+不受这三组限制，但 guest token 不得携带 `admin`。
 
 凡接受 scope 的地方都可以直接使用权限组名：`starctl token create ci
 --scope instance-write --scope catalog-read ...`，或 Dashboard 创建对话框里的复选

@@ -325,7 +325,13 @@ capability name so the label matches what the group really grants:
 The last three presets are available on PolarStar (port 10011). For environment
 jobs, select only **Environment automation**. The token can read the catalog,
 manage its owner's environments and check their tasks. It has no node proxy
-or cluster-wide access.
+or cluster-wide access. On the PolarStar manager, guest-owned tokens may hold
+only **Cluster · read only**, **Environment automation** and **Owner resources ·
+read/write**, or fine scopes within their union; `cluster-write` (`cluster:rw`)
+and the `admin` scope require an administrator-owned token (guest creation
+returns 422 and the Dashboard hides **Cluster · read/write** for guest owners).
+Node-side scopes on the node listener are not part of this manager allowlist,
+but a guest token never carries the `admin` scope on either listener.
 
 Group names are accepted wherever a scope is: `starctl token create ci
 --scope instance-write --scope catalog-read ...` or the checkboxes in the Dashboard create

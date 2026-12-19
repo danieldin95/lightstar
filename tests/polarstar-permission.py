@@ -35,11 +35,19 @@ Other environment:
   POLARSTAR_TIMEOUT=30                    per-request timeout (seconds)
   POLARSTAR_RESULTS=/path/results.json    optional machine-readable result file
 
-The checks encode the permission model including the 2026-12-18 fixes: an
-admin-owned cluster-read token cannot use legacy /api/user or mint tokens, node
-service-token metadata follows node visibility, proxy collection GET (even
-with ?name=) is rejected, public guests are read-only for non-owners, and
-guest-owned catalog:rw tokens cannot export/write manager catalog credentials.
+The checks encode the permission model including the 2026-12-18 fixes and the
+2026-12-19 guest-token policy: an admin-owned cluster-read token cannot use
+legacy /api/user or mint tokens, node service-token metadata follows node
+visibility, proxy collection GET (even with ?name=) is rejected, public guests
+are read-only for non-owners, and guest-owned catalog:rw tokens cannot
+export/write manager catalog credentials. Manager guest-owned tokens are
+limited to the env-automation, owner-admin and cluster-read permission groups
+(or fine scopes drawn from them): cluster-write, cluster:rw and admin are
+refused with 422 invalid_token on both POST /api/v1/token and
+POST /api/user/{name}/token. Auth-time rejection of pre-existing guest tokens
+carrying those scopes is covered by the Go tests (the live suite cannot mint
+them through the API). Cluster-write endpoint coverage therefore uses the
+admin-owned admin_crw token.
 The known-gap reporting machinery remains for future documented gaps
 (known_gap="..." marks a check as KNOWN-FAIL; POLARSTAR_STRICT=1 counts them).
 """
@@ -288,7 +296,6 @@ class Suite:
             ("bob_oa", "bob", ["owner-admin"]),
             ("bob_ea", "bob", ["env-automation"]),
             ("bob_cr", "bob", ["cluster-read"]),
-            ("bob_crw", "bob", ["cluster-write"]),
             ("bob_catr", "bob", ["catalog:r"]),
             ("bob_catw", "bob", ["catalog:rw"]),
             ("bob_img", "bob", ["image:rw"]),
@@ -298,7 +305,7 @@ class Suite:
             ("bob_def", "bob", []),
             ("carol_oa", "carol", ["owner-admin"]),
             ("admin_cr", "admin", ["cluster:r"]),
-            ("admin_crw", "admin", ["cluster:rw"]),
+            ("admin_crw", "admin", ["cluster-write"]),
             ("admin_admin", "admin", ["admin"]),
         ]
         for label, owner, scopes in specs:
@@ -478,9 +485,9 @@ class Suite:
         self.local(P, "cluster-read expands to cluster:r",
                    scopes("bob_cr") == {"cluster:r"} and "cluster-read" in groups("bob_cr"),
                    "scopes=%s groups=%s" % (sorted(scopes("bob_cr")), sorted(groups("bob_cr"))))
-        self.local(P, "cluster-write expands to cluster:r + cluster:rw",
-                   scopes("bob_crw") == {"cluster:r", "cluster:rw"} and "cluster-write" in groups("bob_crw"),
-                   "scopes=%s groups=%s" % (sorted(scopes("bob_crw")), sorted(groups("bob_crw"))))
+        self.local(P, "admin-owned cluster-write expands to cluster:r + cluster:rw",
+                   scopes("admin_crw") == {"cluster:r", "cluster:rw"} and "cluster-write" in groups("admin_crw"),
+                   "scopes=%s groups=%s" % (sorted(scopes("admin_crw")), sorted(groups("admin_crw"))))
         self.local(P, "omitted scopes default to cluster:r",
                    scopes("bob_def") == {"cluster:r"} and "cluster-read" in groups("bob_def"),
                    "scopes=%s groups=%s" % (sorted(scopes("bob_def")), sorted(groups("bob_def"))))
@@ -515,6 +522,71 @@ class Suite:
         self.check(P, "per-user token endpoint refuses node-only scope", "POST",
                    "/api/user/%s/token" % u_bob, "admin", 422,
                    body={"name": self.prefix + "-usertok-bad", "scopes": ["template:rw"]})
+
+        # Guest-token policy: guest-owned tokens may only use env-automation,
+        # owner-admin and cluster-read (or their fine scopes). cluster-write,
+        # cluster:rw and admin must be refused by both token-creation
+        # endpoints; even a mix with an allowed scope is refused.
+        def invalid_token(r):
+            code = (r.json or {}).get("error", {}).get("code")
+            return (code == "invalid_token", "code=%s" % code)
+
+        guest_denied = [
+            ("cluster-write", "cluster-write group", ["cluster-write"]),
+            ("cluster-rw", "cluster:rw scope", ["cluster:rw"]),
+            ("admin", "admin scope", ["admin"]),
+            ("mixed", "mixed catalog:r + cluster:rw", ["catalog:r", "cluster:rw"]),
+        ]
+        for slug, label, wanted in guest_denied:
+            self.check(P, "guest-owned token refuses %s via /api/v1/token" % label, "POST",
+                       "/api/v1/token", "admin", 422,
+                       body={"name": "%s-guest-bad-%s" % (self.prefix, slug), "user": u_bob,
+                             "scopes": wanted, "expires": "1h"},
+                       predicate=invalid_token, sensitive=True)
+        for slug, label, wanted in guest_denied:
+            self.check(P, "guest-owned token refuses %s via /api/user/{name}/token" % label, "POST",
+                       "/api/user/%s/token" % u_bob, "admin", 422,
+                       body={"name": "%s-userguest-bad-%s" % (self.prefix, slug),
+                             "scopes": wanted, "expires": "1h"},
+                       predicate=invalid_token, sensitive=True)
+
+        # The policy is owner-scoped: an admin-owned raw cluster:rw token is
+        # still accepted (it is the same scope the guest owner above is
+        # refused).
+        r = self.check(P, "admin-owned cluster:rw scope is still accepted", "POST", "/api/v1/token",
+                       "admin", 201,
+                       body={"name": self.prefix + "-admin-rw", "user": "admin",
+                             "scopes": ["cluster:rw"], "expires": "1h"},
+                       predicate=lambda r: ((r.json or {}).get("user") == "admin" and
+                                            set((r.json or {}).get("scopes") or []) == {"cluster:rw"},
+                                            "owner=%s scopes=%s" % ((r.json or {}).get("user"),
+                                                                    (r.json or {}).get("scopes"))),
+                       sensitive=True)
+        if r.status == 201 and (r.json or {}).get("id"):
+            self.token_ids.append(r.json["id"])
+
+        # The three allowed presets still create 201 for a guest owner and
+        # come back with exactly their expanded fine scopes and groups.
+        guest_allowed = [
+            ("env-automation", {"catalog:r", "env:rw"}),
+            ("owner-admin", {"catalog:rw", "image:rw", "guest:rw", "network:rw"}),
+            ("cluster-read", {"cluster:r"}),
+        ]
+        for group, want_scopes in guest_allowed:
+            r = self.check(
+                P, "per-user token endpoint accepts guest group %s" % group, "POST",
+                "/api/user/%s/token" % u_bob, "admin", 201,
+                body={"name": "%s-ug-%s" % (self.prefix, group), "scopes": [group], "expires": "1h"},
+                predicate=lambda r, group=group, want_scopes=want_scopes: (
+                    (r.json or {}).get("user") == u_bob and
+                    set((r.json or {}).get("scopes") or []) == want_scopes and
+                    group in ((r.json or {}).get("groups") or []),
+                    "owner=%s scopes=%s groups=%s" % ((r.json or {}).get("user"),
+                                                      (r.json or {}).get("scopes"),
+                                                      (r.json or {}).get("groups"))),
+                sensitive=True)
+            if r.status == 201 and (r.json or {}).get("id"):
+                self.token_ids.append(r.json["id"])
 
         # Token self description.
         self.check(P, "owner-admin token self-describes scopes and groups", "GET", "/api/v1/token/self",
@@ -628,22 +700,9 @@ class Suite:
                    body={"name": self.prefix + "-minted", "scopes": ["cluster:r"], "expires": "1h"},
                    sensitive=True)
 
-        # cluster-write: write-capable cluster token.
-        paths("bob_crw", [
-            ("cluster-write reads nodes", "GET", "/api/v1/nodes", 200, None),
-            ("cluster-write reads cluster instances", "GET", "/api/v1/cluster/instances?limit=500&fresh=true", 200, None),
-            ("cluster-write passes node validation", "POST", "/api/v1/nodes", 400, {}),
-            ("cluster-write reaches node delete", "DELETE",
-             "/api/v1/nodes/%s-nonexistent" % self.prefix, 404, None),
-            ("cluster-write proxy legacy is forbidden", "GET",
-             "/api/v1/nodes/%s/proxy/api/instance" % self.node, 403, None),
-            ("cluster-write proxy collection is forbidden", "GET",
-             "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403, None),
-            ("cluster-write cannot create a resource for another owner", "POST",
-             "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403,
-             {"name": self.prefix + "-foreign", "owner": u_carol, "type": "ssh_public_key",
-              "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINDuucRjqnA+f5jdE+YTBMTvEBnvXva5RsWC3UL7GoxT"}),
-        ])
+        # Guest-owned cluster-write is rejected at creation (covered by the
+        # guest-token policy checks above), so the write-capable cluster token
+        # endpoint checks below run as the admin-owned admin_crw token.
 
         # catalog:r / catalog:rw / image:rw / guest:rw / network:rw / env:rw.
         paths("bob_catr", [
@@ -716,7 +775,7 @@ class Suite:
             ("env:rw cannot read node tasks", "GET", "/api/v1/cluster/node-tasks", 403, None),
         ])
 
-        # admin-owned cluster:r token and admin-scope token gates.
+        # admin-owned cluster-read, cluster-write and admin-scope token gates.
         paths("admin_cr", [
             ("admin-owned cluster-read reads admin-private secret", "GET",
              "/api/v1/cluster/secrets?limit=500&fresh=true", 200, None),
@@ -732,6 +791,9 @@ class Suite:
                    body={"name": self.prefix + "-minted-admin", "scopes": ["admin"], "expires": "1h"},
                    sensitive=True)
         paths("admin_crw", [
+            ("admin-owned cluster-write reads nodes", "GET", "/api/v1/nodes", 200, None),
+            ("admin-owned cluster-write reads cluster instances", "GET",
+             "/api/v1/cluster/instances?limit=500&fresh=true", 200, None),
             ("admin-owned cluster-write passes node validation", "POST", "/api/v1/nodes", 400, {}),
             ("admin-owned cluster-write reaches node delete", "DELETE",
              "/api/v1/nodes/%s-nonexistent" % self.prefix, 404, None),
@@ -739,7 +801,7 @@ class Suite:
              "/api/v1/nodes/%s/proxy/api/instance" % self.node, 403, None),
             ("admin-owned cluster-write proxy collection is forbidden", "GET",
              "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403, None),
-            ("admin-owned cluster-write writes ownerless via proxy", "POST",
+            ("admin-owned cluster-write cannot create a resource for another owner", "POST",
              "/api/v1/nodes/%s/proxy/api/v1/secret" % self.node, 403,
              {"name": self.prefix + "-foreign", "owner": u_carol, "type": "ssh_public_key",
               "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINDuucRjqnA+f5jdE+YTBMTvEBnvXva5RsWC3UL7GoxT"}),

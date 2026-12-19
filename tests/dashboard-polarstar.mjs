@@ -3438,7 +3438,8 @@ try {
     await check("manager tokens page lists cluster tokens", `
         $('#users-content').text().includes('cluster-ci')`);
     await evaluate("$('#users-content #create').click()");
-    await waitFor("$('#createDialogModal').hasClass('show')");
+    await waitFor("$('#createDialogModal').hasClass('show') && " +
+        "$('#tokenOwner option').length === 2 && $('#tokenOwner').val() === 'admin'");
     await check("manager token dialog offers the automation preset with exactly two scopes", `
         $('#tokenGroup-cluster-read').length === 1 && $('#tokenGroup-cluster-write').length === 1 &&
         $('#tokenGroup-env-automation').closest('label').text().includes('Environment automation') &&
@@ -3450,13 +3451,111 @@ try {
             'catalog:rw, image:rw, guest:rw, network:rw'`);
     await check("manager token dialog hides node-only presets", `
         $('#tokenGroup-instance-read, #tokenGroup-node-service, #tokenGroup-catalog-read').length === 0`);
+    // An administrator-owned token keeps every manager preset, including the
+    // cluster write preset the API reserves for administrator owners.
+    await check("admin token owner offers all four manager presets including cluster write", `
+        $('#tokenOwner').val() === 'admin' &&
+        $('#createDialogModal input[name="scopes"]').map((_, el) => el.value).get().join(',') ===
+            'cluster-read,cluster-write,env-automation,owner-admin' &&
+        ['cluster-read', 'cluster-write', 'env-automation', 'owner-admin'].every((group) =>
+            !$('[data-token-group-row="' + group + '"]').hasClass('d-none') &&
+            $('#tokenGroup-' + group).prop('disabled') === false) &&
+        $('#tokenGroup-cluster-write').prop('checked') === false &&
+        $('[data-token-guest-hint]').hasClass('d-none')`);
+    // Checking cluster write and then switching to the guest owner clears the
+    // box and hides the row, while the three allowed presets stay available.
+    await evaluate("$('#tokenGroup-cluster-write').prop('checked', true); " +
+        "$('#tokenOwner').val('bob').trigger('change')");
+    await check("guest token owner hides and clears cluster write and explains the limit", `
+        $('#tokenOwner').val() === 'bob' &&
+        $('[data-token-group-row="cluster-write"]').hasClass('d-none') &&
+        $('#tokenGroup-cluster-write').prop('checked') === false &&
+        ['cluster-read', 'env-automation', 'owner-admin'].every((group) =>
+            !$('[data-token-group-row="' + group + '"]').hasClass('d-none') &&
+            $('#tokenGroup-' + group).prop('disabled') === false) &&
+        !$('[data-token-guest-hint]').hasClass('d-none') &&
+        $('[data-token-guest-hint]').text().includes('Environment automation') &&
+        $('[data-token-guest-hint]').text().includes('Owner resources · read/write') &&
+        $('[data-token-guest-hint]').text().includes('Cluster · read only') &&
+        $('[data-token-guest-hint]').text().includes('Cluster · read/write requires an administrator')`);
+    // Switching back to the administrator restores the preset; the cleared box
+    // stays unchecked until it is selected again.
+    await evaluate("$('#tokenOwner').val('admin').trigger('change')");
+    await check("switching back to an admin owner restores the cluster write preset", `
+        $('[data-token-group-row="cluster-write"]').hasClass('d-none') === false &&
+        $('#tokenGroup-cluster-write').prop('disabled') === false &&
+        $('#tokenGroup-cluster-write').prop('checked') === false &&
+        $('[data-token-guest-hint]').hasClass('d-none')`);
     await evaluate("$('#tokenName').val('runner'); $('#tokenGroup-env-automation').click()");
     await click("#createDialogModal [name=finish-btn]");
     await waitFor("$('#tokenReveal').text().includes('env-automation')");
     const tokenPost = requests.find((item) => item.method === "POST" && item.path === "/api/v1/token");
     assert.deepEqual(JSON.parse(tokenPost.body).scopes, ["env-automation"]);
+    assert.equal(JSON.parse(tokenPost.body).user, "admin");
+    // A dismiss click during the reveal transition is ignored by Bootstrap, so
+    // wait for the modal to settle before closing it and reopening the dialog.
+    await waitFor("$('#tokenRevealModal').hasClass('show') && " +
+        "!($('#tokenRevealModal').data('bs.modal') || {})._isTransitioning");
     await click("#tokenRevealModal [name=cancel-btn]");
-    await waitFor("!$('#tokenRevealModal').hasClass('show')");
+    await waitFor("!$('#tokenRevealModal').hasClass('show') && $('.modal-backdrop').length === 0");
+
+    // Create a guest-owned token: cluster write selected while the owner is
+    // still admin must be cleared by the switch to bob and stay out of the
+    // POST body; the allowed env-automation preset travels with the guest.
+    await evaluate("$('#users-content #create').click()");
+    await waitFor("$('#createDialogModal').hasClass('show') && " +
+        "$('#tokenOwner option').length === 2 && $('#tokenOwner').val() === 'admin' && " +
+        "!($('#createDialogModal').data('bs.modal') || {})._isTransitioning");
+    await evaluate("$('#tokenName').val('bob-runner'); " +
+        "$('#tokenGroup-cluster-write').prop('checked', true); " +
+        "$('#tokenOwner').val('bob').trigger('change'); " +
+        "$('#tokenGroup-env-automation').click()");
+    await check("the guest token dialog keeps cluster write out of the selection", `
+        $('#tokenOwner').val() === 'bob' &&
+        $('[data-token-group-row="cluster-write"]').hasClass('d-none') &&
+        $('#tokenGroup-cluster-write').prop('checked') === false &&
+        $('#tokenGroup-env-automation').prop('checked') === true &&
+        $('#tokenGroup-cluster-read').prop('checked') === false &&
+        $('#tokenGroup-owner-admin').prop('checked') === false &&
+        !$('[data-token-guest-hint]').hasClass('d-none')`);
+    const guestPostsBefore = requests.filter((item) => item.method === "POST" &&
+        item.path === "/api/v1/token").length;
+    await click("#createDialogModal [name=finish-btn]");
+    await waitFor("$('#tokenRevealModal').hasClass('show') && " +
+        "$('#tokenReveal').text().includes('env-automation')");
+    const guestPost = requests.filter((item) => item.method === "POST" &&
+        item.path === "/api/v1/token")[guestPostsBefore];
+    assert.ok(guestPost, "guest token create request");
+    assert.equal(JSON.parse(guestPost.body).name, "bob-runner");
+    assert.equal(JSON.parse(guestPost.body).user, "bob");
+    assert.deepEqual(JSON.parse(guestPost.body).scopes, ["env-automation"]);
+    await waitFor("$('#tokenRevealModal').hasClass('show') && " +
+        "!($('#tokenRevealModal').data('bs.modal') || {})._isTransitioning");
+    await click("#tokenRevealModal [name=cancel-btn]");
+    await waitFor("!$('#tokenRevealModal').hasClass('show') && " +
+        "!$('#createDialogModal').hasClass('show') && $('.modal-backdrop').length === 0");
+
+    // A user-filtered Access Tokens deep link locks the dialog to that guest:
+    // once the account list loads, cluster write stays hidden and the hint
+    // explains why, even though the owner select cannot change.
+    await evaluate("location.hash = '#/users?tab=tokens&user=bob'");
+    await waitFor("$('#users-content [data-token-user-filter]').length === 1 && " +
+        "$('#users-content [data-token-user-filter]').text().includes('bob')");
+    await evaluate("$('#users-content #create').click()");
+    await waitFor("$('#createDialogModal').hasClass('show') && " +
+        "!($('#createDialogModal').data('bs.modal') || {})._isTransitioning && " +
+        "$('#tokenOwner').val() === 'bob' && $('#tokenOwner').prop('disabled') === true && " +
+        "!$('[data-token-guest-hint]').hasClass('d-none')");
+    await check("locked guest owner filter hides cluster write and shows the hint", `
+        $('#tokenOwner').val() === 'bob' && $('#tokenOwner').prop('disabled') === true &&
+        $('#tokenOwner option').length === 1 &&
+        $('[data-token-group-row="cluster-write"]').hasClass('d-none') &&
+        $('#tokenGroup-cluster-write').prop('checked') === false &&
+        $('#tokenGroup-cluster-read, #tokenGroup-env-automation, #tokenGroup-owner-admin').length === 3 &&
+        !$('[data-token-guest-hint]').hasClass('d-none') &&
+        $('#createDialogModal').text().includes('Cluster · read/write requires an administrator')`);
+    await click("#createDialogModal [name=cancel-btn]");
+    await waitFor("!$('#createDialogModal').hasClass('show') && $('.modal-backdrop').length === 0");
     console.log("PASS PolarStar users and access tokens pages");
 
     // ---- audit trail (administrator) -------------------------------------
