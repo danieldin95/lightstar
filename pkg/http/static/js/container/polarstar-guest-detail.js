@@ -466,26 +466,6 @@ export class GuestDetail extends PolarStarPage {
                         {{if !canReset}}disabled{{/if}} {{if !canOperate}}disabled{{/if}}>
                     <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>{{'reset' | i}}
                 </button>
-                {{if clusterWriter || showAllActions}}
-                <button data-action="owner" type="button" class="btn btn-outline-dark btn-sm"
-                        {{if !clusterWriter}}disabled{{/if}}>
-                    <i class="bi bi-person-badge" aria-hidden="true"></i>{{'set owner' | i}}
-                </button>
-                {{/if}}
-                <button data-action="destroy" type="button" class="btn btn-outline-danger btn-sm"
-                        {{if !canDestroy}}disabled{{/if}} {{if !canOperate}}disabled{{/if}}>
-                    <i class="bi bi-x-octagon" aria-hidden="true"></i>{{'force off' | i}}
-                </button>
-                {{if clusterWriter || showAllActions}}
-                <button data-action="export" type="button" class="btn btn-outline-dark btn-sm"
-                        {{if !clusterWriter}}disabled{{/if}}>
-                    <i class="bi bi-box-arrow-up" aria-hidden="true"></i>{{'export image' | i}}
-                </button>
-                {{/if}}
-                <button data-action="delete" type="button" class="btn btn-outline-danger btn-sm"
-                        {{if !canDelete}}disabled{{/if}} {{if !canOperate}}disabled{{/if}}>
-                    <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
-                </button>
                 {{/if}}
                 {{if showConsole || showAllActions}}
                 <button data-action="console" type="button" class="btn btn-outline-dark btn-sm"
@@ -499,11 +479,47 @@ export class GuestDetail extends PolarStarPage {
                     <i class="bi bi-terminal" aria-hidden="true"></i>{{'ssh access' | i}}
                 </button>
                 {{/if}}
-                {{if showDiagnostics || showAllActions}}
-                <button data-action="diagnostics" type="button" class="btn btn-outline-dark btn-sm"
-                        {{if !showDiagnostics}}disabled{{/if}}>
-                    <i class="bi bi-shield-check" aria-hidden="true"></i>{{'diagnostics' | i}}
-                </button>
+                {{if clusterWriter || showAllActions || showDiagnostics || canOperate}}
+                <div class="dropdown d-inline-block">
+                    <button id="guest-more" type="button"
+                            class="btn btn-outline-dark btn-sm dropdown-toggle"
+                            data-toggle="dropdown" aria-haspopup="true" aria-expanded="false"
+                            aria-label="{{'more actions' | i}}" title="{{'more actions' | i}}">
+                        <i class="bi bi-three-dots" aria-hidden="true"></i>{{'more actions' | i}}
+                    </button>
+                    <div class="dropdown-menu dropdown-menu-right" id="guest-more-menu"
+                         aria-labelledby="guest-more">
+                        {{if clusterWriter || showAllActions}}
+                        <button data-action="owner" type="button" class="dropdown-item"
+                                {{if !clusterWriter}}disabled{{/if}}>
+                            <i class="bi bi-person-badge" aria-hidden="true"></i>{{'set owner' | i}}
+                        </button>
+                        <button data-action="export" type="button" class="dropdown-item"
+                                {{if !clusterWriter}}disabled{{/if}}>
+                            <i class="bi bi-box-arrow-up" aria-hidden="true"></i>{{'export image' | i}}
+                        </button>
+                        {{/if}}
+                        {{if showDiagnostics || showAllActions}}
+                        <button data-action="diagnostics" type="button" class="dropdown-item"
+                                {{if !showDiagnostics}}disabled{{/if}}>
+                            <i class="bi bi-shield-check" aria-hidden="true"></i>{{'diagnostics' | i}}
+                        </button>
+                        {{/if}}
+                        {{if (clusterWriter || showAllActions || showDiagnostics) && (canOperate || showAllActions)}}
+                        <div class="dropdown-divider"></div>
+                        {{/if}}
+                        {{if canOperate || showAllActions}}
+                        <button data-action="destroy" type="button" class="dropdown-item text-danger"
+                                {{if !canDestroy}}disabled{{/if}} {{if !canOperate}}disabled{{/if}}>
+                            <i class="bi bi-x-octagon" aria-hidden="true"></i>{{'force off' | i}}
+                        </button>
+                        <button data-action="delete" type="button" class="dropdown-item text-danger"
+                                {{if !canDelete}}disabled{{/if}} {{if !canOperate}}disabled{{/if}}>
+                            <i class="bi bi-trash" aria-hidden="true"></i>{{'delete' | i}}
+                        </button>
+                        {{/if}}
+                    </div>
+                </div>
                 {{/if}}
             </div>
             {{/if}}

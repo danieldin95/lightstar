@@ -1219,5 +1219,6 @@
   "filter cluster nodes": "按名称或标签搜索节点",
   "node details": "节点详情",
   "capabilities": "能力",
-  "threads": "线程"
+  "threads": "线程",
+  "more actions": "更多"
 }

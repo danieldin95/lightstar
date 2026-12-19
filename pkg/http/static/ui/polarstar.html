@@ -139,6 +139,20 @@
         .page-head-node .bi {
             font-size: 11px;
         }
+        /* Guest detail action bar: primary actions stay inline; less frequent
+           actions live in the More dropdown. */
+        #guest-actions .dropdown-menu {
+            min-width: 11rem;
+        }
+        #guest-actions .dropdown-item {
+            display: flex;
+            align-items: center;
+            gap: .45rem;
+        }
+        #guest-actions .dropdown-item .bi {
+            width: 1rem;
+            text-align: center;
+        }
         /* Signed-in identity at the bottom of the rail, above the version and
            logout row. The collapsed rail keeps only the avatar (title carries
            the full "signed in as" identity). */

@@ -837,8 +837,9 @@ shown as a compact badge beside the page title (and in the browser tab title,
 pages use the same title-row badge and tab-title format, instead of repeating a
 separate node line below the actions. The datastore subtitle carries the type
 and the environment subtitle the owner; the node is in the badge. Its action bar
-offers the same power actions and **Set owner**, plus **Console** and **SSH
-access**. Console opens the shared noVNC page through the manager's
+keeps the primary power actions and **Console** / **SSH access** inline;
+**Set owner**, **Export image**, **Diagnostics**, **Force off** and **Delete**
+are grouped under **More**. Console opens the shared noVNC page through the manager's
 authenticated WebSocket proxy. **SSH access** opens a dialog with the target
 address, a copyable `ssh` command and two access modes: **Open WebSSH** (the
 bundled client through the same manager proxy) and **Open local SSH** (hands

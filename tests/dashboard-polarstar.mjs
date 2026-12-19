@@ -1648,6 +1648,22 @@ try {
             window.__diagTimers.push({fn, ms});
             return window.__origSetInterval(fn, ms);
         }`);
+    await check("less frequent guest actions are grouped behind More", `
+        $('#guest-more').length === 1 &&
+        $('#guest-actions [data-action=start]').closest('#guest-more-menu').length === 0 &&
+        $('#guest-actions [data-action=shutdown]').closest('#guest-more-menu').length === 0 &&
+        $('#guest-actions [data-action=reset]').closest('#guest-more-menu').length === 0 &&
+        $('#guest-actions [data-action=console]').closest('#guest-more-menu').length === 0 &&
+        $('#guest-actions [data-action=ssh]').closest('#guest-more-menu').length === 0 &&
+        $('#guest-actions [data-action=owner]').closest('#guest-more-menu').length === 1 &&
+        $('#guest-actions [data-action=export]').closest('#guest-more-menu').length === 1 &&
+        $('#guest-actions [data-action=diagnostics]').closest('#guest-more-menu').length === 1 &&
+        $('#guest-actions [data-action=destroy]').closest('#guest-more-menu').length === 1 &&
+        $('#guest-actions [data-action=delete]').closest('#guest-more-menu').length === 1`);
+    await click("#guest-more");
+    await waitFor("$('#guest-more-menu').hasClass('show')");
+    await click("#guest-more");
+    await waitFor("!$('#guest-more-menu').hasClass('show')");
     await click("#guest-actions [data-action=diagnostics]");
     await waitFor("$('#guest-diagnostics-modal').hasClass('show') && " +
         "$('#guest-diagnostics-modal .diag-class').text() === 'none'");
@@ -4548,8 +4564,10 @@ try {
     await waitFor("$('#guest-title').text() === 'db-1' && $('#guest-body').text().includes('db-1.img')");
     await check("guest guest detail shows all VM actions disabled for another owner", `
         $('#guest-actions').length === 1 &&
-        $('#guest-actions button').length === 10 &&
-        $('#guest-actions button:not(:disabled)').length === 0 &&
+        $('#guest-actions [data-action]').length === 10 &&
+        $('#guest-actions [data-action]:not(:disabled)').length === 0 &&
+        $('#guest-more').length === 1 &&
+        $('#guest-more').prop('disabled') === false &&
         $('#guest-actions [data-action=start]').length === 1 &&
         $('#guest-actions [data-action=shutdown]').length === 1 &&
         $('#guest-actions [data-action=reset]').length === 1 &&
@@ -4570,7 +4588,9 @@ try {
     await waitFor("$('#guest-title').text() === 'owned-1'");
     await check("guest owner can operate its own VM", `
         $('#guest-actions').length === 1 &&
-        $('#guest-actions button').length === 10 &&
+        $('#guest-actions [data-action]').length === 10 &&
+        $('#guest-more').length === 1 &&
+        $('#guest-more').prop('disabled') === false &&
         $('#guest-actions [data-action=shutdown]').prop('disabled') === false &&
         $('#guest-actions [data-action=reset]').prop('disabled') === false &&
         $('#guest-actions [data-action=owner]').prop('disabled') === false &&

@@ -1219,5 +1219,6 @@
   "filter cluster nodes": "Search nodes by name or label",
   "node details": "Node details",
   "capabilities": "Capabilities",
-  "threads": "threads"
+  "threads": "threads",
+  "more actions": "More"
 }
